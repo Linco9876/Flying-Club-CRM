@@ -1,4 +1,3 @@
-import { levyCharge } from '../utils/aircraftLevies';
 import { createStripeTopupCheckout } from '../lib/stripeTopupCheckout';
 import type { FlightLogPersonInput } from '../utils/flightLogPerson';
 import { loadPagedQuery } from '../utils/trainingRecordQueries';
@@ -105,6 +104,7 @@ export interface CreateFlightLogData {
   landings?: number;
   comments?: string;
   payment_type?: string;
+  aircraft_levy_amount?: number;
   flight_type_id?: string;
   observations?: string;
   hobbs_start?: number;
@@ -625,7 +625,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
           tach_end: normalisedLogData.end_tach,
           flight_type_id: financialCaptureEnabled ? normalisedLogData.flight_type_id || null : null,
           payment_type: financialCaptureEnabled ? normalisedLogData.payment_type || null : null,
-          aircraft_levy_amount: financialCaptureEnabled && !noCharge && !voucherPayment ? levyCharge(selectedRate?.levies || [], normalisedLogData.start_time, normalisedLogData.flight_duration) : 0,
+          aircraft_levy_amount: financialCaptureEnabled ? normalisedLogData.aircraft_levy_amount ?? 0 : 0,
           total_cost: calculatedCost,
           calculated_cost: calculatedCost,
           payment_status: initialPaymentStatus,
@@ -636,6 +636,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         .select()
         .single();
 
+      if (insertError?.message.startsWith('Aircraft levies have changed.')) throw new Error(insertError.message);
       if (insertError) throw insertError;
 
       if (!financialProviders.flightInvoicingEnabled && financialCaptureEnabled && !voucherPayment && (initialPaymentStatus === 'paid' || prepaidPayment) && billableAmount > 0 && normalisedLogData.student_id) {

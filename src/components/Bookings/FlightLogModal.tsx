@@ -247,8 +247,10 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     dualTime: formData.dual_time,
     soloTime: formData.solo_time,
   });
+  const quotedLevies = isVoucherBooking || isFree ? [] : mode === 'edit' ? savedLevies : selectedRate?.levies || [];
+  const quotedLevyAmount = levyCharge(quotedLevies, formData.start_time, Number(formData.flight_duration));
   const estimatedCost = calculateFlightCost({
-    rate: selectedRate ? {...selectedRate,levies:isVoucherBooking ? [] : mode === 'edit' ? savedLevies : selectedRate.levies} : null,
+    rate: selectedRate ? {...selectedRate, levies: quotedLevies} : null,
     durationHours: formData.flight_duration === '' ? 0 : formData.flight_duration,
     isDual: isDualFlight,
     dualHours: formData.dual_time,
@@ -888,6 +890,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
         ...(financialCaptureEnabled && {
           flight_type_id: isVoucherBooking ? undefined : formData.flight_type_id || undefined,
           payment_type: isVoucherBooking ? voucherPaymentType : formData.payment_type || undefined,
+          ...(mode === 'create' && { aircraft_levy_amount: quotedLevyAmount }),
           ...(financialProviders.flightInvoicingEnabled && !isVoucherBooking && { flight_billing_choice: selectedFlightType?.name?.toLowerCase() === 'payg'
             ? (usePaygCredit ? 'payg_credit' as const : 'payg_no_credit' as const)
             : isPrepaidFlightType(selectedFlightType?.name) ? 'prepaid' as const : 'other' as const }),
@@ -1269,7 +1272,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                 <div>
                   {isVoucherBooking ? 'Voucher value used for this flight: ' : 'Estimated charge (incl. GST): '}
                   <span className="font-semibold">${estimatedCost.toFixed(2)}</span>
-                  {!isVoucherBooking && !isFree && levyCharge(mode === 'edit' ? savedLevies : selectedRate?.levies || [], formData.start_time, Number(formData.flight_duration)) > 0 && <span className="mt-1 block text-xs">Includes temporary aircraft levies: ${levyCharge(mode === 'edit' ? savedLevies : selectedRate?.levies || [], formData.start_time, Number(formData.flight_duration)).toFixed(2)}. These are added to the base aircraft rate.</span>}
+                  {quotedLevyAmount > 0 && <span className="mt-1 block text-xs">Includes temporary aircraft levies: ${quotedLevyAmount.toFixed(2)}. These are added to the base aircraft rate.</span>}
                   {selectedRate && (
                     <span className="ml-2 text-xs text-blue-700">
                       {isPrivateFlight && selectedRate.chargeType === 'tach'

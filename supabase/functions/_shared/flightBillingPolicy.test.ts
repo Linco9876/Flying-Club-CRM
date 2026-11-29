@@ -8,5 +8,9 @@ Deno.test('whole-flight PAYG applies only verified credit to its full PAYG invoi
 Deno.test('PAYG keep-credit choice never consumes credit',()=>assertEquals(flightCreditPlan({...base,choice:'payg_no_credit'}).amount,0));
 Deno.test('allocation switch off cannot consume credit',()=>assertEquals(flightCreditPlan({...base,enabled:false}).amount,0));
 Deno.test('approved split allocation limits credit consumption',()=>assertEquals(flightCreditPlan({...base,choice:'other',splitCap:40}).amount,40));
+Deno.test('approved prepaid split only requires credit for its prepaid portion',()=>{
+  assertEquals(flightCreditPlan({...base,available:100,splitCap:100}).amount,100);
+  assertThrows(()=>flightCreditPlan({...base,available:99,splitCap:100}),Error,'approved prepaid portion');
+});
 Deno.test('paid invoice cannot consume more credit',()=>assertEquals(flightCreditPlan({...base,hasInvoice:true,invoiceDue:0}).amount,0));
 Deno.test('invalid balances never become allocations',()=>{for(const available of [NaN,Infinity,-1])assertThrows(()=>flightCreditPlan({...base,available}));});
