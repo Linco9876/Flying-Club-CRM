@@ -93,9 +93,12 @@ test('recovery automation is non-interactive and cannot select production as its
 
 test('Xero errors retain diagnostic references without exposing upstream messages', () => {
   const xeroSync = read('../../supabase/functions/xero-sync/index.ts');
+  const errorLogger = xeroSync.slice(xeroSync.indexOf('const logXeroError'), xeroSync.indexOf('const truncateText'));
   const catchBlock = xeroSync.slice(xeroSync.lastIndexOf('} catch (error) {'));
-  assert.match(catchBlock, /const errorReference = crypto\.randomUUID\(\)/);
-  assert.match(catchBlock, /console\.error\("xero-sync error:", \{ errorReference, error \}\)/);
+  assert.match(errorLogger, /const errorReference = crypto\.randomUUID\(\)/);
+  assert.match(errorLogger, /console\.error\("xero-sync error:", \{ action, errorReference, error \}\)/);
+  assert.match(catchBlock, /const errorReference = logXeroError\(error, "request"\)/);
+  assert.match(catchBlock, /errorReference,\s*\},\s*500/);
   assert.doesNotMatch(catchBlock, /getErrorMessage\(error/);
 });
 
