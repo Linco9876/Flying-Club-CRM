@@ -71,6 +71,11 @@ export const runScopedFlightBilling = async (adminClient: any, ctx: any, actorId
     const retryAt=new Date(Date.now()+5*60*1000).toISOString();
     await adminClient.from('xero_sync_queue').update({status:retryable?'pending':'needs_review',next_attempt_at:retryAt,last_error:message,lease_expires_at:null,updated_at:new Date().toISOString()}).eq('id',job.id);
     await adminClient.from('flight_logs').update({xero_sync_status:retryable?'queued':'needs_review',xero_sync_error:message}).eq('id',job.entity_id);
-    return {processed:false,needsReview:!retryable,retryScheduled:retryable,error:message};
+    return {
+      processed:false,
+      needsReview:!retryable,
+      retryScheduled:retryable,
+      error:retryable ? 'Flight billing will retry.' : 'Flight billing requires review in the Xero sync queue.',
+    };
   }
 };

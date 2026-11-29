@@ -49,12 +49,7 @@ export function PortalSearch() {
   }, [close, open]);
   useEffect(() => {
     setQuery(''); setLive([]); setRecent([]); setOpen(false);
-    try {
-      const value = JSON.parse(localStorage.getItem(`portal-search-pages:${user?.id}`) || '[]');
-      if (Array.isArray(value)) {
-        setRecent(value.flatMap(id => portalSearchItems.filter(page => page.id === id).map(page => page.id)).slice(0, 5));
-      }
-    } catch { /* Search is available without storage. */ }
+    try { localStorage.removeItem(`portal-search-pages:${user?.id}`); } catch { /* Search is available without storage. */ }
   }, [user?.id]);
   useEffect(() => {
     if (!open) return;
@@ -100,7 +95,6 @@ export function PortalSearch() {
     if (shortcut) {
       const next = [shortcut.id, ...recent.filter(id => id !== shortcut.id)].slice(0, 5);
       setRecent(next);
-      try { localStorage.setItem(`portal-search-pages:${user?.id}`, JSON.stringify(next)); } catch { /* Optional page shortcuts only. */ }
     }
     close(); setQuery(''); navigate(item.path);
   };
