@@ -38,6 +38,16 @@ test('production workflows use the explicit Australian Supabase secrets', () => 
 
 });
 
+test('production Edge Function deploys confirm on the unattended runner after environment review', () => {
+  const deployment = read('../../.github/workflows/deploy-production.yml');
+  assert.match(deployment, /environment:\s+name: production/);
+  const commands = deployment.match(/functions deploy[^\r\n]*/g) ?? [];
+  assert.equal(commands.length, 3);
+  for (const command of commands) {
+    assert.match(command, /(?:^|\s)--yes(?:\s|$)/);
+  }
+});
+
 test('recovery automation is non-interactive and cannot select production as its target', () => {
   const recoveryScript = read('../../scripts/run-isolated-recovery-drill.ps1');
   const projectStateScript = read('../../scripts/set-supabase-project-state.sh');
