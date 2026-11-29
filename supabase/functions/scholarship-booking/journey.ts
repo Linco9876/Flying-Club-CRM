@@ -1,6 +1,7 @@
 import { scholarshipTags,recordScholarshipResponse,scholarshipEmailActivity } from './emailActivity.ts';
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { authenticateAal2AdminOrWorker } from "../_shared/edgeSecurity.ts";
+import { randomInt } from "node:crypto";
 
 const adminOps = new Set(['email-resend','email-activity','email-events','email-sync','clock-preview','program-admin','program-save','material-upload','material-preview','trial-assess','panel-invite','decision','release-outcomes']);
 const panelOps = new Set(['panel-list','panel-review']);
@@ -54,7 +55,7 @@ export async function handleJourney(req: Request, admin: SupabaseClient, action:
     if(action==='code-request'){
       const email=String(p.email||'').trim().toLowerCase();
       const id=crypto.randomUUID();
-      const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1_000_000).padStart(6,'0');
+      const code=String(randomInt(1_000_000)).padStart(6,'0');
       const ip=req.headers.get('cf-connecting-ip')||req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()||'unknown';
       const result=await rpc('code-issue',{year:p.year,email,id,ip_hash:await sign('ip',ip),digest:await sign('code',id+'/'+code)});
       if(result.send){

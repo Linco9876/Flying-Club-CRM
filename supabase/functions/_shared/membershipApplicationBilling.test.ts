@@ -27,7 +27,18 @@ function fixture(options:{enabled?:boolean;matches?:any[];emailFails?:boolean;em
   throw Error('Unexpected Xero call '+a.path);
  }};
  const originalFetch=globalThis.fetch;
- const install=()=>{Deno.env.set('BREVO_API_KEY','mock');globalThis.fetch=async(input:any)=>{if(String(input).includes('api.brevo.com')){emails++;if(options.emailFails)throw Error('network lost');return new Response(JSON.stringify({messageId:'test-email'}),{status:201});}return new Response('{}',{status:200});};};
+ const install=()=>{
+  Deno.env.set('BREVO_API_KEY','mock');
+  globalThis.fetch=async(input)=>{
+   const url=new URL(input instanceof Request ? input.url : String(input));
+   if(url.hostname==='api.brevo.com'){
+    emails++;
+    if(options.emailFails)throw Error('network lost');
+    return new Response(JSON.stringify({messageId:'test-email'}),{status:201});
+   }
+   return new Response('{}',{status:200});
+  };
+ };
  const restore=()=>{globalThis.fetch=originalFetch;Deno.env.delete('BREVO_API_KEY');};
  return {deps,rows,job,install,restore,counts:()=>({creates,contacts,emails}),rpcs,ensured,invoice:()=>invoice};
 }

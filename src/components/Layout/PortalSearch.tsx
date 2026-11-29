@@ -51,7 +51,9 @@ export function PortalSearch() {
     setQuery(''); setLive([]); setRecent([]); setOpen(false);
     try {
       const value = JSON.parse(localStorage.getItem(`portal-search-pages:${user?.id}`) || '[]');
-      if (Array.isArray(value)) setRecent(value.filter(id => typeof id === 'string').slice(0, 5));
+      if (Array.isArray(value)) {
+        setRecent(value.flatMap(id => portalSearchItems.filter(page => page.id === id).map(page => page.id)).slice(0, 5));
+      }
     } catch { /* Search is available without storage. */ }
   }, [user?.id]);
   useEffect(() => {
@@ -94,8 +96,9 @@ export function PortalSearch() {
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [query, open, user, allowed]);
   const choose = (item: PortalSearchItem) => {
-    if (portalSearchItems.some(page => page.id === item.id)) {
-      const next = [item.id, ...recent.filter(id => id !== item.id)].slice(0, 5);
+    const shortcut = portalSearchItems.find(page => page.id === item.id);
+    if (shortcut) {
+      const next = [shortcut.id, ...recent.filter(id => id !== shortcut.id)].slice(0, 5);
       setRecent(next);
       try { localStorage.setItem(`portal-search-pages:${user?.id}`, JSON.stringify(next)); } catch { /* Optional page shortcuts only. */ }
     }

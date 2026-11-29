@@ -86,6 +86,11 @@ const getErrorMessage = (error: unknown, fallback = "Xero sync failed") => {
   }
   return fallback;
 };
+const logXeroError = (error: unknown, action: string) => {
+  const errorReference = crypto.randomUUID();
+  console.error("xero-sync error:", { action, errorReference, error });
+  return errorReference;
+};
 const truncateText = (value: string, maxLength = 255) => {
   const text = clean(value);
   return text.length <= maxLength
@@ -5559,7 +5564,8 @@ const createOrRefreshMembershipInvoice = async (
       .catch((error) => ({
         attempted: true,
         status: "failed",
-        error: getErrorMessage(error),
+        error: "Membership payment could not be completed.",
+        errorReference: logXeroError(error, "collect-membership-invoice"),
       })) : { attempted: false };
     return { ...synced, emailSent: sendEmail, collection };
   }
@@ -5626,7 +5632,8 @@ const createOrRefreshMembershipInvoice = async (
     .catch((error) => ({
       attempted: true,
       status: "failed",
-      error: getErrorMessage(error),
+      error: "Membership payment could not be completed.",
+      errorReference: logXeroError(error, "collect-membership-invoice"),
     })) : { attempted: false };
   return { ...synced, emailSent: sendEmail, collection };
 };
@@ -5741,7 +5748,8 @@ const issueMembershipRenewals = async (
     } catch (error) {
       results.push({
         periodId: period.id,
-        error: getErrorMessage(error),
+        error: "Membership renewal could not be queued.",
+        errorReference: logXeroError(error, "issue-membership-renewals"),
         emailSent: false,
       });
     }
@@ -5784,14 +5792,15 @@ const refreshMembershipInvoices = async (
         ),
       );
     } catch (error) {
-      const message = getErrorMessage(error);
+      const errorReference = logXeroError(error, "refresh-membership-invoices");
+      const message = "The linked membership invoice could not be refreshed.";
       const syncedAt = new Date().toISOString();
       await adminClient.from("membership_financial_periods").update({
-        xero_sync_error: message,
+        xero_sync_error: `${message} Reference: ${errorReference}`,
         xero_last_synced_at: syncedAt,
         updated_at: syncedAt,
       }).eq("id", period.id);
-      results.push({ periodId: period.id, error: message });
+      results.push({ periodId: period.id, error: message, errorReference });
     }
   }
   return { refreshed: results.length, results };
@@ -7218,8 +7227,7 @@ Deno.serve(async (req: Request) => {
     if (error instanceof ManualMembershipInvoiceError) return json({error:error.message},409);
     if (error instanceof ManualMembershipCreditError) return json({error:error.message},409);
     if (error instanceof Error && error.message === BILLING_DISABLED_MESSAGE) return json({error:BILLING_DISABLED_MESSAGE},409);
-    const errorReference = crypto.randomUUID();
-    console.error("xero-sync error:", { errorReference, error });
+    const errorReference = logXeroError(error, "request");
     return json(
       {
         error:
