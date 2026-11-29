@@ -1,5 +1,9 @@
+import { levyCharge } from '../utils/aircraftLevies';
+import { createStripeTopupCheckout } from '../lib/stripeTopupCheckout';
+import type { FlightLogPersonInput } from '../utils/flightLogPerson';
+import { loadPagedQuery } from '../utils/trainingRecordQueries';
 import { isPrivateAircraft, withPrivateAircraftDetails } from '../utils/privateAircraft';
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { calculateFlightCost, isNoChargeRate, isPrepaidPaymentMethod, isVoucherPaymentMethod } from '../utils/billing';
 import { fetchUserPrepaidLedgerBalance } from '../lib/prepaidLedger';
@@ -7,7 +11,7 @@ import { useAuth } from '../context/AuthContext';
 import { usePageLoadState } from '../context/PageLoadContext';
 import { useFinancialProviders } from '../context/financialProviderState';
 import { useLatestEffect } from './useLatestEffect';
-import { shouldCaptureFinancialDetails } from '../utils/financialProviderPresentation';
+import { shouldCaptureFlightFinancialDetails } from '../utils/financialProviderPresentation';
 import {
   FLIGHT_LOG_ALREADY_EXISTS_MESSAGE,
   isDuplicateBookingFlightLogError,
@@ -27,6 +31,7 @@ const toLocalDateOnly = (value: string) => {
 };
 
 export interface FlightLog {
+  booking?: FlightLogPersonInput['booking'];
   id: string;
   booking_id?: string;
   aircraft_id: string;
@@ -117,6 +122,9 @@ export interface CreateFlightLogData {
   calculated_cost?: number;
   payment_status?: 'free' | 'pending' | 'paid';
   prepaid_payment_acknowledged?: boolean;
+  flight_billing_choice?: 'prepaid' | 'payg_credit' | 'payg_no_credit' | 'pending_topup' | 'other';
+  declared_topup?: { amount: number; method: string; reference: string; paidOn: string };
+  charge_split?: import('../utils/flightChargeSplit').FlightChargeSplit;
   training_record_status?: 'pending' | 'dismissed' | 'recorded';
 }
 
@@ -176,7 +184,7 @@ interface UseFlightLogsOptions {
 export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
   const { user: currentUser } = useAuth();
   const { capabilities: financialProviders } = useFinancialProviders();
-  const financialCaptureEnabled = shouldCaptureFinancialDetails(financialProviders);
+  const financialCaptureEnabled = shouldCaptureFlightFinancialDetails(financialProviders);
   const participateInPageLoad = options?.participateInPageLoad ?? true;
   const [flightLogs, setFlightLogs] = useState<FlightLog[]>([]);
   const [loading, setLoading] = useState(true);
@@ -187,7 +195,9 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
   );
   const [error, setError] = useState<string | null>(null);
 
+  const fetchVersion = useRef(0);
   const fetchFlightLogs = async () => {
+    const version = ++fetchVersion.current;
     try {
       setLoading(true);
       setError(null);
@@ -198,7 +208,8 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
           *,
           aircraft:aircraft_id(id, registration, make, model),
           student:student_id(id, name, email),
-          instructor:instructor_id(id, name, email)
+          instructor:instructor_id(id, name, email),
+          booking:booking_id(is_guest_booking,guest_name,casual_contact:casual_contact_id(name))
         `)
         .order('start_time', { ascending: false });
 
@@ -206,15 +217,18 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         query = query.or(`student_id.eq.${userId},instructor_id.eq.${userId}`);
       }
 
-      const { data, error: fetchError } = await query;
+      const { data, error: fetchError } = await loadPagedQuery((from, to) => query.order('id').range(from, to));
 
+      if (version !== fetchVersion.current) return;
       if (fetchError) throw fetchError;
       setFlightLogs((data || []).map(withPrivateAircraftDetails));
     } catch (err) {
+      if (version !== fetchVersion.current) return;
+      setFlightLogs([]);
       setError(err instanceof Error ? err.message : 'Failed to fetch flight logs');
       console.error('Error fetching flight logs:', err);
     } finally {
-      setLoading(false);
+      if (version === fetchVersion.current) setLoading(false);
     }
   };
 
@@ -260,6 +274,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
 
   useLatestEffect(() => {
     fetchFlightLogs();
+    return () => { fetchVersion.current++; };
   }, [userId]);
 
   const buildDeleteImpact = async (id: string): Promise<FlightLogDeleteImpact> => {
@@ -479,7 +494,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         hasInstructor: Boolean(normalisedLogData.instructor_id),
       });
       if (allocationError) throw new Error(allocationError);
-      const prepaidPaymentAcknowledged = Boolean(normalisedLogData.prepaid_payment_acknowledged);
+      const prepaidPaymentAcknowledged = normalisedLogData.flight_billing_choice === 'pending_topup' && Boolean(normalisedLogData.declared_topup);
       delete (normalisedLogData as any).prepaid_payment_acknowledged;
 
       if (normalisedLogData.booking_id) {
@@ -505,7 +520,10 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
           .maybeSingle()
         : { data: null };
 
+      const {data: levyRows, error: levyError} = rateData ? await supabase.from('aircraft_levies').select('*').eq('aircraft_id', normalisedLogData.aircraft_id) : {data:[],error:null};
+      if (levyError) throw new Error('Could not verify aircraft levies. Please try again.');
       const selectedRate = rateData ? {
+        levies: isVoucherPaymentMethod(normalisedLogData.payment_type) ? [] : (levyRows || []).filter(l => l.flight_type_ids.includes(normalisedLogData.flight_type_id)),
         chargeType: rateData.charge_type,
         soloRate: parseFloat(rateData.solo_rate || 0),
         dualRate: parseFloat(rateData.dual_rate || 0),
@@ -548,8 +566,9 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
       const billableAmount = calculatedCost ?? 0;
       const noCharge = financialCaptureEnabled && isNoChargeRate(selectedRate?.chargeType);
       let paymentMethodId = rateData?.default_payment_method_id ?? rateData?.flight_types?.forced_payment_method_id ?? null;
-      const voucherPayment = financialCaptureEnabled && isVoucherPaymentMethod(normalisedLogData.payment_type);
-      const prepaidPayment = financialCaptureEnabled && isPrepaidPaymentMethod(normalisedLogData.payment_type);
+      const splitRequested = Boolean(normalisedLogData.charge_split);
+      const voucherPayment = !splitRequested && financialCaptureEnabled && isVoucherPaymentMethod(normalisedLogData.payment_type);
+      const prepaidPayment = !splitRequested && financialCaptureEnabled && !['payg_credit','payg_no_credit'].includes(normalisedLogData.flight_billing_choice || '') && isPrepaidPaymentMethod(normalisedLogData.payment_type);
       if (financialCaptureEnabled && !paymentMethodId && normalisedLogData.payment_type) {
         const query = supabase
           .from('payment_methods')
@@ -564,7 +583,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
       }
       const selectedPaymentMethodSystemKey = String(rateData?.payment_methods?.system_key || '').toLowerCase();
       const selectedPaymentMethodName = String(rateData?.payment_methods?.name || normalisedLogData.payment_type || '').toLowerCase();
-      const shouldCreateStripePaymentLink = !voucherPayment
+      const shouldCreateStripePaymentLink = !splitRequested && !voucherPayment
         && !prepaidPayment
         && billableAmount > 0
         && (
@@ -577,7 +596,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         const ledger = await fetchUserPrepaidLedgerBalance(normalisedLogData.student_id);
         const availableCredit = Number(ledger.verifiedBalance ?? 0);
         const topUpIncrement = 1000;
-        if (!ledger.xeroConnected) {
+        if (!ledger.xeroConnected && !prepaidPaymentAcknowledged) {
           throw new Error('Prepaid cannot be used until Xero credit can be confirmed. The old CRM prepaid balance is no longer used.');
         }
         if (availableCredit <= 0.005 && !prepaidPaymentAcknowledged) {
@@ -590,7 +609,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         prepaidBalanceAfter = Math.round((availableCredit - billableAmount + Number.EPSILON) * 100) / 100;
       }
       const initialPaymentStatus: 'free' | 'pending' | 'paid' | null = financialCaptureEnabled
-        ? voucherPayment || prepaidPayment
+        ? voucherPayment
           ? 'paid'
           : noCharge || billableAmount <= 0
             ? 'free'
@@ -606,6 +625,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
           tach_end: normalisedLogData.end_tach,
           flight_type_id: financialCaptureEnabled ? normalisedLogData.flight_type_id || null : null,
           payment_type: financialCaptureEnabled ? normalisedLogData.payment_type || null : null,
+          aircraft_levy_amount: financialCaptureEnabled && !noCharge && !voucherPayment ? levyCharge(selectedRate?.levies || [], normalisedLogData.start_time, normalisedLogData.flight_duration) : 0,
           total_cost: calculatedCost,
           calculated_cost: calculatedCost,
           payment_status: initialPaymentStatus,
@@ -618,7 +638,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
 
       if (insertError) throw insertError;
 
-      if (financialCaptureEnabled && !voucherPayment && initialPaymentStatus === 'paid' && billableAmount > 0 && normalisedLogData.student_id) {
+      if (!financialProviders.flightInvoicingEnabled && financialCaptureEnabled && !voucherPayment && (initialPaymentStatus === 'paid' || prepaidPayment) && billableAmount > 0 && normalisedLogData.student_id) {
         const { error: txError } = await supabase
           .from('account_transactions')
           .insert({
@@ -629,7 +649,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
             flight_log_id: data.id,
             payment_method_id: paymentMethodId,
             balance_after: prepaidBalanceAfter,
-            verified_status: 'verified',
+            verified_status: prepaidPayment ? 'pending' : 'verified',
             created_by: user.id,
           });
 
@@ -639,7 +659,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
 
         if (!txError && prepaidPayment && prepaidBalanceAfter !== null && prepaidBalanceAfter < -0.005) {
           const topUpAmount = Math.ceil(Math.abs(prepaidBalanceAfter) / 1000) * 1000;
-          const { data: topUpData, error: topUpError } = await supabase.functions.invoke('create-member-topup-checkout', {
+          const { data: topUpData, error: topUpError } = await createStripeTopupCheckout({
             body: {
               userId: normalisedLogData.student_id,
               amount: topUpAmount,
@@ -695,7 +715,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
       }
 
       let paymentLink: FlightPaymentLinkResult | null = null;
-      if (financialCaptureEnabled && shouldCreateStripePaymentLink) {
+      if (financialProviders.stripe.paymentsAvailable && financialCaptureEnabled && shouldCreateStripePaymentLink) {
         try {
           const { data: paymentLinkData, error: paymentLinkError } = await supabase.functions.invoke('create-flight-payment-checkout', {
             body: {
@@ -722,7 +742,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         }
       }
 
-      if (financialCaptureEnabled && !voucherPayment && billableAmount > 0) {
+      if (!financialProviders.flightInvoicingEnabled && financialCaptureEnabled && !splitRequested && !voucherPayment && billableAmount > 0) {
         const synced = await syncXeroInvoiceIfAvailable(data.id);
         if (synced && prepaidPayment) {
           await applyFlightPaymentsIfNeeded(data.id);
@@ -829,7 +849,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
       const xeroPaymentType = String(xeroCheckLog?.payment_type || '');
 
       if (!isVoucherPaymentMethod(xeroPaymentType) && xeroBillableAmount > 0) {
-        const synced = await syncXeroInvoiceIfAvailable(id);
+        const synced = financialProviders.flightInvoicingEnabled ? false : await syncXeroInvoiceIfAvailable(id);
         if (synced && isPrepaidPaymentMethod(xeroPaymentType)) {
           await applyFlightPaymentsIfNeeded(id);
         }
@@ -910,7 +930,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         query = query.neq('id', excludeLogId);
       }
 
-      const { data, error: fetchError } = await query;
+      const { data, error: fetchError } = await loadPagedQuery((from, to) => query.order('id').range(from, to));
 
       if (fetchError) throw fetchError;
 

@@ -32,6 +32,9 @@ export function RpcRetestChecklist({
   onUpdateItem: ReturnType<typeof useFlightReviews>["updateItem"];
 }) {
   const groups = rpcRetestGroups(items);
+  const pending = items.filter(item => !item.carriedFromItemId && item.result === 'not_assessed').length;
+  const furtherTraining = items.filter(item => !item.carriedFromItemId && item.result === 'further_training').length;
+  const requiredOutstanding = items.filter(item => item.required && item.result !== 'satisfactory').length;
   const previousByKey = new Map(
     previousItems.map((item) => [item.templateItemKey, item]),
   );
@@ -58,6 +61,9 @@ export function RpcRetestChecklist({
           {item.code} · {item.required ? "Required" : "Optional"}
         </p>
         <h4 className="mt-1 font-semibold">{item.title}</h4>
+        <p className={`mt-2 text-sm font-semibold ${item.result === 'satisfactory' ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-800 dark:text-amber-200'}`}>
+          {item.result === 'satisfactory' ? 'Satisfactory on this attempt' : item.result === 'further_training' ? 'Further training — still outstanding' : item.result === 'not_applicable' ? 'Not applicable — optional item' : 'Not assessed — assessment still needed'}
+        </p>
         {item.guidance && (
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
             {item.guidance}
@@ -70,7 +76,7 @@ export function RpcRetestChecklist({
                 ? "Previous result unavailable"
                 : prior.result === "further_training"
                   ? "Previously unsuccessful"
-                  : "Not assessed previously"}
+                  : prior.result === "satisfactory" ? "Previously satisfactory — confirm again for this flight" : "Not assessed previously"}
             </p>
             <p className="mt-2 whitespace-pre-wrap">
               {prior?.notes.trim() ||
@@ -123,7 +129,13 @@ export function RpcRetestChecklist({
   return (
     <section className="space-y-4 rounded-xl border border-blue-200 bg-blue-50/40 p-4 text-slate-950 dark:border-blue-900 dark:bg-blue-950/20 dark:text-slate-100 sm:p-5">
       <div>
-        <h3 className="text-lg font-bold">To assess this retest</h3>
+        <h3 className="text-lg font-bold">Continuation assessment</h3>
+        <div className="mt-3 grid grid-cols-1 gap-2 text-sm sm:grid-cols-3" role="status">
+          <p className="rounded-lg bg-emerald-50 p-3 text-emerald-900"><strong>{groups.carried.length}</strong> satisfactory items carried over</p>
+          <p className="rounded-lg bg-amber-50 p-3 text-amber-900"><strong>{pending}</strong> not yet assessed</p>
+          <p className="rounded-lg bg-amber-50 p-3 text-amber-900"><strong>{furtherTraining}</strong> still require further training</p>
+        </div>
+        <p className="mt-3 text-sm font-semibold">{requiredOutstanding ? `${requiredOutstanding} required items must become satisfactory before this test can pass.` : 'All required checklist items are satisfactory. Complete the flight confirmation and sign-off to pass.'}</p>
         <p
           aria-live="polite"
           className="mt-1 text-sm font-semibold text-blue-800 dark:text-blue-200"
@@ -181,6 +193,7 @@ export function RpcRetestChecklist({
         </div>
       )}
       <div className="space-y-3">
+        <h4 className="font-semibold">Items to assess on this attempt</h4>
         {groups.competencies.length ? (
           groups.competencies.map(renderItem)
         ) : (

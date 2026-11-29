@@ -1,3 +1,4 @@
+import { loadBatchedQuery } from '../utils/trainingRecordQueries';
 import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
@@ -68,7 +69,7 @@ export const useDuty = (selectedInstructorId?: string) => {
       if (error) throw error;
       const ids = (data || []).map(row => row.id);
       const { data: breakRows, error: breakError } = ids.length
-        ? await supabase.from('duty_breaks').select('*').in('duty_period_id', ids).order('break_start')
+        ? await loadBatchedQuery(ids, (batchIds, from, to) => supabase.from('duty_breaks').select('*').in('duty_period_id', batchIds).order('break_start').range(from, to))
         : { data: [], error: null };
       if (breakError) throw breakError;
       const breaksByPeriod = new Map<string, DutyBreak[]>();
@@ -80,7 +81,7 @@ export const useDuty = (selectedInstructorId?: string) => {
 
       const instructorIds = Array.from(new Set((data || []).map(row => row.instructor_id)));
       const { data: users } = instructorIds.length
-        ? await supabase.from('users').select('id,name').in('id', instructorIds)
+        ? await loadBatchedQuery(instructorIds, (batchIds, from, to) => supabase.from('users').select('id,name').in('id', batchIds).order('id').range(from, to))
         : { data: [] as Array<{ id: string; name: string }> };
       const names = new Map((users || []).map(row => [row.id, row.name]));
 
@@ -133,8 +134,8 @@ export const useDuty = (selectedInstructorId?: string) => {
     if (input.actualStart && input.actualEnd && input.actualEnd <= input.actualStart) throw new Error('Duty end must be after duty start');
     if (input.status === 'active' && input.declaration?.fitForDuty === false) throw new Error('A person marked not fit for duty cannot start duty');
     const existing = input.id ? periods.find(period => period.id === input.id) : undefined;
-    if (existing?.status === 'completed' && !input.amendmentReason?.trim()) {
-      throw new Error('An amendment reason is required when changing a completed duty record');
+    if (existing?.status === 'completed' && (input.amendmentReason?.trim().length || 0) < 10) {
+      throw new Error('Enter an amendment reason of at least 10 characters when changing a completed duty record');
     }
 
     const row = {

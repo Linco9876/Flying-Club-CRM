@@ -32,7 +32,7 @@ export const getCalendarStickyHeaderTransition = ({
   isKioskMode,
 }: CalendarStickyHeaderTransitionInput): CalendarStickyHeaderTransition => {
   const supported = !isKioskMode
-  && viewportWidth >= 768
+  && viewportWidth >= 320
   && (viewMode === 'day' || viewMode === 'week');
   const safeOriginalHeight = Math.max(compactHeaderHeight, originalHeaderHeight);
   const progress = clamp(

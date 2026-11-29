@@ -19,6 +19,7 @@ import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { filterSelectOptionsByPrefix, type SearchableSelectOption } from '../../utils/searchableSelect';
 
 type OptionElementProps = {
+  'data-search-terms'?: string;
   value?: string | number;
   disabled?: boolean;
   children?: ReactNode;
@@ -66,6 +67,7 @@ const collectOptions = (children: ReactNode) => {
       options.push({
         value: String(props.value ?? label),
         label,
+        searchTerms: props['data-search-terms']?.split('|').filter(Boolean),
         disabled: groupDisabled || Boolean(props.disabled),
         group,
       });
@@ -310,6 +312,7 @@ export const SearchableSelect = ({
       if (option) chooseOption(option);
     } else if (event.key === 'Escape' && open) {
       event.preventDefault();
+      event.stopPropagation();
       closeMenu();
     }
   };

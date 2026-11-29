@@ -1,0 +1,40 @@
+begin;
+do $test$
+declare y integer:=2197; actor_id uuid:=gen_random_uuid(); t timestamptz:=now()+interval '1 day';
+ p jsonb; data jsonb; code_count bigint; application_count bigint; fail boolean;
+begin
+ perform public.scholarship_action('create-round',jsonb_build_object('year',y,'copy_year',2027));
+ update scholarship_rounds set booking_until=(t at time zone 'Australia/Sydney')::date+25 where year=y;
+ update scholarship_programs set questions='[{"prompt":"Fixture","options":["First","Second"],"correct":0}]',study_at=t,booking_at=t+interval '504 hours',panel_release=t+interval '30 days' where year=y;
+ select count(*) into application_count from scholarship_applications;
+ select count(*) into code_count from scholarship_access_codes;
+ p:=jsonb_build_object('year',y,'scenario','applied','simulate_open',true);
+ data:=public.scholarship_journey('clock-preview',p||jsonb_build_object('preview_at',t-interval '1 second'),null,actor_id);
+ if data->>'readable'='true' or data->>'applications_open'<>'true' then raise exception 'Incorrect pre-study preview'; end if;
+ data:=public.scholarship_journey('clock-preview',p||jsonb_build_object('preview_at',t),null,actor_id);
+ if data->>'readable'<>'true' or data->>'applications_open'<>'false' then raise exception 'Study opening incorrect'; end if;
+ data:=public.scholarship_journey('clock-preview',p||jsonb_build_object('preview_at',t+interval '336 hours'),null,actor_id);
+ if data->>'readable'='true' or jsonb_array_length(data->'questions')<>1 or (data->'questions'->0)?'correct' then raise exception 'Exam opening incorrect'; end if;
+ data:=public.scholarship_journey('clock-preview',p||jsonb_build_object('preview_at',t+interval '504 hours','scenario','exam'),null,actor_id);
+ if data->>'questions' is not null or data->>'slots' is null then raise exception 'Booking opening incorrect'; end if;
+ data:=public.scholarship_journey('clock-preview',p||jsonb_build_object('preview_at',data->>'booking_closes','scenario','exam'),null,actor_id);
+ if data->>'slots' is not null then raise exception 'Booking closing incorrect'; end if;
+ if exists(select 1 from scholarship_programs where year=y and published) or (select count(*) from scholarship_applications)<>application_count or (select count(*) from scholarship_access_codes)<>code_count then raise exception 'Preview mutated real records'; end if;
+ fail:=false; begin perform public.scholarship_journey('clock-preview',p,null,null); exception when raise_exception then fail:=true; end;
+ if not fail then raise exception 'Preview admitted missing actor'; end if;
+ -- Re-enter a submitted candidate with a fresh session identity and check both timestamps.
+ update scholarship_rounds set state='closed' where state='open';
+ update scholarship_rounds set state='open' where year=y;
+ update scholarship_programs set published=true where year=y;
+ p:=jsonb_build_object('year',y,'name','Clock Test','phone','0400000000','age','17','locality','Bendigo','motivation','Learn','goals','Fly','contribution','Volunteer');
+ data:=public.scholarship_journey('application-submit',p,'clock@example.invalid',null);
+ if data->>'submitted_at' is null or data->>'application_opens' is null then raise exception 'Missing application progress'; end if;
+ update scholarship_programs set study_at=now()-interval '1 hour' where year=y;
+ data:=public.scholarship_journey('code-issue',jsonb_build_object('year',y,'id',gen_random_uuid(),'email','clock@example.invalid','digest','fixture','ip_hash','clock-fixture'),null,null);
+ if data->>'send'<>'true' then raise exception 'A submitted candidate could not sign back in after applications closed'; end if;
+ data:=public.scholarship_journey('reading-complete',p,'clock@example.invalid',null);
+ if data->>'study_completed_at' is null or data->>'questions' is not null then raise exception 'Completing reading opened exam early'; end if;
+ data:=public.scholarship_journey('candidate-home',p||jsonb_build_object('preview_at',now()+interval '15 days'),'clock@example.invalid',null);
+ if data->>'study_completed_at' is null or data->>'questions' is not null then raise exception 'Live clock override or lost completion'; end if;
+end $test$;
+rollback;

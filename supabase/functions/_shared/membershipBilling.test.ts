@@ -91,7 +91,7 @@ Deno.test("membership products may share or override Xero revenue mappings", () 
     },
     defaultRevenueAccountCode: "999",
   });
-  assert(shared.membershipItemCode === "BFC-MEMBERSHIP", "membership item code should be normalised");
+  assert(shared.membershipItemCode === "bfc-membership", "membership item code must retain Xero casing");
   assert(shared.membershipAccountCode === "200", "class accounting code should override the default");
   assert(shared.scholarshipAccountCode === "210", "scholarship accounting should remain separate");
 
@@ -103,4 +103,12 @@ Deno.test("membership products may share or override Xero revenue mappings", () 
   assert(fallback.membershipItemCode === DEFAULT_MEMBERSHIP_ITEM_CODE, "legacy item fallback should remain");
   assert(fallback.membershipAccountCode === "200", "legacy memberships should use the integration default");
   assert(fallback.scholarshipAccountCode === "200", "scholarship should fall back safely");
+});
+
+Deno.test("existing mixed-case membership item codes are retained exactly", () => {
+ for (const code of ["Club Memberships:Full Member", "Club Memberships:Student Member", "Club Memberships:Affiliate Member"]) {
+  const mapping=resolveMembershipRevenueMapping({membershipClass:{xero_item_code:code,xero_account_code:"210.1"},settings:{xero_membership_item_code:"BFC-MEMBERSHIP"}});
+  assert(mapping.membershipItemCode===code,"must preserve the configured existing Xero code");
+  assert(mapping.membershipAccountCode==="210.1","account mapping must remain independent");
+ }
 });

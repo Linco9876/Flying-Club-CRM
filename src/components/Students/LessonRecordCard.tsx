@@ -1,3 +1,6 @@
+import { linkedTestCommentSections } from '../../utils/linkedTestPresentation';
+import { isImportedLockedRecord } from '../../utils/lessonRecordPresentation';
+import { ResendTrainingAcknowledgement } from './ResendTrainingAcknowledgement';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckCircle, Edit, History, Info, MoreVertical, RotateCcw, Trash2, X } from 'lucide-react';
@@ -40,6 +43,7 @@ interface LessonRecordCardProps {
   courseName: string;
   studentName: string;
   instructorName: string;
+  submitterName?: string;
   assessments: LessonRecordAssessmentItem[];
   matrixAssessment?: LessonRecordMatrixSummary;
   highlighted?: boolean;
@@ -49,6 +53,7 @@ interface LessonRecordCardProps {
   onDeleteDraft?: () => void;
   deletingDraft?: boolean;
   onMinimise?: () => void;
+  canResendAcknowledgement?: boolean;
   acknowledgement?: {
     loading: boolean;
     revisionSummary?: string[];
@@ -76,7 +81,7 @@ const actionLabel = (action: string) => action
 const DetailField = ({ label, value, prominent = false }: { label: string; value: React.ReactNode; prominent?: boolean }) => (
   <div className="min-w-0">
     <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-gray-500">{label}</dt>
-    <dd className={`mt-1 truncate text-sm ${prominent ? 'font-semibold text-gray-950' : 'font-medium text-gray-800'}`} title={typeof value === 'string' ? value : undefined}>
+    <dd className={`mt-1 break-words text-sm ${prominent ? 'font-semibold text-gray-950' : 'font-medium text-gray-800'}`} title={typeof value === 'string' ? value : undefined}>
       {value}
     </dd>
   </div>
@@ -84,7 +89,7 @@ const DetailField = ({ label, value, prominent = false }: { label: string; value
 
 const AssessmentChip = ({ label, grade }: { label: string; grade: string }) => (
   <div className={`flex min-w-[10rem] flex-1 items-center justify-between gap-3 rounded-lg border px-3 py-2 ${gradeClasses(grade)}`}>
-    <span className="min-w-0 truncate text-xs font-medium" title={label}>{label}</span>
+    <span className="min-w-0 break-words text-sm font-medium" title={label}>{label}</span>
     <span className="shrink-0 text-sm font-bold">{grade}</span>
   </div>
 );
@@ -105,6 +110,7 @@ export const LessonRecordCard: React.FC<LessonRecordCardProps> = ({
   courseName,
   studentName,
   instructorName,
+  submitterName,
   assessments,
   matrixAssessment,
   highlighted = false,
@@ -114,14 +120,16 @@ export const LessonRecordCard: React.FC<LessonRecordCardProps> = ({
   onDeleteDraft,
   deletingDraft = false,
   onMinimise,
+  canResendAcknowledgement = false,
   acknowledgement,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [moreInfoOpen, setMoreInfoOpen] = useState(false);
-  const totalMinutes = record.dualTimeMin + record.soloTimeMin;
+  const totalMinutes = record.dualTimeMin + record.soloTimeMin + (record.groundTimeMin || 0);
   const sequences = record.sequences || [];
   const lessonCodes = record.lessonCodes || [];
   const attachments = record.attachments || [];
+  const reviewComments = linkedTestCommentSections(record).map(section => `${section.title}\n${section.text}`).join('\n\n');
   const hasAssessment = assessments.length > 0 || sequences.length > 0 || Boolean(matrixAssessment);
   const historyEntries = useMemo(() => [...(record.auditLog || [])].sort(
     (left, right) => right.timestamp.getTime() - left.timestamp.getTime(),
@@ -149,7 +157,7 @@ export const LessonRecordCard: React.FC<LessonRecordCardProps> = ({
   return (
     <article
       id={`training-record-${record.id}`}
-      className={`overflow-hidden rounded-xl border bg-white shadow-sm ${highlighted ? 'border-blue-400 ring-4 ring-blue-200 ring-offset-2' : 'border-gray-200'}`}
+      className={`overflow-hidden rounded-2xl border bg-white shadow-sm ${highlighted ? 'border-blue-400 ring-4 ring-blue-200 ring-offset-2' : 'border-gray-200'}`}
     >
       <div className="flex items-start gap-3 border-b border-gray-100 px-4 py-4 sm:px-5">
         <dl className="grid min-w-0 flex-1 grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4 md:grid-cols-8">
@@ -160,17 +168,17 @@ export const LessonRecordCard: React.FC<LessonRecordCardProps> = ({
               {lessonName}{lessonCode ? <span className="ml-2 font-normal text-gray-500">{lessonCode}</span> : null}
             </dd>
           </div>
-          <DetailField label="Aircraft type" value={record.aircraftType || '—'} />
-          <DetailField label="Aircraft reg" value={record.registration || '—'} />
-          <DetailField label="Dual" value={formatLessonRecordHours(record.dualTimeMin)} />
-          <DetailField label="Solo" value={formatLessonRecordHours(record.soloTimeMin)} />
+          {!record.groundSessionLogId && <DetailField label="Aircraft type" value={record.aircraftType || '—'} />}
+          {!record.groundSessionLogId && <DetailField label="Aircraft reg" value={record.registration || '—'} />}
+          <DetailField label={record.groundSessionLogId ? "Ground" : "Dual"} value={formatLessonRecordHours(record.groundSessionLogId ? record.groundTimeMin || 0 : record.dualTimeMin)} />
+          {!record.groundSessionLogId && <DetailField label="Solo" value={formatLessonRecordHours(record.soloTimeMin)} />}
           <DetailField label="Total" value={formatLessonRecordHours(totalMinutes)} prominent />
         </dl>
 
         <div className="flex shrink-0 items-center gap-2">
           {onOpenReview && <button type="button" onClick={onOpenReview} className="rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700 dark:text-blue-300">View RPC test</button>}
           <span className={`hidden rounded-full border px-2 py-1 text-[11px] font-semibold capitalize sm:inline-flex ${statusClasses[record.status]}`}>
-            {record.status === 'locked' && record.studentAck ? 'Acknowledged' : record.status}
+            {isImportedLockedRecord(record) ? 'Imported - locked' : record.status === 'locked' && record.studentAck ? 'Acknowledged' : record.status}
           </span>
           <div
             className="relative"
@@ -188,8 +196,7 @@ export const LessonRecordCard: React.FC<LessonRecordCardProps> = ({
             >
               <MoreVertical className="h-5 w-5" />
             </button>
-            {menuOpen && (
-              <div role="menu" className="absolute right-0 z-30 mt-2 w-48 overflow-hidden rounded-lg border border-gray-200 bg-white py-1 shadow-xl">
+              <div hidden={!menuOpen} role="menu" className="absolute right-0 z-30 mt-2 w-48 overflow-hidden rounded-lg border border-gray-200 bg-white py-1 shadow-xl">
                 <button type="button" role="menuitem" onClick={openMoreInfo} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50">
                   <Info className="h-4 w-4" /> More info
                 </button>
@@ -197,6 +204,9 @@ export const LessonRecordCard: React.FC<LessonRecordCardProps> = ({
                   <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onEdit(); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50">
                     <Edit className="h-4 w-4" /> Edit record
                   </button>
+                )}
+                {canResendAcknowledgement && record.status === 'submitted' && !record.studentAck && (
+                  <ResendTrainingAcknowledgement recordId={record.id} />
                 )}
                 {onReassign && (
                   <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onReassign(); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-blue-700 hover:bg-blue-50">
@@ -214,18 +224,22 @@ export const LessonRecordCard: React.FC<LessonRecordCardProps> = ({
                   </button>
                 )}
               </div>
-            )}
           </div>
         </div>
       </div>
 
       <div className="space-y-4 px-4 py-4 sm:px-5">
-        <section>
+        {record.flightReviewRecordId ? <section className="space-y-3">
+          <p className="text-sm font-semibold text-blue-800">{record.reviewDetails?.continued ? 'Continued flight test' : record.flightReviewType || 'Flight test'}{record.reviewDetails?.status === 'further_training_required' ? ' — Further training required' : record.reviewDetails?.status === 'completed' ? ' — Passed' : ''}</p>
+          {linkedTestCommentSections(record).map(section => <div key={section.title}>
+            <h4 className="text-xs font-semibold text-gray-500">{section.title}</h4>
+            <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-gray-900">{section.text}</p>
+          </div>)}
+          {!linkedTestCommentSections(record).length && <p className="text-sm text-gray-500">No test comments recorded.</p>}
+        </section> : <section>
           <h4 className="text-[10px] font-semibold uppercase tracking-[0.08em] text-gray-500">Lesson comments</h4>
-          <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-gray-900">
-            {record.comments || 'No lesson comments recorded.'}
-          </p>
-        </section>
+          <p className="mt-1 whitespace-pre-wrap break-words text-base leading-7 sm:text-sm sm:leading-6 text-gray-900">{record.comments || 'No lesson comments recorded.'}</p>
+        </section>}
 
         <dl className="grid grid-cols-2 gap-x-5 gap-y-3 border-t border-gray-100 pt-4 md:grid-cols-4">
           <DetailField label="Instructor" value={instructorName} />
@@ -249,7 +263,22 @@ export const LessonRecordCard: React.FC<LessonRecordCardProps> = ({
               </span>
             )}
           </div>
-          {hasAssessment ? (
+          {record.reviewChecklist?.length ? (
+            <div className="overflow-x-auto rounded-lg border border-gray-200">
+              <p className="border-b border-gray-200 bg-gray-50 p-3 text-xs text-gray-700">{record.reviewChecklist.filter(item => item.result === 'satisfactory').length} satisfactory · {record.reviewChecklist.filter(item => item.result === 'not_assessed').length} not assessed · {record.reviewChecklist.filter(item => item.result === 'further_training').length} further training{record.reviewDetails?.continued && ` · ${record.reviewChecklist.filter(item => item.carriedFromItemId).length} carried over`}</p>
+              <table className="w-full text-left text-sm">
+                <thead className="bg-gray-50 text-gray-700"><tr><th className="p-3">Test component</th><th className="p-3">Assessment</th></tr></thead>
+                <tbody className="divide-y divide-gray-200">{record.reviewChecklist.map(item => (
+                  <tr key={item.id}>
+                    <td className="p-3 align-top text-gray-900"><span className="font-medium">{item.code} — {item.title}</span>{item.notes && <p className="mt-1 whitespace-pre-wrap text-gray-600">{item.notes}</p>}</td>
+                    <td className="p-3 align-top"><span className={`font-semibold ${item.result === 'satisfactory' ? 'text-emerald-700' : 'text-amber-800'}`}>{item.result === 'satisfactory' ? 'Satisfactory' : item.result === 'further_training' ? 'Further training' : item.result === 'not_applicable' ? 'Not applicable' : 'Not assessed'}</span>{item.carriedFromItemId && <span className="mt-1 block text-xs text-gray-500">Carried over — previously satisfactory</span>}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ) : record.flightReviewRecordId ? (
+            <p className="text-sm text-gray-600">Assessment is recorded in the linked flight test. Open the review to see its checklist.</p>
+          ) : hasAssessment ? (
             <div className="flex flex-wrap gap-2">
               {assessments.map(item => <AssessmentChip key={item.id} label={item.label} grade={item.grade} />)}
               {sequences.map(sequence => <SequenceChip key={sequence.id} sequence={sequence} />)}
@@ -309,7 +338,7 @@ export const LessonRecordCard: React.FC<LessonRecordCardProps> = ({
             <header className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-gray-200 bg-white px-5 py-4">
               <div className="min-w-0">
                 <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Complete lesson record</p>
-                <h2 id={`lesson-record-info-${record.id}`} className="mt-1 truncate text-xl font-semibold text-gray-950">{lessonName}</h2>
+                <h2 id={`lesson-record-info-${record.id}`} className="mt-1 break-words text-xl font-semibold text-gray-950">{lessonName}</h2>
                 <p className="mt-1 text-sm text-gray-500">{dateTimeLabel} · {studentName}</p>
               </div>
               <button type="button" onClick={() => setMoreInfoOpen(false)} aria-label="Close lesson record details" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100">
@@ -323,17 +352,18 @@ export const LessonRecordCard: React.FC<LessonRecordCardProps> = ({
                 <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-4 rounded-xl border border-gray-200 bg-gray-50 p-4 md:grid-cols-4">
                   <DetailField label="Course" value={courseName} />
                   <DetailField label="Lesson code" value={lessonCode || '—'} />
-                  <DetailField label="Status" value={record.studentAck ? 'Acknowledged' : actionLabel(record.status)} />
+                  <DetailField label="Status" value={isImportedLockedRecord(record) ? 'Imported - locked' : record.studentAck ? 'Acknowledged' : actionLabel(record.status)} />
                   <DetailField label="Lesson date/time" value={dateTimeLabel} />
                   <DetailField label="Instructor" value={instructorName} />
                   <DetailField label="Student" value={studentName} />
-                  <DetailField label="Aircraft type" value={record.aircraftType || '—'} />
-                  <DetailField label="Aircraft reg" value={record.registration || '—'} />
+                  {!record.groundSessionLogId && <DetailField label="Aircraft type" value={record.aircraftType || '—'} />}
+                  {!record.groundSessionLogId && <DetailField label="Aircraft reg" value={record.registration || '—'} />}
                   <DetailField label="Formal brief" value={record.formalBriefing ? 'Yes' : 'No'} />
-                  <DetailField label="Dual" value={formatLessonRecordHours(record.dualTimeMin)} />
-                  <DetailField label="Solo" value={formatLessonRecordHours(record.soloTimeMin)} />
+                  <DetailField label={record.groundSessionLogId ? "Ground" : "Dual"} value={formatLessonRecordHours(record.groundSessionLogId ? record.groundTimeMin || 0 : record.dualTimeMin)} />
+                  {!record.groundSessionLogId && <DetailField label="Solo" value={formatLessonRecordHours(record.soloTimeMin)} />}
                   <DetailField label="Total" value={formatLessonRecordHours(totalMinutes)} prominent />
                   <DetailField label="Next lesson" value={record.nextLesson || '—'} />
+                  <DetailField label={record.recordOrigin === 'csv_import' ? 'Imported by' : 'Submitted by'} value={submitterName || 'Not recorded'} />
                   <DetailField label="Submitted" value={record.instructorSignTimestamp?.toLocaleString('en-AU') || 'Not submitted'} />
                   <DetailField label="Acknowledged by" value={record.studentAckName || (record.studentAck ? studentName : 'Not acknowledged')} />
                   <DetailField label="Acknowledged at" value={record.studentAckTimestamp?.toLocaleString('en-AU') || '—'} />
@@ -343,12 +373,12 @@ export const LessonRecordCard: React.FC<LessonRecordCardProps> = ({
 
               <section className="grid gap-4 md:grid-cols-2">
                 <div className="rounded-xl border border-gray-200 p-4">
-                  <h3 className="text-sm font-semibold text-gray-950">Lesson comments</h3>
-                  <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-gray-700">{record.comments || 'No lesson comments recorded.'}</p>
+                  <h3 className="text-sm font-semibold text-gray-950">{record.flightReviewRecordId ? 'Test comments and follow-up' : 'Lesson comments'}</h3>
+                  <p className="mt-2 whitespace-pre-wrap break-words text-base leading-7 sm:text-sm sm:leading-6 text-gray-700">{(record.flightReviewRecordId ? reviewComments : record.comments) || 'No comments recorded.'}</p>
                 </div>
                 <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4">
                   <h3 className="text-sm font-semibold text-blue-950">Briefing comments</h3>
-                  <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-blue-900">{record.briefingComments || 'No briefing comments recorded.'}</p>
+                  <p className="mt-2 whitespace-pre-wrap break-words text-base leading-7 sm:text-sm sm:leading-6 text-blue-900">{record.briefingComments || 'No briefing comments recorded.'}</p>
                 </div>
               </section>
 
@@ -357,14 +387,14 @@ export const LessonRecordCard: React.FC<LessonRecordCardProps> = ({
                   {record.studentComments && (
                     <div className="rounded-xl border border-gray-200 p-4">
                       <h3 className="text-sm font-semibold text-gray-950">Student comments</h3>
-                      <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-gray-700">{record.studentComments}</p>
+                      <p className="mt-2 whitespace-pre-wrap break-words text-base leading-7 sm:text-sm sm:leading-6 text-gray-700">{record.studentComments}</p>
                     </div>
                   )}
                   {record.isFlightReview && (
                     <div className="rounded-xl border border-orange-200 bg-orange-50 p-4">
                       <h3 className="text-sm font-semibold text-orange-950">{record.flightReviewType || 'Review / test'}</h3>
                       <p className="mt-1 text-xs font-semibold uppercase text-orange-700">Result: {(record.flightReviewResult || 'not_assessed').replace(/_/g, ' ')}</p>
-                      <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-orange-900">{record.flightReviewNotes || 'No review findings recorded.'}</p>
+                      <p className="mt-2 whitespace-pre-wrap break-words text-base leading-7 sm:text-sm sm:leading-6 text-orange-900">{record.flightReviewNotes || 'No review findings recorded.'}</p>
                     </div>
                   )}
                 </section>
@@ -410,7 +440,7 @@ export const LessonRecordCard: React.FC<LessonRecordCardProps> = ({
                 <dl className="mt-3 grid grid-cols-1 gap-3 rounded-xl border border-gray-200 bg-gray-50 p-4 sm:grid-cols-2">
                   {lessonCodes.length > 0 && <DetailField label="Lesson codes" value={lessonCodes.join(', ')} />}
                   <DetailField label="Booking" value={record.bookingId ? 'Linked to booking' : 'No booking linked'} />
-                  <DetailField label="Flight log" value={record.flightLogId ? 'Linked to flight log' : 'No flight log linked'} />
+                  <DetailField label={record.groundSessionLogId ? "Ground log" : "Flight log"} value={record.groundSessionLogId ? 'Linked to ground session log' : record.flightLogId ? 'Linked to flight log' : 'No flight log linked'} />
                   <DetailField label="Instructor signature" value={record.instructorSignatureUrl ? 'Recorded' : 'Not recorded'} />
                   {record.sourceOrganisation && <DetailField label="Source organisation" value={record.sourceOrganisation} />}
                   {record.sourceReference && <DetailField label="Source reference" value={record.sourceReference} />}

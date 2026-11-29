@@ -7,6 +7,7 @@ const valid = {
   maxBookingAdvanceDays: 30,
   maxActiveBookingsPerMember: 0,
   cancellationNoticeHours: 24,
+  privateCancellationNoticeHours: 24,
   enforceMaxDuration: true,
   maxBookingDurationHours: 8,
   fatigueRulesEnabled: true,

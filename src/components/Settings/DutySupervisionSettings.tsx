@@ -1,3 +1,4 @@
+import { loadBatchedQuery } from '../../utils/trainingRecordQueries';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, MapPin, Plus, ShieldCheck, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -83,7 +84,7 @@ export const DutySupervisionSettings: React.FC<{ canEdit?: boolean; onFormChange
       if (clockLocationError) throw clockLocationError;
       const ids = Array.from(new Set((roleRows || []).map(row => row.user_id)));
       const { data: users, error: usersError } = ids.length
-        ? await supabase.from('users').select('id,name,email').in('id', ids).eq('is_active', true).order('name')
+        ? await loadBatchedQuery(ids, (batchIds, from, to) => supabase.from('users').select('id,name,email').in('id', batchIds).eq('is_active', true).order('name').range(from, to))
         : { data: [] as Array<{ id: string; name: string; email: string }>, error: null };
       if (usersError) throw usersError;
       const rolesByUser = new Map<string, string[]>();

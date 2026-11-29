@@ -1,8 +1,9 @@
+import { endorsementDisplayName } from '../../utils/pilotStatus';
 import { SearchableSelect } from '../common/SearchableSelect';
-import { SearchableSuggestionInput } from '../common/SearchableSuggestionInput';
+import { EndorsementPicker } from '../common/EndorsementPicker';
 import React, { useState } from 'react';
 import { supabase } from '../../lib/supabase';
-import { Plane, Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
+import { Plane, Eye, EyeOff, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { DEFAULT_ENDORSEMENT_TYPES } from '../../utils/pilotStatus';
 import { MembershipDocumentLinks } from '../Membership/MembershipDocumentLinks';
@@ -45,12 +46,6 @@ export const SignUpForm: React.FC<SignUpFormProps> = ({ onBackToLogin }) => {
     expiryDate: string;
     isActive: boolean;
   }>>([]);
-  const [endorsementDraft, setEndorsementDraft] = useState({
-    type: '',
-    dateObtained: '',
-    expiryDate: '',
-    isActive: true,
-  });
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const membershipDocumentsReady = membershipDocumentsAreReady(
@@ -65,38 +60,12 @@ export const SignUpForm: React.FC<SignUpFormProps> = ({ onBackToLogin }) => {
     setFormData(current => ({ ...current, membershipClass: 'full' }));
   }, [formData.membershipClass, isUnder18]);
 
-  const addEndorsement = () => {
-    if (!endorsementDraft.type.trim()) {
-      toast.error('Select or enter an endorsement');
-      return;
-    }
-    const nextType = endorsementDraft.type.trim();
-    const duplicate = endorsements.some((endorsement) =>
-      endorsement.type.trim().toLowerCase() === nextType.toLowerCase() &&
-      endorsement.dateObtained === endorsementDraft.dateObtained
-    );
-
-    if (duplicate) {
-      toast.error('That endorsement is already listed');
-      return;
-    }
-
-    setEndorsements((current) => [
-      ...current,
-      {
-        id: `signup-endorsement-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        type: nextType,
-        dateObtained: endorsementDraft.dateObtained,
-        expiryDate: endorsementDraft.expiryDate,
-        isActive: endorsementDraft.isActive,
-      },
-    ]);
-    setEndorsementDraft({
-      type: '',
-      dateObtained: '',
-      expiryDate: '',
-      isActive: true,
-    });
+  const toggleEndorsement = (type: string, checked: boolean) => {
+    setEndorsements(current => checked
+      ? current.some(item => item.type === type) ? current : [...current, {
+        id: crypto.randomUUID(), type, dateObtained: '', expiryDate: '', isActive: true,
+      }]
+      : current.filter(item => item.type !== type));
   };
 
   const removeEndorsement = (id: string) => {
@@ -148,7 +117,7 @@ export const SignUpForm: React.FC<SignUpFormProps> = ({ onBackToLogin }) => {
         options: {
           data: {
             name: formData.name,
-            phone: formData.phone || null,
+            mobile_phone: formData.phone.trim() || null,
             role: 'student',
             membership_application: true,
             membership_class: formData.membershipClass,
@@ -252,7 +221,7 @@ export const SignUpForm: React.FC<SignUpFormProps> = ({ onBackToLogin }) => {
 
       <div className="relative flex min-h-screen items-center justify-center bg-transparent px-4 py-10 sm:px-6 lg:-ml-px lg:px-10">
         <div className="relative z-20 w-full max-w-lg">
-          <div className="mb-8 text-center lg:hidden">
+          <div className="auth-mobile-brand mb-8 text-center lg:hidden">
             <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-blue-600">
               <Plane className="h-8 w-8 text-white" />
             </div>
@@ -337,7 +306,7 @@ export const SignUpForm: React.FC<SignUpFormProps> = ({ onBackToLogin }) => {
 
             <div>
               <label htmlFor="phone" className="block text-sm font-medium text-gray-700 mb-2">
-                Phone Number (Optional)
+                Mobile (Optional)
               </label>
               <input
                 id="phone"
@@ -354,67 +323,22 @@ export const SignUpForm: React.FC<SignUpFormProps> = ({ onBackToLogin }) => {
               <div className="mb-3">
                 <h3 className="text-sm font-semibold text-slate-900">Existing endorsements (optional)</h3>
                 <p className="mt-1 text-xs text-gray-500">
-                  Add any endorsements you already hold. These record additional privileges only; staff must verify and add a pilot licence before the account becomes a Pilot.
+                  After signing in, add your pilot licence in account settings to see and select its matching endorsements.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <label className="block md:col-span-2">
-                  <span className="mb-1 block text-sm font-medium text-gray-700">Endorsement</span>
-                  <SearchableSuggestionInput
-                    options={DEFAULT_ENDORSEMENT_TYPES}
-                    value={endorsementDraft.type}
-                    onValueChange={type => setEndorsementDraft({ ...endorsementDraft, type })}
-                    className="w-full rounded-md border border-gray-300 px-3 py-3 shadow-sm placeholder-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="Select or enter endorsement"
-                  />
-                </label>
-                <label className="block">
-                  <span className="mb-1 block text-sm font-medium text-gray-700">Issue date (optional)</span>
-                  <input
-                    type="date"
-                    value={endorsementDraft.dateObtained}
-                    onChange={(e) => setEndorsementDraft({ ...endorsementDraft, dateObtained: e.target.value })}
-                    className="w-full rounded-md border border-gray-300 px-3 py-3 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </label>
-                <label className="block">
-                  <span className="mb-1 block text-sm font-medium text-gray-700">Expiry</span>
-                  <input
-                    type="date"
-                    value={endorsementDraft.expiryDate}
-                    onChange={(e) => setEndorsementDraft({ ...endorsementDraft, expiryDate: e.target.value })}
-                    className="w-full rounded-md border border-gray-300 px-3 py-3 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </label>
-              </div>
-
-              <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <label className="inline-flex items-center gap-2 text-sm text-gray-700">
-                  <input
-                    type="checkbox"
-                    checked={endorsementDraft.isActive}
-                    onChange={(e) => setEndorsementDraft({ ...endorsementDraft, isActive: e.target.checked })}
-                    className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                  />
-                  Endorsement is active
-                </label>
-                <button
-                  type="button"
-                  onClick={addEndorsement}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-                >
-                  <Plus className="h-4 w-4" />
-                  Add endorsement
-                </button>
-              </div>
+              <EndorsementPicker options={DEFAULT_ENDORSEMENT_TYPES} licences={[]} selected={endorsements.map(item => item.type)} onToggle={toggleEndorsement} />
 
               {endorsements.length > 0 && (
                 <div className="mt-4 space-y-2">
                   {endorsements.map((endorsement) => (
                     <div key={endorsement.id} className="flex flex-col gap-2 rounded-lg border border-blue-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
                       <div>
-                        <p className="text-sm font-medium text-slate-900">{endorsement.type}</p>
+                        <p className="text-sm font-medium text-slate-900">{endorsementDisplayName(endorsement.type)}</p>
+                        <label className="mt-2 block text-xs text-gray-600">
+                          Issue date (optional)
+                          <input type="date" value={endorsement.dateObtained} onChange={event => setEndorsements(current => current.map(item => item.id === endorsement.id ? { ...item, dateObtained: event.target.value } : item))} className="mt-1 block rounded border border-gray-300 px-2 py-1" />
+                        </label>
                         <p className="text-xs text-gray-500">
                           {endorsement.dateObtained ? `Issued ${endorsement.dateObtained}` : 'Issue date not recorded'}
                           {endorsement.expiryDate ? ` | Expires ${endorsement.expiryDate}` : ''}

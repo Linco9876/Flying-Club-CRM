@@ -9,4 +9,4 @@ export const deriveInstructorAssessmentOutcome = (
   results.includes("unsatisfactory") ? "unsatisfactory" : "satisfactory";
 
 export const canLeaveRequiredItemNotAssessed = (checkType: string): boolean =>
-  checkType === "sp_check";
+  checkType === "sp_check" || checkType === "renewal";

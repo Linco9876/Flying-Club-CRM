@@ -15,9 +15,11 @@ export const getCancellationReasonValidationError = (
   if (existingReasons.some(reason => reason.id !== editingId && reason.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) {
     return 'A cancellation reason with this name already exists.';
   }
-  if (input.feeType !== 'none' && (!Number.isFinite(input.feeAmount) || input.feeAmount < 0)) {
+  if (input.feeType !== 'none' && input.feeCalculation === 'fixed' && (!Number.isFinite(input.feeAmount) || input.feeAmount < 0)) {
     return 'Enter a valid fee amount of zero or more.';
   }
+  if (!['fixed', 'percentage'].includes(input.feeCalculation)) return 'Choose a fee calculation method.';
+  if (input.feeType !== 'none' && input.feeCalculation === 'percentage' && (!Number.isFinite(input.feePercentage) || input.feePercentage < 0 || input.feePercentage > 100)) return 'Enter a percentage between 0 and 100.';
   if (!Number.isInteger(input.displayOrder) || input.displayOrder < 0) {
     return 'Cancellation reason order must be a whole number of zero or more.';
   }

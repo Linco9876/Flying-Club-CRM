@@ -22,32 +22,26 @@ const details = {
 
 Deno.test("confirmation email includes clear operational details", () => {
   const email = buildGuestBookingEmail({ ...details, kind: "confirmation" });
-  assertEquals(email.subject, "Your Bendigo Flying Club flight is booked");
-  assertStringIncludes(email.text, "Robin Guest");
+  assertStringIncludes(email.subject, "Bendigo Flying Club booking details");
   assertStringIncludes(email.text, "24-4852 Tecnam P92");
   assertStringIncludes(email.text, "Lincoln Cottingham");
-  assertStringIncludes(email.text, "flying@bendigoflyingclub.com.au");
-  assertStringIncludes(email.text, "(03) 5443 8395");
-  assertStringIncludes(email.html, "mailto:flying@bendigoflyingclub.com.au");
-  assertStringIncludes(email.html, "tel:+61354438395");
-  assertStringIncludes(email.html, "View booking and add to calendar");
 });
 
-Deno.test("pending booking confirmation never claims final approval", () => {
-  const email = buildGuestBookingEmail({
-    ...details,
-    kind: "confirmation",
-    status: "pending_supervision",
-  });
-  assertStringIncludes(email.subject, "booking request");
-  assertStringIncludes(email.text, "Pending supervision");
-  assert(!email.text.includes("is confirmed"));
+Deno.test("confirmation and reminder bodies contain the five booking fields regardless of status", () => {
+  for (const kind of ["confirmation", "day_prior_reminder"] as const) {
+    const email = buildGuestBookingEmail({ ...details, kind });
+    assertEquals(email.text.split("\n").map(line => line.split(":")[0]), ["Date", "Time", "Aircraft", "Instructor", "Location"]);
+    for (const status of ["pending_approval", "pending_supervision"]) {
+      assertEquals(buildGuestBookingEmail({ ...details, kind, status }), email);
+    }
+    assert(!/supervis|awaiting|confirmed|\bstatus\b/i.test(email.html));
+  }
 });
 
 Deno.test("day-prior reminder has a direct, readable subject", () => {
   const email = buildGuestBookingEmail({ ...details, kind: "day_prior_reminder" });
   assertStringIncludes(email.subject, "flight is tomorrow");
-  assertStringIncludes(email.text, "reminder");
+  assertStringIncludes(email.subject, "Reminder");
 });
 
 Deno.test("booking time update clearly states the new date and time", () => {

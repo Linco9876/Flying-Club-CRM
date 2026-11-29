@@ -390,6 +390,7 @@ export const useAircraft = (options?: UseAircraftOptions) => {
   };
 
   const addAircraft = async (aircraftData: Omit<Aircraft, 'id' | 'defects'> & {
+    duplicatedFromAircraftId?: string;
     aircraftRates?: { prepaid: number; payg: number; account: number };
     instructorRates?: { prepaid: number; payg: number; account: number };
     rates?: Array<any>;
@@ -401,6 +402,7 @@ export const useAircraft = (options?: UseAircraftOptions) => {
         .from('aircraft')
         .insert({
           registration: aircraftData.registration,
+          duplicated_from_aircraft_id: aircraftData.duplicatedFromAircraftId || null,
           make: aircraftData.make,
           model: aircraftData.model,
           type: aircraftData.type,
@@ -499,8 +501,12 @@ export const useAircraft = (options?: UseAircraftOptions) => {
       toast.success('Aircraft added successfully');
     } catch (err) {
       console.error('Error adding aircraft:', err);
-      toast.error('Failed to add aircraft');
-      throw err;
+      const message = (err as any)?.message || '';
+      const friendlyError = message.includes('aircraft_unique_xero_tracking_option')
+        ? new Error('This Xero tracking option was just linked to another aircraft. Refresh and choose a different option.')
+        : err;
+      toast.error((friendlyError as any)?.message?.includes('Xero tracking option') ? (friendlyError as any).message : 'Failed to add aircraft');
+      throw friendlyError;
     }
   };
 
@@ -629,8 +635,12 @@ export const useAircraft = (options?: UseAircraftOptions) => {
       toast.success('Aircraft updated successfully');
     } catch (err) {
       console.error('Error updating aircraft:', err);
-      toast.error('Failed to update aircraft');
-      throw err;
+      const message = (err as any)?.message || '';
+      const friendlyError = message.includes('aircraft_unique_xero_tracking_option')
+        ? new Error('This Xero tracking option was just linked to another aircraft. Refresh and choose a different option.')
+        : err;
+      toast.error((friendlyError as any)?.message?.includes('Xero tracking option') ? (friendlyError as any).message : 'Failed to update aircraft');
+      throw friendlyError;
     }
   };
 

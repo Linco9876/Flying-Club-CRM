@@ -1,0 +1,57 @@
+-- Disposable transaction. No email worker or applicant booking is invoked.
+begin;
+do $test$
+declare y integer:=2198; src integer:=2026; candidate text:='workflow-test@example.invalid';
+ f jsonb:=jsonb_build_object('year',y,'name','Test Candidate','phone','0400000000','age','17','locality','Bendigo','motivation','Flying','goals','Learn','contribution','Volunteer');
+ h jsonb; blocked boolean; attempts integer; test_id uuid:=gen_random_uuid(); app_id uuid; tester uuid;
+begin
+ perform public.scholarship_action('create-round',jsonb_build_object('year',y,'copy_year',src));
+ update public.scholarship_rounds set state='closed' where state='open';
+ update public.scholarship_rounds set state='open' where year=y;
+ update public.scholarship_programs set published=true,study_at=now()+interval '1 day',booking_at=now()+interval '22 days',
+   panel_release=now()+interval '30 days',material_path='test.pdf', questions='[{"prompt":"Q1","options":["A","B"],"correct":1},{"prompt":"Q2","options":["A","B"],"correct":0}]' where year=y;
+ perform public.scholarship_journey('code-issue',jsonb_build_object('year',y,'email',candidate,'ip_hash','test','id',test_id,'digest','test-digest'),null,null);
+ if public.scholarship_journey('code-verify',jsonb_build_object('year',y,'id',test_id,'digest','wrong'),null,null) <> 'null'::jsonb then raise exception 'Wrong code accepted'; end if;
+ if public.scholarship_journey('code-verify',jsonb_build_object('year',y,'id',test_id,'digest','test-digest'),null,null) <> to_jsonb(candidate) then raise exception 'Valid code rejected'; end if;
+ if public.scholarship_journey('code-verify',jsonb_build_object('year',y,'id',test_id,'digest','test-digest'),null,null) <> 'null'::jsonb then raise exception 'Used code accepted'; end if;
+ perform public.scholarship_journey('application-save',f,candidate,null);
+ h:=public.scholarship_journey('application-submit',f,candidate,null);
+ if h->>'submitted_at' is null or h->>'readable'='true' then raise exception 'Application stage incorrect'; end if;
+ h:=public.scholarship_journey('candidate-home',f,'other@example.invalid',null);
+ if h->>'submitted_at' is not null or h->>'form' is not null then raise exception 'Candidate data leaked'; end if;
+ update public.scholarship_programs set study_at=now()-interval '1 day' where year=y;
+ h:=public.scholarship_journey('study-read',f,candidate,null);
+ if h->>'material'<>'test.pdf' or h->>'questions' is not null then raise exception 'Reading access incorrect'; end if;
+ blocked:=false; begin perform public.scholarship_journey('exam-submit',f||'{"answers":[1,0]}',candidate,null); exception when raise_exception then blocked:=true; end;
+ if not blocked then raise exception 'Early exam submission'; end if;
+ update public.scholarship_programs set study_at=now()-interval '15 days' where year=y;
+ h:=public.scholarship_journey('candidate-home',f,candidate,null);
+ if h->>'readable'='true' or jsonb_array_length(h->'questions')<>2 or (h->'questions'->0) ? 'correct' then raise exception 'Exam window or answer key leakage'; end if;
+ perform public.scholarship_journey('exam-save',f||'{"answers":[1,null]}',candidate,null);
+ perform public.scholarship_journey('exam-submit',f||'{"answers":[1,1]}',candidate,null);
+ blocked:=false; begin perform public.scholarship_journey('exam-submit',f||'{"answers":[1,0]}',candidate,null); exception when raise_exception then blocked:=true; end;
+ if not blocked then raise exception 'Exam submitted twice'; end if;
+ blocked:=false; begin perform public.scholarship_journey('candidate-book',f,candidate,null); exception when raise_exception then blocked:=true; end;
+ if not blocked then raise exception 'Booking before cohort release'; end if;
+ update public.scholarship_programs set study_at=now()-interval '22 days',booking_at=now()-interval '1 hour' where year=y;
+ h:=public.scholarship_journey('candidate-home',f,candidate,null);
+ if (h->>'exam_score')::int<>50 or h->>'slots' is null or h->>'questions' is not null then raise exception 'Exam grade / booking release incorrect'; end if;
+ blocked:=false; begin perform public.scholarship_action('book',f||jsonb_build_object('email',candidate)); exception when raise_exception then blocked:=true; end;
+ if not blocked then raise exception 'Legacy public booking bypass'; end if;
+ select id into strict app_id from public.scholarship_applications where year=y and email=candidate;
+ select id into strict tester from public.users where is_active and portal_access_scope='full' limit 1;
+ update public.scholarship_applications set trial_reviewed=now(),trial_score=82 where id=app_id;
+ perform public.scholarship_journey('panel-invite',jsonb_build_object('year',y,'id',app_id,'panel_at',now()+interval '31 days','location','Club','members',jsonb_build_array((select email from public.users where id=tester))),null,tester);
+ if jsonb_array_length(public.scholarship_journey('panel-list',f,null,gen_random_uuid()))<>0 then raise exception 'Unassigned member saw interview'; end if;
+ if jsonb_array_length(public.scholarship_journey('panel-list',f,null,tester))=0 then raise exception 'Assigned member cannot access interview'; end if;
+ if public.scholarship_journey('candidate-home',f,candidate,null)->>'panel_at' is not null then raise exception 'Panel shortlist visible before release'; end if;
+ update public.scholarship_programs set panel_release=now()-interval '30 minutes' where year=y;
+ update public.scholarship_applications set panel_at=now()-interval '10 minutes' where id=app_id;
+ perform public.scholarship_journey('panel-review',jsonb_build_object('year',y,'id',app_id,'score',86,'notes','Assessment'),null,tester);
+ perform public.scholarship_journey('decision',jsonb_build_object('year',y,'id',app_id,'decision','awarded'),null,tester);
+ if public.scholarship_journey('candidate-home',f,candidate,null)->>'decision' is not null then raise exception 'Outcome revealed before cohort release'; end if;
+ perform public.scholarship_journey('release-outcomes',f,null,tester);
+ h:=public.scholarship_journey('candidate-home',f,candidate,null);
+ if h->>'decision'<>'awarded' or h->>'panel_at' is null or h ? 'trial_notes' then raise exception 'Final candidate visibility incorrect'; end if;
+end $test$;
+rollback;

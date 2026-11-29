@@ -1,4 +1,5 @@
 import React from 'react';
+import { useAuth } from '../../context/AuthContext';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -18,6 +19,8 @@ export const FinancialProviderStatus: React.FC<{
   showRefresh?: boolean;
 }> = ({ compact = false, showRefresh = false }) => {
   const { capabilities, loading, error, refresh } = useFinancialProviders();
+  const { user } = useAuth();
+  if (!(user?.roles?.length ? user.roles : [user?.role]).includes('admin')) return null;
   const connected = capabilities.financeEnabled;
   const unavailable = Boolean(error);
 
@@ -84,7 +87,7 @@ export const FinancialProviderStatus: React.FC<{
               : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
           }`}>
             <Landmark className="h-4 w-4" />
-            Xero {capabilities.xero.connected ? `connected · ${capabilities.xero.connectionMode.replace(/_/g, ' ')}` : 'disconnected'}
+            Xero {capabilities.xero.connected ? `connected · ${(capabilities.xero.connectionMode === 'inventory_only' ? 'view existing records' : capabilities.xero.connectionMode === 'draft_only' ? 'draft preparation' : 'posting mode')}` : 'disconnected'}
           </div>
         </div>
       )}
@@ -92,7 +95,11 @@ export const FinancialProviderStatus: React.FC<{
   );
 };
 
-export const FinancialFeaturesDisabled: React.FC = () => (
+export const FinancialFeaturesDisabled: React.FC = () => {
+  const { user } = useAuth();
+  const isAdmin = (user?.roles?.length ? user.roles : [user?.role]).includes('admin');
+  if (!isAdmin) return null;
+  return (
   <div className="p-3 sm:p-6">
     <div className="mx-auto max-w-2xl rounded-2xl border border-amber-300 bg-amber-50 p-6 text-amber-950 shadow-sm dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
       <div className="flex items-start gap-4">
@@ -113,3 +120,4 @@ export const FinancialFeaturesDisabled: React.FC = () => (
     </div>
   </div>
 );
+};

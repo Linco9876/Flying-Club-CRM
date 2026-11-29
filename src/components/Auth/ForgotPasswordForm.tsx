@@ -7,10 +7,11 @@ import { getAuthErrorMessage } from '../../utils/authErrorMessage';
 
 interface ForgotPasswordFormProps {
   onBackToLogin: () => void;
+  initialEmail?: string;
 }
 
-export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({ onBackToLogin }) => {
-  const [email, setEmail] = useState('');
+export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({ onBackToLogin, initialEmail = '' }) => {
+  const [email, setEmail] = useState(initialEmail);
   const [isLoading, setIsLoading] = useState(false);
   const [emailSent, setEmailSent] = useState(false);
 
@@ -28,7 +29,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({ onBackTo
       const authRedirectOrigin = import.meta.env.VITE_AUTH_REDIRECT_ORIGIN?.trim();
       const redirectOrigin = authRedirectOrigin || window.location.origin;
       const basePath = authRedirectOrigin ? '/' : import.meta.env.BASE_URL;
-      const redirectUrl = `${redirectOrigin.replace(/\/$/, '')}${basePath}reset-password`;
+      const redirectUrl = `${redirectOrigin.replace(/\/$/, '')}${basePath}reset-password${window.location.pathname === '/welcome' ? '?welcome=1' : ''}`;
 
       const { data, error } = await supabase.functions.invoke<{
         accepted?: boolean;
@@ -88,7 +89,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({ onBackTo
 
       <div className="relative flex min-h-screen items-center justify-center bg-transparent px-4 py-10 sm:px-6 lg:-ml-px lg:px-10">
         <div className="relative z-20 w-full max-w-lg">
-          <div className="mb-8 text-center lg:hidden">
+          <div className="auth-mobile-brand mb-8 text-center lg:hidden">
             <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-blue-600">
               <Plane className="h-8 w-8 text-white" />
             </div>

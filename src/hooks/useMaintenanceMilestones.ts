@@ -19,6 +19,7 @@ export interface MaintenanceMilestone {
   dueCondition?: string;
   dueValue?: string;
   isOneTime?: boolean;
+  schedulingPending?: boolean;
   status?: 'upcoming' | 'due' | 'overdue' | 'completed';
 }
 
@@ -85,6 +86,7 @@ export const useMaintenanceMilestones = (options?: UseMaintenanceMilestonesOptio
           dueCondition: m.due_condition,
           dueValue: m.due_value,
           isOneTime: m.is_one_time || false,
+          schedulingPending: m.scheduling_pending || false,
           status: m.status || 'upcoming'
         })));
       }
@@ -212,7 +214,9 @@ export const useMaintenanceMilestones = (options?: UseMaintenanceMilestonesOptio
       toast.success('Maintenance completed');
     } catch (error) {
       console.error('Error completing maintenance:', error);
-      toast.error('Failed to complete maintenance');
+      const reason = typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string'
+        ? error.message : '';
+      toast.error(reason ? `Failed to complete maintenance: ${reason}` : 'Failed to complete maintenance');
       throw error;
     }
   };

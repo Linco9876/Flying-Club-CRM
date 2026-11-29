@@ -1,4 +1,9 @@
+import { groundSessionTimes, toLocalDateTimeInputValue } from '../../utils/logDateTime';
+import { useAuth } from '../../context/AuthContext';
+import { hasRole } from '../../utils/rbac';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { FinancialStatusRetry } from '../common/FinancialStatusRetry';
+import { openOutstandingRecordPopup } from '../../utils/outstandingRecordPopup';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Loader2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -44,6 +49,9 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
   mode = 'create',
   groundSessionLogId,
 }) => {
+  const { user } = useAuth();
+  const isAdmin = (user?.roles?.length ? user.roles : [user?.role]).includes('admin');
+  const canAddLessonRecord = user?.id === booking.instructorId || hasRole(user, 'admin') || hasRole(user, 'cfi');
   const {
     flightTypes,
     paymentMethods,
@@ -67,9 +75,8 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
   const [formData, setFormData] = useState(() => {
     const billingDefaults = buildGroundSessionBillingDefaults(booking);
     return {
-      start_time: new Date(booking.startTime).toISOString(),
-      end_time: new Date(booking.endTime).toISOString(),
-      duration_hours: roundUpToQuarterHour(hoursBetween(booking.startTime, booking.endTime)),
+      start_time: toLocalDateTimeInputValue(booking.startTime),
+      duration_hours: String(roundUpToQuarterHour(hoursBetween(booking.startTime, booking.endTime))),
       flight_type_id: billingDefaults.paymentTypeId,
       payment_type: billingDefaults.paymentMethodName,
       description_option_id: '',
@@ -118,9 +125,8 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
     const existing = logs.find(log => log.id === groundSessionLogId);
     if (!existing) return;
     setFormData({
-      start_time: existing.startTime,
-      end_time: existing.endTime,
-      duration_hours: roundUpToQuarterHour(existing.durationHours),
+      start_time: toLocalDateTimeInputValue(existing.startTime),
+      duration_hours: String(roundUpToQuarterHour(existing.durationHours)),
       flight_type_id: existing.flightTypeId || '',
       payment_type: existing.paymentType || '',
       description_option_id: existing.descriptionOptionId || '',
@@ -147,16 +153,18 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
     }
   }, [activePaymentMethods, financialCaptureEnabled, forcedPaymentMethod?.name, formData.payment_type, selectedFlightType]);
 
+  const sessionTimes = groundSessionTimes(formData.start_time, Number(formData.duration_hours));
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (isSubmitting) return;
 
     if (financialProvidersError) {
-      toast.error('Financial service status could not be confirmed. Try again before saving the ground session.');
+      toast.error(isAdmin ? 'Financial service status could not be confirmed. Try again before saving the ground session.' : 'Try again before saving the ground session.');
       return;
     }
     if (billingSettingsError || descriptionError) {
-      toast.error('Ground session billing settings could not be loaded. Try again before saving.');
+      toast.error(isAdmin ? 'Ground session billing settings could not be loaded. Try again before saving.' : 'Try again before saving the ground session.');
       return;
     }
 
@@ -176,7 +184,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
       financialCaptureEnabled
       && !activePaymentMethods.some(method => method.name === formData.payment_type)
     ) {
-      toast.error('The selected Payment Method is not currently available');
+      toast.error('Select another payment method');
       return;
     }
     if (!formData.description_option_id) {
@@ -195,8 +203,8 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
       toast.error('Select a Payment Type with a rate configured for this Ground Session Type');
       return;
     }
-    if (Number(formData.duration_hours || 0) <= 0) {
-      toast.error('Duration must be greater than zero');
+    if (!sessionTimes) {
+      toast.error('Enter a valid session start and duration greater than zero');
       return;
     }
 
@@ -205,9 +213,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
       booking_id: booking.id,
       student_id: booking.studentId,
       instructor_id: booking.instructorId,
-      start_time: formData.start_time,
-      end_time: formData.end_time,
-      duration_hours: roundUpToQuarterHour(Number(formData.duration_hours || 0)),
+      ...sessionTimes,
       ...(financialCaptureEnabled && {
         flight_type_id: formData.flight_type_id,
         payment_type: formData.payment_type,
@@ -231,6 +237,10 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
     toast.success(mode === 'edit' ? 'Ground session log updated' : 'Ground session logged');
     onSuccess();
     onClose();
+    const savedLogId = ('data' in result ? result.data?.id : undefined) || groundSessionLogId;
+    if (mode === 'create' && canAddLessonRecord && selectedDescription?.requiresTrainingRecord && savedLogId) {
+      openOutstandingRecordPopup({ groundSessionLogId: savedLogId });
+    }
   };
 
   const isLoading = logsLoading || descriptionLoading || financialProvidersLoading || billingSettingsLoading;
@@ -273,13 +283,13 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
               <div className="flex gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                 {financialProvidersError
-                  ? 'Financial service status could not be confirmed. This ground session cannot be saved until the status is available.'
-                  : 'Ground session billing settings could not be loaded. This record cannot be saved until they are available.'}
+                  ? <FinancialStatusRetry />
+                  : isAdmin ? 'Ground session settings could not be loaded. Try again before saving.' : 'Your entries are still here. Try again before saving.'}
               </div>
             )}
-            {!financialProvidersLoading && !financialProvidersError && !financialCaptureEnabled && (
+            {isAdmin && !financialProvidersLoading && !financialProvidersError && !financialCaptureEnabled && (
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
-                Payment details are off while Stripe and Xero are disconnected. This ground session will be saved without financial information.
+                This ground session will be saved without payment details.
               </div>
             )}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -287,11 +297,12 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
                 <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Session Start</span>
                 <input
                   type="datetime-local"
-                  value={formData.start_time.slice(0, 16)}
-                  onChange={(event) => setFormData(current => ({
-                    ...current,
-                    start_time: new Date(event.target.value).toISOString(),
-                  }))}
+                  required
+                  value={formData.start_time}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setFormData(current => ({ ...current, start_time: value }));
+                  }}
                   className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
                 />
               </label>
@@ -303,20 +314,21 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
                   min="0.25"
                   step="0.25"
                   value={formData.duration_hours}
+                  required
                   onChange={(event) => {
-                    const duration = roundUpToQuarterHour(Number(event.target.value || 0));
-                    const start = new Date(formData.start_time);
-                    const end = new Date(start.getTime() + duration * 60 * 60 * 1000);
-                    setFormData(current => ({
-                      ...current,
-                      duration_hours: duration,
-                      end_time: end.toISOString(),
-                    }));
+                    const value = event.target.value;
+                    setFormData(current => ({ ...current, duration_hours: value }));
+                  }}
+                  onBlur={() => {
+                    const value = Number(formData.duration_hours);
+                    if (Number.isFinite(value) && value > 0) setFormData(current => ({ ...current, duration_hours: String(roundUpToQuarterHour(value)) }));
                   }}
                   className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
                 />
               </label>
             </div>
+
+            <p className="text-xs text-gray-500">Times are shown in your local time. {sessionTimes ? `Session finishes ${toLocalDateTimeInputValue(sessionTimes.end_time).replace('T', ' ')}.` : 'Enter a complete start time and duration.'}</p>
 
             {financialCaptureEnabled && (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

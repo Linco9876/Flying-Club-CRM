@@ -53,7 +53,7 @@ test('dark theme action colours meet WCAG AA contrast for normal text', () => {
 });
 
 test('every high-opacity white surface used by components has a dark surface mapping', () => {
-  const tokens = new Set(componentSource.match(/bg-white\/(?:6\d|7\d|8\d|9\d)/g) ?? []);
+  const tokens = new Set(componentSource.match(/bg-white\/(?:5\d|6\d|7\d|8\d|9\d)/g) ?? []);
   assert.ok(tokens.size > 0);
 
   tokens.forEach((token) => {
@@ -63,7 +63,7 @@ test('every high-opacity white surface used by components has a dark surface map
 
 test('translucent light status surfaces cannot remain light in dark mode', () => {
   const tokens = new Set(
-    componentSource.match(/bg-(?:gray|slate|blue|green|emerald|amber|yellow|orange|red)-(?:50|100)\/(?:[2-9]\d)/g) ?? [],
+    componentSource.match(/bg-(?:gray|slate|blue|green|emerald|amber|yellow|orange|red|indigo|violet|teal|cyan|sky|purple)-(?:50|100)\/(?:[2-9]\d)/g) ?? [],
   );
   assert.ok(tokens.size > 0);
 
@@ -74,6 +74,15 @@ test('translucent light status surfaces cannot remain light in dark mode', () =>
 
 test('sky, cyan and rose light surfaces have complete dark theme families', () => {
   [
+    '.bg-teal-50',
+    '.bg-teal-100',
+    '.text-teal-700',
+    '.border-teal-200',
+    '.bg-violet-50',
+    '.bg-violet-100',
+    '.text-violet-700',
+    '.border-violet-200',
+    '.text-indigo-950',
     '.bg-sky-50',
     '.bg-sky-100',
     '.text-sky-700',
@@ -106,4 +115,13 @@ test('invitation success copy stays readable on its forced light surface in eith
   assert.match(invitationSource, /text-\[#064e3b\]/);
   assert.match(invitationSource, /text-\[#065f46\]/);
   assert.doesNotMatch(invitationSource, /bg-emerald-50/);
+});
+
+
+test('light hover surfaces used by components have dark mappings', () => {
+  const tokens = new Set(componentSource.match(/(?<![\w:-])hover:bg-(?:white\/[5-9]\d|(?:slate|gray|blue|indigo|violet|teal|cyan|sky|purple|green|emerald|amber|red|rose)-(?:50|100)(?:\/\d+)?)\b/g) ?? []);
+  for (const token of tokens) {
+    const selector = token.replace(':', '\\:').replace('/', '\\/');
+    assert.ok(darkThemeCss.includes(`.${selector}:hover`), `Missing dark hover mapping for ${token}`);
+  }
 });

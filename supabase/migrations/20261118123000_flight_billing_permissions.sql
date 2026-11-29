@@ -1,0 +1,5 @@
+insert into private.function_permission_manifest(signature,function_name,classification,allowed_roles,security_definer,fixed_search_path,rationale,reviewed_at) values
+('public.lease_scoped_flight_billing(p_worker_id text)','lease_scoped_flight_billing','service_worker',array['service_role'],true,true,'Serial lease for explicitly opted-in new-flight invoice jobs only.',current_date),
+('public.invoke_flight_billing_worker()','invoke_flight_billing_worker','service_worker',array['service_role'],true,true,'Secret-authenticated scheduled flight-only worker; no client execution.',current_date),
+('public.set_flight_billing_enabled(p_enabled boolean)','set_flight_billing_enabled','staff_aal2',array['authenticated','service_role'],true,true,'Active MFA admin opt-in for flight invoices and verified credit only; all other automatic billing stays off.',current_date)
+on conflict(signature) do update set classification=excluded.classification,allowed_roles=excluded.allowed_roles,rationale=excluded.rationale,reviewed_at=excluded.reviewed_at;

@@ -1,3 +1,5 @@
+import { confirmedMoney } from '../utils/balancePresentation';
+import { loadBatchedQuery, loadPagedQuery } from '../utils/trainingRecordQueries';
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
@@ -153,10 +155,10 @@ export const useBillingAccounts = (options: UseBillingAccountsOptions = {}) => {
       .select('id, xero_contact_id')
       .neq('portal_access_scope', 'guest_placeholder');
     const { data: eligibleUsers, error: linkedUsersError } = xeroAvailable && !stripeAvailable
-      ? await eligibleUsersQuery.not('xero_contact_id', 'is', null)
+      ? await loadPagedQuery((from, to) => eligibleUsersQuery.not('xero_contact_id', 'is', null).order('id').range(from, to))
       : memberId
-      ? await eligibleUsersQuery.eq('id', memberId)
-      : await eligibleUsersQuery;
+      ? await loadPagedQuery((from, to) => eligibleUsersQuery.eq('id', memberId).order('id').range(from, to))
+      : await loadPagedQuery((from, to) => eligibleUsersQuery.order('id').range(from, to));
     if (linkedUsersError) {
       console.error('Error checking Xero account links:', linkedUsersError);
       setTransactions([]);
@@ -211,7 +213,7 @@ export const useBillingAccounts = (options: UseBillingAccountsOptions = {}) => {
         setTransactions([]);
         return;
       }
-      let query = supabase
+      const query = supabase
         .from('account_transactions')
         .select(`
           id,
@@ -233,11 +235,12 @@ export const useBillingAccounts = (options: UseBillingAccountsOptions = {}) => {
         `)
         .order('created_at', { ascending: false });
 
-      if (memberUserId) query = query.eq('user_id', memberUserId);
-      else query = query.in('user_id', allowedUserIds);
-      const { data, error } = await query;
+      const { data, error } = memberUserId
+        ? await loadPagedQuery((from, to) => query.eq('user_id', memberUserId).order('id').range(from, to))
+        : await loadBatchedQuery(allowedUserIds, (ids, from, to) => query.in('user_id', ids).order('id').range(from, to));
       if (error) throw error;
 
+      data?.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
       setTransactions(
         (data || []).map((row: any) => ({
           id: row.id,
@@ -275,7 +278,7 @@ const fetchUnpaidFlights = async (
         setUnpaidFlights([]);
         return;
       }
-      let query = supabase
+      const query = supabase
         .from('flight_logs')
         .select(`
           id,
@@ -304,20 +307,21 @@ const fetchUnpaidFlights = async (
         .or('payment_status.is.null,payment_status.eq.unpaid,payment_status.eq.pending')
         .order('start_time', { ascending: false });
 
-      if (memberUserId) query = query.eq('student_id', memberUserId);
-      else query = query.in('student_id', allowedUserIds);
-      const { data, error } = await query;
+      const { data, error } = memberUserId
+        ? await loadPagedQuery((from, to) => query.eq('student_id', memberUserId).order('id').range(from, to))
+        : await loadBatchedQuery(allowedUserIds, (ids, from, to) => query.in('student_id', ids).order('id').range(from, to));
       if (error) throw error;
 
+      data?.sort((a, b) => String(b.start_time).localeCompare(String(a.start_time)));
       const flightIds = (data || []).map((row: any) => row.id);
       const paidByFlight: Record<string, number> = {};
       if (flightIds.length > 0) {
-        const { data: paymentRows, error: paymentsError } = await supabase
+        const { data: paymentRows, error: paymentsError } = await loadBatchedQuery(flightIds, (batchIds, from, to) => supabase
           .from('account_transactions')
           .select('flight_log_id, amount, type, verified_status')
           .eq('type', 'flight_charge')
           .eq('verified_status', 'verified')
-          .in('flight_log_id', flightIds);
+          .in('flight_log_id', batchIds).order('id').range(from, to));
 
         if (paymentsError) throw paymentsError;
         (paymentRows || []).forEach((tx: any) => {
@@ -416,7 +420,7 @@ const fetchUnpaidFlights = async (
           return;
         }
 
-        const ledger = await fetchUserPrepaidLedgerBalance(memberUserId);
+        const ledger = await fetchUserPrepaidLedgerBalance(memberUserId, { readXero: false });
         let useXeroBalances = false;
         let xeroBalance = 0;
         if (xeroAvailable) try {
@@ -456,15 +460,15 @@ const fetchUnpaidFlights = async (
       }
 
       // Get all users
-      const { data: users, error: usersError } = await supabase
+      const { data: users, error: usersError } = await loadPagedQuery((from, to) => supabase
         .from('users')
         .select('id, name, email, xero_contact_id')
         .neq('portal_access_scope', 'guest_placeholder')
-        .order('name');
+        .order('name').order('id').range(from, to));
 
       if (usersError) throw usersError;
 
-      const ledgerByUser = await fetchAllPrepaidLedgerBalances();
+      const ledgerByUser = await fetchAllPrepaidLedgerBalances({ readXero: false });
       let xeroBalanceByUser: Record<string, number> = {};
       let useXeroBalances = false;
 
@@ -478,7 +482,7 @@ const fetchUnpaidFlights = async (
         setXeroConnected(useXeroBalances);
         setMinimumPrepaidPack(Number(xeroData.minimumPrepaidPack ?? 1000));
         xeroBalanceByUser = (xeroData.balances || []).reduce((map: Record<string, number>, balance: any) => {
-          if (balance.userId) map[balance.userId] = Number(balance.availableCredit ?? 0);
+          if (balance.userId && balance.linked && confirmedMoney(balance.availableCredit) !== null) map[balance.userId] = balance.availableCredit;
           return map;
         }, {});
       } catch (error) {
@@ -488,7 +492,7 @@ const fetchUnpaidFlights = async (
           useXeroBalances = Boolean(self.connected);
           setXeroConnected(useXeroBalances);
           setMinimumPrepaidPack(Number(self.minimumPrepaidPack ?? 1000));
-          if (self.userId) xeroBalanceByUser[self.userId] = Number(self.availableCredit ?? 0);
+          if (self.userId && self.linked && confirmedMoney(self.availableCredit) !== null) xeroBalanceByUser[self.userId] = self.availableCredit!;
         } else {
           console.warn('Unable to confirm Xero connection while loading pilot accounts:', error);
           setXeroConnected(false);
@@ -499,11 +503,11 @@ const fetchUnpaidFlights = async (
       // Get unpaid flight counts per user
       const allowedUserIds = [...(eligibleUserIds || [])];
       const unpaidResult = allowedUserIds.length > 0
-        ? await supabase
+        ? await loadBatchedQuery(allowedUserIds, (batchIds, from, to) => supabase
             .from('flight_logs')
             .select('student_id')
-            .in('student_id', allowedUserIds)
-            .or('payment_status.is.null,payment_status.eq.unpaid,payment_status.eq.pending')
+            .in('student_id', batchIds)
+            .or('payment_status.is.null,payment_status.eq.unpaid,payment_status.eq.pending').order('id').range(from, to))
         : { data: [], error: null };
       const { data: unpaid, error: unpaidError } = unpaidResult;
 
@@ -524,7 +528,7 @@ const fetchUnpaidFlights = async (
             name: u.name,
             email: u.email,
             xeroLinked,
-            balance: xeroLinked && useXeroBalances ? (xeroBalanceByUser[u.id] ?? 0) : null,
+            balance: xeroLinked && useXeroBalances ? (xeroBalanceByUser[u.id] ?? null) : null,
             lastTransactionDate: xeroLinked ? (ledgerByUser[u.id]?.lastTransactionDate ?? null) : null,
             totalTransactions: xeroLinked ? (ledgerByUser[u.id]?.totalTransactions ?? 0) : null,
             unpaidFlightCount: xeroLinked ? (unpaidByUser[u.id] ?? 0) : null,
@@ -571,7 +575,7 @@ const fetchUnpaidFlights = async (
       await fetchAll();
     } catch (err) {
       console.error('Error adding top-up:', err);
-      toast.error(err instanceof Error ? err.message : 'Failed to add top-up');
+      toast.error(scope === 'admin' && err instanceof Error ? err.message : 'Could not record the top-up. Please try again.');
       throw err;
     }
   };
@@ -763,12 +767,15 @@ const fetchUnpaidFlights = async (
           flight_log_id: flightLogId,
           payment_method_id: paymentMethodId,
           balance_after: newBalance,
-          verified_status: 'verified',
+          verified_status: 'pending',
         });
       if (insertError) throw insertError;
 
+      const { error: syncError } = await supabase.functions.invoke('xero-sync', { body: { action: 'sync-flight-invoice', flightLogId } });
+      if (syncError) throw new Error('Prepaid request saved, but the Xero invoice needs attention before credit can be applied. Do not submit the payment again.');
+      await applyXeroPaymentsForFlight(flightLogId);
       await updateFlightPaidIfSettled(flightLogId);
-      toast.success('Pilot account payment applied');
+      toast.success('Xero prepaid allocation confirmed');
       await fetchAll();
     } catch (err) {
       console.error('Error applying pilot account payment:', err);

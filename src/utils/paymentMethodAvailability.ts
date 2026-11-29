@@ -37,7 +37,7 @@ export const isPaymentMethodAvailable = (
   method: ProviderScopedPaymentMethod,
   capabilities: FinancialProviderCapabilities,
 ) => {
-  if (method.active === false) return false;
+  if (capabilities.billingActionsEnabled !== true || method.active === false) return false;
   const provider = paymentMethodProvider(method);
   if (provider === 'stripe') return capabilities.stripe.paymentsAvailable;
   if (provider === 'xero') return capabilities.xero.accountingAvailable;
@@ -59,6 +59,7 @@ export const isPaymentTypeAvailable = (
   paymentMethods: ProviderScopedPaymentMethod[],
   capabilities: FinancialProviderCapabilities,
 ) => {
+  if (capabilities.billingActionsEnabled !== true) return false;
   if (isPrepaidPaymentType(paymentType.name)) {
     return capabilities.xero.accountingAvailable;
   }
@@ -72,6 +73,7 @@ export const paymentMethodUnavailableReason = (
   method: ProviderScopedPaymentMethod,
   capabilities: FinancialProviderCapabilities,
 ) => {
+  if (capabilities.billingActionsEnabled !== true) return 'Billing and payments are disabled during read-only setup.';
   if (method.active === false) return 'This method is turned off.';
   const provider = paymentMethodProvider(method);
   if (provider === 'stripe' && !capabilities.stripe.paymentsAvailable) return 'Connect Stripe to use this method.';

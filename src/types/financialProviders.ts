@@ -11,6 +11,9 @@ export interface ProviderAvailability {
 export interface FinancialProviderCapabilities {
   mode: FinancialProviderMode;
   financeEnabled: boolean;
+  billingActionsEnabled?: boolean;
+  flightInvoicingEnabled?: boolean;
+  flightPrepaidAllocationEnabled?: boolean;
   stripe: ProviderAvailability & {
     paymentsAvailable: boolean;
     mode: 'test' | 'live';
@@ -28,6 +31,7 @@ export interface FinancialProviderCapabilities {
 export const disabledFinancialProviderCapabilities: FinancialProviderCapabilities = {
   mode: 'disabled',
   financeEnabled: false,
+  billingActionsEnabled: false,
   stripe: {
     linked: false,
     configured: false,

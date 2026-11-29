@@ -184,7 +184,7 @@ export const DutyHistoryModal = ({ visible, userId, onClose }: Props) => {
                 <View style={styles.detailBadges}>
                   <Text style={styles.completedBadge}>COMPLETED</Text>
                   {selectedPeriod.isExternal ? <Text style={styles.externalBadge}>EXTERNAL DUTY</Text> : null}
-                  {selectedPeriod.autoClosedAtLimit ? <Text style={styles.warningBadge}>MAX ASSUMED</Text> : null}
+                  {selectedPeriod.autoClosedAtLimit ? <Text style={styles.warningBadge}>AUTO CLOSED</Text> : null}
                   {selectedPeriod.breakConfirmation === 'not_taken' ? <Text style={styles.warningBadge}>NO BREAK TAKEN</Text> : null}
                 </View>
 
@@ -243,6 +243,7 @@ export const DutyHistoryModal = ({ visible, userId, onClose }: Props) => {
                   ))}
                 </View>
 
+                {selectedPeriod.autoClosedAtLimit ? <Text style={styles.notesCard}>This duty was closed automatically after a missed clock-out. Open Duty in the portal and choose Correct finish time to enter the actual finish time and a reason. Changes are saved in the audit history.</Text> : null}
                 {selectedPeriod.notes ? <View style={styles.detailSection}><Text style={styles.sectionTitle}>Notes</Text><Text style={styles.notesCard}>{selectedPeriod.notes}</Text></View> : null}
                 {selectedPeriod.amendmentReason ? <View style={styles.detailSection}><Text style={styles.sectionTitle}>Latest amendment reason</Text><Text style={styles.notesCard}>{selectedPeriod.amendmentReason}</Text></View> : null}
               </>
@@ -306,7 +307,7 @@ export const DutyHistoryModal = ({ visible, userId, onClose }: Props) => {
                               <Text style={styles.location} numberOfLines={1}>{period.location}</Text>
                             </View>
                             <View style={styles.compactBadges}>
-                              {period.autoClosedAtLimit ? <Text style={[styles.warningBadge, styles.compactBadge]}>MAX</Text> : null}
+                              {period.autoClosedAtLimit ? <Text style={[styles.warningBadge, styles.compactBadge]}>AUTO CLOSED</Text> : null}
                               {period.breakConfirmation === 'not_taken' ? <Text style={[styles.warningBadge, styles.compactBadge]}>NO BREAK</Text> : null}
                               <Text style={[styles.sourceBadge, styles.compactBadge]}>{compactSourceLabel(period.entrySource)}</Text>
                             </View>

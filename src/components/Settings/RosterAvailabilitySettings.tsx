@@ -70,7 +70,7 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
   } = useOrganisationLocations();
   const userRoles = user?.roles && user.roles.length > 0 ? user.roles : user?.role ? [user.role] : [];
   const isAdmin = userRoles.includes('admin');
-  const isInstructorUser = userRoles.includes('instructor') || userRoles.includes('senior_instructor');
+  const isInstructorUser = userRoles.some(role => ['cfi', 'instructor', 'senior_instructor'].includes(role)) || Boolean(user?.isSeniorInstructor);
   const [selectedInstructorId, setSelectedInstructorId] = useState<string>('');
   const [showAbsenceForm, setShowAbsenceForm] = useState(false);
   const [absenceDraft, setAbsenceDraft] = useState<AbsenceDraft>(EMPTY_ABSENCE_DRAFT);

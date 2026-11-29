@@ -225,3 +225,9 @@ test("entry requirements change on the configured birthday, including leap-day b
     true,
   );
 });
+
+test("certificate medicals require evidence regardless of age", () => {
+  assert.equal(medicalEntryRequirements({ validityMode: "expiry_date", validUntilAge: null }, dob, at).documentRequired, true);
+  assert.equal(medicalEntryRequirements(undefined, dob, at).documentRequired, true);
+  assert.equal(medicalEntryRequirements({ validityMode: "until_age", validUntilAge: 75 }, undefined, at).documentRequired, true);
+});

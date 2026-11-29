@@ -26,3 +26,5 @@ insert into public.calendar_settings values ('block',now());
 create function public.instructor_available_at_location_for_slot(uuid,timestamptz,timestamptz,uuid) returns boolean language sql as $$ select true $$;
 \ir ../../supabase/migrations/20260909120000_private_aircraft_instruction.sql
 create trigger test_conflicts before insert or update on public.bookings for each row execute function public.apply_booking_conflict_policy();
+
+\ir ../../supabase/migrations/20261016090000_optional_private_aircraft_booking_details.sql

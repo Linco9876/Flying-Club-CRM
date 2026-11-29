@@ -1,10 +1,14 @@
+import { loadBatchedQuery, loadPagedQuery } from '../utils/trainingRecordQueries';
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
+import { trainingLogTable, type TrainingLogKind } from '../utils/groundTrainingRecords';
 import { usePageLoadState } from '../context/PageLoadContext';
 
 export interface OutstandingFlightLog {
   id: string;
+  log_kind?: TrainingLogKind;
+  ground_minutes?: number;
   booking_id?: string;
   aircraft_id: string;
   private_aircraft_registration?: string;
@@ -31,7 +35,7 @@ export function useOutstandingRecords(instructorId?: string, fetchAll?: boolean)
   usePageLoadState(
     loading,
     'Loading outstanding records',
-    'Finding flights that still need training records or instructor action...'
+    'Finding flights and ground sessions that need training records...'
   );
 
   const fetch = useCallback(async () => {
@@ -54,10 +58,10 @@ export function useOutstandingRecords(instructorId?: string, fetchAll?: boolean)
 
         const [{ data: usersData }, { data: aircraftData }] = await Promise.all([
           allUserIds.length > 0
-            ? supabase.from('users').select('id, name, email').in('id', allUserIds)
+            ? loadBatchedQuery(allUserIds, (batchIds, from, to) => supabase.from('users').select('id, name, email').in('id', batchIds).order('id').range(from, to))
             : Promise.resolve({ data: [] }),
           aircraftIds.length > 0
-            ? supabase.from('aircraft').select('id, registration, make, model, type').in('id', aircraftIds)
+            ? loadBatchedQuery(aircraftIds, (batchIds, from, to) => supabase.from('aircraft').select('id, registration, make, model, type').in('id', batchIds).order('id').range(from, to))
             : Promise.resolve({ data: [] }),
         ]);
 
@@ -70,89 +74,57 @@ export function useOutstandingRecords(instructorId?: string, fetchAll?: boolean)
           student_name: userMap.get(log.student_id)?.name,
           student_email: userMap.get(log.student_id)?.email,
           instructor_name: userMap.get(log.instructor_id)?.name,
-          aircraft_registration: log.private_aircraft_registration || aircraftMap.get(log.aircraft_id)?.registration,
-          aircraft_type: log.private_aircraft_type || [
+          aircraft_registration: log.aircraft_registration || log.private_aircraft_registration || aircraftMap.get(log.aircraft_id)?.registration,
+          aircraft_type: log.aircraft_type || log.private_aircraft_type || [
             aircraftMap.get(log.aircraft_id)?.make,
             aircraftMap.get(log.aircraft_id)?.model,
           ].filter(Boolean).join(' ') || aircraftMap.get(log.aircraft_id)?.type,
         }));
       };
 
-      let query = supabase
-        .from('flight_logs')
-        .select('id, booking_id, aircraft_id, student_id, instructor_id, start_time, end_time, dual_time, solo_time, training_record_status')
-        .not('instructor_id', 'is', null)
-        .eq('training_record_status', 'pending')
-        .order('start_time', { ascending: true })
-        .limit(1000);
-
-      if (!fetchAll && instructorId) {
-        query = query.eq('instructor_id', instructorId);
-      }
-
-      const { data: candidateLogs, error } = await query;
-
-      if (error) throw error;
-
-      const candidateLogIds = [...new Set((candidateLogs ?? []).map(l => l.id).filter(Boolean))];
-      const candidateBookingIds = [...new Set((candidateLogs ?? []).map(l => l.booking_id).filter(Boolean))];
-
-      const { data: linkedRecords, error: recordsError } =
-        candidateLogIds.length > 0 || candidateBookingIds.length > 0
-          ? await supabase
-              .from('training_records')
-              .select('flight_log_id, booking_id')
-              .or([
-                candidateLogIds.length > 0 ? `flight_log_id.in.(${candidateLogIds.join(',')})` : '',
-                candidateBookingIds.length > 0 ? `booking_id.in.(${candidateBookingIds.join(',')})` : '',
-              ].filter(Boolean).join(','))
-          : { data: [], error: null };
-
+      const loadLogs = async (kind: TrainingLogKind, status: 'pending' | 'dismissed') => {
+        let query = supabase.from(trainingLogTable(kind))
+          .select(kind === 'ground'
+            ? 'id,booking_id,student_id,instructor_id,start_time,end_time,training_record_status,description_text,description:ground_session_description_options!inner(requires_training_record)'
+            : 'id,booking_id,aircraft_id,student_id,instructor_id,start_time,end_time,dual_time,solo_time,training_record_status')
+          .not('instructor_id', 'is', null).eq('training_record_status', status)
+          .order('start_time', { ascending: status === 'pending' }).order('id');
+        if (kind === 'ground') query = query.eq('description.requires_training_record', true);
+        if (!fetchAll && instructorId) query = query.eq('instructor_id', instructorId);
+        const { data, error } = await loadPagedQuery((from, to) => query.range(from, to));
+        if (error) throw error;
+        return (data || []).map((row: any): OutstandingFlightLog => ({
+          ...row, log_kind: kind,
+          aircraft_id: kind === 'ground' ? '' : row.aircraft_id,
+          aircraft_registration: kind === 'ground' ? 'Ground lesson' : undefined,
+          aircraft_type: kind === 'ground' ? row.description_text || 'Ground session' : undefined,
+          dual_time: kind === 'ground' ? 0 : row.dual_time,
+          solo_time: kind === 'ground' ? 0 : row.solo_time,
+          ground_minutes: kind === 'ground' ? Math.max(0, Math.round((new Date(row.end_time).getTime() - new Date(row.start_time).getTime()) / 60000)) : undefined,
+        }));
+      };
+      const groups = await Promise.all([
+        loadLogs('flight', 'pending'), loadLogs('ground', 'pending'),
+        loadLogs('flight', 'dismissed'), loadLogs('ground', 'dismissed'),
+      ]);
+      const allLogs = groups.flat();
+      const flightIds = allLogs.filter(l => l.log_kind !== 'ground').map(l => l.id);
+      const groundIds = allLogs.filter(l => l.log_kind === 'ground').map(l => l.id);
+      const bookingIds = [...new Set(allLogs.map(l => l.booking_id).filter(Boolean))];
+      const filters = [
+        flightIds.length ? `flight_log_id.in.(${flightIds.join(',')})` : '',
+        groundIds.length ? `ground_session_log_id.in.(${groundIds.join(',')})` : '',
+        bookingIds.length ? `booking_id.in.(${bookingIds.join(',')})` : '',
+      ].filter(Boolean);
+      const { data: linkedRecords, error: recordsError } = filters.length
+        ? await supabase.from('training_records').select('flight_log_id,ground_session_log_id,booking_id').or(filters.join(','))
+        : { data: [], error: null };
       if (recordsError) throw recordsError;
-
-      const recordedFlightLogIds = new Set((linkedRecords ?? []).map(record => record.flight_log_id).filter(Boolean));
-      const recordedBookingIds = new Set((linkedRecords ?? []).map(record => record.booking_id).filter(Boolean));
-      const logs = (candidateLogs ?? []).filter(log =>
-        !recordedFlightLogIds.has(log.id) &&
-        !(log.booking_id && recordedBookingIds.has(log.booking_id))
-      );
-
-      let dismissedQuery = supabase
-        .from('flight_logs')
-        .select('id, booking_id, aircraft_id, student_id, instructor_id, start_time, end_time, dual_time, solo_time, training_record_status')
-        .not('instructor_id', 'is', null)
-        .eq('training_record_status', 'dismissed')
-        .order('start_time', { ascending: false })
-        .limit(100);
-
-      if (!fetchAll && instructorId) {
-        dismissedQuery = dismissedQuery.eq('instructor_id', instructorId);
-      }
-
-      const { data: dismissedData, error: dismissedError } = await dismissedQuery;
-      if (dismissedError) throw dismissedError;
-
-      const dismissedLogIds = [...new Set((dismissedData ?? []).map(l => l.id).filter(Boolean))];
-      const dismissedBookingIds = [...new Set((dismissedData ?? []).map(l => l.booking_id).filter(Boolean))];
-      const { data: dismissedLinkedRecords, error: dismissedRecordsError } =
-        dismissedLogIds.length > 0 || dismissedBookingIds.length > 0
-          ? await supabase
-              .from('training_records')
-              .select('flight_log_id, booking_id')
-              .or([
-                dismissedLogIds.length > 0 ? `flight_log_id.in.(${dismissedLogIds.join(',')})` : '',
-                dismissedBookingIds.length > 0 ? `booking_id.in.(${dismissedBookingIds.join(',')})` : '',
-              ].filter(Boolean).join(','))
-          : { data: [], error: null };
-
-      if (dismissedRecordsError) throw dismissedRecordsError;
-
-      const dismissedRecordedFlightLogIds = new Set((dismissedLinkedRecords ?? []).map(record => record.flight_log_id).filter(Boolean));
-      const dismissedRecordedBookingIds = new Set((dismissedLinkedRecords ?? []).map(record => record.booking_id).filter(Boolean));
-      const restoreCandidates = (dismissedData ?? []).filter(log =>
-        !dismissedRecordedFlightLogIds.has(log.id) &&
-        !(log.booking_id && dismissedRecordedBookingIds.has(log.booking_id))
-      );
+      const unrecorded = (log: OutstandingFlightLog) => !(linkedRecords || []).some(r =>
+        (log.log_kind === 'ground' ? r.ground_session_log_id === log.id : r.flight_log_id === log.id)
+        || (log.log_kind !== 'ground' && !r.ground_session_log_id && log.booking_id && r.booking_id === log.booking_id));
+      const logs = [...groups[0], ...groups[1]].filter(unrecorded).sort((a,b) => a.start_time.localeCompare(b.start_time));
+      const restoreCandidates = [...groups[2], ...groups[3]].filter(unrecorded).sort((a,b) => b.start_time.localeCompare(a.start_time));
 
       const [enriched, enrichedDismissed] = await Promise.all([
         enrichLogs(logs),
@@ -172,9 +144,10 @@ export function useOutstandingRecords(instructorId?: string, fetchAll?: boolean)
     fetch();
   }, [fetch]);
 
-  const dismissRecord = async (flightLogId: string) => {
+  const dismissRecord = async (flightLogId: string, kind?: TrainingLogKind) => {
+    const logKind = kind || [...outstandingLogs, ...dismissedLogs].find(log => log.id === flightLogId)?.log_kind || 'flight';
     const { error } = await supabase
-      .from('flight_logs')
+      .from(trainingLogTable(logKind))
       .update({ training_record_status: 'dismissed' })
       .eq('id', flightLogId);
 
@@ -189,9 +162,10 @@ export function useOutstandingRecords(instructorId?: string, fetchAll?: boolean)
     await fetch();
   };
 
-  const restoreRecord = async (flightLogId: string) => {
+  const restoreRecord = async (flightLogId: string, kind?: TrainingLogKind) => {
+    const logKind = kind || [...outstandingLogs, ...dismissedLogs].find(log => log.id === flightLogId)?.log_kind || 'flight';
     const { error } = await supabase
-      .from('flight_logs')
+      .from(trainingLogTable(logKind))
       .update({ training_record_status: 'pending' })
       .eq('id', flightLogId);
 
@@ -204,9 +178,10 @@ export function useOutstandingRecords(instructorId?: string, fetchAll?: boolean)
     await fetch();
   };
 
-  const markRecorded = async (flightLogId: string) => {
+  const markRecorded = async (flightLogId: string, kind?: TrainingLogKind) => {
+    const logKind = kind || [...outstandingLogs, ...dismissedLogs].find(log => log.id === flightLogId)?.log_kind || 'flight';
     const { error } = await supabase
-      .from('flight_logs')
+      .from(trainingLogTable(logKind))
       .update({ training_record_status: 'recorded' })
       .eq('id', flightLogId);
 

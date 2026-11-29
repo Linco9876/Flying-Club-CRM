@@ -36,7 +36,9 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       });
-      return cached || refreshed;
+      // A cached response may be displayed while offline; do not leave the
+      // background refresh as an unhandled rejection.
+      return cached ? (event.waitUntil(refreshed.catch(() => undefined)), cached) : refreshed;
     }),
   );
 });

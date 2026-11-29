@@ -31,7 +31,7 @@ export const getStripeModeSettings = async (adminClient: any): Promise<StripeMod
 
 export const getStripeSecretKeyForMode = (mode: StripeMode) => {
   const key = Deno.env.get(mode === "test" ? "STRIPE_TEST_SECRET_KEY" : "STRIPE_LIVE_SECRET_KEY");
-  if (!key) {
+  if (!key || !key.startsWith(`sk_${mode}_`)) {
     throw Object.assign(
       new Error(
         mode === "test"
@@ -44,6 +44,9 @@ export const getStripeSecretKeyForMode = (mode: StripeMode) => {
   return key;
 };
 
+export const getStripeConnectClientIdForMode = (mode: StripeMode) =>
+  Deno.env.get(mode === "test" ? "STRIPE_TEST_CONNECT_CLIENT_ID" : "STRIPE_LIVE_CONNECT_CLIENT_ID") || Deno.env.get("STRIPE_CONNECT_CLIENT_ID") || null;
+
 export const getStripePublishableKeyForMode = (mode: StripeMode) =>
   Deno.env.get(mode === "test" ? "STRIPE_TEST_PUBLISHABLE_KEY" : "STRIPE_LIVE_PUBLISHABLE_KEY") || null;
 
@@ -51,8 +54,8 @@ export const getStripeWebhookSecretForMode = (mode: StripeMode) =>
   Deno.env.get(mode === "test" ? "STRIPE_TEST_WEBHOOK_SECRET" : "STRIPE_LIVE_WEBHOOK_SECRET") || null;
 
 export const getStripeSecretStatus = () => {
-  const testSecret = Boolean(Deno.env.get("STRIPE_TEST_SECRET_KEY"));
-  const liveSecret = Boolean(Deno.env.get("STRIPE_LIVE_SECRET_KEY"));
+  const testSecret = Boolean(Deno.env.get("STRIPE_TEST_SECRET_KEY")?.startsWith("sk_test_"));
+  const liveSecret = Boolean(Deno.env.get("STRIPE_LIVE_SECRET_KEY")?.startsWith("sk_live_"));
   const testWebhook = Boolean(Deno.env.get("STRIPE_TEST_WEBHOOK_SECRET"));
   const liveWebhook = Boolean(Deno.env.get("STRIPE_LIVE_WEBHOOK_SECRET"));
   const testPublishable = Boolean(Deno.env.get("STRIPE_TEST_PUBLISHABLE_KEY"));
@@ -77,6 +80,7 @@ export const getStripeSecretStatus = () => {
 export const getActiveStripeMode = async (adminClient: any) => {
   const settings = await getStripeModeSettings(adminClient);
   const secretKey = getStripeSecretKeyForMode(settings.mode);
+  if (!getStripeWebhookSecretForMode(settings.mode)) throw Object.assign(new Error("Stripe payment confirmations are not configured for this mode. Configure the webhook before taking payments."), { status: 503 });
   return { ...settings, secretKey, isTestMode: settings.mode === "test" };
 };
 

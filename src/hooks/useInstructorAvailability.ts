@@ -1,3 +1,4 @@
+import { loadRecurrenceLimit } from '../lib/recurrenceLimits';
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
@@ -76,6 +77,7 @@ export interface Absence {
   startTime?: string;
   endTime?: string;
   reason?: string;
+  availableForSupervision?: boolean;
 }
 
 export interface ScheduleChange {
@@ -112,6 +114,7 @@ const mapAbsenceRow = (a: any): Absence => ({
   endDate: a.end_date,
   startTime: normalizeTime(a.start_time),
   endTime: normalizeTime(a.end_time),
+  availableForSupervision: a.available_for_supervision === true,
   reason: a.reason
 });
 
@@ -152,8 +155,9 @@ export const useInstructorAvailability = (instructorId?: string) => {
   const confirmSupervisionImpact = async (
     targetUserId: string,
     context: string,
-    downtimePeriods?: Pick<TemporaryDowntimeDraft, 'startDate' | 'endDate' | 'startTime' | 'endTime'>[],
+    downtimePeriods?: (Pick<TemporaryDowntimeDraft, 'startDate' | 'endDate' | 'startTime' | 'endTime'> & { availableForSupervision?: boolean })[],
   ) => {
+    if (downtimePeriods?.length && downtimePeriods.every(period => period.availableForSupervision)) return;
     const { data, error } = await supabase
       .from('bookings')
       .select('id,start_time,end_time')
@@ -164,7 +168,7 @@ export const useInstructorAvailability = (instructorId?: string) => {
 
     const affectedBookings = downtimePeriods?.length
       ? data.filter(booking => downtimePeriods.some(period =>
-        doesTemporaryDowntimeOverlapBooking(period, {
+        !period.availableForSupervision && doesTemporaryDowntimeOverlapBooking(period, {
           startTime: booking.start_time,
           endTime: booking.end_time,
         })
@@ -408,6 +412,7 @@ export const useInstructorAvailability = (instructorId?: string) => {
           end_date: absence.endDate,
           start_time: absence.startTime || null,
           end_time: absence.endTime || null,
+          available_for_supervision: absence.availableForSupervision ?? false,
           reason: absence.reason
         });
 
@@ -432,6 +437,8 @@ export const useInstructorAvailability = (instructorId?: string) => {
     let originalUpdated = false;
 
     try {
+      const maxOccurrences = await loadRecurrenceLimit();
+      if (copies.length + 1 > maxOccurrences) throw new Error(`Choose no more than ${maxOccurrences} total occurrences, including the original.`);
       const existingAbsence = await getAbsence(id);
       const ownerId = existingAbsence?.userId;
       requireAbsencePermission(ownerId);
@@ -447,7 +454,8 @@ export const useInstructorAvailability = (instructorId?: string) => {
       if (!updatedAbsence.startDate || !updatedAbsence.endDate) {
         throw new Error('The downtime dates could not be found. Refresh and retry.');
       }
-      const updatedPeriod: TemporaryDowntimeDraft = {
+      const updatedPeriod = {
+        availableForSupervision: updatedAbsence.availableForSupervision,
         startDate: updatedAbsence.startDate,
         endDate: updatedAbsence.endDate,
         startTime: updatedAbsence.startTime,
@@ -469,6 +477,7 @@ export const useInstructorAvailability = (instructorId?: string) => {
           end_date: copy.endDate,
           start_time: copy.startTime || null,
           end_time: copy.endTime || null,
+          available_for_supervision: copy.availableForSupervision ?? false,
           reason: copy.reason,
         };
       });
@@ -484,6 +493,7 @@ export const useInstructorAvailability = (instructorId?: string) => {
       if (absence.startTime !== undefined) updateData.start_time = absence.startTime || null;
       if (absence.endTime !== undefined) updateData.end_time = absence.endTime || null;
       if (absence.reason !== undefined) updateData.reason = absence.reason;
+      if (absence.availableForSupervision !== undefined) updateData.available_for_supervision = absence.availableForSupervision;
 
       const { error: updateError } = await supabase
         .from('instructor_absences')
@@ -532,6 +542,7 @@ export const useInstructorAvailability = (instructorId?: string) => {
       if (absence.startTime !== undefined) updateData.start_time = absence.startTime || null;
       if (absence.endTime !== undefined) updateData.end_time = absence.endTime || null;
       if (absence.reason !== undefined) updateData.reason = absence.reason;
+      if (absence.availableForSupervision !== undefined) updateData.available_for_supervision = absence.availableForSupervision;
 
       const { error } = await supabase
         .from('instructor_absences')

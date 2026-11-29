@@ -2,6 +2,7 @@ export const OUTSTANDING_RECORD_POPUP_EVENT = 'bfc:open-outstanding-record';
 
 export interface OutstandingRecordPopupRequest {
   flightLogId?: string;
+  groundSessionLogId?: string;
 }
 
 export const openOutstandingRecordPopup = (request: OutstandingRecordPopupRequest = {}) => {

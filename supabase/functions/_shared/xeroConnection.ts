@@ -1,3 +1,4 @@
+import { assertBillingActionsEnabled } from './billingActions.ts';
 import { decryptSecret, encryptSecret } from "./secretEncryption.ts";
 import { assertTenantBoundConnection } from "./xeroSafety.ts";
 
@@ -102,6 +103,7 @@ export const getFreshXeroConnection = async (
   adminClient: any,
   options: { allowInventory?: boolean } = {},
 ) => {
+  if(!options.allowInventory) await assertBillingActionsEnabled(adminClient);
   let connection = await getXeroConnection(adminClient);
   assertExpectedXeroTenant(connection, options);
   const expiry = connection?.expires_at

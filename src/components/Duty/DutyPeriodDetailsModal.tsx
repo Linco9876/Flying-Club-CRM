@@ -79,9 +79,11 @@ export const DutyPeriodDetailsModal: React.FC<Props> = ({ period, onClose }) => 
           <div className="flex flex-wrap gap-2">
             <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${period.status === 'completed' ? 'bg-emerald-100 text-emerald-800' : period.status === 'active' ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-700'}`}>{period.status === 'completed' ? 'Completed' : period.status === 'active' ? 'Active' : 'Draft'}</span>
             {period.isExternal && <span className="rounded-full bg-violet-100 px-2.5 py-1 text-xs font-bold text-violet-800">External duty</span>}
-            {period.autoClosedAtLimit && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900">Maximum end assumed</span>}
+            {period.autoClosedAtLimit && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900">Auto closed</span>}
             {period.breakConfirmation === 'not_taken' && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900">No break taken</span>}
           </div>
+
+          {period.autoClosedAtLimit && <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">This duty was closed automatically after a missed clock-out. Use Correct finish time in duty history to record the actual finish time and a reason. Changes are kept in the audit history.</p>}
 
           <section className="mt-4 grid gap-3 sm:grid-cols-3">
             <div className="rounded-2xl bg-blue-950 p-4 text-white">

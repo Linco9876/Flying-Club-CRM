@@ -1,5 +1,6 @@
+import { mergeVerifiedVisitorHistory } from '../../lib/mergeVerifiedVisitorHistory';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, CreditCard, Landmark, Loader2, Lock, Mail, Plane, ReceiptText, ShieldCheck } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Loader2, Lock, Mail, Plane, ShieldCheck } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { publicSupabaseKey, publicSupabaseUrl, supabase } from '../../lib/supabase';
@@ -47,10 +48,7 @@ interface MembershipJoinPageProps {
 export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }) => {
   const navigate = useNavigate();
   const { user, isLoading: authLoading, refreshUser } = useAuth();
-  const {
-    capabilities: financialProviders,
-    loading: financialProvidersLoading,
-  } = useFinancialProviders();
+  const { capabilities: financialProviders } = useFinancialProviders();
   const prefilledUserId = useRef<string | null>(null);
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -69,7 +67,10 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
     defaultAmount: 5,
     minimumAmount: 0.01,
   });
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('becs');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('invoice');
+  const [quote,setQuote]=useState<{fee:number;donation:number;total:number;yearEnd:string;enabled:boolean}|null>(null);
+  const [quoteError,setQuoteError]=useState('');
+  const [existingApplication,setExistingApplication]=useState(false);
   const [autoRenew, setAutoRenew] = useState(false);
   const [captchaToken, setCaptchaToken] = useState('');
   const [form, setForm] = useState({
@@ -93,15 +94,7 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
   );
   const detailsStep = wantsMembership ? 1 : 0;
   const finalStep = steps.length - 1;
-  const availablePaymentMethods = useMemo(() => {
-    const methods: PaymentMethod[] = [];
-    if (financialProviders.stripe.paymentsAvailable) methods.push('becs', 'card');
-    if (financialProviders.xero.postingAvailable) methods.splice(1, 0, 'invoice');
-    return methods;
-  }, [
-    financialProviders.stripe.paymentsAvailable,
-    financialProviders.xero.postingAvailable,
-  ]);
+  const availablePaymentMethods: PaymentMethod[] = ['invoice'];
 
   useEffect(() => {
     if (availablePaymentMethods.length > 0 && !availablePaymentMethods.includes(paymentMethod)) {
@@ -152,20 +145,37 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
 
   useEffect(() => {
     if (!user || prefilledUserId.current === user.id) return;
+    let saved: Partial<typeof form> = {};
+    try{saved=JSON.parse(sessionStorage.getItem(`membership-application-draft:${user.id}`)||'{}');}catch{ /* This optional value could not be read. */ }
     setForm(current => ({
       ...current,
       name: user.name || '',
-      email: user.email || '',
-      phone: user.mobilePhone || user.phone || '',
-      password: '',
-      confirmPassword: '',
+      phone: user.mobilePhone || '',
       dateOfBirth: user.dateOfBirth ? new Date(user.dateOfBirth).toISOString().slice(0, 10) : '',
       residentialAddress: user.address || '',
       serviceAddress: user.address || '',
+      ...saved, password:'',confirmPassword:'',email:user.email||'',
     }));
     setSameAddress(true);
     prefilledUserId.current = user.id;
   }, [user]);
+
+  useEffect(()=>{
+    if(!user)return;
+    let cancelled=false;
+    setQuote(null);setQuoteError('');
+    const timeout=window.setTimeout(()=>{void supabase.rpc('membership_application_quote',{p_class_code:form.membershipClass,p_donation:scholarshipEnabled?scholarshipAmount:0}).then(({data,error})=>{if(cancelled)return;if(error)setQuoteError('Could not confirm the membership fee. Please refresh before submitting.');else setQuote(data);});},250);
+    return()=>{cancelled=true;window.clearTimeout(timeout);};
+  },[user?.id,form.membershipClass,scholarshipEnabled,scholarshipAmount]);
+  useEffect(()=>{
+    if(!user)return;
+    void Promise.all([supabase.from('membership_applications').select('id').eq('user_id',user.id).eq('status','pending').limit(1),supabase.from('club_memberships').select('id').eq('user_id',user.id).eq('legal_status','current').limit(1)]).then(results=>{if(results.some(r=>r.data?.length))setExistingApplication(true);});
+  },[user?.id]);
+  useEffect(()=>{
+    if(!user||prefilledUserId.current!==user.id||complete)return;
+    const {password,confirmPassword,...safe}=form;
+    try{sessionStorage.setItem(`membership-application-draft:${user.id}`,JSON.stringify(safe));}catch{ /* This optional value could not be read. */ }
+  },[form,user?.id,complete]);
 
   const isUnder18 = useMemo(() => {
     return isUnder18On(form.dateOfBirth);
@@ -250,7 +260,9 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
   };
 
   const startPaymentSetup = async () => {
-    if (!financialProviders.financeEnabled) return false;
+    if (financialProviders.billingActionsEnabled !== true || !(paymentMethod === 'invoice'
+      ? financialProviders.xero.postingAvailable
+      : financialProviders.stripe.paymentsAvailable)) return false;
     const { data, error } = await supabase.functions.invoke('membership-payment-setup', {
       body: {
         action: 'save', paymentMethod, autoRenew: paymentMethod === 'invoice' ? false : autoRenew,
@@ -261,8 +273,11 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
         cancelUrl: `${window.location.origin}/membership-join?payment_setup=cancelled`,
       },
     });
-    if (error) throw error;
-    if (data?.error) throw new Error(data.error);
+    if (error || data?.error) {
+      console.warn('Membership payment preference could not be saved:', error || data.error);
+      toast.error('Could not save the payment preference. Open Membership to try again.');
+      return false;
+    }
     if (data?.checkoutUrl) {
       window.location.assign(data.checkoutUrl);
       return true;
@@ -296,33 +311,19 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
     setBusy(true);
     try {
       if (user) {
-        const { error: applicationError } = await supabase.rpc('submit_membership_application', {
-          p_membership_class_code: form.membershipClass,
-          p_residential_address: form.residentialAddress.trim(),
-          p_service_address: sameAddress ? form.residentialAddress.trim() : form.serviceAddress.trim(),
-          p_date_of_birth: form.dateOfBirth || null,
-          p_guardian_name: form.guardianName.trim() || null,
-          p_guardian_consent: guardianConsent,
-          p_supports_club_purposes: true,
-          p_agrees_to_constitution: true,
-          p_agrees_to_member_guarantee: true,
-          p_agrees_to_code_of_conduct: true,
-          p_agrees_to_members_manual: true,
-          p_privacy_notice_accepted: true,
-          p_privacy_notice_version: PRIVACY_NOTICE_VERSION,
-          p_acknowledged_document_ids: membershipDocuments.map(document => document.id),
-          p_applicant_name: form.name.trim(),
-          p_phone: form.phone.trim(),
-          p_update_profile: true,
-        });
+        await mergeVerifiedVisitorHistory(user.id);
+        if(!quote || quoteError)throw new Error('Wait for the membership total before submitting.');
+        const {error:applicationError}=await supabase.rpc('submit_membership_application_with_invoice',{p_application:{
+          classCode:form.membershipClass,name:form.name.trim(),phone:form.phone.trim(),address:form.residentialAddress.trim(),serviceAddress:sameAddress?form.residentialAddress.trim():form.serviceAddress.trim(),dateOfBirth:form.dateOfBirth,guardianName:form.guardianName.trim(),guardianConsent,accepted,privacyAccepted,privacyVersion:PRIVACY_NOTICE_VERSION,documentIds:membershipDocuments.map(d=>d.id),donation:scholarshipEnabled?scholarshipAmount:0,expectedTotal:quote.total
+        }});
         if (applicationError) throw applicationError;
         try {
           await refreshUser();
         } catch (refreshError) {
           console.warn('Membership application saved, but the refreshed profile could not be loaded:', refreshError);
         }
-        const redirected = await startPaymentSetup();
-        if (!redirected) setComplete('membership-submitted');
+        sessionStorage.removeItem(`membership-application-draft:${user.id}`);
+        setComplete('membership-submitted');
         return;
       }
 
@@ -350,9 +351,7 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
               documentIds: membershipDocuments.map(document => document.id),
             } : undefined,
           }),
-          emailRedirectTo: wantsMembership
-            ? `${window.location.origin}/membership?continue=payment`
-            : `${window.location.origin}/`,
+          emailRedirectTo: `${window.location.origin}/membership-join`,
         },
       });
       if (error) {
@@ -398,6 +397,7 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
     );
   }
 
+  if(existingApplication&&!complete)return <main className="min-h-screen bg-slate-950 p-6"><section className="mx-auto max-w-lg space-y-4 rounded-2xl bg-white p-6"><h1 className="text-xl font-bold">Your membership is already in the portal</h1><p>View your existing application or membership instead of submitting another.</p><button onClick={()=>navigate('/membership')} className="rounded-lg bg-blue-700 px-4 py-3 text-white">View my membership</button></section></main>;
   if (complete) {
     const membershipCompleted = complete === 'membership-submitted';
     return (
@@ -413,19 +413,19 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
           </h1>
           <p className="mt-3 text-center text-sm leading-6 text-slate-600">
             {complete === 'confirm-email'
-              ? 'If this address can be activated, an email is on its way. New accounts receive a confirmation link; accounts already added by the club receive a verification link to choose a password.'
+              ? 'If this address can be activated, an email is on its way. New accounts receive a confirmation link; accounts already added by the club receive a verification link to choose a password. If you already use the portal, sign in with this same email or reset your password. Your existing account, membership and records will be kept.'
               : membershipCompleted
-                ? 'Your portal account is ready. Membership commences when approved by the committee, or 30 days after your complete application was submitted.'
+                ? 'Your application has been received. We will prepare and email your membership invoice shortly. Payment does not approve your application; membership approval remains a separate step.'
                 : 'Your account is ready. You have not applied for club membership and no membership payment will be taken.'}
           </p>
           <div className="mt-6 rounded-2xl bg-blue-50 p-4 text-sm leading-6 text-blue-950">
             {complete === 'confirm-email' && wantsMembership
               ? 'After activation, sign in and open Membership to confirm or finish your application and payment setup.'
               : wantsMembership
-              ? 'You can use the portal to manage your profile and follow your application. Where your membership includes aircraft self-booking, it becomes available after the membership fee is paid or waived.'
+              ? 'You can use the portal to manage your profile and follow your application. Where your membership includes aircraft self-booking, it becomes available once membership has commenced and the fee is paid or waived.'
               : 'You can manage your profile and use the portal features available to your account. You can apply for club membership later from the Membership tab.'}
           </div>
-          <button type="button" onClick={() => navigate(membershipCompleted ? '/membership' : '/')} className="mt-6 w-full rounded-xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-950">
+          <button type="button" onClick={() => navigate(membershipCompleted || user ? '/membership' : '/')} className="mt-6 w-full rounded-xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-950">
             {complete === 'confirm-email' ? 'Return to sign in' : 'Open the portal'}
           </button>
         </section>
@@ -446,8 +446,8 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
             {user
               ? `Applying as ${user.name}`
               : wantsMembership
-                ? 'Create your portal account and submit your membership application.'
-                : 'Create portal access without starting a club membership application.'}
+                ? 'Use your existing portal account, or create one if you are new. Matching visitor history will be linked after your email is verified.'
+                : 'First create and verify your portal account. Then review and submit your membership application. Already have an account? Sign in instead.'}
           </p>
         </div>
 
@@ -463,7 +463,7 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
           <div className="mt-7 min-h-[390px]">
             {step === 0 && wantsMembership && <div>
               <h2 className="text-xl font-bold">Choose your membership</h2>
-              <p className="mt-1 text-sm text-slate-600">Fees are annual, include GST and the first year is prorated to 30 June when membership commences.</p>
+              <p className="mt-1 text-sm text-slate-600">Fees are annual, include GST and the first year is prorated to 30 June when you apply.</p>
               <label className="mt-5 block text-sm font-medium">Date of birth <span className="text-red-600">*</span>
                 <input required type="date" autoComplete="bday" value={form.dateOfBirth} onChange={e => update('dateOfBirth', e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3" />
                 <span className="mt-1 block text-xs font-normal text-slate-500">
@@ -480,11 +480,11 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
 
             {step === detailsStep && <div>
               <h2 className="text-xl font-bold">{wantsMembership ? 'Tell us about you' : 'Your details'}</h2>
-              {user && <div className="mt-3 flex items-start gap-2 rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs leading-5 text-blue-900"><Check className="mt-0.5 h-4 w-4 shrink-0" /><span>Your portal details are prefilled. Changes to your name, phone, date of birth or residential address will be saved to your profile when you submit this application.</span></div>}
+              {user && <div className="mt-3 flex items-start gap-2 rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs leading-5 text-blue-900"><Check className="mt-0.5 h-4 w-4 shrink-0" /><span>Your portal details are prefilled. Changes to your name, mobile, date of birth or residential address will be saved to your profile when you submit this application.</span></div>}
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <label className="text-sm font-medium sm:col-span-2">Full name *<input autoComplete="name" value={form.name} onChange={e => update('name', e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3" /></label>
                 <label className="text-sm font-medium">Email *<span className="relative mt-1 block"><input type="email" autoComplete="email" value={form.email} readOnly={Boolean(user)} onChange={e => !user && update('email', e.target.value)} className={`w-full rounded-xl border border-slate-300 px-3 py-3 ${user ? 'bg-slate-100 pr-10 text-slate-600' : ''}`} />{user && <Lock aria-label="Login email cannot be changed here" className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />}</span>{user && <span className="mt-1 block text-xs font-normal text-slate-500">This is your verified login email and cannot be changed here.</span>}</label>
-                <label className="text-sm font-medium">Phone<input type="tel" autoComplete="tel" value={form.phone} onChange={e => update('phone', e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3" /></label>
+                <label className="text-sm font-medium">Mobile<input type="tel" autoComplete="mobile tel" value={form.phone} onChange={e => update('phone', e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3" /></label>
                 {!user && <><label className="text-sm font-medium">Password *<input type={showPassword ? 'text' : 'password'} autoComplete="new-password" minLength={12} value={form.password} onChange={e => update('password', e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3" /><span className="mt-1 block text-xs font-normal text-slate-500">Use at least 12 characters.</span></label>
                 <label className="text-sm font-medium">Confirm password *<input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={form.confirmPassword} onChange={e => update('confirmPassword', e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3" /></label>
                 <label className="flex items-center gap-2 text-xs sm:col-span-2"><input type="checkbox" checked={showPassword} onChange={e => setShowPassword(e.target.checked)} /> Show password</label></>}
@@ -520,35 +520,12 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
             </div>}
 
             {step === 3 && wantsMembership && <div>
-              <h2 className="text-xl font-bold">{financialProviders.financeEnabled ? 'Choose how to pay' : 'Payment setup unavailable'}</h2>
-              <p className="mt-1 text-sm text-slate-600">
-                {financialProviders.xero.postingAvailable
-                  ? 'No money is taken today. Your prorated invoice is created when membership commences.'
-                  : financialProviders.stripe.paymentsAvailable
-                    ? 'No money is taken today. Your saved payment authority is used when membership commences.'
-                    : 'Stripe and Xero are disconnected. You can still submit your application; no invoice or debit will be created until an administrator reconnects a financial service or waives the fee.'}
-              </p>
-              {financialProvidersLoading ? (
-                <div className="mt-4 flex items-center gap-2 rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
-                  <Loader2 className="h-4 w-4 animate-spin" /> Checking available payment methods…
-                </div>
-              ) : availablePaymentMethods.length > 0 && <div className="mt-4 grid gap-3">
-                {([
-                  ['becs', Landmark, 'Bank account (BECS)', 'Preferred · secure automatic payment'],
-                  ['invoice', ReceiptText, 'Invoice each year', 'Pay manually from the Xero invoice'],
-                  ['card', CreditCard, 'Card', 'Secure automatic card payment'],
-                ] as const)
-                  .filter(([value]) => availablePaymentMethods.includes(value))
-                  .map(([value, Icon, title, description]) => <button key={value} type="button" onClick={() => { setPaymentMethod(value); if (value === 'invoice') setAutoRenew(false); }} className={`flex items-center gap-3 rounded-2xl border-2 p-3 text-left ${paymentMethod === value ? 'border-blue-600 bg-blue-50' : 'border-slate-200'}`}><Icon className="h-5 w-5 text-blue-700" /><span><span className="block text-sm font-bold">{title}</span><span className="block text-xs text-slate-600">{description}</span></span></button>)}
-              </div>}
-              {financialProviders.stripe.paymentsAvailable && paymentMethod !== 'invoice' && <div className="mt-4 rounded-2xl border border-slate-200 p-4">
-                <label className="flex items-start gap-3 text-sm"><input type="checkbox" checked={autoRenew} onChange={e => setAutoRenew(e.target.checked)} className="mt-1" /><span><strong>Renew automatically each year</strong><span className="mt-1 block text-xs leading-5 text-slate-600">Payment is attempted on 1 July. If it fails, you have 60 days to pay before membership ceases. Aircraft self-booking is unavailable while unpaid.</span></span></label>
-                <label className="mt-4 flex items-start gap-3 text-sm"><input type="checkbox" checked={authorityAccepted} onChange={e => setAuthorityAccepted(e.target.checked)} className="mt-1" /><span>I authorise the club to securely save this payment method with Stripe and collect the initial membership invoice{autoRenew ? ' and future annual renewals after advance notice' : ''}. No payment is taken during setup.</span></label>
-              </div>}
-              {financialProviders.xero.postingAvailable && paymentMethod === 'invoice' && <p className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">A renewal invoice is raised before membership can cease. If it remains unpaid, available verified Xero prepaid credit may be applied first.</p>}
+              <h2 className="text-xl font-bold">Review your membership application</h2>
+              <p className="mt-2 text-sm leading-6 text-slate-600">Submitting prepares a membership invoice and emails it to your verified address. No card is charged and no automatic payment authority is created. Payment and membership approval are separate.</p>
+              {quote ? <dl className="mt-4 space-y-2 rounded-2xl bg-blue-50 p-4 text-sm text-blue-950"><div className="flex justify-between"><dt>Membership fee (prorated)</dt><dd>${Number(quote.fee).toFixed(2)}</dd></div><div className="flex justify-between"><dt>Scholarship contribution</dt><dd>${Number(quote.donation).toFixed(2)}</dd></div><div className="flex justify-between border-t border-blue-200 pt-2 font-bold"><dt>Total invoice</dt><dd>${Number(quote.total).toFixed(2)}</dd></div><p>Membership year ends {new Date(quote.yearEnd+'T00:00:00').toLocaleDateString('en-AU',{day:'numeric',month:'long',year:'numeric'})}. Payment instructions will be included on your invoice.</p></dl> : <p role="status" className="mt-4 text-sm">{quoteError||'Checking your membership fee…'}</p>}
               {scholarshipSettings.available && <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
                 <label className="flex items-center gap-3 text-sm font-semibold text-emerald-950"><input type="checkbox" checked={scholarshipEnabled} onChange={e => setScholarshipEnabled(e.target.checked)} /> Add an optional scholarship contribution</label>
-                {scholarshipEnabled && <label className="mt-3 block text-xs text-emerald-900">Annual contribution amount<input type="number" min={scholarshipSettings.minimumAmount} step="0.01" value={scholarshipAmount} onChange={e => setScholarshipAmount(Number(e.target.value))} className="mt-1 w-36 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-sm" /><span className="ml-2">Minimum ${scholarshipSettings.minimumAmount.toFixed(2)}</span></label>}
+                {scholarshipEnabled && <label className="mt-3 block text-xs text-emerald-900">One-off contribution amount<input type="number" min={scholarshipSettings.minimumAmount} step="0.01" value={scholarshipAmount} onChange={e => setScholarshipAmount(Number(e.target.value))} className="mt-1 w-36 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-sm" /><span className="ml-2">Minimum ${scholarshipSettings.minimumAmount.toFixed(2)}</span></label>}
               </div>}
               {!user && <div className="mt-4"><TurnstileWidget onToken={setCaptchaToken} /></div>}
             </div>}
@@ -557,7 +534,7 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
           <div className="mt-6 flex items-center justify-between gap-3 border-t border-slate-200 pt-5">
             <button type="button" onClick={() => step === 0 ? navigate(user ? '/membership' : '/') : setStep(step - 1)} className="inline-flex items-center gap-1 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100"><ChevronLeft className="h-4 w-4" />{step === 0 ? (user ? 'Back to portal' : 'Sign in') : 'Back'}</button>
             {step < finalStep ? <button type="button" onClick={() => validateStep() && setStep(step + 1)} className="inline-flex items-center gap-1 rounded-xl bg-slate-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-950">Continue<ChevronRight className="h-4 w-4" /></button>
-              : <button type="button" disabled={busy} onClick={() => void submit()} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50">{busy ? (user ? 'Submitting application…' : 'Creating account…') : <><Mail className="h-4 w-4" /> {wantsMembership ? 'Submit application' : 'Create portal account'}</>}</button>}
+              : <button type="button" disabled={busy || (Boolean(user) && (!quote || !!quoteError))} onClick={() => void submit()} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50">{busy ? (user ? 'Submitting application…' : 'Creating account…') : <><Mail className="h-4 w-4" /> {wantsMembership ? 'Submit application' : 'Create portal account'}</>}</button>}
           </div>
         </section>
       </div>

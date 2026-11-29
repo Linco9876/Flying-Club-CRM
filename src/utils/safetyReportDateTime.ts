@@ -45,6 +45,13 @@ const getTimeZoneOffsetMilliseconds = (date: Date, timeZone: string) => {
   return representedAsUtc - Math.floor(date.getTime() / 1000) * 1000;
 };
 
+export const safetyOccurrenceInputValue = (date?: Date, timeZone = DEFAULT_SAFETY_REPORT_TIME_ZONE) => {
+  if (!date) return '';
+  const p = getZonedDateTimeParts(date, timeZone);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}:${pad(p.second)}`;
+};
+
 const localDateTimePattern = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
 
 export const normaliseSafetyOccurrenceTimestamp = (

@@ -74,7 +74,7 @@ export const NotificationsSettings: React.FC<NotificationsSettingsProps> = ({ ca
     onFormChange();
   };
 
-  const Toggle = ({
+  const renderToggle = ({
     field,
     label,
     description,
@@ -98,7 +98,7 @@ export const NotificationsSettings: React.FC<NotificationsSettingsProps> = ({ ca
     </label>
   );
 
-  const UnavailableSetting = ({
+  const renderUnavailableSetting = ({
     label,
     description,
   }: {
@@ -118,7 +118,7 @@ export const NotificationsSettings: React.FC<NotificationsSettingsProps> = ({ ca
     </div>
   );
 
-  const ActiveWorkflow = ({
+  const renderActiveWorkflow = ({
     label,
     description,
   }: {
@@ -166,9 +166,20 @@ export const NotificationsSettings: React.FC<NotificationsSettingsProps> = ({ ca
           <p className="text-sm text-gray-500 mt-1">These are the system-wide channels available before each person applies their own preferences.</p>
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-          <Toggle field="in_app_notifications_enabled" label="In-app notifications" description="Show alerts in the notification bell inside the CRM." />
-          <UnavailableSetting label="Email notifications" description="No general notification email service is installed. Transactional emails continue through their own audited workflows." />
-          <UnavailableSetting label="SMS notifications" description="No SMS delivery provider is installed, so this cannot be enabled yet." />
+          {renderToggle({
+    field: "in_app_notifications_enabled",
+    label: "In-app notifications",
+    description: "Show alerts in the notification bell inside the CRM."
+})}
+          {renderToggle({
+    field: "email_notifications_enabled",
+    label: "Personal booking emails",
+    description: "Allow booking emails for members and instructors who opt in."
+})}
+          {renderUnavailableSetting({
+    label: "SMS notifications",
+    description: "No SMS delivery provider is installed, so this cannot be enabled yet."
+})}
         </div>
       </section>
 
@@ -181,14 +192,44 @@ export const NotificationsSettings: React.FC<NotificationsSettingsProps> = ({ ca
           <p className="text-sm text-gray-500 mt-1">Control booking lifecycle messages for students, pilots, instructors and admin staff.</p>
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          <Toggle field="booking_confirmation_enabled" label="Booking confirmations" description="Notify participants when a booking is created." />
-          <Toggle field="booking_change_notification_enabled" label="Booking changes" description="Notify participants when times, aircraft, instructor or status change." />
-          <Toggle field="cancellation_notification_enabled" label="Cancellations" description="Notify affected people when a booking is cancelled." />
-          <Toggle field="waitlist_notification_enabled" label="Waitlist movement" description="Notify people when a waitlisted booking is promoted or blocked by a conflict." />
-          <Toggle field="approval_request_notification_enabled" label="Approval requests" description="Notify instructors and admins when a booking or training action needs approval." />
-          <ActiveWorkflow label="Guest booking emails" description="Casual guests receive a confirmation and a day-prior email reminder. The reminder is suppressed when confirmation was sent in the previous 12 hours." />
-          <UnavailableSetting label="Member timed reminders" description="General member 24-hour and 2-hour reminder controls are not installed yet. Guest/casual reminders run through their dedicated audited workflow." />
-          <UnavailableSetting label="Instructor absence messages" description="Availability changes affect booking checks immediately; participant messaging is not automated yet." />
+          {renderToggle({
+    field: "booking_confirmation_enabled",
+    label: "Booking confirmations",
+    description: "Notify participants when a booking is created."
+})}
+          {renderToggle({
+    field: "booking_change_notification_enabled",
+    label: "Booking changes",
+    description: "Notify participants when times, aircraft, instructor or status change."
+})}
+          {renderToggle({
+    field: "cancellation_notification_enabled",
+    label: "Cancellations",
+    description: "Notify affected people when a booking is cancelled."
+})}
+          {renderToggle({
+    field: "waitlist_notification_enabled",
+    label: "Waitlist movement",
+    description: "Notify people when a waitlisted booking is promoted or blocked by a conflict."
+})}
+          {renderToggle({
+    field: "approval_request_notification_enabled",
+    label: "Approval requests",
+    description: "Notify instructors and admins when a booking or training action needs approval."
+})}
+          {renderActiveWorkflow({
+    label: "Guest booking emails",
+    description: "Casual guests receive a confirmation and a day-prior email reminder. The reminder is suppressed when confirmation was sent in the previous 12 hours."
+})}
+          {renderToggle({
+    field: "booking_reminder_24h_enabled",
+    label: "Day-before booking email",
+    description: "Send the reminder to booked pilots and instructors who select booking emails in their Notification Preferences."
+})}
+          {renderUnavailableSetting({
+    label: "Instructor absence messages",
+    description: "Availability changes affect booking checks immediately; participant messaging is not automated yet."
+})}
         </div>
       </section>
 
@@ -201,9 +242,20 @@ export const NotificationsSettings: React.FC<NotificationsSettingsProps> = ({ ca
           <p className="text-sm text-gray-500 mt-1">Keep aircraft, defect and safety notifications visible before they become operational surprises.</p>
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          <Toggle field="maintenance_alert_enabled" label="Maintenance alerts" description="Notify staff when aircraft maintenance milestones are coming due." />
-          <Toggle field="defect_report_notification_enabled" label="Defect reports" description="Notify maintenance/admin staff about defect-related grounding and maintenance events." />
-          <UnavailableSetting label="Safety report messages" description="Safety reports remain visible in the safety workflow; a separate automatic alert sender is not installed." />
+          {renderToggle({
+    field: "maintenance_alert_enabled",
+    label: "Maintenance alerts",
+    description: "Notify staff when aircraft maintenance milestones are coming due."
+})}
+          {renderToggle({
+    field: "defect_report_notification_enabled",
+    label: "Defect reports",
+    description: "Notify maintenance/admin staff about defect-related grounding and maintenance events."
+})}
+          {renderUnavailableSetting({
+    label: "Safety report messages",
+    description: "Safety reports remain visible in the safety workflow; a separate automatic alert sender is not installed."
+})}
         </div>
         <p className="text-sm text-gray-500">Maintenance warning thresholds are configured once in Maintenance settings, where the hourly maintenance job uses them.</p>
       </section>
@@ -217,8 +269,14 @@ export const NotificationsSettings: React.FC<NotificationsSettingsProps> = ({ ca
           <p className="text-sm text-gray-500 mt-1">Settings for keeping pilot records, training records and flight logs from quietly going stale.</p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <UnavailableSetting label="Currency expiry messages" description="Expiry status is enforced in safety checks, but scheduled expiry notifications are not installed." />
-          <UnavailableSetting label="Overdue flight-record messages" description="Outstanding records are visible in the training workflow; timed reminder delivery is not installed." />
+          {renderUnavailableSetting({
+    label: "Currency expiry messages",
+    description: "Expiry status is enforced in safety checks, but scheduled expiry notifications are not installed."
+})}
+          {renderUnavailableSetting({
+    label: "Overdue flight-record messages",
+    description: "Outstanding records are visible in the training workflow; timed reminder delivery is not installed."
+})}
         </div>
       </section>
 
@@ -231,8 +289,14 @@ export const NotificationsSettings: React.FC<NotificationsSettingsProps> = ({ ca
           <p className="text-sm text-gray-500 mt-1">Scheduled and delayed delivery features only appear as editable controls after their jobs are installed.</p>
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          <UnavailableSetting label="Daily operations digest" description="No scheduled digest job is installed." />
-          <UnavailableSetting label="Quiet-hours queue" description="The CRM does not yet have a delayed-delivery queue, so in-app alerts appear immediately." />
+          {renderUnavailableSetting({
+    label: "Daily operations digest",
+    description: "No scheduled digest job is installed."
+})}
+          {renderUnavailableSetting({
+    label: "Quiet-hours queue",
+    description: "The CRM does not yet have a delayed-delivery queue, so in-app alerts appear immediately."
+})}
         </div>
       </section>
 

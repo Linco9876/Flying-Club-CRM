@@ -50,7 +50,7 @@ export const AircraftList: React.FC = () => {
   );
 
   const handleAddAircraft = async (aircraftData: Omit<Aircraft, 'id' | 'defects'>) => {
-    await addAircraft(aircraftData);
+    await addAircraft({ ...aircraftData, duplicatedFromAircraftId: duplicatingAircraft?.id });
     setShowAircraftForm(false);
   };
 
@@ -229,7 +229,7 @@ export const AircraftList: React.FC = () => {
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
         {visibleAircraft.map(aircraftItem => (
           <div key={aircraftItem.id} className={`rounded-lg border p-6 shadow-md transition-shadow hover:shadow-lg ${
             aircraftItem.isArchived
@@ -237,7 +237,7 @@ export const AircraftList: React.FC = () => {
               : 'border-gray-200 bg-white'
           }`}>
             <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center space-x-3">
+              <div className="flex items-center gap-3 min-w-0">
                 <div className="flex h-16 w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white/85 p-1 shadow-sm dark:border-slate-600 dark:bg-slate-800/90">
                   {getAircraftIconSrc(aircraftItem.iconKey) ? (
                     <img
@@ -249,8 +249,8 @@ export const AircraftList: React.FC = () => {
                     <Plane className="h-6 w-6 text-blue-600" />
                   )}
                 </div>
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900">{aircraftItem.registration}</h3>
+                <div className="min-w-0">
+                  <h3 className="break-words text-lg font-semibold text-gray-900">{aircraftItem.registration}</h3>
                   <p className="text-sm text-gray-600">{aircraftItem.make} {aircraftItem.model}</p>
                 </div>
               </div>
@@ -374,11 +374,12 @@ export const AircraftList: React.FC = () => {
                 </div>
               )}
 
-              <div className="flex justify-end pt-2" ref={openMenuId === aircraftItem.id ? menuRef : undefined}>
+              <div className="flex items-center justify-between gap-2 pt-2" ref={openMenuId === aircraftItem.id ? menuRef : undefined}>
+                <button type="button" onClick={() => navigate(`/aircraft/${aircraftItem.id}?tab=pricing`)} className="min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-slate-800">Pricing & levies</button>
                 <div className="relative">
                   <button
                     onClick={() => setOpenMenuId(openMenuId === aircraftItem.id ? null : aircraftItem.id)}
-                    className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors"
+                    className="min-h-11 min-w-11 flex items-center justify-center rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors"
                     aria-label="Actions"
                   >
                     <MoreVertical className="h-4 w-4" />

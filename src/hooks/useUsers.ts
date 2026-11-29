@@ -1,3 +1,6 @@
+import { readEmergencyContact } from '../utils/memberProfileReadFields';
+import { promptInstructorSetup } from '../lib/instructorSetupEvent';
+import { loadPagedQuery } from '../utils/trainingRecordQueries';
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { User, UserRole } from '../types';
@@ -43,16 +46,16 @@ export const useUsers = (enabled = true) => {
       if (!usersCache) {
         setLoading(true);
       }
-      const { data: usersData, error: fetchError } = await supabase
+      const { data: usersData, error: fetchError } = await loadPagedQuery((from, to) => supabase
         .from('users')
         .select('*')
-        .order('name');
+        .order('name').order('id').range(from, to));
 
       if (fetchError) throw fetchError;
 
-      const { data: rolesData, error: rolesError } = await supabase
+      const { data: rolesData, error: rolesError } = await loadPagedQuery((from, to) => supabase
         .from('user_roles')
-        .select('user_id, role');
+        .select('user_id, role').order('user_id').order('role').range(from, to));
 
       if (rolesError) {
         console.warn('Could not load user role assignments; falling back to primary user roles.', rolesError);
@@ -85,11 +88,7 @@ export const useUsers = (enabled = true) => {
           workPhone: u.work_phone,
           address: u.address,
           dateOfBirth: u.date_of_birth ? new Date(u.date_of_birth) : undefined,
-          emergencyContact: u.emergency_contact_name ? {
-            name: u.emergency_contact_name,
-            phone: u.emergency_contact_phone || '',
-            relationship: u.emergency_contact_relationship || ''
-          } : undefined,
+          emergencyContact: readEmergencyContact(u),
           preferredAircraftId: u.preferred_aircraft_id,
           avatar: u.avatar_url,
           coverPhoto: u.cover_url,
@@ -194,6 +193,7 @@ export const useUsers = (enabled = true) => {
 
       await fetchUsers();
       toast.success(`${role} role added successfully`);
+      promptInstructorSetup(userId, users.find(u => u.id === userId)?.name || 'Instructor', existingRoles, nextRoles);
     } catch (err) {
       console.error('Error adding role:', err);
       toast.error('Failed to add role');
@@ -269,6 +269,8 @@ export const useUsers = (enabled = true) => {
 
       await fetchUsers();
       toast.success('User roles updated successfully');
+      const previous = users.find(u => u.id === userId);
+      promptInstructorSetup(userId, previous?.name || 'Instructor', previous?.roles || (previous ? [previous.role] : []), uniqueRoles);
     } catch (err) {
       console.error('Error setting user roles:', err);
       toast.error('Failed to update user roles');

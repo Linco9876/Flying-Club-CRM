@@ -343,13 +343,13 @@ export const Dashboard: React.FC = () => {
               iconBg="bg-emerald-100"
               subtitle={stats.nextBooking ? `${format(stats.nextBooking.startTime, timePattern)} · ${stats.nextBooking.aircraftRegistration}` : 'No upcoming bookings'}
             />
-            <StatCard
-              title="Credit"
+            {stats.myCreditVisible && <StatCard
+              title="Prepaid credit"
               value={formatCurrency(stats.myPrepaidBalance)}
               icon={<DollarSign className="h-6 w-6 text-orange-600" />}
               iconBg="bg-orange-100"
-              subtitle="Account balance"
-            />
+              subtitle="Xero overpayments and prepayments"
+            />}
             <StatCard
               title="Available Aircraft"
               value={stats.serviceableAircraft}

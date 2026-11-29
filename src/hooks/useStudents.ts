@@ -1,3 +1,5 @@
+import { readEmergencyContact, readMemberBirthdate } from '../utils/memberProfileReadFields';
+import { loadPagedQuery } from '../utils/trainingRecordQueries';
 import { assessMemberMedicals, type MedicalRecord } from '../utils/medicalRecords';
 import { MEDICALS_UPDATED } from './useMedicalRecords';
 import { useCallback, useState, useEffect } from 'react';
@@ -125,14 +127,14 @@ export const useStudents = (options?: UseStudentsOptions) => {
         trainingSettingsResult,
         medicalsResult,
       ] = await Promise.all([
-        usersQuery,
-        studentsQuery,
-        endorsementsQuery,
-        licencesQuery,
-        rolesQuery,
-        courseEnrolmentsQuery,
+        loadPagedQuery((from, to) => usersQuery.order('id').range(from, to)),
+        loadPagedQuery((from, to) => studentsQuery.order('id').range(from, to)),
+        loadPagedQuery((from, to) => endorsementsQuery.order('id').range(from, to)),
+        loadPagedQuery((from, to) => licencesQuery.order('id').range(from, to)),
+        loadPagedQuery((from, to) => rolesQuery.order('user_id').order('role').range(from, to)),
+        loadPagedQuery((from, to) => courseEnrolmentsQuery.order('id').range(from, to)),
         supabase.from('training_syllabus_settings').select('medical_types').maybeSingle(),
-        medicalsQuery,
+        loadPagedQuery((from, to) => medicalsQuery.order('id').range(from, to)),
       ]);
 
       const { data: usersData, error: usersError } = usersResult;
@@ -235,11 +237,8 @@ export const useStudents = (options?: UseStudentsOptions) => {
                           : userRoles.includes('instructor') ? 'instructor'
                           : userRoles.includes('pilot') ? 'pilot'
                           : 'student';
-        const dateOfBirth = studentData?.date_of_birth
-          ? new Date(studentData.date_of_birth)
-          : user.date_of_birth
-            ? new Date(user.date_of_birth)
-            : undefined;
+        const birthdate = readMemberBirthdate(user, studentData);
+        const dateOfBirth = birthdate ? new Date(birthdate) : undefined;
         const medicalRequirement = resolveMedicalRequirement({
           roles: userRoles as UserRole[],
           dateOfBirth,
@@ -277,15 +276,7 @@ export const useStudents = (options?: UseStudentsOptions) => {
           lastFlightReview: studentData?.last_raaus_bfr_date ? new Date(studentData.last_raaus_bfr_date) : studentData?.last_flight_review ? new Date(studentData.last_flight_review) : undefined,
           occupation: studentData?.occupation,
           alternatePhone: studentData?.alternate_phone,
-          emergencyContact: studentData?.emergency_contact_name ? {
-            name: studentData.emergency_contact_name,
-            phone: studentData.emergency_contact_phone || '',
-            relationship: studentData.emergency_contact_relationship || ''
-          } : user.emergency_contact_name ? {
-            name: user.emergency_contact_name,
-            phone: user.emergency_contact_phone || '',
-            relationship: user.emergency_contact_relationship || ''
-          } : undefined,
+          emergencyContact: readEmergencyContact(user, studentData),
           dateOfBirth,
           preferredAircraftId: user.preferred_aircraft_id,
           isSeniorInstructor: user.is_senior_instructor || userRoles.includes('senior_instructor'),
@@ -732,6 +723,12 @@ export const useStudents = (options?: UseStudentsOptions) => {
   }, [fetchStudents]);
 
   useEffect(() => { window.addEventListener(MEDICALS_UPDATED, fetchStudents); return () => window.removeEventListener(MEDICALS_UPDATED, fetchStudents); }, [fetchStudents]);
+
+  useEffect(() => {
+    const refresh = () => { studentsCache = null; void fetchStudents(); };
+    window.addEventListener('bfc:member-profile-updated', refresh);
+    return () => window.removeEventListener('bfc:member-profile-updated', refresh);
+  }, [fetchStudents]);
 
   return {
     students,

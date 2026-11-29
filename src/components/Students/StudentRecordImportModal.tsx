@@ -1,3 +1,5 @@
+import { loadPagedQuery } from '../../utils/trainingRecordQueries';
+import { loadBatchedQuery } from '../../utils/trainingRecordQueries';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -499,25 +501,25 @@ export const StudentRecordImportModal: React.FC<StudentRecordImportModalProps> =
       let exportRows: Array<Record<string, string>> = [];
 
       if (recordType === 'lesson') {
-        const { data: records, error: recordsError } = await supabase
+        const { data: records, error: recordsError } = await loadPagedQuery((from, to) => supabase
           .from('training_records')
           .select('id,date,lesson_id,registration,aircraft_type,dual_time_min,solo_time_min,comments,formal_briefing,next_lesson,student_ack,source_instructor_name,source_organisation,source_reference,instructor_id,criteria_grades,flight_review_result,flight_review_notes')
           .eq('student_id', studentId)
           .eq('course_id', identity.course.id)
-          .order('date', { ascending: true });
+          .order('date', { ascending: true }).order('id').range(from, to));
         if (recordsError) throw recordsError;
 
         const recordIds = (records || []).map(record => record.id);
         const instructorIds = [...new Set((records || []).map(record => record.instructor_id).filter(Boolean))];
         const [assessmentsResult, instructorsResult] = await Promise.all([
           recordIds.length
-            ? supabase
+            ? loadBatchedQuery(recordIds, (batchIds, from, to) => supabase
                 .from('student_matrix_assessments')
                 .select('training_record_id,matrix_row_id,achieved_standard,comments')
-                .in('training_record_id', recordIds)
+                .in('training_record_id', batchIds).order('id').range(from, to))
             : Promise.resolve({ data: [], error: null }),
           instructorIds.length
-            ? supabase.from('users').select('id,name,email').in('id', instructorIds)
+            ? loadBatchedQuery(instructorIds, (batchIds, from, to) => supabase.from('users').select('id,name,email').in('id', batchIds).order('id').range(from, to))
             : Promise.resolve({ data: [], error: null }),
         ]);
         if (assessmentsResult.error) throw assessmentsResult.error;
@@ -580,16 +582,16 @@ export const StudentRecordImportModal: React.FC<StudentRecordImportModalProps> =
           return row;
         });
       } else if (recordType === 'exam') {
-        const { data: exams, error } = await supabase
+        const { data: exams, error } = await loadPagedQuery((from, to) => supabase
           .from('student_exam_results')
           .select('id,exam_date,exam_id,exam_name,score,pass_mark,notes,kdr_completed,source_instructor_name,source_organisation,source_reference,instructor_id')
           .eq('student_id', studentId)
           .eq('course_id', identity.course.id)
-          .order('exam_date', { ascending: true });
+          .order('exam_date', { ascending: true }).order('id').range(from, to));
         if (error) throw error;
         const instructorIds = [...new Set((exams || []).map(exam => exam.instructor_id).filter(Boolean))];
         const { data: instructorRows, error: instructorsError } = instructorIds.length
-          ? await supabase.from('users').select('id,name,email').in('id', instructorIds)
+          ? await loadBatchedQuery(instructorIds, (batchIds, from, to) => supabase.from('users').select('id,name,email').in('id', batchIds).order('id').range(from, to))
           : { data: [], error: null };
         if (instructorsError) throw instructorsError;
         const instructors = new Map((instructorRows || []).map(instructor => [
@@ -609,30 +611,30 @@ export const StudentRecordImportModal: React.FC<StudentRecordImportModalProps> =
           kdr_completed: exam.kdr_completed ? 'Yes' : 'No',
         }));
       } else {
-        const { data: reviews, error: reviewsError } = await supabase
+        const { data: reviews, error: reviewsError } = await loadPagedQuery((from, to) => supabase
           .from('flight_review_records')
           .select('id,review_date,status,external_examiner_name,external_examiner_identifier,external_examiner_organisation,reviewer_user_id,registration,aircraft_type,aircraft_group,ground_minutes,flight_minutes,candidate_objectives,reviewer_summary,remedial_plan,minimums_override_reason,emergency_plan_confirmed,logbook_entry_confirmed,authority_submission_confirmed,candidate_ack,next_review_due,source_reference,assessment_details')
           .eq('candidate_id', studentId)
           .eq('template_course_id', identity.course.id)
-          .order('review_date', { ascending: true });
+          .order('review_date', { ascending: true }).order('id').range(from, to));
         if (reviewsError) throw reviewsError;
         const reviewIds = (reviews || []).map(review => review.id);
         const reviewerIds = [...new Set((reviews || []).map(review => review.reviewer_user_id).filter(Boolean))];
         const [itemsResult, reviewersResult, attachmentsResult] = await Promise.all([
           reviewIds.length
-            ? supabase
+            ? loadBatchedQuery(reviewIds, (batchIds, from, to) => supabase
                 .from('flight_review_record_items')
                 .select('review_record_id,template_item_key,result,notes')
-                .in('review_record_id', reviewIds)
+                .in('review_record_id', batchIds).order('id').range(from, to))
             : Promise.resolve({ data: [], error: null }),
           reviewerIds.length
-            ? supabase.from('users').select('id,name,email').in('id', reviewerIds)
+            ? loadBatchedQuery(reviewerIds, (batchIds, from, to) => supabase.from('users').select('id,name,email').in('id', batchIds).order('id').range(from, to))
             : Promise.resolve({ data: [], error: null }),
           reviewIds.length
-            ? supabase
+            ? loadBatchedQuery(reviewIds, (batchIds, from, to) => supabase
                 .from('flight_review_attachments')
                 .select('review_record_id,category,file_name')
-                .in('review_record_id', reviewIds)
+                .in('review_record_id', batchIds).order('id').range(from, to))
             : Promise.resolve({ data: [], error: null }),
         ]);
         if (itemsResult.error) throw itemsResult.error;

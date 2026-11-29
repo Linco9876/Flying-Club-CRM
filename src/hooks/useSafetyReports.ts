@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { usePageLoadState } from '../context/PageLoadContext';
 import { useLatestEffect } from './useLatestEffect';
 import { normaliseSafetyOccurrenceTimestamp } from '../utils/safetyReportDateTime';
+import { loadPagedQuery } from '../utils/trainingRecordQueries';
 
 export type SafetyReportType = 'incident' | 'hazard' | 'risk_assessment' | 'near_miss' | 'accident';
 export type SafetyReportSeverity = 'low' | 'medium' | 'high' | 'critical';
@@ -38,6 +39,7 @@ export interface SafetyReport {
   closedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
+  revision: number;
 }
 
 export interface CreateSafetyReportData {
@@ -86,23 +88,14 @@ export const useSafetyReports = (options?: UseSafetyReportsOptions) => {
   const fetchReports = async () => {
     try {
       setLoading(true);
-      let query = supabase
-        .from('safety_reports')
-        .select('*, reporter:users!safety_reports_reporter_id_fkey(name), category:safety_report_categories(name), aircraft:aircraft(registration)')
-        .order('occurrence_at', { ascending: false, nullsFirst: false })
-        .order('created_at', { ascending: false });
-
-      if ((user?.role === 'student' || user?.role === 'pilot') && user.id) {
-        query = query.or(`reporter_id.eq.${user.id},involved_user_ids.cs.{${user.id}}`);
-      }
-
-      const { data, error } = await query;
+      const { data, error } = await loadPagedQuery((from, to) =>
+        supabase.rpc('list_visible_safety_reports').range(from, to));
 
       if (error) throw error;
       const mappedReports = (data || []).map((report: any) => ({
         id: report.id,
-        reporterId: report.reporter_id,
-        reporterName: report.reporter?.name || 'Unknown',
+        reporterId: report.reporter_id || (report.is_own_report ? user?.id : '') || '',
+        reporterName: report.reporter?.name || '',
         categoryId: report.category_id || undefined,
         categoryName: report.category?.name || undefined,
         aircraftId: report.aircraft_id || undefined,
@@ -125,7 +118,8 @@ export const useSafetyReports = (options?: UseSafetyReportsOptions) => {
         assignedTo: report.assigned_to || undefined,
         closedAt: report.closed_at ? new Date(report.closed_at) : undefined,
         createdAt: new Date(report.created_at),
-        updatedAt: new Date(report.updated_at)
+        updatedAt: new Date(report.updated_at),
+        revision: report.revision ?? 0
       }));
 
       setReports(mappedReports);
@@ -150,13 +144,16 @@ export const useSafetyReports = (options?: UseSafetyReportsOptions) => {
     fetchReports();
   }, [enabled, user?.id, user?.role]);
 
-  const createReport = async (report: CreateSafetyReportData) => {
+  const createReport = async (report: CreateSafetyReportData, uploadsPending = false) => {
     if (!user) throw new Error('You must be signed in to submit a report');
     const category = categories.find(item => item.id === report.categoryId);
     const assignedTo = settings.autoAssignIncidents
       ? category?.defaultAssignee || settings.defaultSafetyOfficer
       : null;
+    const id = crypto.randomUUID();
     const { error } = await supabase.from('safety_reports').insert({
+      id,
+      uploads_pending: uploadsPending,
       reporter_id: user.id,
       category_id: report.categoryId || null,
       report_type: report.reportType,
@@ -182,21 +179,39 @@ export const useSafetyReports = (options?: UseSafetyReportsOptions) => {
     if (error) throw error;
     await fetchReports();
     toast.success('Safety report submitted');
+    return id;
+  };
+
+  const saveChanges = async (id: string, revision: number, changes: Record<string, unknown>) => {
+    const { data, error } = await supabase.from('safety_reports').update(changes)
+      .eq('id', id).eq('revision', revision).select('id').maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error('This report has changed or you no longer have permission to edit it. Reopen the report before saving.');
+    await fetchReports();
+    toast.success('Safety report updated; changes saved to audit history');
+  };
+
+  const updateReport = async (report: SafetyReport, input: CreateSafetyReportData, assignedTo: string) => {
+    await saveChanges(report.id, report.revision, {
+      category_id: input.categoryId || null, report_type: input.reportType,
+      severity: input.severity, title: input.title.trim(), description: input.description.trim(),
+      location: input.location || null,
+      occurrence_at: normaliseSafetyOccurrenceTimestamp(input.occurrenceAt, input.occurrenceTimeZone) || null,
+      aircraft_id: input.aircraftId || null, phase_of_flight: input.phaseOfFlight || null,
+      witnesses: input.witnesses || null, immediate_actions: input.immediateActions || null,
+      corrective_action: input.correctiveAction || null, injury_reported: input.injuryReported ?? false,
+      damage_reported: input.damageReported ?? false, reportable_to_authority: input.reportableToAuthority ?? false,
+      involved_user_ids: input.involvedUserIds || [], assigned_to: assignedTo.trim() || null,
+    });
   };
 
   const updateStatus = async (id: string, status: SafetyReportStatus) => {
-    const { error } = await supabase
-      .from('safety_reports')
-      .update({
-        status,
-        closed_at: status === 'closed' ? new Date().toISOString() : null,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', id);
-    if (error) throw error;
-    await fetchReports();
-    toast.success('Safety report updated');
+    const report = reports.find(item => item.id === id);
+    if (!report) throw new Error('Reopen the report before updating it.');
+    await saveChanges(id, report.revision, {
+      status, closed_at: status === 'closed' ? new Date().toISOString() : null,
+    });
   };
 
-  return { reports, loading, error, createReport, updateStatus, refetch: fetchReports };
+  return { reports, loading, error, createReport, updateReport, updateStatus, refetch: fetchReports };
 };

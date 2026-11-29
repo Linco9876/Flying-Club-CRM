@@ -27,6 +27,7 @@ export const getCourseFlightTestCompletion = <TRecord extends CourseFlightTestRe
   resolveLessonId: (record: TRecord) => string | undefined,
 ): CourseFlightTestCompletion => {
   const lessonIndexById = new Map(lessons.map((lesson, index) => [lesson.id, index]));
+  const passedTestIds = new Set<string>();
   let passedFlightTestLessonIndex = -1;
 
   for (const record of records) {
@@ -36,17 +37,36 @@ export const getCourseFlightTestCompletion = <TRecord extends CourseFlightTestRe
     const lessonIndex = lessonId ? lessonIndexById.get(lessonId) : undefined;
     if (lessonIndex === undefined || !lessons[lessonIndex]?.isFlightTest) continue;
 
+    passedTestIds.add(lessons[lessonIndex].id);
+
     passedFlightTestLessonIndex = Math.max(passedFlightTestLessonIndex, lessonIndex);
   }
 
   return {
-    completedByFlightTest: passedFlightTestLessonIndex >= 0,
+    completedByFlightTest: passedFlightTestLessonIndex >= 0
+      && lessons.filter(lesson => lesson.isFlightTest).every(lesson => passedTestIds.has(lesson.id)),
     passedFlightTestLessonIndex,
     inferredPassedLessonIds: new Set(
       passedFlightTestLessonIndex >= 0
-        ? lessons.slice(0, passedFlightTestLessonIndex + 1).map(lesson => lesson.id)
+        ? lessons.slice(0, passedFlightTestLessonIndex + 1)
+          .filter(lesson => !lesson.isFlightTest || passedTestIds.has(lesson.id)).map(lesson => lesson.id)
         : [],
     ),
+  };
+};
+
+/** Lesson coverage or criteria alone cannot substitute for a required flight test. */
+export const getCourseCompletionStatus = (
+  lessons: CourseFlightTestLessonRef[],
+  completedByFlightTest: boolean,
+  completedByConfiguredRule: boolean,
+  calculatedPercentage: number,
+) => {
+  const awaitingFlightTest = lessons.some(lesson => lesson.isFlightTest) && !completedByFlightTest;
+  return {
+    isComplete: completedByFlightTest || (!awaitingFlightTest && completedByConfiguredRule),
+    percentage: completedByFlightTest ? 100 : Math.min(awaitingFlightTest ? 99 : 100, calculatedPercentage),
+    awaitingFlightTest,
   };
 };
 

@@ -1,3 +1,6 @@
+import { getTrainingRecordInstructorName } from '../../utils/trainingRecordInstructor';
+import { loadBatchedQuery, loadPagedQuery } from '../../utils/trainingRecordQueries';
+import { isLessonRecord } from "../../utils/lessonRecordVisibility";
 import React, { useMemo, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useLatestEffect } from '../../hooks/useLatestEffect';
@@ -17,7 +20,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useTrainingModules } from '../../context/TrainingModulesContext';
-import { shouldUseCompactLessonRecord } from '../../utils/lessonRecordPresentation';
+import { isImportedLockedRecord, shouldUseCompactLessonRecord } from '../../utils/lessonRecordPresentation';
 import { AcknowledgedLessonSummary } from './AcknowledgedLessonSummary';
 
 const competenceColors: Record<string, string> = {
@@ -117,7 +120,7 @@ const RecordRow: React.FC<RecordRowProps> = ({ record, instructorName, lessonNam
   const detailsOpen = expanded;
 
   if (shouldUseCompactLessonRecord(record, {
-    detailsExpanded: false,
+    detailsExpanded: expanded,
     requiresAcknowledgement,
     viewerCanExpand: false,
   })) {
@@ -126,6 +129,7 @@ const RecordRow: React.FC<RecordRowProps> = ({ record, instructorName, lessonNam
         record={record}
         instructorName={instructorName}
         lessonName={lessonName}
+        onExpand={isImportedLockedRecord(record) && !record.studentAck && requiresAcknowledgement ? () => setExpanded(true) : undefined}
       />
     );
   }
@@ -158,15 +162,15 @@ const RecordRow: React.FC<RecordRowProps> = ({ record, instructorName, lessonNam
           </div>
           <div className="flex items-center gap-3 mt-1">
             <span className="truncate text-xs font-semibold text-blue-700">{lessonName}</span>
-            <span className="text-xs text-gray-500">Dual {dualHrs}h</span>
-            <span className="text-xs text-gray-500">Solo {soloHrs}h</span>
+            <span className="text-xs text-gray-500">{record.groundSessionLogId ? `Ground ${((record.groundTimeMin || 0) / 60).toFixed(1)}h` : `Dual ${dualHrs}h`}</span>
+            {!record.groundSessionLogId && <span className="text-xs text-gray-500">Solo {soloHrs}h</span>}
             {record.lessonCodes.length > 0 && (
               <span className="text-xs text-gray-500">{record.lessonCodes.join(', ')}</span>
             )}
           </div>
         </div>
         <div className="flex items-center gap-3 flex-shrink-0">
-          <StatusBadge status={record.status} studentAck={record.studentAck} />
+          <span>{isImportedLockedRecord(record) ? 'Imported - locked' : <StatusBadge status={record.status} studentAck={record.studentAck} />}</span>
           {detailsOpen ? (
             <ChevronUp className="h-4 w-4 text-gray-400" />
           ) : (
@@ -326,22 +330,33 @@ export const StudentTrainingRecords: React.FC = () => {
     if (!user?.id) return;
     setLoading(true);
     try {
-      const { data: recordsData, error } = await supabase
+      const { data: fetchedRecords, error } = await loadPagedQuery((from, to) => supabase
         .from('training_records')
         .select('*')
         .eq('student_id', user.id)
         .in('status', ['submitted', 'locked'])
-        .order('date', { ascending: false });
+        .order('date', { ascending: false }).order('id').range(from, to));
 
       if (error) throw error;
 
-      const recordIds = (recordsData || []).map(r => r.id);
+      const recordsData = (fetchedRecords || []).filter(r => isLessonRecord({
+        isFlightReview: r.is_flight_review,
+        flightReviewRecordId: r.flight_review_record_id,
+        lessonId: r.lesson_id,
+      }));
+      const recordIds = recordsData.map(r => r.id);
       const { data: seqData } = recordIds.length > 0
-        ? await supabase
+        ? await loadBatchedQuery(recordIds, (batchIds, from, to) => supabase
             .from('training_sequence_results')
             .select('*')
-            .in('training_record_id', recordIds)
+            .in('training_record_id', batchIds).order('id').range(from, to))
         : { data: [] };
+
+      const bookingIds = [...new Set(recordsData.map(r => r.booking_id).filter(Boolean))];
+      const { data: bookingRows, error: bookingError } = await loadBatchedQuery(bookingIds, (ids, from, to) => supabase
+        .from('bookings').select('id,instructor_id,supervising_instructor_id').in('id', ids).order('id').range(from, to));
+      if (bookingError) throw bookingError;
+      const bookingInstructors = new Map((bookingRows || []).map(row => [row.id, row.instructor_id || row.supervising_instructor_id || null]));
 
       const seqMap = new Map<string, TrainingSequenceResult[]>();
       (seqData || []).forEach(sr => {
@@ -362,6 +377,8 @@ export const StudentTrainingRecords: React.FC = () => {
         studentId: r.student_id,
         bookingId: r.booking_id,
         flightLogId: r.flight_log_id,
+        groundSessionLogId: r.ground_session_log_id,
+        groundTimeMin: r.ground_time_min ?? 0,
         courseId: r.course_id,
         lessonId: r.lesson_id,
         date: fromDateOnly(r.date),
@@ -369,6 +386,7 @@ export const StudentTrainingRecords: React.FC = () => {
         aircraftType: r.aircraft_type,
         registration: r.registration,
         instructorId: r.instructor_id,
+        bookingInstructorId: bookingInstructors.get(r.booking_id),
         dualTimeMin: r.dual_time_min,
         soloTimeMin: r.solo_time_min,
         comments: r.comments,
@@ -399,12 +417,12 @@ export const StudentTrainingRecords: React.FC = () => {
       setRecords(mapped);
 
       // Fetch instructor names
-      const instructorIds = [...new Set(mapped.map(r => r.instructorId).filter(Boolean))];
+      const instructorIds = [...new Set(mapped.flatMap(r => [r.instructorId, r.bookingInstructorId]).filter((id): id is string => Boolean(id)))];
       if (instructorIds.length > 0) {
-        const { data: usersData } = await supabase
+        const { data: usersData } = await loadBatchedQuery(instructorIds, (batchIds, from, to) => supabase
           .from('users')
           .select('id, name')
-          .in('id', instructorIds);
+          .in('id', batchIds).order('id').range(from, to));
         const nameMap: Record<string, string> = {};
         (usersData || []).forEach(u => { nameMap[u.id] = u.name; });
         setInstructorNames(nameMap);
@@ -526,7 +544,7 @@ export const StudentTrainingRecords: React.FC = () => {
             <RecordRow
               key={record.id}
               record={record}
-              instructorName={record.sourceInstructorName || instructorNames[record.instructorId] || ''}
+              instructorName={getTrainingRecordInstructorName(record, Object.entries(instructorNames).map(([id, name]) => ({ id, name })))}
               lessonName={(record.lessonId && lessonNames.get(record.lessonId)) || record.lessonCodes.join(', ') || 'Lesson not recorded'}
               requiresAcknowledgement={requiresAcknowledgement(record)}
               criterionNames={criterionNames}

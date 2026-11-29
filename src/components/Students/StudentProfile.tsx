@@ -1,3 +1,4 @@
+import { readEmergencyContact, readMemberBirthdate } from '../../utils/memberProfileReadFields';
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
@@ -78,14 +79,14 @@ export const StudentProfile: React.FC = () => {
         name: u?.name || '',
         email: u?.email || '',
         phone: u?.phone || '',
-        dateOfBirth: s?.date_of_birth || '',
+        dateOfBirth: readMemberBirthdate(u, s) || '',
         raausId: s?.raaus_id || '',
         casaId: s?.casa_id || '',
         occupation: s?.occupation || '',
         alternatePhone: s?.alternate_phone || '',
-        emergencyContactName: s?.emergency_contact_name || '',
-        emergencyContactPhone: s?.emergency_contact_phone || '',
-        emergencyContactRelationship: s?.emergency_contact_relationship || '',
+        emergencyContactName: readEmergencyContact(u, s)?.name || '',
+        emergencyContactPhone: readEmergencyContact(u, s)?.phone || '',
+        emergencyContactRelationship: readEmergencyContact(u, s)?.relationship || '',
         medicalType: s?.medical_type || '',
         medicalExpiry: s?.medical_expiry || '',
         licenceExpiry: s?.licence_expiry || '',
@@ -99,8 +100,8 @@ export const StudentProfile: React.FC = () => {
       setXeroLinked(linked);
       setAccountBalance(null);
       if (linked) {
-        const xeroBalance = await fetchUserXeroBalance(user.id);
-        if (xeroBalance.connected && xeroBalance.linked !== false) {
+        const xeroBalance = await fetchUserXeroBalance(user.id).catch(() => null);
+        if (xeroBalance?.connected && xeroBalance.linked) {
           setAccountBalance(Number(xeroBalance.availableCredit || 0));
         }
       }
@@ -328,7 +329,7 @@ export const StudentProfile: React.FC = () => {
               </div>
               {xeroLinked && <div className={`border rounded-lg p-3 flex justify-between items-center ${accountBalance !== null && accountBalance < 0 ? 'bg-red-50 border-red-100' : 'bg-green-50 border-green-100'}`}>
                 <span className={`text-sm font-medium ${accountBalance !== null && accountBalance < 0 ? 'text-red-900' : 'text-green-900'}`}>
-                  Account Balance
+                  Prepaid credit
                 </span>
                 <span className={`text-lg font-bold ${accountBalance !== null && accountBalance < 0 ? 'text-red-600' : 'text-green-600'}`}>
                   {accountBalance !== null ? `$${accountBalance.toFixed(2)}` : '—'}

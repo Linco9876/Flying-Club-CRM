@@ -86,7 +86,7 @@ export const KioskLoginForm: React.FC<KioskLoginFormProps> = ({ sessionKey }) =>
 
       <div className="relative flex min-h-screen items-center justify-center bg-transparent px-4 py-10 sm:px-6 lg:-ml-px lg:px-10">
         <div className="relative z-20 w-full max-w-lg">
-          <div className="mb-8 text-center lg:hidden">
+          <div className="auth-mobile-brand mb-8 text-center lg:hidden">
             <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-blue-600">
               <Plane className="h-8 w-8 text-white" />
             </div>

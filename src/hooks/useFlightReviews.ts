@@ -1,3 +1,5 @@
+import { loadBatchedQuery, loadPagedQuery } from '../utils/trainingRecordQueries';
+import toast from "react-hot-toast";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../context/AuthContext";
@@ -25,6 +27,10 @@ export type FlightReviewAttachmentCategory =
   | "other";
 
 export interface FlightReviewAssessmentDetails {
+  trainingSchool?: string;
+  navigationDualHours?: number;
+  navigationSoloHours?: number;
+  testRoute?: string;
   detailsConfirmed?: boolean;
   applicantMembershipNumber?: string;
   applicantMembershipExpiry?: string;
@@ -86,6 +92,7 @@ export interface FlightReviewRecord {
   candidateObjectives: string;
   assessmentDetails: FlightReviewAssessmentDetails;
   emergencyPlanConfirmed: boolean;
+  flightComments?: string;
   reviewerSummary: string;
   remedialPlan: string;
   minimumsOverrideReason: string;
@@ -233,6 +240,7 @@ const mapRecord = (row: Record<string, unknown>): FlightReviewRecord => ({
   assessmentDetails:
     (row.assessment_details as FlightReviewAssessmentDetails) || {},
   emergencyPlanConfirmed: Boolean(row.emergency_plan_confirmed),
+  flightComments: typeof row.flight_comments === "string" ? row.flight_comments : undefined,
   reviewerSummary: (row.reviewer_summary as string) || "",
   remedialPlan: (row.remedial_plan as string) || "",
   minimumsOverrideReason: (row.minimums_override_reason as string) || "",
@@ -304,6 +312,7 @@ const updatePayload = (input: RecordUpdate) => {
     ["candidateObjectives", "candidate_objectives"],
     ["assessmentDetails", "assessment_details"],
     ["emergencyPlanConfirmed", "emergency_plan_confirmed"],
+    ["flightComments", "flight_comments"],
     ["reviewerSummary", "reviewer_summary"],
     ["remedialPlan", "remedial_plan"],
     ["minimumsOverrideReason", "minimums_override_reason"],
@@ -387,7 +396,7 @@ export const useFlightReviews = (
         recordsQuery = recordsQuery.eq("candidate_id", candidateId);
       const [templateResult, recordResult] = await Promise.all([
         templateQuery,
-        recordsQuery,
+        loadPagedQuery((from, to) => recordsQuery.order('id').range(from, to)),
       ]);
       if (templateResult.error) throw templateResult.error;
       if (recordResult.error) throw recordResult.error;
@@ -407,17 +416,17 @@ export const useFlightReviews = (
         .filter((id): id is string => Boolean(id));
       const sourceRows: Array<{ id: string; flight_log_id?: string | null; comments?: string | null }> = [];
       if (sourceTrainingRecordIds.length > 0) {
-        const sourceResult = await supabase
+        const sourceResult = await loadBatchedQuery(sourceTrainingRecordIds, (batchIds, from, to) => supabase
           .from("training_records")
           .select("id,flight_log_id,comments")
-          .in("id", sourceTrainingRecordIds);
+          .in("id", batchIds).order('id').range(from, to));
         if (!sourceResult.error) sourceRows.push(...(sourceResult.data || []));
       }
       if (sourceFlightLogIds.length > 0) {
-        const sourceResult = await supabase
+        const sourceResult = await loadBatchedQuery(sourceFlightLogIds, (batchIds, from, to) => supabase
           .from("training_records")
           .select("id,flight_log_id,comments")
-          .in("flight_log_id", sourceFlightLogIds);
+          .in("flight_log_id", batchIds).order('id').range(from, to));
         if (!sourceResult.error) sourceRows.push(...(sourceResult.data || []));
       }
       const commentsByTrainingRecord = new Map(
@@ -430,13 +439,13 @@ export const useFlightReviews = (
       );
       const nextFlightCommentsByRecord = new Map<string, string>();
       nextRecords.forEach(record => {
-        const comments = (
+        const comments = (record.flightComments ?? (
           (record.sourceTrainingRecordId
             ? commentsByTrainingRecord.get(record.sourceTrainingRecordId)
             : undefined)
           || (record.flightLogId ? commentsByFlightLog.get(record.flightLogId) : undefined)
           || ""
-        ).trim();
+        )).trim();
         if (comments) nextFlightCommentsByRecord.set(record.id, comments);
       });
       const recordIds = nextRecords.map((record) => record.id);
@@ -444,16 +453,16 @@ export const useFlightReviews = (
       let nextAttachments: FlightReviewAttachment[] = [];
       if (recordIds.length > 0) {
         const [itemResult, attachmentResult] = await Promise.all([
-          supabase
+          loadBatchedQuery(recordIds, (batchIds, from, to) => supabase
             .from("flight_review_record_items")
             .select("*")
-            .in("review_record_id", recordIds)
-            .order("sort_order"),
-          supabase
+            .in("review_record_id", batchIds)
+            .order("sort_order").range(from, to)),
+          loadBatchedQuery(recordIds, (batchIds, from, to) => supabase
             .from("flight_review_attachments")
             .select("*")
-            .in("review_record_id", recordIds)
-            .order("created_at"),
+            .in("review_record_id", batchIds)
+            .order("created_at").range(from, to)),
         ]);
         if (itemResult.error) throw itemResult.error;
         if (attachmentResult.error) throw attachmentResult.error;
@@ -627,6 +636,12 @@ export const useFlightReviews = (
     return data as string;
   }, [refetch]);
 
+  const sendAcknowledgement = useCallback(async (id: string) => {
+    const { data, error } = await supabase.functions.invoke('send-review-acknowledgement', { body: { reviewRecordId: id } });
+    if (error || data?.error) throw new Error('The record was saved, but its acknowledgement email could not be sent. Retry from Reviews & Tests.');
+    return data;
+  }, []);
+
   const updateReview = useCallback(
     async (id: string, input: RecordUpdate) => {
       const result = await supabase
@@ -636,10 +651,14 @@ export const useFlightReviews = (
         .select()
         .single();
       if (result.error) throw result.error;
+      if (input.status === 'completed' || input.status === 'further_training_required') {
+        try { await sendAcknowledgement(id); }
+        catch (error) { toast.error(error instanceof Error ? error.message : 'Acknowledgement email could not be sent', { duration: 8000 }); }
+      }
       await refetch();
       return mapRecord(result.data as Record<string, unknown>);
     },
-    [refetch],
+    [refetch, sendAcknowledgement],
   );
 
   const attachDraft = useCallback(async (id: string, candidate: string, input: Pick<RecordUpdate, "reviewDate" | "aircraftId" | "aircraftType" | "registration" | "flightMinutes"> & { flightLogId: string }) => {
@@ -764,6 +783,7 @@ export const useFlightReviews = (
     updateReview,
     attachDraft,
     updateItem,
+    sendAcknowledgement,
     uploadAttachment,
     createAttachmentUrl,
   };

@@ -52,6 +52,8 @@ export interface SafetyLogbookSupplement {
 }
 
 export interface SafetyComplianceOptions extends SafetyLogbookSupplement {
+  reviewAuthority?: 'raaus' | 'casa';
+  requireRaausMembership?: boolean;
   hasInstructor?: boolean;
   medicalOperation?: MedicalOperation;
   at?: Date;
@@ -66,9 +68,11 @@ const startOfToday = () => {
   return today;
 };
 
-const daysUntil = (date?: Date | null) => {
+const daysUntil = (date?: Date | null, at?: Date) => {
   if (!date) return null;
-  return Math.ceil((date.getTime() - startOfToday().getTime()) / MS_PER_DAY);
+  const day = at ? new Date(at) : startOfToday();
+  day.setHours(0, 0, 0, 0);
+  return Math.ceil((date.getTime() - day.getTime()) / MS_PER_DAY);
 };
 
 const formatDate = (date?: Date | null) => date ? date.toLocaleDateString() : 'Not recorded';
@@ -283,7 +287,7 @@ export const buildSafetyComplianceSummary = (
     });
   }
 
-  const licenceDays = daysUntil(person.licenceExpiry);
+  const licenceDays = options.requireRaausMembership === false ? null : daysUntil(person.licenceExpiry, options.at);
   if (licenceDays !== null && licenceDays < 0) {
     concerns.push({
       type: 'licence',
@@ -302,23 +306,24 @@ export const buildSafetyComplianceSummary = (
     });
   }
 
-  const bfrDue = getBfrDueDate(person);
-  const bfrDays = daysUntil(bfrDue);
+  const bfrDue = options.reviewAuthority === 'casa' ? getFlightReviewDueDate(person.lastCasaAfrDate) : getBfrDueDate(person);
+  const bfrDays = daysUntil(bfrDue, options.at);
+  const reviewLabel = options.reviewAuthority === 'casa' ? 'CASA flight review' : 'BFR';
   if (!studentOnly && bfrDays !== null && bfrDays < 0) {
     concerns.push({
       type: 'bfr',
       severity: bfrLapseSeverity(settings.requireBfrForSolo, hasInstructor),
-      label: 'BFR lapsed',
+      label: `${reviewLabel} lapsed`,
       days: bfrDays,
-      message: `${subjectFor(person, perspective)} BFR was due on ${formatDate(bfrDue)}. Aircraft bookings without an instructor are not permitted.`
+      message: `${subjectFor(person, perspective)} ${reviewLabel} was due on ${formatDate(bfrDue)}. Aircraft bookings without an instructor are not permitted.`
     });
   } else if (!studentOnly && bfrDays !== null && bfrDays <= settings.bfrWarningDays) {
     concerns.push({
       type: 'bfr',
       severity: 'warning',
-      label: 'BFR approaching due',
+      label: `${reviewLabel} approaching due`,
       days: bfrDays,
-      message: `${subjectFor(person, perspective)} BFR is due on ${formatDate(bfrDue)}.`
+      message: `${subjectFor(person, perspective)} ${reviewLabel} is due on ${formatDate(bfrDue)}.`
     });
   }
 

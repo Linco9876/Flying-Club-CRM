@@ -1,3 +1,19 @@
+import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
+import { InstructorXeroTracking } from '../Profile/InstructorXeroTracking';
+import { StudentInfoDialog } from './StudentInfoDialog';
+import { endorsementDisplayName } from '../../utils/pilotStatus';
+import { StudentClubMembershipStatus } from './StudentClubMembershipStatus';
+import { useCredentialReminders } from '../../hooks/useCredentialReminders';
+import { medicalReminderKey } from '../../utils/credentialReminders';
+import { endorsementAuthority, relevantEndorsements } from '../../utils/endorsementVisibility';
+import { ReadOnlyBillingView } from '../Billing/ReadOnlyBillingView';
+import { ProfileSectionNavigation } from '../Profile/ProfileSectionNavigation';
+import { XeroContactPanel } from './XeroContactPanel';
+import { StudentBookingsPanel } from './StudentBookingsPanel';
+import { getTrainingRecordInstructorName, getTrainingRecordSubmitterName } from '../../utils/trainingRecordInstructor';
+import { PilotFileCourseHeader } from './PilotFileCourseHeader';
+import { coursesByRecentActivity, courseFlightTotals } from '../../utils/pilotFileSummary';
+import { isLessonRecord } from "../../utils/lessonRecordVisibility";
 import { assessLicence } from '../../utils/licenceMedicals';
 import { MedicalRecordsPanel } from './MedicalRecordsPanel';
 import { assessMemberMedicals } from '../../utils/medicalRecords';
@@ -6,7 +22,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { LessonStudyAsset, Student, StudentExamResult, TrainingRecord, TrainingModule, LessonGradingSystem, User as AppUser } from '../../types';
-import { ArrowLeft, User, Phone, Mail, Calendar, Award, Clock, FileText, Plus, CreditCard as Edit, CheckCircle, AlertTriangle, BookOpen, GraduationCap, Shield, Wallet, History, Save, X, Loader2, Upload, Download, ChevronDown, Sparkles, RotateCcw, RefreshCw, Search, ChevronRight, Image, KeyRound, Trash2 } from 'lucide-react';
+import { ArrowLeft, User, Phone, Mail, Calendar, Award, Clock, FileText, Plus, CreditCard as Edit, CheckCircle, AlertTriangle, BookOpen, GraduationCap, Shield, Wallet, History, Save, X, Loader2, Upload, Download, ChevronDown, Sparkles, RotateCcw, RefreshCw, ChevronRight, Image, KeyRound, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useStudents } from '../../hooks/useStudents';
 import { useTrainingRecords } from '../../hooks/useTrainingRecords';
@@ -18,8 +34,6 @@ import { useLatestEffect } from '../../hooks/useLatestEffect';
 import { usePortalUxSettings } from '../../hooks/useSettings';
 import { useSafetyReports } from '../../hooks/useSafetyReports';
 import { useTrainingSettings } from '../../hooks/useTrainingSettings';
-import { useBillingAccounts } from '../../hooks/useBillingAccounts';
-import { useBillingSettings } from '../../hooks/useBillingSettings';
 import { StudentCourseEnrolment, useStudentCourseEnrolments } from '../../hooks/useStudentCourseEnrolments';
 import {
   formatSyllabusMatrixText,
@@ -38,13 +52,12 @@ import { formatRichTextContent, richTextToPlainText } from '../../utils/richText
 import { InstructorComplianceProfilePanel } from '../Profile/InstructorComplianceProfilePanel';
 import { FlightReviewsTab } from './FlightReviewsTab';
 import { AcknowledgedLessonSummary } from './AcknowledgedLessonSummary';
-import { orderLessonRecordAssessments, shouldUseCompactLessonRecord } from '../../utils/lessonRecordPresentation';
-import { formatBillingDescription } from '../../utils/billingDescription';
+import { isImportedLockedRecord, orderLessonRecordAssessments, shouldUseCompactLessonRecord } from '../../utils/lessonRecordPresentation';
 import { StudentRecordImportModal } from './StudentRecordImportModal';
 import { StudentProfileSkeleton } from './StudentProfileSkeleton';
 import { StudentForm } from './StudentForm';
 import { getStudentProfileLoadPlan } from '../../utils/studentProfileLoading';
-import { pilotFilePrimaryTab, shouldUseTrainingSubtab } from '../../utils/studentProfileTabNavigation';
+import { resolveProfileTabs, profileTabParams, requestedTrainingRecord } from '../../utils/studentProfileTabNavigation';
 import { useFinancialProviders } from '../../context/financialProviderState';
 import { useAdminPasswordReset } from '../../hooks/useAdminPasswordReset';
 import { useAdminMfaReset } from '../../hooks/useAdminMfaReset';
@@ -72,7 +85,7 @@ import { exportCoursePdf } from '../../utils/coursePdfExport';
 import { getCourseAwardDate } from '../../utils/pilotReviewCurrency';
 import { safeImageSource } from '../../utils/imageSource';
 import { managedProfilePicturePath, PROFILE_PICTURE_BUCKET } from '../../utils/profilePicture';
-import { getCourseFlightTestCompletion } from '../../utils/courseFlightTestCompletion';
+import { getCourseFlightTestCompletion, getCourseCompletionStatus } from '../../utils/courseFlightTestCompletion';
 import {
   examAnswerSheetValidationError,
   examResultDraftValidationError,
@@ -83,7 +96,6 @@ import { LessonRecordCard } from './LessonRecordCard';
 
 interface StudentInfoForm {
   name: string;
-  phone: string;
   dateOfBirth: string;
   raausId: string;
   membershipExpiry: string;
@@ -150,7 +162,6 @@ const toDateInputValue = (date?: Date) => date ? date.toISOString().slice(0, 10)
 
 const buildStudentInfoForm = (student: Student): StudentInfoForm => ({
   name: student.name || '',
-  phone: student.phone || '',
   dateOfBirth: toDateInputValue(student.dateOfBirth),
   raausId: student.raausId || '',
   membershipExpiry: toDateInputValue(student.licenceExpiry),
@@ -174,7 +185,7 @@ const CourseRichText: React.FC<{ value?: string; fallback?: string }> = ({ value
 
   return (
     <div
-      className="mt-1 text-sm leading-6 text-gray-700 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5"
+      className="mt-2 break-words text-base leading-7 text-gray-700 sm:text-sm sm:leading-6 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5"
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
@@ -206,118 +217,6 @@ const matchLessonIndexByLabel = (lessons: TrainingModule['lessons'], label?: str
   });
 };
 
-const XeroContactPanel: React.FC<{ student: Student; canManage: boolean; onChanged: () => void }> = ({ student, canManage, onChanged }) => {
-  const [busy, setBusy] = useState<string | null>(null);
-  const [matches, setMatches] = useState<Array<{ contactId: string; name: string; email: string }>>([]);
-
-  const invoke = async (action: string, body: Record<string, unknown>) => {
-    setBusy(action);
-    try {
-      const { data, error } = await supabase.functions.invoke('xero-sync', {
-        body: { action, ...body },
-      });
-      if (error) throw error;
-      return data as any;
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const syncContact = async () => {
-    try {
-      await invoke('sync-member-contact', { userId: student.id });
-      toast.success('Xero contact synced');
-      onChanged();
-    } catch (error: any) {
-      toast.error(error?.message || 'Failed to sync Xero contact');
-    }
-  };
-
-  const searchContact = async () => {
-    try {
-      const data = await invoke('search-contacts', { email: student.email });
-      setMatches(Array.isArray(data?.contacts) ? data.contacts : []);
-      if (!data?.contacts?.length) toast('No exact Xero email match found');
-    } catch (error: any) {
-      toast.error(error?.message || 'Failed to search Xero contacts');
-    }
-  };
-
-  const linkContact = async (contactId: string) => {
-    try {
-      await invoke('link-contact', { userId: student.id, contactId });
-      toast.success('Xero contact linked');
-      setMatches([]);
-      onChanged();
-    } catch (error: any) {
-      toast.error(error?.message || 'Failed to link Xero contact');
-    }
-  };
-
-  if (!canManage) return null;
-
-  const status = student.xeroContactSyncStatus || (student.xeroContactId ? 'linked' : 'not_linked');
-
-  return (
-    <div className="rounded-lg border border-sky-200 bg-sky-50 p-4 shadow-sm">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-semibold text-sky-950">Xero Contact</h2>
-          <p className="mt-1 text-xs text-sky-800">
-            {student.xeroContactId
-              ? `${student.xeroContactName || student.name} ${student.xeroContactEmail ? `(${student.xeroContactEmail})` : ''}`
-              : 'Not linked yet'}
-          </p>
-        </div>
-        <span className="rounded-full bg-white px-2 py-1 text-xs font-semibold text-sky-800">
-          {status.replace(/_/g, ' ')}
-        </span>
-      </div>
-      {student.xeroContactSyncError && (
-        <p className="mt-2 rounded-md bg-red-50 px-2 py-1 text-xs text-red-700">{student.xeroContactSyncError}</p>
-      )}
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={syncContact}
-          disabled={!!busy}
-          className="inline-flex items-center gap-1 rounded-md bg-sky-700 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-60"
-        >
-          {busy === 'sync-member-contact' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-          Sync/Create
-        </button>
-        <button
-          type="button"
-          onClick={searchContact}
-          disabled={!!busy}
-          className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-white px-3 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-60"
-        >
-          {busy === 'search-contacts' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
-          Find by email
-        </button>
-      </div>
-      {matches.length > 0 && (
-        <div className="mt-3 space-y-2">
-          {matches.map(match => (
-            <div key={match.contactId} className="rounded-md border border-sky-200 bg-white p-2">
-              <p className="text-xs font-semibold text-gray-900">{match.name || 'Unnamed Xero contact'}</p>
-              <p className="text-xs text-gray-500">{match.email || 'No email'}</p>
-              <button
-                type="button"
-                onClick={() => linkContact(match.contactId)}
-                disabled={!!busy}
-                className="mt-2 rounded bg-gray-900 px-2 py-1 text-xs font-semibold text-white hover:bg-gray-800 disabled:opacity-60"
-              >
-                Link this contact
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-};
-
 const getErrorMessage = (error: unknown, fallback: string) => {
   if (error instanceof Error) return error.message;
   if (error && typeof error === 'object' && 'message' in error) {
@@ -336,23 +235,6 @@ interface ProfileTimelineEvent {
   badge?: string;
   colorClass: string;
   isFuture?: boolean;
-}
-
-interface StudentInvoiceItem {
-  id: string;
-  description: string;
-  quantity: number;
-  rate: number;
-  total: number;
-}
-
-interface StudentInvoiceSummary {
-  id: string;
-  invoiceNumber: string;
-  date: Date;
-  total: number;
-  status: 'draft' | 'sent' | 'paid' | 'overdue';
-  items: StudentInvoiceItem[];
 }
 
 type CourseProgressSummary = {
@@ -377,11 +259,15 @@ interface StudentProfilePageProps {
 }
 
 export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSection }) => {
+  const [profileActionsOpen, setProfileActionsOpen] = useState(false);
+  const [trainingFiltersOpen, setTrainingFiltersOpen] = useState(false);
+  const [examFormOpen, setExamFormOpen] = useState(false);
   const { studentId: routeStudentId } = useParams<{ studentId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
+  const credentialReminders = useCredentialReminders(user?.id);
   const { capabilities: financialProviders, loading: financialProvidersLoading } = useFinancialProviders();
   const { resettingUserId, sendPasswordReset } = useAdminPasswordReset();
   const { statusByUserId: mfaStatusByUserId, statusLoadingUserId, resettingMfaUserId, loadMfaStatus, resetMfa } = useAdminMfaReset();
@@ -392,19 +278,9 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
   const requestedTrainingRecordId = searchParams.get('recordId');
   const requestedTrainingCourseId = searchParams.get('courseId');
   const requestedTrainingLessonId = searchParams.get('lessonId');
-  const [activeTab, setActiveTab] = useState(() => {
-    if (portalSection === 'documents') return 'documents';
-    if (portalSection === 'training') return pilotFilePrimaryTab(searchParams.get('tab'));
-    return searchParams.get('tab') || (location.pathname.startsWith('/training') ? 'training' : 'profile');
-  });
-  const [trainingSubtab, setTrainingSubtab] = useState<'training' | 'reviews' | 'exams' | 'courses'>(() => {
-    const subtab = searchParams.get('subtab');
-    if (subtab === 'reviews' || subtab === 'exams' || subtab === 'courses' || subtab === 'training') return subtab;
-    const legacyTab = searchParams.get('tab');
-    if (legacyTab === 'exams' || legacyTab === 'courses') return legacyTab;
-    return 'training';
-  });
-  const [showMatrixView, setShowMatrixView] = useState(false);
+  const { activeTab, trainingSubtab } = resolveProfileTabs(searchParams, portalSection, location.pathname);
+  const [matrixExpanded, setMatrixExpanded] = useState(false);
+  const [courseManuallySelected, setCourseManuallySelected] = useState(false);
   const [deletingDraftId, setDeletingDraftId] = useState<string | null>(null);
   const [expandedAcknowledgedRecordIds, setExpandedAcknowledgedRecordIds] = useState<Set<string>>(new Set());
   const [selectedTrainingCourseId, setSelectedTrainingCourseId] = useState(() => searchParams.get('courseId') || '');
@@ -417,7 +293,6 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
   const [removingProfilePicture, setRemovingProfilePicture] = useState(false);
   const [infoForm, setInfoForm] = useState<StudentInfoForm>({
     name: '',
-    phone: '',
     dateOfBirth: '',
     raausId: '',
     membershipExpiry: '',
@@ -454,14 +329,6 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
   const [examEditFile, setExamEditFile] = useState<File | null>(null);
   const [savingExamEdit, setSavingExamEdit] = useState(false);
   const [deletingExamId, setDeletingExamId] = useState<string | null>(null);
-  const [studentInvoices, setStudentInvoices] = useState<StudentInvoiceSummary[]>([]);
-  const [loadingInvoices, setLoadingInvoices] = useState(false);
-  const [topUpAmount, setTopUpAmount] = useState('');
-  const [topUpDate, setTopUpDate] = useState(new Date().toISOString().slice(0, 10));
-  const [topUpDescription, setTopUpDescription] = useState('Account top-up');
-  const [topUpPaymentMethodId, setTopUpPaymentMethodId] = useState('');
-  const [savingTopUp, setSavingTopUp] = useState(false);
-  const [billingActionId, setBillingActionId] = useState<string | null>(null);
   const [examForm, setExamForm] = useState<ExamFormState>({
     courseId: '',
     examId: '',
@@ -507,15 +374,9 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     [infoForm.licences, trainingSettings.licenceTypes],
   );
   const availableInfoEndorsementTypes = useMemo(
-    () => availableCredentialOptions(trainingSettings.endorsementTypes, infoForm.endorsements),
-    [infoForm.endorsements, trainingSettings.endorsementTypes],
+    () => availableCredentialOptions(relevantEndorsements(trainingSettings.endorsementTypes, infoForm.licences), infoForm.endorsements),
+    [infoForm.endorsements, infoForm.licences, trainingSettings.endorsementTypes],
   );
-  const billing = useBillingAccounts({
-    enabled: loadPlan.invoices,
-    scope: 'member',
-    userId: studentId,
-  });
-  const { paymentMethods } = useBillingSettings({ enabled: loadPlan.invoices, paymentMethodsOnly: true });
   const {
     enrolments: courseEnrolments,
     loading: courseEnrolmentsLoading,
@@ -532,7 +393,6 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
   }, [students, studentId]);
   const canEditStudentInfo = Boolean(user && student && (student.id === user.id || hasAnyRole(user, ['admin', 'instructor', 'senior_instructor'])));
   const canManageLicences = hasAnyRole(user, ['admin', 'instructor', 'senior_instructor']);
-  const canManageBilling = hasAnyRole(user, ['admin', 'instructor', 'senior_instructor']);
   const canAccessExamSheets = canAccessUploadedExamSheets(user);
   const isAdmin = hasAnyRole(user, ['admin']);
   const showXeroContactEditor = shouldShowXeroContactEditor({
@@ -542,7 +402,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
   });
 
   const studentTrainingRecords = useMemo(
-    () => trainingRecords.filter(record => record.studentId === studentId),
+    () => trainingRecords.filter(record => record.studentId === studentId && isLessonRecord(record)),
     [trainingRecords, studentId]
   );
   const courseAcknowledgementRequirements = useMemo(
@@ -562,7 +422,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
         .map(enrolment => enrolment.courseId)
     );
     const relevantCourseIds = new Set([...courseIdsWithRecords, ...activeEnrolmentIds]);
-    return trainingCourses.filter(course => relevantCourseIds.has(course.id));
+    return coursesByRecentActivity(trainingCourses.filter(course => relevantCourseIds.has(course.id)), studentTrainingRecords);
   }, [courseEnrolments, studentTrainingRecords, trainingCourses]);
   const selectedTrainingCourse = useMemo(
     () => trainingCourses.find(course => course.id === selectedTrainingCourseId) ?? null,
@@ -594,28 +454,27 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
   }, [courseProgressSummaries]);
 
   useEffect(() => {
+    if (trainingRecordsLoading || courseEnrolmentsLoading) return;
     if (trainingCourseOptions.length === 0) {
       if (selectedTrainingCourseId) setSelectedTrainingCourseId('');
       return;
     }
 
-    if (!selectedTrainingCourseId || !trainingCourseOptions.some(course => course.id === selectedTrainingCourseId)) {
+    if ((!courseManuallySelected && !requestedTrainingCourseId && !requestedTrainingRecordId && !requestedTrainingLessonId) || !selectedTrainingCourseId || !trainingCourseOptions.some(course => course.id === selectedTrainingCourseId)) {
       setSelectedTrainingCourseId(trainingCourseOptions[0].id);
     }
-  }, [selectedTrainingCourseId, trainingCourseOptions]);
+  }, [selectedTrainingCourseId, trainingCourseOptions, courseManuallySelected, requestedTrainingCourseId, requestedTrainingRecordId, requestedTrainingLessonId, trainingRecordsLoading, courseEnrolmentsLoading]);
 
   useEffect(() => {
-    if (!requestedTrainingCourseId) return;
+    if (!requestedTrainingCourseId || courseManuallySelected) return;
     if (trainingCourseOptions.some(course => course.id === requestedTrainingCourseId)) {
       setSelectedTrainingCourseId(requestedTrainingCourseId);
     }
-  }, [requestedTrainingCourseId, trainingCourseOptions]);
+  }, [requestedTrainingCourseId, trainingCourseOptions, courseManuallySelected]);
 
   useEffect(() => {
     if (activeTab !== 'training' || trainingSubtab !== 'training') return;
-    const requestedRecord = requestedTrainingRecordId
-      ? studentTrainingRecords.find(record => record.id === requestedTrainingRecordId)
-      : studentTrainingRecords.find(record => record.lessonId === requestedTrainingLessonId);
+    const requestedRecord = requestedTrainingRecord(studentTrainingRecords, requestedTrainingRecordId, requestedTrainingLessonId);
     if (!requestedRecord) return;
     if (requestedRecord.courseId) setSelectedTrainingCourseId(requestedRecord.courseId);
 
@@ -628,73 +487,16 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     return () => window.clearTimeout(timeoutId);
   }, [activeTab, requestedTrainingLessonId, requestedTrainingRecordId, studentTrainingRecords, trainingSubtab]);
 
-  useEffect(() => {
-    const tab = searchParams.get('tab');
-    if (portalSection) return;
-    if (tab) setActiveTab(tab);
-  }, [portalSection, searchParams]);
-
-  useEffect(() => {
-    if (portalSection === 'documents') {
-      setActiveTab('documents');
-      return;
-    }
-    if (portalSection === 'training') {
-      setActiveTab(pilotFilePrimaryTab(searchParams.get('tab')));
-      const subtab = searchParams.get('subtab');
-      if (subtab === 'training' || subtab === 'reviews' || subtab === 'exams' || subtab === 'courses') {
-        setTrainingSubtab(subtab);
-      } else {
-        const legacyTab = searchParams.get('tab');
-        if (legacyTab === 'exams' || legacyTab === 'courses') {
-          setTrainingSubtab(legacyTab);
-        } else {
-          setTrainingSubtab('training');
-        }
-      }
-    }
-  }, [portalSection, searchParams]);
-
   const handleTabChange = (tabId: string) => {
-    if (portalSection === 'training') {
-      const primaryTab = pilotFilePrimaryTab(tabId);
-      const nextParams = new URLSearchParams(searchParams);
-      setActiveTab(primaryTab);
-      if (primaryTab === 'training') {
-        setTrainingSubtab(tabId as 'training' | 'reviews' | 'exams' | 'courses');
-        nextParams.delete('tab');
-        nextParams.set('subtab', tabId);
-      } else {
-        nextParams.set('tab', primaryTab);
-        nextParams.delete('subtab');
-      }
+    const nextParams = profileTabParams(searchParams, tabId, portalSection);
+    if (nextParams.toString() !== searchParams.toString()) {
       setSearchParams(nextParams);
-      return;
+      // Only a deliberate section change resets position, never a background data refresh.
+      requestAnimationFrame(() => {
+        document.querySelector('main.portal-main')?.scrollTo({ top: 0, behavior: 'instant' });
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      });
     }
-    if (shouldUseTrainingSubtab({
-      tabId,
-      activeTab,
-      isOwnStudentPortal,
-      portalSection,
-    })) {
-      setActiveTab('training');
-      setTrainingSubtab(tabId as 'training' | 'reviews' | 'exams' | 'courses');
-      const nextParams = new URLSearchParams(searchParams);
-      nextParams.set('subtab', tabId);
-      nextParams.delete('tab');
-      setSearchParams(nextParams, { replace: true });
-      return;
-    }
-
-    setActiveTab(tabId);
-    const nextParams = new URLSearchParams(searchParams);
-    if (tabId === 'profile') {
-      nextParams.delete('tab');
-    } else {
-      nextParams.set('tab', tabId);
-    }
-    nextParams.delete('subtab');
-    setSearchParams(nextParams, { replace: true });
   };
 
   const isPilot = Boolean(student?.roles?.includes('pilot') || student?.role === 'pilot');
@@ -762,48 +564,6 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     }
     void fetchStudentExamResults();
   }, [fetchStudentExamResults, loadPlan.examResults]);
-
-  const fetchStudentInvoices = useCallback(async () => {
-    if (activeTab !== 'billing' || !studentId || !student?.xeroContactId) {
-      setStudentInvoices([]);
-      setLoadingInvoices(false);
-      return;
-    }
-    setLoadingInvoices(true);
-    try {
-      const { data, error } = await supabase
-        .from('invoices')
-        .select('id, invoice_number, date, total, status, invoice_items(id, description, quantity, rate, total)')
-        .eq('student_id', studentId)
-        .order('date', { ascending: false });
-
-      if (error) throw error;
-
-      setStudentInvoices((data || []).map((row: any) => ({
-        id: row.id,
-        invoiceNumber: row.invoice_number,
-        date: row.date ? new Date(`${row.date}T12:00:00`) : new Date(),
-        total: Number(row.total || 0),
-        status: row.status || 'draft',
-        items: (row.invoice_items || []).map((item: any) => ({
-          id: item.id,
-          description: item.description || '',
-          quantity: Number(item.quantity || 0),
-          rate: Number(item.rate || 0),
-          total: Number(item.total || 0),
-        })),
-      })));
-    } catch (error) {
-      console.error('Failed to load invoices:', error);
-      setStudentInvoices([]);
-    } finally {
-      setLoadingInvoices(false);
-    }
-  }, [activeTab, student?.xeroContactId, studentId]);
-
-  useEffect(() => {
-    void fetchStudentInvoices();
-  }, [fetchStudentInvoices]);
 
   const selectedExamCourse = trainingCourses.find(course => course.id === examForm.courseId) ?? null;
   const selectedExam = selectedExamCourse?.exams?.find(exam => exam.id === examForm.examId) ?? null;
@@ -1306,7 +1066,6 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
         .from('users')
         .update({
           name: infoForm.name.trim() || student.name,
-          phone: infoForm.phone.trim() || null,
           date_of_birth: infoForm.dateOfBirth || null,
           ...emergencyContactPayload,
         })
@@ -1408,44 +1167,6 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
       toast.error(`Failed to update student information: ${getErrorMessage(error, 'Unknown error')}`);
     } finally {
       setSavingInfo(false);
-    }
-  };
-
-  const handleAddTopUp = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!student || !canManageBilling) return;
-    const amount = Number(topUpAmount);
-    const topUpIncrement = billing.minimumPrepaidPack ?? 1000;
-    if (!Number.isFinite(amount) || amount < topUpIncrement || amount % topUpIncrement !== 0) {
-      toast.error(`Top-ups must be made in $${topUpIncrement.toFixed(currencyDecimals)} increments.`);
-      return;
-    }
-
-    setSavingTopUp(true);
-    try {
-      await billing.addTopUp(
-        student.id,
-        amount,
-        topUpDescription.trim() || 'Account top-up',
-        topUpPaymentMethodId || undefined,
-        topUpDate,
-        { autoVerify: true }
-      );
-      setTopUpAmount('');
-      setTopUpDescription('Account top-up');
-      await refetchStudents();
-    } finally {
-      setSavingTopUp(false);
-    }
-  };
-
-  const handleVerifyTopUp = async (transactionId: string) => {
-    setBillingActionId(transactionId);
-    try {
-      await billing.verifyTransaction(transactionId);
-      await refetchStudents();
-    } finally {
-      setBillingActionId(null);
     }
   };
 
@@ -1614,6 +1335,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
         lesson,
         currentRecordGrades: criteriaGrades,
         excludeRecordId: record.id,
+        instructorProgressionApproved: record.instructorProgressionApproved,
       });
       if (consecutiveReadiness.blocked) {
         return lesson.name || lesson.sequenceTitle || 'Repeat current lesson';
@@ -1626,6 +1348,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
         nextLesson,
         currentRecordGrades: criteriaGrades,
         excludeRecordId: record.id,
+        instructorProgressionApproved: record.instructorProgressionApproved,
       });
       if (readiness.blocked) {
         return lesson.name || lesson.sequenceTitle || 'Repeat current lesson';
@@ -1902,7 +1625,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     const matchesDateRange = (!startDate || bookingDate >= startDate) &&
                             (!endDate || bookingDate <= endDate);
     const matchesAircraft = !aircraftFilter || record.registration === aircraftFilter;
-    const matchesInstructor = !instructorFilter || record.instructorId === instructorFilter;
+    const matchesInstructor = !instructorFilter || (record.bookingInstructorId === undefined ? record.instructorId : record.bookingInstructorId) === instructorFilter;
 
     return matchesCourse && matchesDateRange && matchesAircraft && matchesInstructor;
   });
@@ -1910,6 +1633,14 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
   const sortedRecords = [...filteredRecords].sort((a, b) =>
     getBookingDateTime(b).getTime() - getBookingDateTime(a).getTime()
   );
+  const courseTotals = courseFlightTotals(studentTrainingRecords, selectedTrainingCourseId);
+  const matrixFlights = sortedRecords.filter(record => !record.groundSessionLogId && !((record.groundTimeMin || 0) > 0 && record.dualTimeMin + record.soloTimeMin === 0));
+  const matrixToggle = (matrixFlights.length > 10 && <button type="button" aria-expanded={matrixExpanded} aria-controls="pilot-file-matrix" onClick={() => setMatrixExpanded(value => !value)} className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                    {matrixExpanded ? 'Minimise' : 'Maximise'}
+                  </button>);
+  const visibleMatrixFlights = matrixExpanded ? matrixFlights : matrixFlights.slice(0, 10);
+  useEffect(() => { setMatrixExpanded(false); }, [selectedTrainingCourseId, studentId]);
+  useEffect(() => { setCourseManuallySelected(false); }, [studentId]);
   const selectedCourseHasSyllabusMatrix = selectedMatrixRequirements.length > 0;
   const selectedCourseMatrixSummary = useMemo(() => {
     if (!selectedCourseHasSyllabusMatrix) {
@@ -2057,11 +1788,6 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
       return next;
     });
   }, []);
-  const filteredTotalMinutes = filteredRecords.reduce((sum, record) => sum + record.dualTimeMin + record.soloTimeMin, 0);
-  const filteredPendingAck = filteredRecords.filter(record => (
-    recordRequiresAcknowledgement(record) && record.status === 'submitted' && !record.studentAck
-  )).length;
-  const latestFilteredBooking = sortedRecords[0] ? getBookingDateTime(sortedRecords[0]) : null;
   const hasTrainingFilters = Boolean(dateFilter.start || dateFilter.end || aircraftFilter || instructorFilter);
   const clearTrainingFilters = () => {
     setDateFilter({ start: '', end: '' });
@@ -2080,12 +1806,13 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     { id: 'safety', label: 'Safety', icon: <Shield className="h-4 w-4" /> },
     { id: 'timeline', label: 'Timeline', icon: <History className="h-4 w-4" /> },
   ].filter(tab => {
+    if (tab.id === 'billing' && !isAdmin && !financialProviders.xero.accountingAvailable) return false;
     if (!isOwnStudentPortal) return true;
     if (tab.id === 'profile' || tab.id === 'timeline' || tab.id === 'exams' || tab.id === 'courses') return false;
     if (!portalSettings.show_progress_tracking && (tab.id === 'training' || tab.id === 'courses' || tab.id === 'exams')) return false;
     if (!portalSettings.show_invoices_in_portal && tab.id === 'billing') return false;
     return true;
-  }), [isOwnStudentPortal, portalSettings.show_invoices_in_portal, portalSettings.show_progress_tracking]);
+  }), [financialProviders.xero.accountingAvailable, isAdmin, isOwnStudentPortal, portalSettings.show_invoices_in_portal, portalSettings.show_progress_tracking]);
 
   const trainingSubtabs = useMemo(() => [
     { id: 'training', label: 'Training Records' },
@@ -2117,7 +1844,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
 
   if (!student) {
     return (
-      <div className="p-3 sm:p-6">
+      <div className="profile-page min-w-0 p-3 sm:p-6">
         <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm dark:border-white/10 dark:bg-[#151922] sm:p-8">
           <AlertTriangle className="mx-auto h-9 w-9 text-amber-500" />
           <h3 className="mt-3 text-lg font-semibold text-gray-950 dark:text-gray-50">
@@ -2156,8 +1883,9 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
   const totalSoloTime = studentTrainingRecords.reduce((sum, record) => sum + record.soloTimeMin, 0);
   const totalFlightTime = totalDualTime + totalSoloTime;
   const studentAvatarSource = safeImageSource(student.avatar);
-  const lastFlightDate = studentTrainingRecords.length > 0
-    ? new Date(Math.max(...studentTrainingRecords.map(r => r.date.getTime())))
+  const flightTrainingRecords = studentTrainingRecords.filter(record => !record.groundSessionLogId);
+  const lastFlightDate = flightTrainingRecords.length > 0
+    ? new Date(Math.max(...flightTrainingRecords.map(r => r.date.getTime())))
     : null;
 
   const isExpiryNear = (date?: Date) => {
@@ -2172,11 +1900,13 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
       isAdminOrCfi: canManageAnyTrainingRecordReassignment,
       isRecordInstructor: record.instructorId === user.id,
       recordStatus: record.status,
-      hasFlightLog: Boolean(record.flightLogId),
+      hasFlightLog: Boolean(record.flightLogId || record.groundSessionLogId),
     });
   };
   const medicalAssessment = assessMemberMedicals({records:student.medicalRecords,dateOfBirth:student.dateOfBirth,required:student.medicalRequired !== false});
   const medicalValidUntil = medicalAssessment.effectiveExpiry;
+  const ownReminderHidden = (key: string) => user?.id === student.id && credentialReminders.isHidden(key);
+  const medicalNoticeKey = medicalReminderKey(medicalAssessment.record?.medical_type || student.medicalType);
 
   const complianceItems = [
     { label: 'Pilot status', value: isPilot ? 'Pilot - solo hire permitted' : 'Student - instructor/approval required', warn: !isPilot },
@@ -2188,26 +1918,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     },
     { label: 'Flight review', value: student.lastFlightReview ? new Date(student.lastFlightReview).toLocaleDateString() : 'Not recorded', warn: false },
     { label: 'Endorsements', value: `${student.endorsements.filter(e => e.isActive).length} active`, warn: false },
-  ];
-
-  const currencyDecimals = portalSettings.currency_decimals ?? 2;
-  const formatCurrency = (amount: number) => `$${amount.toFixed(currencyDecimals)}`;
-  const billingAccount = billing.pilotAccounts.find(account => account.userId === student.id);
-  const accountBalance = billingAccount?.balance ?? null;
-  const billingTransactions = billing.transactions
-    .filter(transaction => transaction.userId === student.id)
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  const unpaidFlights = billing.unpaidFlights
-    .filter(flight => flight.userId === student.id)
-    .sort((a, b) => new Date(b.flightDate).getTime() - new Date(a.flightDate).getTime());
-  const pendingTopUps = billingTransactions.filter(transaction => transaction.type === 'topup' && transaction.verifiedStatus === 'pending');
-  const verifiedTopUps = billingTransactions.filter(transaction => transaction.type === 'topup' && transaction.verifiedStatus === 'verified')
-    .reduce((sum, transaction) => sum + transaction.amount, 0);
-  const flightCharges = billingTransactions.filter(transaction => transaction.type === 'flight_charge')
-    .reduce((sum, transaction) => sum + transaction.amount, 0);
-  const transactionSignedAmount = (type: string, amount: number) =>
-    type === 'topup' || type === 'refund' ? amount : -amount;
-  const transactionLabel = (type: string) => type.replace('_', ' ');
+  ].filter(item => !ownReminderHidden(item.label === 'RAAus membership' ? 'raaus-membership' : item.label === 'Medical' ? medicalNoticeKey : item.label === 'Flight review' ? 'bfr:raaus' : ''));
 
   const formatTimelineDate = (date: Date | null) => date
     ? date.toLocaleString('en-AU', {
@@ -2246,7 +1957,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     });
   }
 
-  if (student.licenceExpiry) {
+  if (student.licenceExpiry && !ownReminderHidden('raaus-membership')) {
     timelineEvents.push({
       id: 'raaus-expiry',
       date: new Date(student.licenceExpiry),
@@ -2259,7 +1970,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     });
   }
 
-  if (student.medicalRequired !== false && medicalValidUntil) {
+  if (student.medicalRequired !== false && medicalValidUntil && !ownReminderHidden(medicalNoticeKey)) {
     timelineEvents.push({
       id: 'medical-expiry',
       date: new Date(medicalValidUntil),
@@ -2447,7 +2158,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
       <div className="mb-4 flex flex-col gap-3 rounded-xl border border-slate-800 bg-gradient-to-r from-slate-950 via-slate-900 to-blue-950 px-4 py-4 text-white shadow-sm sm:mb-6 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 items-center space-x-3 sm:space-x-4">
           <button
-            onClick={() => navigate('/students')}
+            aria-label={isOwnStudentPortal ? 'Back to my profile' : 'Back to members'}
+            onClick={() => navigate(isOwnStudentPortal ? '/profile' : '/students')}
             className="rounded-lg p-2 text-blue-100 transition-colors hover:bg-white/10 hover:text-white"
           >
             <ArrowLeft className="h-5 w-5" />
@@ -2461,7 +2173,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="min-w-0 truncate text-xl font-bold text-white sm:text-2xl">{student.name}</h1>
+              <h1 className="min-w-0 break-words text-xl font-bold text-white sm:text-2xl">{student.name}</h1>
               <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${isPilot ? 'border-amber-300/30 bg-amber-400/15 text-amber-100' : 'border-emerald-300/30 bg-emerald-400/15 text-emerald-100'}`}>
                 {isPilot ? 'Pilot' : 'Student'}
               </span>
@@ -2469,7 +2181,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
             <p className="text-blue-100/80">Pilot File</p>
           </div>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center lg:justify-end">
+        {(canAddRecord || canEditStudentInfo || (isAdmin && studentAvatarSource)) && <button type="button" aria-expanded={profileActionsOpen} aria-controls="profile-actions" onClick={() => setProfileActionsOpen(open => !open)} className="flex min-h-11 items-center justify-between rounded-xl border border-white/25 px-3 py-2 text-sm font-semibold sm:hidden">Manage profile<ChevronDown className={`h-4 w-4 ${profileActionsOpen ? 'rotate-180' : ''}`} /></button>}
+        <div id="profile-actions" className={`${profileActionsOpen ? 'flex' : 'hidden'} flex-col gap-2 sm:flex sm:flex-row sm:flex-wrap sm:items-center lg:justify-end`}>
         {canAddRecord && (
           <button
             type="button"
@@ -2504,44 +2217,10 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
       </div>
 
       {!isOwnStudentPortal || !portalSection ? (
-        <div className="app-tab-scroller">
-          <nav className="app-tab-list">
-            {tabs.map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => handleTabChange(tab.id)}
-                className={`app-tab-button ${
-                  activeTab === tab.id
-                    ? 'app-tab-button-active'
-                    : ''
-                }`}
-              >
-                {tab.icon}
-                <span>{tab.label}</span>
-              </button>
-            ))}
-          </nav>
-        </div>
+        <ProfileSectionNavigation label="Profile section" value={activeTab} items={tabs} onChange={handleTabChange} />
       ) : null}
-
       {activeTab === 'training' || portalSection === 'training' ? (
-        <div aria-label="Pilot file sections" className="mb-5 flex flex-wrap gap-2 rounded-xl border border-gray-200 bg-white p-2 shadow-sm">
-          {trainingSubtabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => handleTabChange(tab.id)}
-              aria-current={(activeTab === 'training' ? trainingSubtab : activeTab) === tab.id ? 'page' : undefined}
-              className={`rounded-lg px-3 py-2 text-sm font-medium transition ${
-                (activeTab === 'training' ? trainingSubtab : activeTab) === tab.id
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        <ProfileSectionNavigation label="Pilot file section" value={activeTab === 'training' ? trainingSubtab : activeTab} items={trainingSubtabs} onChange={handleTabChange} />
       ) : null}
 
       {/* Tab Content */}
@@ -2555,13 +2234,16 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                 <User className="h-5 w-5 mr-2" />
                 Personal Information
               </h2>
-              
+
               <div className="space-y-3">
                 <div>
                   <label className="block text-xs font-medium text-gray-500 uppercase tracking-wide">Name</label>
                   <p className="text-sm text-gray-900">{student.name}</p>
                 </div>
-                
+                {hasAnyRole(user, ['admin', 'instructor', 'senior_instructor']) && (
+                  <StudentClubMembershipStatus key={student.id} studentId={student.id} />
+                )}
+
                 <div>
                   <label className="block text-xs font-medium text-gray-500 uppercase tracking-wide">Email</label>
                   <div className="flex items-center space-x-2">
@@ -2569,7 +2251,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                     <p className="text-sm text-gray-900">{student.email}</p>
                   </div>
                 </div>
-                
+
                 {student.phone && (
                   <div>
                     <label className="block text-xs font-medium text-gray-500 uppercase tracking-wide">Phone</label>
@@ -2579,7 +2261,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                     </div>
                   </div>
                 )}
-                
+
                 {student.dateOfBirth && (
                   <div>
                     <label className="block text-xs font-medium text-gray-500 uppercase tracking-wide">Date of Birth</label>
@@ -2607,23 +2289,23 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
             {/* Aviation Credentials */}
             <div className="bg-white rounded-lg shadow-md border border-gray-200 p-6">
               <h2 className="text-lg font-semibold text-gray-900 mb-4">Aviation Credentials</h2>
-              
+
               <div className="space-y-3">
                 <div>
                   <label className="block text-xs font-medium text-gray-500 uppercase tracking-wide">RAAus Membership Number</label>
                   <p className="text-sm text-gray-900">{student.raausId || 'Not recorded'}</p>
                 </div>
-                
+
                 <div>
                   <label className="block text-xs font-medium text-gray-500 uppercase tracking-wide">CASA ARN</label>
                   <p className="text-sm text-gray-900">{student.casaId || 'Not recorded'}</p>
                 </div>
-                
+
                 <div className="col-span-full"><MedicalRecordsPanel userId={student.id} dateOfBirth={student.dateOfBirth}/></div>
-                
+
                 <div>
                   <label className="block text-xs font-medium text-gray-500 uppercase tracking-wide">RAAus Membership Expiry</label>
-                  <p className={`text-sm ${isExpiryNear(student.licenceExpiry) ? 'text-yellow-600' : 'text-gray-900'}`}>
+                  <p className={`text-sm ${!ownReminderHidden('raaus-membership') && isExpiryNear(student.licenceExpiry) ? 'text-yellow-600' : 'text-gray-900'}`}>
                     {student.licenceExpiry?.toLocaleDateString() || 'Not recorded'}
                   </p>
                 </div>
@@ -2632,6 +2314,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                   <div>
                     <label className="block text-xs font-medium text-gray-500 uppercase tracking-wide">Last Flight Review</label>
                     <p className={`text-sm ${(() => {
+                      if (ownReminderHidden('bfr:raaus')) return 'text-gray-900';
                       const reviewDate = new Date(student.lastFlightReview);
                       const twoYearsLater = new Date(reviewDate);
                       twoYearsLater.setFullYear(twoYearsLater.getFullYear() + 2);
@@ -2644,6 +2327,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                       return 'text-gray-900';
                     })()}`}>
                       {(() => {
+                        if (ownReminderHidden('bfr:raaus')) return new Date(student.lastFlightReview).toLocaleDateString();
                         const reviewDate = new Date(student.lastFlightReview);
                         const twoYearsLater = new Date(reviewDate);
                         twoYearsLater.setFullYear(twoYearsLater.getFullYear() + 2);
@@ -2671,7 +2355,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                 <Clock className="h-5 w-5 mr-2" />
                 Flight Statistics
               </h2>
-              
+
               {recordsLoading ? (
                 <div
                   className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4"
@@ -2704,15 +2388,10 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                     <p className="text-lg font-bold text-orange-600">{formatDecimalTime(totalSoloTime)}</p>
                   </div>
 
-                  {student.xeroContactId && accountBalance !== null && (
-                    <div className="bg-purple-50 p-3 rounded-lg">
-                      <p className="text-xs font-medium text-purple-900">Credit</p>
-                      <p className="text-lg font-bold text-purple-600">{formatCurrency(accountBalance)}</p>
-                    </div>
-                  )}
+
                 </div>
               )}
-              
+
               {!recordsLoading && lastFlightDate && (
                 <div className="mt-4 pt-4 border-t border-gray-200">
                   <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Last Flight</p>
@@ -2752,12 +2431,12 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                   <Award className="h-5 w-5 mr-2" />
                   Active Endorsements
                 </h2>
-                
+
                 <div className="space-y-2">
                   {student.endorsements.filter(e => e.isActive).map(endorsement => (
                     <div key={endorsement.id} className="flex items-center justify-between p-2 bg-blue-50 border border-blue-200 rounded">
                       <span className="text-sm font-medium text-blue-900">
-                        {endorsement.type.toUpperCase()}
+                        {endorsementDisplayName(endorsement.type).toUpperCase()}
                       </span>
                       <span className="text-xs text-blue-700">
                         {endorsement.dateObtained?.toLocaleDateString() || 'N/A'}
@@ -2771,7 +2450,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
 
           {/* Right Column - Additional Profile Info */}
           <div className="space-y-6 lg:col-span-2">
-            <InstructorComplianceProfilePanel instructor={student} />
+            <StudentBookingsPanel key={student.id} studentId={student.id} />
             {(!isOwnStudentPortal || portalSettings.show_progress_tracking) ? (
               <div className="bg-white rounded-lg shadow-md border border-gray-200 p-6">
               <h2 className="text-lg font-semibold text-gray-900 mb-4">Training Progress Overview</h2>
@@ -2848,7 +2527,6 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                       <h3 className="text-md font-medium text-gray-900 mb-3">Recent Training Activity</h3>
                       <div className="space-y-3">
                         {studentTrainingRecords.slice(0, 5).map(record => {
-                          const instructor = users.find(u => u.id === record.instructorId);
                           return (
                             <div key={record.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
                               <div>
@@ -2856,11 +2534,11 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                                   {record.date.toLocaleDateString()} - {record.registration}
                                 </p>
                                 <p className="text-xs text-gray-600">
-                                  {record.sourceInstructorName || instructor?.name || 'Unknown'} | {formatDecimalTime(record.dualTimeMin + record.soloTimeMin)}h
+                                  {getTrainingRecordInstructorName(record, users)} | {formatDecimalTime(record.dualTimeMin + record.soloTimeMin)}h
                                 </p>
                               </div>
                               <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(record.status)}`}>
-                                {record.status}
+                                {isImportedLockedRecord(record) ? 'Imported - locked' : record.status}
                               </span>
                             </div>
                           );
@@ -2893,9 +2571,10 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
       )}
 
       {(activeTab === 'exams' || (activeTab === 'training' && trainingSubtab === 'exams')) && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+        <div className={`grid grid-cols-1 gap-4 sm:gap-6 ${hasAnyRole(user, ['admin', 'instructor', 'senior_instructor']) ? 'lg:grid-cols-[360px_minmax(0,1fr)]' : ''}`}>
+          {hasAnyRole(user, ['admin', 'instructor', 'senior_instructor']) && <button type="button" aria-expanded={examFormOpen} aria-controls="profile-exam-form" onClick={() => setExamFormOpen(open => !open)} className="flex min-h-12 items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm font-semibold text-blue-700 shadow-sm lg:hidden"><span>{examFormOpen ? 'Hide exam form' : 'Log an exam result'}</span><ChevronDown className={`h-4 w-4 ${examFormOpen ? 'rotate-180' : ''}`} /></button>}
           {hasAnyRole(user, ['admin', 'instructor', 'senior_instructor']) && (
-            <div className="bg-white rounded-lg shadow-md border border-gray-200 p-4 sm:p-6">
+            <div id="profile-exam-form" className={`${examFormOpen ? 'block' : 'hidden'} rounded-2xl border border-gray-200 bg-white p-4 shadow-sm lg:block sm:p-6`}>
               <h2 className="text-lg font-semibold text-gray-900 mb-4 flex items-center">
                 <Award className="h-5 w-5 mr-2" />
                 Log Exam
@@ -3045,7 +2724,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
           )}
 
           <div className="bg-white rounded-lg shadow-md border border-gray-200 overflow-hidden">
-            <div className="px-6 py-4 border-b border-gray-200">
+            <div className="px-4 py-4 sm:px-6 border-b border-gray-200">
               <h2 className="text-lg font-semibold text-gray-900">Exam History</h2>
               <p className="text-sm text-gray-500 mt-1">Ground exams and theory checks logged against this file.</p>
             </div>
@@ -3063,7 +2742,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                   const course = trainingCourses.find(c => c.id === result.courseId);
                   const canManageThisExam = canManageExamResult(result);
                   return (
-                    <div key={result.id} className="px-6 py-4">
+                    <div key={result.id} className="px-4 py-4 sm:px-6">
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <p className="font-semibold text-gray-900">{result.examName}</p>
@@ -3077,10 +2756,11 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                           )}
                         </div>
                         <span className={`rounded-full px-3 py-1 text-xs font-semibold ${result.result === 'pass' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'}`}>
-                          {result.result === 'pass' ? 'Pass' : 'Fail'} {result.score}% / {result.passMark}%
+                          {result.result === 'pass' ? 'Pass' : 'Fail'} · {result.score}%
                         </span>
                       </div>
-                      {result.notes && <p className="mt-3 text-sm text-gray-700">{result.notes}</p>}
+                      <p className="mt-2 text-sm text-slate-500">Pass mark: {result.passMark}%</p>
+                      {result.notes && <p className="mt-3 whitespace-pre-wrap break-words text-base leading-7 text-gray-700 sm:text-sm sm:leading-6">{result.notes}</p>}
                       <div className={`mt-3 rounded-md border px-3 py-2 text-xs ${
                         result.kdrCompleted
                           ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
@@ -3153,270 +2833,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
         />
       )}
 
-      {activeTab === 'billing' && (!student.xeroContactId ? (
-        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-950">
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
-            <div>
-              <h2 className="font-semibold">Xero billing account setup required</h2>
-              <p className="mt-1 text-sm leading-6 text-amber-900">
-                No balances, charges, transactions, invoices or payment actions are shown because this account is not linked to a Xero contact. Link the person in Xero settings before managing their billing.
-              </p>
-            </div>
-          </div>
-        </section>
-      ) : (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
-            <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-5">
-              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Credit</p>
-              <p className={`text-2xl font-bold mt-2 ${(accountBalance ?? 0) < 0 ? 'text-red-600' : (accountBalance ?? 0) <= 0 ? 'text-amber-600' : 'text-gray-900'}`}>
-                {accountBalance === null ? 'Temporarily unavailable' : formatCurrency(accountBalance)}
-              </p>
-              <p className="text-sm text-gray-500 mt-1">Live member credit from Xero</p>
-            </div>
-            <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-5">
-              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Pending Top-ups</p>
-              <p className="text-2xl font-bold text-amber-600 mt-2">{pendingTopUps.length}</p>
-              <p className="text-sm text-gray-500 mt-1">Awaiting verification</p>
-            </div>
-            <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-5">
-              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Verified Top-ups</p>
-              <p className="text-2xl font-bold text-emerald-600 mt-2">{formatCurrency(verifiedTopUps)}</p>
-              <p className="text-sm text-gray-500 mt-1">Total funds added</p>
-            </div>
-            <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-5">
-              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Unpaid Flights</p>
-              <p className={`text-2xl font-bold mt-2 ${unpaidFlights.length > 0 ? 'text-red-600' : 'text-gray-900'}`}>{unpaidFlights.length}</p>
-              <p className="text-sm text-gray-500 mt-1">{formatCurrency(flightCharges)} logged charges</p>
-            </div>
-          </div>
-
-          {canManageBilling && (
-            <form onSubmit={handleAddTopUp} className="bg-white rounded-lg shadow-sm border border-gray-200 p-5">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-end">
-                <div className="lg:w-36">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Amount</label>
-                  <input
-                    type="number"
-                    min={billing.minimumPrepaidPack ?? 1000}
-                    step={billing.minimumPrepaidPack ?? 1000}
-                    value={topUpAmount}
-                    onChange={event => setTopUpAmount(event.target.value)}
-                    placeholder={String(billing.minimumPrepaidPack ?? 1000)}
-                    className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                <div className="lg:w-44">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Date</label>
-                  <input
-                    type="date"
-                    value={topUpDate}
-                    onChange={event => setTopUpDate(event.target.value)}
-                    className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                <div className="lg:w-56">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Payment Method</label>
-                  <SearchableSelect
-                    value={topUpPaymentMethodId}
-                    onChange={event => setTopUpPaymentMethodId(event.target.value)}
-                    className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="">Not selected</option>
-                    {paymentMethods.filter(method => method.active && method.allowAccountTopup !== false).map(method => (
-                      <option key={method.id} value={method.id}>{method.name}</option>
-                    ))}
-                  </SearchableSelect>
-                </div>
-                <div className="min-w-0 flex-1">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
-                  <input
-                    value={topUpDescription}
-                    onChange={event => setTopUpDescription(event.target.value)}
-                    className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={savingTopUp}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-                >
-                  {savingTopUp ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                  Add Top-up
-                </button>
-              </div>
-              <p className="mt-2 text-xs text-gray-500">Top-ups are recorded as pending until verified by an admin.</p>
-              <p className="mt-1 text-xs text-gray-500">Prepaid clients need a positive verified prepaid balance. Top-ups can only be recorded in {formatCurrency(billing.minimumPrepaidPack ?? 1000)} increments.</p>
-            </form>
-          )}
-
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-            <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-              <div className="border-b border-gray-200 px-5 py-4">
-                <h2 className="flex items-center text-lg font-semibold text-gray-900">
-                  <Wallet className="h-5 w-5 mr-2 text-blue-600" />
-                  Account Ledger
-                </h2>
-                <p className="mt-1 text-sm text-gray-500">Top-ups, flight charges, refunds and balance changes.</p>
-              </div>
-              {billing.loading ? (
-                <div className="p-6 text-sm text-gray-500">Loading billing ledger...</div>
-              ) : billingTransactions.length === 0 ? (
-                <div className="p-8 text-center text-sm text-gray-500">No account transactions recorded yet.</div>
-              ) : (
-                <div className="divide-y divide-gray-100">
-                  {billingTransactions.slice(0, 12).map(transaction => {
-                    const signedAmount = transactionSignedAmount(transaction.type, transaction.amount);
-                    return (
-                      <div key={transaction.id} className="px-5 py-4">
-                        <div className="flex items-start justify-between gap-4">
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-gray-900">
-                              {formatBillingDescription(transaction.description, transactionLabel(transaction.type))}
-                            </p>
-                            <p className="mt-1 text-xs text-gray-500">
-                              {new Date(transaction.createdAt).toLocaleString('en-AU')} | {transaction.paymentMethodName || 'No method'}
-                            </p>
-                          </div>
-                          <div className="text-right">
-                            <p className={`text-sm font-semibold ${signedAmount >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-                              {signedAmount >= 0 ? '+' : '-'}{formatCurrency(Math.abs(signedAmount))}
-                            </p>
-                            {transaction.balanceAfter != null && (
-                              <p className="mt-1 text-xs text-gray-500">Bal {formatCurrency(transaction.balanceAfter)}</p>
-                            )}
-                          </div>
-                        </div>
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                            transaction.verifiedStatus === 'verified'
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : transaction.verifiedStatus === 'rejected'
-                                ? 'bg-red-100 text-red-700'
-                                : 'bg-amber-100 text-amber-700'
-                          }`}>
-                            {transaction.verifiedStatus}
-                          </span>
-                          <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium capitalize text-gray-700">
-                            {transactionLabel(transaction.type)}
-                          </span>
-                          {canManageBilling && transaction.type === 'topup' && transaction.verifiedStatus === 'pending' && (
-                            <button
-                              type="button"
-                              onClick={() => handleVerifyTopUp(transaction.id)}
-                              disabled={billingActionId === transaction.id}
-                              className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-                            >
-                              {billingActionId === transaction.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle className="h-3.5 w-3.5" />}
-                              Verify
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-              <div className="border-b border-gray-200 px-5 py-4">
-                <h2 className="text-lg font-semibold text-gray-900">Unpaid Flights</h2>
-                <p className="mt-1 text-sm text-gray-500">Flights waiting for payment finalisation.</p>
-              </div>
-              {billing.loading ? (
-                <div className="p-6 text-sm text-gray-500">Loading unpaid flights...</div>
-              ) : unpaidFlights.length === 0 ? (
-                <div className="p-8 text-center text-sm text-gray-500">No unpaid flights for this file.</div>
-              ) : (
-                <div className="divide-y divide-gray-100">
-                  {unpaidFlights.map(flight => (
-                    <div key={flight.id} className="px-5 py-4">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <p className="text-sm font-semibold text-gray-900">{flight.aircraftRegistration} | {flight.flightTypeName || flight.paymentType || 'Flight'}</p>
-                          <p className="mt-1 text-xs text-gray-500">
-                            {new Date(flight.flightDate).toLocaleString('en-AU')} | {flight.flightDuration.toFixed(1)} hrs
-                          </p>
-                        </div>
-                        <p className="text-sm font-semibold text-red-700">{formatCurrency(flight.calculatedCost || 0)}</p>
-                      </div>
-                      {canManageBilling && (
-                        <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                          Finalise payment from the Financial Dashboard so Stripe, prepaid, and Xero stay reconciled.
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-            <div className="border-b border-gray-200 px-5 py-4">
-              <h2 className="text-lg font-semibold text-gray-900">Invoices</h2>
-              <p className="mt-1 text-sm text-gray-500">Invoice records linked to this student or pilot file.</p>
-            </div>
-            {loadingInvoices ? (
-              <div className="p-6 text-sm text-gray-500">Loading invoices...</div>
-            ) : studentInvoices.length === 0 ? (
-              <div className="p-8 text-center text-sm text-gray-500">No invoices recorded yet.</div>
-            ) : (
-              <div className="divide-y divide-gray-100">
-                {studentInvoices.map(invoice => (
-                  <details key={invoice.id} className="group px-5 py-4">
-                    <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-semibold text-gray-900">{invoice.invoiceNumber}</p>
-                        <p className="mt-1 text-xs text-gray-500">{invoice.date.toLocaleDateString('en-AU')}</p>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${
-                          invoice.status === 'paid'
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : invoice.status === 'overdue'
-                              ? 'bg-red-100 text-red-700'
-                              : 'bg-gray-100 text-gray-700'
-                        }`}>
-                          {invoice.status}
-                        </span>
-                        <span className="text-sm font-semibold text-gray-900">{formatCurrency(invoice.total)}</span>
-                      </div>
-                    </summary>
-                    {invoice.items.length > 0 && (
-                      <div className="mt-4 overflow-x-auto rounded-lg border border-gray-200">
-                        <table className="min-w-full divide-y divide-gray-100 text-sm">
-                          <thead className="bg-gray-50">
-                            <tr>
-                              <th className="px-3 py-2 text-left font-semibold text-gray-600">Item</th>
-                              <th className="px-3 py-2 text-right font-semibold text-gray-600">Qty</th>
-                              <th className="px-3 py-2 text-right font-semibold text-gray-600">Rate</th>
-                              <th className="px-3 py-2 text-right font-semibold text-gray-600">Total</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-gray-100">
-                            {invoice.items.map(item => (
-                              <tr key={item.id}>
-                                <td className="px-3 py-2 text-gray-900">{item.description}</td>
-                                <td className="px-3 py-2 text-right text-gray-600">{item.quantity}</td>
-                                <td className="px-3 py-2 text-right text-gray-600">{formatCurrency(item.rate)}</td>
-                                <td className="px-3 py-2 text-right font-medium text-gray-900">{formatCurrency(item.total)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </details>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )
-      )}
+      {activeTab === 'billing' && <ReadOnlyBillingView key={student.id} memberId={student.id} canManage={false} showInvoices={true} />}
 
       {activeTab === 'safety' && (
         <div className="bg-white rounded-lg shadow-md border border-gray-200 p-6">
@@ -3531,7 +2948,10 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
       )}
 
       {activeTab === 'training' && trainingSubtab === 'reviews' && student && (
-        <FlightReviewsTab studentId={student.id} studentName={student.name} />
+        <div className="space-y-6">
+          <InstructorComplianceProfilePanel key={student.id} instructor={student} />
+          <FlightReviewsTab studentId={student.id} studentName={student.name} />
+        </div>
       )}
 
       {(activeTab === 'training' && trainingSubtab === 'training') && (
@@ -3558,164 +2978,18 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
           })()}
 
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-            <div className="p-5 border-b border-gray-200">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                <div>
-                  <h2 className="text-lg font-semibold text-gray-900 flex items-center">
-                    <FileText className="h-5 w-5 mr-2 text-blue-600" />
-                    Training Records
-                  </h2>
-                  <p className="text-sm text-gray-500 mt-1">
-                    {selectedCourseHasSyllabusMatrix
-                      ? 'Review CASA RPL lesson attempts, outstanding syllabus matrix items, and the full course matrix.'
-                      : 'Review lesson records, competency criteria, next lessons, and student acknowledgements.'}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex rounded-lg bg-gray-100 p-1">
-                    <button
-                      onClick={() => setShowMatrixView(false)}
-                      className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${
-                        !showMatrixView ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'
-                      }`}
-                    >
-                      Records
-                    </button>
-                    <button
-                      onClick={() => setShowMatrixView(true)}
-                      className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${
-                        showMatrixView ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'
-                      }`}
-                    >
-                      {selectedCourseHasSyllabusMatrix ? 'CASA Matrix' : 'Criteria Matrix'}
-                    </button>
-                  </div>
-                  {canAddRecord && (
-                    <button
-                      onClick={handleAddTrainingRecord}
-                      className="inline-flex items-center gap-2 bg-blue-600 text-white px-3 py-2 rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Add Record
-                    </button>
-                  )}
-                </div>
-              </div>
+            <PilotFileCourseHeader
+              courses={trainingCourseOptions}
+              selectedId={selectedTrainingCourseId}
+              onSelect={id => { setCourseManuallySelected(true); setSelectedTrainingCourseId(id); }}
+              dualMinutes={courseTotals.dual}
+              soloMinutes={courseTotals.solo}
+            />
 
-              <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50 p-3 sm:p-4">
-                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                  <div>
-                    <span className="block text-xs font-semibold uppercase tracking-wide text-blue-700">Course</span>
-                    <p className="mt-1 text-sm font-medium text-blue-950">
-                      {selectedTrainingCourse?.title || 'Select a course'}
-                    </p>
-                  </div>
-                  <label className="block md:hidden">
-                    <span className="sr-only">Course</span>
-                    <SearchableSelect
-                      value={selectedTrainingCourseId}
-                      onChange={(event) => setSelectedTrainingCourseId(event.target.value)}
-                      className="w-full rounded-md border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    >
-                      {trainingCourseOptions.length === 0 ? (
-                        <option value="">No courses available</option>
-                      ) : (
-                        trainingCourseOptions.map(course => {
-                          const count = studentTrainingRecords.filter(record => record.courseId === course.id).length;
-                          return (
-                            <option key={course.id} value={course.id}>
-                              {course.title}{count > 0 ? ` (${count} record${count === 1 ? '' : 's'})` : ''}
-                            </option>
-                          );
-                        })
-                      )}
-                    </SearchableSelect>
-                  </label>
-                </div>
-                <div className="mt-3 hidden gap-2 overflow-x-auto pb-1 md:flex">
-                  {trainingCourseOptions.length === 0 ? (
-                    <span className="rounded-lg border border-dashed border-blue-200 bg-white/70 px-3 py-2 text-sm font-medium text-blue-700 dark:border-blue-500/30 dark:bg-[#11141a] dark:text-blue-200">
-                      No courses available
-                    </span>
-                  ) : (
-                    trainingCourseOptions.map(course => {
-                      const count = studentTrainingRecords.filter(record => record.courseId === course.id).length;
-                      const isSelected = selectedTrainingCourseId === course.id;
-                      return (
-                        <button
-                          key={course.id}
-                          type="button"
-                          onClick={() => setSelectedTrainingCourseId(course.id)}
-                          className={`shrink-0 rounded-lg border px-3 py-2 text-left text-sm font-semibold transition ${
-                            isSelected
-                              ? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-                              : 'border-blue-200 bg-white text-blue-800 hover:border-blue-300 hover:bg-blue-100'
-                          }`}
-                        >
-                          <span className="block max-w-[15rem] truncate">{course.title}</span>
-                          <span className={`mt-0.5 block text-xs font-medium ${isSelected ? 'text-blue-100' : 'text-blue-600'}`}>
-                            {count} record{count === 1 ? '' : 's'}
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-                {selectedTrainingCourse && (
-                  <p className="mt-3 text-xs text-blue-700">
-                    {selectedCourseHasSyllabusMatrix
-                      ? `Showing ${selectedTrainingCourse.title}. This course uses the CASA syllabus matrix plus lesson records.`
-                      : `Showing ${selectedTrainingCourse.title}. Matrix columns use this course's assessment criteria and grading types.`}
-                  </p>
-                )}
-              </div>
-
-              <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
-                  <p className="text-xs font-medium uppercase text-gray-500">Records</p>
-                  <p className="mt-1 text-2xl font-semibold text-gray-900">{filteredRecords.length}</p>
-                </div>
-                <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
-                  <p className="text-xs font-medium uppercase text-gray-500">Hours</p>
-                  <p className="mt-1 text-2xl font-semibold text-blue-600">{formatDecimalTime(filteredTotalMinutes)}</p>
-                </div>
-                {selectedCourseHasSyllabusMatrix && selectedCourseMatrixSummary ? (
-                  <>
-                    <div className="rounded-lg border border-indigo-100 bg-indigo-50 px-4 py-3">
-                      <p className="text-xs font-medium uppercase text-indigo-700">Matrix Met</p>
-                      <p className="mt-1 text-2xl font-semibold text-indigo-900">{selectedCourseMatrixSummary.percentage}%</p>
-                      <p className="mt-0.5 text-xs text-indigo-700">
-                        {selectedCourseMatrixSummary.metCount}/{selectedCourseMatrixSummary.totalCount} items
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-red-100 bg-red-50 px-4 py-3">
-                      <p className="text-xs font-medium uppercase text-red-700">Needs Attention</p>
-                      <p className="mt-1 text-2xl font-semibold text-red-700">{selectedCourseMatrixSummary.outstandingCount}</p>
-                      <p className="mt-0.5 text-xs text-red-700">
-                        {selectedCourseMatrixSummary.standardOneOutstanding} final-standard
-                      </p>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
-                      <p className="text-xs font-medium uppercase text-gray-500">Awaiting</p>
-                      <p className={`mt-1 text-2xl font-semibold ${filteredPendingAck > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
-                        {filteredPendingAck}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
-                      <p className="text-xs font-medium uppercase text-gray-500">Latest Booking</p>
-                      <p className="mt-1 text-sm font-semibold text-gray-900">
-                        {latestFilteredBooking ? latestFilteredBooking.toLocaleString('en-AU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-'}
-                      </p>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-
-            <div className="p-5">
+            <button type="button" aria-expanded={trainingFiltersOpen} aria-controls="training-record-filters" onClick={() => setTrainingFiltersOpen(open => !open)} className="flex min-h-12 w-full items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-sm font-semibold text-slate-700 sm:hidden">
+              <span>Filter records{hasTrainingFilters ? ' · Active filters' : ''}</span><ChevronDown className={`h-4 w-4 ${trainingFiltersOpen ? 'rotate-180' : ''}`} />
+            </button>
+            <div id="training-record-filters" className={`${trainingFiltersOpen ? 'block' : 'hidden'} p-4 sm:block sm:p-5`}>
               <div className="grid grid-cols-1 gap-3 lg:grid-cols-4">
                 <label className="block">
                   <span className="block text-xs font-medium text-gray-500 uppercase mb-1">Booking After</span>
@@ -3786,7 +3060,16 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
           ) : sortedRecords.length > 0 ? (
             <>
               {/* Overview Matrix */}
-              {showMatrixView && (() => {
+              <section aria-label="Flight criteria matrix" className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-semibold text-gray-900">{selectedCourseHasSyllabusMatrix ? 'Syllabus matrix' : 'Criteria matrix'}</h3>
+                    <p className="text-xs text-gray-500">{matrixExpanded ? `All ${matrixFlights.length} matching flights` : `Most recent ${Math.min(10, matrixFlights.length)} of ${matrixFlights.length} matching flights`}</p>
+                  </div>
+                  {matrixToggle}
+                </div>
+                <div id="pilot-file-matrix">
+              {(() => {
                 if (selectedCourseHasSyllabusMatrix && selectedCourseMatrixSummary) {
                   return (
                     <div className="space-y-4">
@@ -3878,9 +3161,9 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                             Each attempt links instructor comments with its CASA matrix result.
                           </p>
                           <div className="mt-4 space-y-3">
-                            {sortedRecords.map(record => {
+                            {visibleMatrixFlights.map(record => {
                               const summary = getRecordMatrixAssessmentSummary(record);
-                              const instructor = users.find(u => u.id === record.instructorId);
+
                               const lesson = getRecordLesson(record);
                               const lessonLabel = lesson?.name || lesson?.sequenceTitle || record.lessonCodes.join(', ') || 'Lesson';
                               return (
@@ -3889,7 +3172,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                                     <div>
                                       <p className="text-sm font-semibold text-gray-900">{lessonLabel}</p>
                                       <p className="mt-0.5 text-xs text-gray-500">
-                                        {formatBookingDateTime(record)} | {record.registration || 'No aircraft'} | {record.sourceInstructorName || instructor?.name || 'Unknown instructor'}
+                                        {formatBookingDateTime(record)} | {record.registration || 'No aircraft'} | {getTrainingRecordInstructorName(record, users)}
                                       </p>
                                     </div>
                                     {summary ? (
@@ -3969,8 +3252,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                 return (
                   <div className="bg-white rounded-lg shadow-md border border-gray-200 overflow-hidden">
                     <div className="p-4 border-b border-gray-200">
-                      <h3 className="text-lg font-medium text-gray-900">Competency Overview Matrix</h3>
-                      <div className="flex flex-wrap items-center gap-4 mt-2 text-xs">
+                                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
                         <div className="flex items-center gap-1"><span className="w-3 h-3 bg-emerald-600 rounded"></span><span>C / Pass / 80-100% = strong pass</span></div>
                         <div className="flex items-center gap-1"><span className="w-3 h-3 bg-amber-400 rounded"></span><span>S / 50-79% = developing</span></div>
                         <div className="flex items-center gap-1"><span className="w-3 h-3 bg-red-500 rounded"></span><span>NC / Fail / &lt;50% = not yet competent</span></div>
@@ -3985,9 +3267,9 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                         <table className="min-w-full border-collapse">
                           <thead className="bg-gray-50">
                             <tr>
-                              <th className="sticky left-0 z-10 bg-gray-50 px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase border-r border-b border-gray-200 min-w-[120px]">Booking</th>
-                              <th className="sticky left-20 z-10 bg-gray-50 px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase border-r border-b border-gray-200 min-w-[110px]">Instructor</th>
-                              <th className="sticky left-[186px] z-10 bg-gray-50 px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase border-r border-b border-gray-200 min-w-[80px]">Aircraft</th>
+                              <th className="sticky left-0 z-10 bg-gray-50 px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase border-r border-b border-gray-200 w-[150px] min-w-[150px] max-w-[150px]">Flight date</th>
+                              <th className="sm:sticky sm:left-[150px] z-10 bg-gray-50 px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase border-r border-b border-gray-200 w-[110px] min-w-[110px] max-w-[110px]">Instructor</th>
+                              <th className="sm:sticky sm:left-[260px] z-10 bg-gray-50 px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase border-r border-b border-gray-200 min-w-[80px]">Aircraft</th>
                               {matrixCriteria.map(crit => (
                                 <th
                                   key={crit.id}
@@ -4001,20 +3283,27 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                             </tr>
                           </thead>
                           <tbody className="bg-white divide-y divide-gray-100">
-                            {sortedRecords.map(record => {
-                              const instructor = users.find(u => u.id === record.instructorId);
+                            {visibleMatrixFlights.map(record => {
+
                               return (
                                 <tr key={record.id} className="hover:bg-gray-50">
-                                  <td className="sticky left-0 z-10 bg-white px-3 py-2.5 text-xs text-gray-800 border-r border-gray-200 whitespace-nowrap">
+                                  <td className="sticky left-0 z-10 bg-white px-3 py-2.5 text-xs text-gray-800 border-r border-gray-200 whitespace-nowrap w-[150px] min-w-[150px] max-w-[150px] truncate">
                                     {formatBookingDateTime(record)}
                                   </td>
-                                  <td className="sticky left-20 z-10 bg-white px-3 py-2.5 text-xs text-gray-800 border-r border-gray-200 whitespace-nowrap max-w-[110px] truncate">
-                                    {record.sourceInstructorName || instructor?.name || 'Unknown'}
+                                  <td className="sm:sticky sm:left-[150px] z-10 bg-white px-3 py-2.5 text-xs text-gray-800 border-r border-gray-200 whitespace-nowrap w-[110px] min-w-[110px] max-w-[110px] truncate">
+                                    {getTrainingRecordInstructorName(record, users)}
                                   </td>
-                                  <td className="sticky left-[186px] z-10 bg-white px-3 py-2.5 text-xs text-gray-800 border-r border-gray-200 whitespace-nowrap">
+                                  <td className="sm:sticky sm:left-[260px] z-10 bg-white px-3 py-2.5 text-xs text-gray-800 border-r border-gray-200 whitespace-nowrap">
                                     {record.registration || record.aircraftType}
                                   </td>
-                                  {matrixCriteria.map(crit => {
+                                  {record.flightReviewRecordId ? <td colSpan={matrixCriteria.length} className="px-3 py-2 text-left text-xs text-gray-700">
+                                    <button type="button" className="font-semibold text-blue-700 underline" onClick={() => {
+                                      const next = new URLSearchParams(searchParams); next.set('subtab', 'reviews'); next.set('reviewId', record.flightReviewRecordId!);
+                                      if (portalSection === 'training') next.delete('tab'); else next.set('tab', 'training');
+                                      setSearchParams(next);
+                                    }}>{record.flightReviewType || 'Flight test'} — {record.flightReviewResult === 'pass' ? 'Passed' : record.flightReviewResult === 'fail' ? 'Further training required' : 'Draft'}</button>
+                                    <p className="mt-1">{record.reviewChecklist?.length ? `${record.reviewChecklist.filter(item => item.result === 'satisfactory').length}/${record.reviewChecklist.length} satisfactory · ${record.reviewChecklist.filter(item => item.result === 'not_assessed').length} not assessed · ${record.reviewChecklist.filter(item => item.result === 'further_training').length} further training${record.reviewDetails?.continued ? ` · ${record.reviewChecklist.filter(item => item.carriedFromItemId).length} carried over` : ''}` : 'See the linked test checklist for assessment results.'}</p>
+                                  </td> : matrixCriteria.map(crit => {
                                     const grade = getGrade(record, crit.id);
                                     return (
                                       <td key={crit.id} className="px-1 py-2 text-center border-r border-gray-100">
@@ -4035,11 +3324,15 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                 );
               })()}
 
+                </div>
+                {matrixFlights.length > 10 && <footer className="flex justify-end border-t border-gray-200 pt-3">{matrixToggle}</footer>}
+              </section>
+
               {/* Lesson Cards */}
-              {!showMatrixView && (
+              {(
                 <div className="space-y-4">
                   {sortedRecords.map(record => {
-                    const instructor = users.find(u => u.id === record.instructorId);
+
                     const recordLessonDisplay = getRecordLessonDisplay(record);
                     const lessonTitle = recordLessonDisplay.title;
                     const lessonCode = recordLessonDisplay.code;
@@ -4047,7 +3340,6 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                     const requiresAcknowledgement = recordRequiresAcknowledgement(record);
                     const recordCourse = trainingCourses.find(c => c.id === record.courseId);
                     const openLinkedReview = record.flightReviewRecordId ? () => {
-                          setActiveTab('training'); setTrainingSubtab('reviews');
                           const next = new URLSearchParams(searchParams); next.set('subtab', 'reviews'); next.set('reviewId', record.flightReviewRecordId!);
                           if (portalSection === 'training') next.delete('tab'); else next.set('tab', 'training');
                           setSearchParams(next);
@@ -4062,7 +3354,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                     if (shouldUseCompactLessonRecord(record, {
                       detailsExpanded: acknowledgedDetailsExpanded,
                       requiresAcknowledgement,
-                      viewerCanExpand: !studentIsViewingOwnFile,
+                      viewerCanExpand: !studentIsViewingOwnFile || Boolean(record.flightReviewRecordId),
                     })) {
                       return (
                         <div
@@ -4072,9 +3364,9 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                         >
                           <AcknowledgedLessonSummary
                             record={record}
-                            instructorName={record.sourceInstructorName || instructor?.name}
+                            instructorName={getTrainingRecordInstructorName(record, users)}
                             lessonName={lessonTitle}
-                            onExpand={studentIsViewingOwnFile ? undefined : () => setAcknowledgedRecordExpanded(record.id, true)}
+                            onExpand={Boolean(record.flightReviewRecordId) || !studentIsViewingOwnFile || (isImportedLockedRecord(record) && !record.studentAck && requiresAcknowledgement) ? () => setAcknowledgedRecordExpanded(record.id, true) : undefined}
                           />
                           {openLinkedReview && <button type="button" onClick={openLinkedReview} className="mt-2 rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700 dark:text-blue-300">View RPC test</button>}
                         </div>
@@ -4135,16 +3427,18 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                         lessonCode={lessonCode}
                         courseName={recordCourse?.title || 'Not recorded'}
                         studentName={student.name}
-                        instructorName={record.sourceInstructorName || instructor?.name || 'Unknown instructor'}
+                        instructorName={getTrainingRecordInstructorName(record, users)}
+                        submitterName={getTrainingRecordSubmitterName(record, users)}
                         assessments={assessedCriteria}
                         matrixAssessment={matrixAssessment}
                         highlighted={isRequestedTrainingRecord}
+                        canResendAcknowledgement={requiresAcknowledgement && hasAnyRole(user, ['admin', 'cfi', 'senior_instructor', 'instructor'])}
                         onOpenReview={openLinkedReview}
                         onEdit={canEditRecord(record) ? () => openTrainingRecordEditor(record) : undefined}
                         onReassign={!record.flightReviewRecordId && canReassignRecord(record) ? () => setReassigningTrainingRecord(record) : undefined}
                         onDeleteDraft={record.status === 'draft' && canEditRecord(record) ? () => void handleDeleteDraftRecord(record) : undefined}
                         deletingDraft={deletingDraftId !== null}
-                        onMinimise={record.studentAck ? () => setAcknowledgedRecordExpanded(record.id, false) : undefined}
+                        onMinimise={record.studentAck || isImportedLockedRecord(record) ? () => setAcknowledgedRecordExpanded(record.id, false) : undefined}
                         acknowledgement={
                           requiresAcknowledgement &&
                           record.status === 'submitted' &&
@@ -4169,15 +3463,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                 <FileText className="h-16 w-16 text-gray-300 mx-auto mb-4" />
                 <h3 className="text-lg font-medium text-gray-900 mb-2">No training records found</h3>
                 <p className="text-gray-600 mb-4">No records match the selected filters.</p>
-                {canAddRecord && (
-                  <button
-                    onClick={handleAddTrainingRecord}
-                    className="flex items-center space-x-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors mx-auto"
-                  >
-                    <Plus className="h-4 w-4" />
-                    <span>Add Training Record</span>
-                  </button>
-                )}
+
               </div>
             </div>
           )}
@@ -4197,7 +3483,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
       )}
 
       {editingTrainingRecord && trainingEditForm && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+        <KeyboardDialogFrame className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between p-6 border-b border-gray-200">
               <div>
@@ -4538,11 +3824,11 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
               </button>
             </div>
           </div>
-        </div>
+        </KeyboardDialogFrame>
       )}
 
       {editingExamResult && examEditForm && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+        <KeyboardDialogFrame className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-lg shadow-xl max-w-xl w-full max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between p-6 border-b border-gray-200">
               <div>
@@ -4689,7 +3975,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
               </button>
             </div>
           </div>
-        </div>
+        </KeyboardDialogFrame>
       )}
 
       {showRecordImporter && student && (
@@ -4728,35 +4014,37 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                 canManage
                 onChanged={refetchStudents}
               />
+              <div className="mt-5"><InstructorXeroTracking instructor={student} /></div>
             </section>
           ) : undefined}
         />
       )}
 
       {showInfoEditor && requestedLicenceId && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg shadow-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between p-6 border-b border-gray-200">
-              <div>
-                <h2 className="text-xl font-semibold text-gray-900">Edit Student Information</h2>
-                <p className="text-sm text-gray-500 mt-1">Update contact, emergency and aviation credential details.</p>
-              </div>
-              <button onClick={closeInfoEditor} className="p-1 text-gray-400 hover:text-gray-600" aria-label="Close student information">
-                <X className="h-5 w-5" />
+        <StudentInfoDialog title="Edit Student Information" name={student.name} onClose={closeInfoEditor} busy={savingInfo}
+          sections={[
+            { id: 'personal', label: 'Personal details' }, { id: 'aviation', label: 'Aviation details' },
+            { id: 'emergency', label: 'Emergency contact' }, { id: 'licences', label: 'Pilot licences' },
+            { id: 'endorsements', label: 'Endorsements' },
+            ...(isAdmin ? [{ id: 'access', label: 'Account access' }] : []),
+            ...(showXeroContactEditor ? [{ id: 'xero', label: 'Xero contact' }] : []),
+          ]} footer={<>
+              <button type="button" onClick={closeInfoEditor} disabled={savingInfo} className="px-4 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 disabled:opacity-50">
+                Cancel
               </button>
-            </div>
+              <button type="button" onClick={saveStudentInfo} disabled={savingInfo} className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
+                {savingInfo ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                Save Details
+              </button>
+          </>}>
+          <fieldset disabled={savingInfo} className="min-w-0 space-y-5 border-0 p-0">
 
-            <div className="p-6 space-y-6">
-              <section>
+              <section data-student-section="personal">
                 <h3 className="text-sm font-semibold text-gray-900 mb-3">Personal Details</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <label className="block">
                     <span className="block text-sm font-medium text-gray-700 mb-1">Full Name</span>
                     <input value={infoForm.name} onChange={event => updateInfoField('name', event.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                  </label>
-                  <label className="block">
-                    <span className="block text-sm font-medium text-gray-700 mb-1">Phone</span>
-                    <input type="tel" value={infoForm.phone} onChange={event => updateInfoField('phone', event.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                   </label>
                   <label className="block">
                     <span className="block text-sm font-medium text-gray-700 mb-1">Date of Birth</span>
@@ -4765,7 +4053,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                 </div>
               </section>
 
-              <section>
+              <section data-student-section="aviation">
                 <h3 className="text-sm font-semibold text-gray-900 mb-3">Aviation Credentials</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <label className="block">
@@ -4783,7 +4071,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                 </div>
               </section>
 
-              <section>
+              <section data-student-section="emergency">
                 <h3 className="text-sm font-semibold text-gray-900 mb-3">Emergency Contact</h3>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <label className="block">
@@ -4801,7 +4089,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                 </div>
               </section>
 
-              <section>
+              <section data-student-section="licences">
                 <h3 className="mb-3 text-sm font-semibold text-gray-900">Pilot Licences</h3>
                 <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
                   <p className="mb-4 text-sm text-gray-600">
@@ -4831,7 +4119,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                             );
                             return (
                               <option key={type} value={type} disabled={alreadyActive}>
-                                {type}{alreadyActive ? ' — already active' : ''}
+                                {endorsementDisplayName(type)}{alreadyActive ? ' — already active' : ''}
                               </option>
                             );
                           })}
@@ -4907,7 +4195,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                 </div>
               </section>
 
-              <section>
+              <section data-student-section="endorsements">
                 <h3 className="text-sm font-semibold text-gray-900 mb-3">Endorsements</h3>
                 <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
                   <p className="mb-4 text-sm text-gray-600">
@@ -4925,16 +4213,16 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                         className="min-h-10 w-full px-3 py-2 border border-gray-300 rounded-md bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                       >
                         <option value="">Select endorsement</option>
-                        {availableInfoEndorsementTypes.map((type) => {
+                        {(['RAAus', 'CASA'] as const).map(authority => <optgroup key={authority} label={authority}>{availableInfoEndorsementTypes.filter(type => endorsementAuthority(type) === authority).map((type) => {
                           const alreadyActive = infoForm.endorsements.some(endorsement =>
                             endorsement.isActive && normaliseCredentialOption(endorsement.type) === normaliseCredentialOption(type)
                           );
                           return (
                             <option key={type} value={type} disabled={alreadyActive && infoEndorsementDraft.isActive}>
-                              {type}{alreadyActive ? ' — already active' : ''}
+                              {endorsementDisplayName(type)}{alreadyActive ? ' — already active' : ''}
                             </option>
                           );
-                        })}
+                        })}</optgroup>)}
                       </SearchableSelect>
                     </label>
                     <label className="block">
@@ -4982,7 +4270,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                       infoForm.endorsements.map((endorsement) => (
                         <div key={endorsement.id} className="flex flex-col gap-2 rounded-lg border border-blue-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
                           <div>
-                            <p className="text-sm font-medium text-gray-900">{endorsement.type}</p>
+                            <p className="text-sm font-medium text-gray-900">{endorsementDisplayName(endorsement.type)}</p>
                             <p className="text-xs text-gray-500">
                               {endorsement.dateObtained ? `Issued ${endorsement.dateObtained.toLocaleDateString()}` : 'Issue date not recorded'}
                               {endorsement.expiryDate ? ` | Expires ${endorsement.expiryDate.toLocaleDateString()}` : ''}
@@ -5006,7 +4294,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
               </section>
 
               {isAdmin && student && (
-                <section>
+                <section data-student-section="access">
                   <h3 className="mb-3 text-sm font-semibold text-gray-900">Account Access</h3>
                   <div className="flex flex-col gap-4 rounded-lg border border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
@@ -5029,28 +4317,18 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
               )}
 
               {showXeroContactEditor && (
-                <section>
+                <section data-student-section="xero">
                   <h3 className="text-sm font-semibold text-gray-900 mb-3">Xero Contact</h3>
                   <XeroContactPanel
                     student={student}
                     canManage
                     onChanged={refetchStudents}
                   />
+                  <div className="mt-5"><InstructorXeroTracking instructor={student} /></div>
                 </section>
               )}
-            </div>
-
-            <div className="flex justify-end gap-3 px-6 py-4 border-t border-gray-200 bg-gray-50">
-              <button onClick={closeInfoEditor} disabled={savingInfo} className="px-4 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 disabled:opacity-50">
-                Cancel
-              </button>
-              <button onClick={saveStudentInfo} disabled={savingInfo} className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
-                {savingInfo ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                Save Details
-              </button>
-            </div>
-          </div>
-        </div>
+          </fieldset>
+        </StudentInfoDialog>
       )}
     </div>
   );
@@ -5094,7 +4372,7 @@ function calculateCourseProgress(
   courseCompletionRule: string
 ): CourseProgressSummary[] {
   return courses.map((course) => {
-    const courseRecords = trainingRecords.filter(record => record.courseId === course.id);
+    const courseRecords = trainingRecords.filter(record => record.courseId === course.id && record.status !== 'draft');
     const criteria = course.assessmentCriteria;
     const lessons = course.lessons;
 
@@ -5166,7 +4444,6 @@ function calculateCourseProgress(
     const calculatedPercentage = criteriaProgress.length > 0
       ? Math.min(100, Math.round((lessonPercentage + criteriaPercentage) / 2))
       : Math.min(100, Math.round(lessonPercentage));
-    const percentage = flightTestCompletion.completedByFlightTest ? 100 : calculatedPercentage;
 
     const criteriaComplete = criteriaProgress.length > 0 && criteriaProgress.every((cp) => cp.isComplete);
     const lessonsComplete = completedLessons === lessons.length && lessons.length > 0;
@@ -5177,7 +4454,9 @@ function calculateCourseProgress(
         : criteriaProgress.length > 0
           ? criteriaComplete
           : lessonsComplete;
-    const isComplete = flightTestCompletion.completedByFlightTest || isCompleteByConfiguredRule;
+    const { isComplete, percentage } = getCourseCompletionStatus(
+      lessons, flightTestCompletion.completedByFlightTest, isCompleteByConfiguredRule, calculatedPercentage,
+    );
 
     return {
       course,
@@ -5377,18 +4656,17 @@ const StudentCourseLessonLibrary: React.FC<{
     return latestAttemptedIndex >= 0 ? latestAttemptedIndex : 0;
   }, [completedLessonIds, course.lessons, flightTestCompletion.completedByFlightTest, latestAttemptedIndex, sortedRecords]);
 
-  const accessibleLessonLimit = Math.max(0, Math.min(course.lessons.length - 1, recommendedIndex));
-  const [selectedLessonId, setSelectedLessonId] = useState<string>(course.lessons[accessibleLessonLimit]?.id || course.lessons[0]?.id || '');
+  const accessibleLessonLimit = course.lessons.length - 1;
+  // Follow the recommendation as progress loads, until the student chooses a lesson.
+  // Scope that choice to this course so it cannot leak into another course.
+  const [lessonChoice, setLessonChoice] = useState<{ courseId: string; lessonId: string } | null>(null);
+  const setSelectedLessonId = (lessonId: string) => setLessonChoice({ courseId: course.id, lessonId });
+  const chosenLesson = lessonChoice?.courseId === course.id
+    ? course.lessons.find(lesson => lesson.id === lessonChoice.lessonId)
+    : undefined;
+  const selectedLesson = chosenLesson || course.lessons[recommendedIndex] || course.lessons[0];
+  const selectedLessonId = selectedLesson?.id || '';
 
-  useEffect(() => {
-    const selectedLesson = course.lessons.find((lesson) => lesson.id === selectedLessonId);
-    const selectedIndex = selectedLesson ? course.lessons.findIndex((lesson) => lesson.id === selectedLesson.id) : -1;
-    if (!selectedLesson || selectedIndex > accessibleLessonLimit) {
-      setSelectedLessonId(course.lessons[accessibleLessonLimit]?.id || course.lessons[0]?.id || '');
-    }
-  }, [accessibleLessonLimit, course.lessons, selectedLessonId]);
-
-  const selectedLesson = course.lessons.find((lesson) => lesson.id === selectedLessonId) || course.lessons[accessibleLessonLimit] || course.lessons[0];
   const selectedIndex = selectedLesson ? course.lessons.findIndex((lesson) => lesson.id === selectedLesson.id) : -1;
   const previousLesson = selectedIndex > 0 ? course.lessons[selectedIndex - 1] : null;
   const upcomingLesson = selectedIndex >= 0 && selectedIndex < accessibleLessonLimit ? course.lessons[selectedIndex + 1] : null;
@@ -5415,50 +4693,60 @@ const StudentCourseLessonLibrary: React.FC<{
   }
 
   return (
-    <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+    <div className="course-study-area mt-5 min-w-0 sm:rounded-2xl sm:border sm:border-slate-200 sm:bg-slate-50/70 sm:p-5">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">Lesson study area</p>
-          <p className="mt-1 text-sm text-slate-600">Previous lessons stay available for revision, and the next recommended lesson is unlocked for study.</p>
+          <p className="text-sm font-semibold text-slate-900">Course material</p>
+          <p className="mt-1 text-sm text-slate-600">All course material is available. Start with your recommended lesson, or explore any lesson at your own pace.</p>
         </div>
         <div className="flex flex-wrap gap-2 text-xs font-semibold">
           <span className="rounded-full bg-emerald-50 px-3 py-1 text-emerald-700 ring-1 ring-emerald-200">
-            {completedLessonIds.size} {completedLessonIds.size === 1 ? 'lesson' : 'lessons'} {flightTestCompletion.completedByFlightTest ? 'passed' : 'unlocked by training so far'}
+            {completedLessonIds.size} {completedLessonIds.size === 1 ? 'lesson' : 'lessons'} {flightTestCompletion.completedByFlightTest ? 'passed' : 'covered so far'}
           </span>
           <span className="rounded-full bg-blue-50 px-3 py-1 text-blue-700 ring-1 ring-blue-200">
             {flightTestCompletion.completedByFlightTest
               ? 'Course complete'
-              : `Next: ${course.lessons[recommendedIndex]?.name || course.lessons[recommendedIndex]?.sequenceTitle || 'Course complete'}`}
+              : `Recommended next: ${course.lessons[recommendedIndex]?.name || course.lessons[recommendedIndex]?.sequenceTitle || 'Course complete'}`}
           </span>
         </div>
       </div>
 
+      {!flightTestCompletion.completedByFlightTest && selectedIndex !== recommendedIndex && <button type="button" onClick={() => setLessonChoice(null)} className="mt-3 min-h-11 rounded-xl border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50">Go to recommended lesson</button>}
+
+      <label className="mt-4 block rounded-xl border border-slate-200 bg-white p-3 xl:hidden">
+        <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">Browse course lessons</span>
+        <select aria-label="Browse course lessons" value={selectedLessonId} onChange={event => setSelectedLessonId(event.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25">
+          {course.lessons.map((lesson, index) => <option key={lesson.id} value={lesson.id}>
+            {lesson.sequenceCode ? `${lesson.sequenceCode} · ` : ''}{lesson.name || lesson.sequenceTitle || `Lesson ${index + 1}`}{!flightTestCompletion.completedByFlightTest && index === recommendedIndex ? ' — Recommended' : ''}
+          </option>)}
+        </select>
+      </label>
+
       <div className="mt-4 grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
-        <div className="rounded-2xl border border-slate-200 bg-white p-3">
+        <div className="hidden rounded-2xl border border-slate-200 bg-white p-3 xl:block">
           <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Course map</p>
-            <p className="mt-1 text-xs leading-5 text-slate-600">Open any previous lesson for revision, or the next recommended lesson to prepare ahead.</p>
+            <p className="mt-1 text-xs leading-5 text-slate-600">Choose any lesson to read ahead or revise. Your recommended next lesson is highlighted.</p>
           </div>
           <div className="max-h-[70vh] space-y-2 overflow-y-auto pr-1">
             {course.lessons.map((lesson, index) => {
-              const isAccessible = index <= accessibleLessonLimit;
               const isPassedByFlightTest = passedLessonIds.has(lesson.id);
               const isCompleted = completedLessonIds.has(lesson.id);
-              const isRecommended = index === recommendedIndex;
+              const isRecommended = !flightTestCompletion.completedByFlightTest && index === recommendedIndex;
               const isSelected = selectedLessonId === lesson.id;
 
               return (
                 <button
                   key={lesson.id}
                   type="button"
-                  disabled={!isAccessible}
+                  aria-pressed={isSelected}
                   onClick={() => setSelectedLessonId(lesson.id)}
                   className={`w-full rounded-xl border px-3 py-3 text-left transition ${
                     isSelected
                       ? 'border-blue-300 bg-blue-50 shadow-sm'
-                      : isAccessible
-                        ? 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                        : 'border-slate-200 bg-slate-50 opacity-65'
+                      : isRecommended
+                        ? 'border-blue-200 bg-blue-50/40 hover:bg-blue-50'
+                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -5477,15 +4765,9 @@ const StudentCourseLessonLibrary: React.FC<{
                       )}
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1">
-                      {isCompleted ? (
-                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
-                          {isPassedByFlightTest ? 'Passed' : 'Previous'}
-                        </span>
-                      ) : isRecommended ? (
-                        <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 ring-1 ring-blue-200">Next</span>
-                      ) : !isAccessible ? (
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500 ring-1 ring-slate-200">Later</span>
-                      ) : null}
+                      {isRecommended && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 ring-1 ring-blue-200">Recommended</span>}
+                      {isCompleted && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">{isPassedByFlightTest ? 'Passed' : 'Previous'}</span>}
+
                     </div>
                   </div>
                 </button>
@@ -5494,7 +4776,7 @@ const StudentCourseLessonLibrary: React.FC<{
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-5">
           <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -5503,7 +4785,7 @@ const StudentCourseLessonLibrary: React.FC<{
               <h4 className="mt-1 text-xl font-semibold text-slate-950">{selectedLesson.name || selectedLesson.sequenceTitle}</h4>
               <p className="mt-2 text-sm text-slate-500">{selectedLesson.stage} - {selectedLesson.durationMinutes || 0} min</p>
             </div>
-            <div className="flex items-center gap-2 text-xs font-semibold">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
               {selectedIndex > 0 && (
                 <button
                   type="button"
@@ -5541,21 +4823,21 @@ const StudentCourseLessonLibrary: React.FC<{
             </div>
           </div>
 
-          <div className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
+          <div className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-2 sm:p-4">
             <div className="flex items-start gap-3">
-              <div className="rounded-xl bg-white p-2 text-emerald-700 shadow-sm ring-1 ring-emerald-100">
+              <div className="hidden rounded-xl bg-white p-2 text-emerald-700 shadow-sm ring-1 ring-emerald-100 sm:block">
                 <BookOpen className="h-4 w-4" />
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-emerald-950">Between-lesson study pack</p>
                 <p className="mt-1 text-sm text-emerald-900">Use this section to prepare for the next flight or revise anything already covered.</p>
                 {selectedPrep && (
-                  <div className="mt-3 rounded-xl border border-emerald-200 bg-white/90 p-4">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">Before next lesson</p>
+                  <div className="mt-3 rounded-xl border border-emerald-200 bg-white/90 p-3 sm:p-4">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">Prepare for this lesson</p>
                     <CourseRichText value={selectedPrep} />
                   </div>
                 )}
-                <div className="mt-3 rounded-xl border border-emerald-100 bg-white p-4">
+                <div className="mt-3 rounded-xl border border-emerald-100 bg-white p-3 sm:p-4">
                   <CourseRichText value={selectedStudyGuide} fallback="No full study guide has been added yet." />
                 </div>
               </div>
@@ -5878,7 +5160,7 @@ const CourseProgressTab: React.FC<CourseProgressTabProps> = ({
   return (
     <div className="space-y-6">
       {pendingCourseExport && (
-        <div
+        <KeyboardDialogFrame
           className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) setPendingCourseExport(null);
@@ -5957,7 +5239,7 @@ const CourseProgressTab: React.FC<CourseProgressTabProps> = ({
               </button>
             </div>
           </section>
-        </div>
+        </KeyboardDialogFrame>
       )}
 
       {canManageCourseEnrolments && (
@@ -6013,18 +5295,18 @@ const CourseProgressTab: React.FC<CourseProgressTabProps> = ({
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-blue-50 rounded-lg p-4 border border-blue-100">
-              <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide">Courses In Progress</p>
-              <p className="text-3xl font-bold text-blue-600 mt-1">{enrolledCourses.filter(c => !c.isComplete).length}</p>
+          <div className="grid grid-cols-3 gap-2 sm:gap-4">
+            <div className="bg-blue-50 rounded-xl p-3 sm:p-4 border border-blue-100">
+              <p className="text-[11px] sm:text-xs font-semibold text-blue-700 uppercase tracking-wide">In progress</p>
+              <p className="text-2xl sm:text-3xl font-bold text-blue-600 mt-1">{enrolledCourses.filter(c => !c.isComplete).length}</p>
             </div>
-            <div className="bg-emerald-50 rounded-lg p-4 border border-emerald-100">
-              <p className="text-xs font-semibold text-emerald-700 uppercase tracking-wide">Courses Completed</p>
-              <p className="text-3xl font-bold text-emerald-600 mt-1">{enrolledCourses.filter(c => c.isComplete).length}</p>
+            <div className="bg-emerald-50 rounded-xl p-3 sm:p-4 border border-emerald-100">
+              <p className="text-[11px] sm:text-xs font-semibold text-emerald-700 uppercase tracking-wide">Completed</p>
+              <p className="text-2xl sm:text-3xl font-bold text-emerald-600 mt-1">{enrolledCourses.filter(c => c.isComplete).length}</p>
             </div>
-            <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
-              <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide">Total Enrolled</p>
-              <p className="text-3xl font-bold text-gray-700 mt-1">{enrolledCourses.length}</p>
+            <div className="bg-gray-50 rounded-xl p-3 sm:p-4 border border-gray-200">
+              <p className="text-[11px] sm:text-xs font-semibold text-gray-600 uppercase tracking-wide">Enrolled</p>
+              <p className="text-2xl sm:text-3xl font-bold text-gray-700 mt-1">{enrolledCourses.length}</p>
             </div>
           </div>
 
@@ -6051,10 +5333,10 @@ const CourseProgressTab: React.FC<CourseProgressTabProps> = ({
         return (
         <div key={course.id} className="bg-white rounded-lg shadow-md border border-gray-200 overflow-hidden">
           <div className="p-6">
-            <div className={`flex items-start justify-between ${completedCourseExpanded ? 'mb-4' : ''}`}>
+            <div className={`flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between ${completedCourseExpanded ? 'mb-4' : ''}`}>
               <div className="flex-1 min-w-0">
-                <div className="flex items-center space-x-2 mb-1">
-                  <h3 className="text-lg font-semibold text-gray-900 truncate">{course.title}</h3>
+                <div className="mb-1 flex flex-wrap items-center gap-2">
+                  <h3 className="w-full break-words text-lg font-semibold text-gray-900">{course.title}</h3>
                   {isComplete && (
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0">
                       <CheckCircle className="h-3 w-3 mr-1" />
@@ -6090,8 +5372,9 @@ const CourseProgressTab: React.FC<CourseProgressTabProps> = ({
                   )}
                 </div>
                 <p className="text-sm text-gray-500">{course.category} &middot; v{course.version}</p>
+                {!completedByFlightTest && course.lessons.some(lesson => lesson.isFlightTest) && <p className="mt-1 text-sm font-medium text-amber-700">Flight test not yet passed — course remains in progress.</p>}
               </div>
-              <div className="ml-4 flex shrink-0 items-start gap-3">
+              <div className="flex w-full flex-wrap items-center justify-between gap-3 sm:ml-4 sm:w-auto sm:shrink-0 sm:items-start">
                 {isComplete && (
                   <button
                     type="button"
@@ -6201,6 +5484,14 @@ const CourseProgressTab: React.FC<CourseProgressTabProps> = ({
               </div>
             </div>
 
+            <StudentCourseLessonLibrary course={course} records={courseRecords} />
+
+            <details className="group mt-5 rounded-xl border border-slate-200 bg-slate-50/60">
+              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-xl p-4 text-sm font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+                Assessment progress
+                <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
+              </summary>
+              <div className="border-t border-slate-200 p-3 sm:p-4">
             {/* Criteria breakdown */}
             {hasCriteria && criteriaProgress.length > 0 && (
               <div>
@@ -6237,7 +5528,9 @@ const CourseProgressTab: React.FC<CourseProgressTabProps> = ({
               />
             )}
 
-            <StudentCourseLessonLibrary course={course} records={courseRecords} />
+              </div>
+            </details>
+
               </div>
             )}
           </div>

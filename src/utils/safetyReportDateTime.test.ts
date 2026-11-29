@@ -3,7 +3,14 @@ import test from 'node:test';
 import {
   formatSafetyOccurrenceDateTime,
   normaliseSafetyOccurrenceTimestamp,
+  safetyOccurrenceInputValue,
 } from './safetyReportDateTime.ts';
+
+test('edit inputs preserve club-local date/time and seconds in winter and summer', () => {
+  assert.equal(safetyOccurrenceInputValue(new Date('2026-09-30T02:15:43Z'), 'Australia/Melbourne'), '2026-09-30T12:15:43');
+  assert.equal(safetyOccurrenceInputValue(new Date('2026-01-07T05:00:12Z'), 'Australia/Melbourne'), '2026-01-07T16:00:12');
+  assert.equal(safetyOccurrenceInputValue(undefined), '');
+});
 
 test('converts a winter Bendigo occurrence entered in local time to the correct UTC instant', () => {
   assert.equal(

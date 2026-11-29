@@ -1,9 +1,10 @@
+import { levyCharge, type AircraftLevy } from './aircraftLevies.ts';
 import type { AircraftRate } from '../types/index.ts';
 
 export type ChargeType = 'tach' | 'flat' | 'per_pax' | 'free' | 'not_used';
 
 export interface BillingCalculationInput {
-  rate?: Pick<AircraftRate, 'chargeType' | 'soloRate' | 'dualRate' | 'flatSurcharge' | 'weekendSurcharge'> | null;
+  rate?: Pick<AircraftRate, 'chargeType' | 'soloRate' | 'dualRate' | 'flatSurcharge' | 'weekendSurcharge'> & { levies?: AircraftLevy[] } | null;
   durationHours: number;
   isDual: boolean;
   dualHours?: number | null;
@@ -31,7 +32,7 @@ export const isNoChargeRate = (chargeType?: ChargeType | null) =>
   chargeType === 'free' || chargeType === 'not_used';
 
 export const isWeekend = (date?: string | Date | null, timeZone?: string) => {
-  if (!date) return false;
+  if (!date || !Number.isFinite(new Date(date).getTime())) return false;
   if (timeZone) {
     const day = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone }).format(new Date(date));
     return day === 'Sat' || day === 'Sun';
@@ -75,5 +76,5 @@ export const calculateFlightCost = ({
       : baseRate * duration;
   }
 
-  return Math.max(0, Number((subtotal + flatSurcharge + weekendSurcharge).toFixed(2)));
+  return Math.max(0, Number((subtotal + flatSurcharge + weekendSurcharge + levyCharge(rate.levies || [], startTime, duration)).toFixed(2)));
 };

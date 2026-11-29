@@ -1,3 +1,4 @@
+import { BillingActionControl } from '../Billing/BillingActionControl';
 import { PrivateAircraftSettings } from './PrivateAircraftSettings';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -215,6 +216,7 @@ export const BillingRatesSettings: React.FC<BillingRatesSettingsProps> = ({ canE
       {
         id: newId('ground-description'),
         name: 'New description',
+        requiresTrainingRecord: true,
         description: '',
         active: true,
         displayOrder: current.length + 1,
@@ -358,6 +360,7 @@ export const BillingRatesSettings: React.FC<BillingRatesSettingsProps> = ({ canE
 
   return (
     <div className="p-6 space-y-8">
+      <BillingActionControl canEdit={canEdit} />
       <div>
         <h2 className="text-xl font-semibold text-gray-900 mb-2 flex items-center">
           <DollarSign className="h-5 w-5 mr-2" />
@@ -442,6 +445,10 @@ export const BillingRatesSettings: React.FC<BillingRatesSettingsProps> = ({ canE
                   </span>
                 )}
               </div>
+              {!isPilotAccountMethod && <label className="mt-3 block text-sm font-medium text-gray-700">Xero receipt account code or ID
+                <input value={method.xeroAccountReference || ''} onChange={event => updatePaymentMethod(method.id, {xeroAccountReference:event.target.value})} disabled={!canEdit} className={`${inputClass} mt-1`} placeholder="Account code or Xero Account ID" />
+                <span className="mt-1 block text-xs font-normal text-gray-500">Use the bank or clearing account where this method receives money. Account IDs support accounts without a code. The account is checked against Xero before posting; saving does not enable billing.</span>
+              </label>}
               <div className="mt-3 flex flex-wrap gap-2">
                 {isStripeMethod && (
                   <label className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium ${
@@ -746,6 +753,15 @@ export const BillingRatesSettings: React.FC<BillingRatesSettingsProps> = ({ canE
                   </button>
                 )}
               </div>
+
+              <label className="flex items-start gap-2 text-sm text-gray-700 dark:text-gray-200">
+                <input type="checkbox" checked={description.requiresTrainingRecord !== false}
+                  onChange={event => updateGroundSessionDescription(index, { requiresTrainingRecord: event.target.checked })}
+                  disabled={!canEdit} className="mt-1" />
+                <span>Requires training record
+                  <span className="block text-xs text-gray-500">Include these sessions in Outstanding Records. Turn off for exams recorded in the exam section.</span>
+                </span>
+              </label>
 
               {description.pricingMode === 'flight_type_hourly' && (
                 <fieldset className="rounded-md border border-blue-100 bg-white p-2">

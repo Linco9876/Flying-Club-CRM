@@ -203,7 +203,7 @@ export const RolesPermissionsSettings: React.FC<RolesPermissionsSettingsProps> =
         </div>
 
         <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
-          {loading ? (
+          {loading && users.length === 0 ? (
             <div className="p-8 flex items-center justify-center text-gray-500">
               <Loader2 className="h-5 w-5 mr-2 animate-spin" />
               Loading users...

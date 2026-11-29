@@ -16,7 +16,7 @@ const jsonResponse = (body: Record<string, unknown>, status = 200) =>
     headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 
-const isStaffRole = (role: string) => ["admin", "senior_instructor", "instructor"].includes(role);
+const isStaffRole = (role: string) => ["admin", "cfi", "senior_instructor", "instructor"].includes(role);
 
 const base64Url = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
@@ -62,13 +62,13 @@ Deno.serve(async (req: Request) => {
     });
     const [{ data: callerRoles, error: rolesError }, { data: callerProfile, error: profileError }] = await Promise.all([
       adminClient.from("user_roles").select("role").eq("user_id", callerUser.id),
-      adminClient.from("users").select("role").eq("id", callerUser.id).maybeSingle(),
+      adminClient.from("users").select("role,is_active").eq("id", callerUser.id).maybeSingle(),
     ]);
     if (rolesError) return jsonResponse({ error: rolesError.message }, 500);
     if (profileError) return jsonResponse({ error: profileError.message }, 500);
     const callerIsStaff = isStaffRole(String(callerProfile?.role || "")) ||
       (callerRoles || []).some((row) => isStaffRole(String(row.role)));
-    if (!callerIsStaff) return jsonResponse({ error: "Only instructors or admins can send lesson record links" }, 403);
+    if (!callerIsStaff || callerProfile?.is_active === false) return jsonResponse({ error: "Only instructors or admins can send lesson record links" }, 403);
 
     const body = await req.json();
     const trainingRecordId = typeof body?.trainingRecordId === "string" ? body.trainingRecordId : "";
@@ -133,30 +133,8 @@ Deno.serve(async (req: Request) => {
       auditLog: record.audit_log,
     }));
 
-    const { data: latestToken, error: latestError } = await adminClient
-      .from("training_record_acknowledgement_tokens")
-      .select("id,sent_at,send_error,expires_at,metadata")
-      .eq("training_record_id", record.id)
-      .is("used_at", null)
-      .is("superseded_at", null)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (latestError) return jsonResponse({ error: latestError.message }, 500);
-    if (
-      latestToken?.sent_at && !latestToken.send_error &&
-      latestToken.metadata?.recordFingerprint === fingerprint &&
-      new Date(latestToken.expires_at).getTime() > Date.now()
-    ) {
-      return jsonResponse({ emailSent: true, duplicateSuppressed: true });
-    }
-
-    await adminClient
-      .from("training_record_acknowledgement_tokens")
-      .update({ superseded_at: new Date().toISOString() })
-      .eq("training_record_id", record.id)
-      .is("used_at", null)
-      .is("superseded_at", null);
+    const apiKey = Deno.env.get("BREVO_API_KEY");
+    if (!apiKey) return jsonResponse({ error: "Email delivery is not configured" }, 503);
 
     const rawToken = createRawToken();
     const tokenHash = await sha256Hex(rawToken);
@@ -166,19 +144,21 @@ Deno.serve(async (req: Request) => {
       entry?.action === "record_updated" || entry?.action === "record_revised_after_student_acknowledgement"
     );
 
-    const { data: tokenRow, error: tokenError } = await adminClient
-      .from("training_record_acknowledgement_tokens")
-      .insert({
-        training_record_id: record.id,
-        student_id: record.student_id,
-        token_hash: tokenHash,
-        recipient_email: student.email,
-        created_by: callerUser.id,
-        metadata: { recordFingerprint: fingerprint, isRevision, lessonTitle },
-      })
-      .select("id")
-      .single();
-    if (tokenError) return jsonResponse({ error: tokenError.message }, 500);
+    const { data: claim, error: claimError } = await adminClient.rpc("claim_training_acknowledgement_email", {
+      p_record_id: record.id,
+      p_actor_id: callerUser.id,
+      p_token_hash: tokenHash,
+      p_metadata: { recordFingerprint: fingerprint, isRevision, lessonTitle },
+      p_resend: body.resend === true,
+    });
+    if (claimError) return jsonResponse({ error: claimError.message }, 500);
+    if (claim?.rateLimited) return jsonResponse({
+      error: "An acknowledgement email was sent or requested within the last hour. Please wait before resending.",
+      retryAt: claim.retryAt,
+    }, 429);
+    if (claim?.skipped || claim?.duplicateSuppressed) return jsonResponse(claim);
+    if (!claim?.tokenId) throw new Error("Email reservation was not created");
+    const tokenRow = { id: claim.tokenId };
 
     const message = renderTrainingRecordAcknowledgementEmail({
       studentName: student.name || "Student",
@@ -189,13 +169,6 @@ Deno.serve(async (req: Request) => {
       acknowledgementUrl,
       isRevision,
     });
-    const apiKey = Deno.env.get("BREVO_API_KEY");
-    if (!apiKey) {
-      await adminClient.from("training_record_acknowledgement_tokens")
-        .update({ send_error: "BREVO_API_KEY is not configured" }).eq("id", tokenRow.id);
-      return jsonResponse({ error: "Email delivery is not configured" }, 503);
-    }
-
     const emailResponse = await fetch("https://api.brevo.com/v3/smtp/email", {
       method: "POST",
       headers: { "api-key": apiKey, "Content-Type": "application/json" },
@@ -217,7 +190,15 @@ Deno.serve(async (req: Request) => {
     }).eq("id", tokenRow.id);
     if (!emailResponse.ok) return jsonResponse({ error: "The lesson was saved, but its acknowledgement email could not be sent" }, 502);
 
-    return jsonResponse({ emailSent: true, emailTo: student.email });
+    // Preserve earlier links if delivery fails; retire them only after the new
+    // email is accepted, without invalidating a newer concurrent revision.
+    const { error: supersedeError } = await adminClient.from("training_record_acknowledgement_tokens")
+      .update({ superseded_at: new Date().toISOString() })
+      .eq("training_record_id", record.id).neq("id", tokenRow.id)
+      .lt("created_at", new Date(new Date(claim.retryAt).getTime() - 60 * 60 * 1000).toISOString())
+      .is("used_at", null).is("superseded_at", null);
+    if (supersedeError) console.error("Unable to retire earlier acknowledgement links", supersedeError);
+    return jsonResponse({ emailSent: true, emailTo: student.email, retryAt: claim.retryAt });
   } catch (error) {
     console.error("send-training-record-acknowledgement failed", error);
     return jsonResponse({ error: "The lesson acknowledgement email could not be sent" }, 500);

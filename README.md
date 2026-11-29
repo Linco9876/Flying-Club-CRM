@@ -13,6 +13,22 @@ npm run dev
 
 Open the local URL printed by Vite. Edit files under `src/`; Vite refreshes the browser as files change.
 
+## Review changes in the local portal beta
+
+On the Windows development PC, open **BFC Portal Beta** from the desktop shortcut or run `npm run beta` in this folder. The launcher uses Docker Desktop and opens **http://127.0.0.1:5177**. It shows the current workspace and refreshes as frontend files change. The first launch may take several minutes while Supabase downloads containers and prepares the database.
+
+Open `output/portal-beta/Beta logins.txt` for the local admin, instructor, student and pilot accounts. Staff enrol in two-factor authentication as usual. The beta includes sample bookings, aircraft and courses. Data entered here persists on this PC. Use Chrome DevTools device mode to compare phone and desktop in the full portal.
+
+The launcher starts a dedicated Supabase instance with local-only ports and no hosted credentials. It applies migrations to this instance and keeps scheduled production jobs disabled. Authentication emails are captured by the local inbox at **http://127.0.0.1:55324**. Xero, Stripe, Brevo and Cloudflare-only services are unconfigured. The launcher keeps a small list of adaptations for replaying historical production migrations locally. The normal production workflow is a separate release step.
+
+Close the beta command window to stop Vite. To also stop Supabase while retaining beta test data, run `npx supabase stop --workdir output/portal-beta`.
+
+### Open the same beta on a phone
+
+With the PC beta running, open **BFC Beta on Phone** from the desktop or run `npm run beta:phone`. Turn on Tailscale on the phone using the same account as this PC, then open the URL printed by the launcher. The phone uses the same sample logins and test database. Keep the PC and both beta commands running. After a frontend edit, let the phone build finish and reload the page.
+
+Only the built frontend and its local Supabase routes are shared through Tailscale Serve. The phone launcher checks the Tailscale account and shares the preview within the tailnet. It does not serve the Vite development file tree or local login file. To stop sharing the address, run `tailscale serve --http=8187 off`.
+
 ## Duty Clock PWA
 
 The lightweight installable instructor PWA lives in `apps/duty-clock/`. It uses the same Supabase login and duty records as the portal without a separate App Store or Play Store build.

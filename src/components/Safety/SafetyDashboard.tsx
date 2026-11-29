@@ -1,9 +1,13 @@
-import React, { Suspense, lazy, useState } from 'react';
+import { lazyWithRecovery as lazy } from '../../lib/lazyWithRecovery';
+import React, { Suspense, useMemo, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { getAuthorizedSafetyTabs } from '../../utils/rbac';
 import { Users, UserCheck, AlertTriangle, FileText, ShieldCheck, ClipboardCheck } from 'lucide-react';
 import { hasAnyRole } from '../../utils/rbac';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
+
+import { useMemberDirectoryMemberships } from '../../hooks/useMemberDirectoryMemberships';
+import type { SafetyMembershipFilter } from '../../utils/safetyMemberVisibility';
 
 const PilotCurrencyTab = lazy(() => import('./PilotCurrencyTab').then(module => ({ default: module.PilotCurrencyTab })));
 const InstructorApprovalsTab = lazy(() => import('./InstructorApprovalsTab').then(module => ({ default: module.InstructorApprovalsTab })));
@@ -16,6 +20,12 @@ export const SafetyDashboard: React.FC = () => {
   const isStudentOrPilot = user?.role === 'student' || user?.role === 'pilot' || user?.roles?.some(role => role === 'student' || role === 'pilot');
   const isStaff = hasAnyRole(user, ['admin', 'instructor', 'senior_instructor']);
   const isMemberSafetyView = Boolean(isStudentOrPilot && !isStaff);
+  const [membershipFilter, setMembershipFilter] = useState<SafetyMembershipFilter>('all');
+  const { summariesByUserId, loading: membershipLoading, error: membershipError, refetch: retryMemberships } = useMemberDirectoryMemberships(isStaff);
+  const currentMemberIds = useMemo(() => new Set([...summariesByUserId.values()].filter(item => item.legalStatus === 'current').map(item => item.userId)), [summariesByUserId]);
+  const showMembershipFilter = isStaff && ['pilot-currency', 'instructor-approvals'].includes(activeTab);
+  const membershipUnavailable = showMembershipFilter && membershipFilter !== 'all' && (membershipLoading || Boolean(membershipError));
+
 
   const allTabs = [
     { id: 'pilot-currency', label: isMemberSafetyView ? 'My Currency' : 'Pilot Currency', icon: <Users className="h-4 w-4" /> },
@@ -117,7 +127,7 @@ export const SafetyDashboard: React.FC = () => {
 
         <div>
           <Suspense fallback={<PortalSectionLoader message="Loading safety section" detail="Preparing this safety view..." />}>
-            {activeTab === 'pilot-currency' && <PilotCurrencyTab />}
+            {activeTab === 'pilot-currency' && <PilotCurrencyTab membershipFilter={isStaff ? membershipFilter : 'all'} currentMemberIds={currentMemberIds} />}
             {activeTab === 'safety-reports' && <SafetyReportsTab />}
             {activeTab === 'checklists-docs' && <ChecklistsDocsTab />}
           </Suspense>
@@ -153,15 +163,23 @@ export const SafetyDashboard: React.FC = () => {
         </nav>
       </div>
 
+      {showMembershipFilter && <div className="my-4 flex flex-col gap-2 rounded-xl border border-gray-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between dark:border-gray-700 dark:bg-gray-900">
+        <label className="flex flex-col gap-2 text-sm font-semibold text-gray-800 dark:text-gray-100 sm:flex-row sm:items-center">Club membership
+          <select value={membershipFilter} onChange={event => setMembershipFilter(event.target.value as SafetyMembershipFilter)} className="min-h-11 rounded-lg border border-gray-300 bg-white px-3 text-base font-normal dark:border-gray-600 dark:bg-gray-900">
+            <option value="all">Everyone</option><option value="current">Current members only</option><option value="not_current">No current membership</option>
+          </select>
+        </label>
+        <p className="max-w-md text-xs text-gray-500 dark:text-gray-400">Uses club membership status, not RAAus membership. No current membership includes pending applications and ceased memberships.</p>
+      </div>}
       {/* Tab Content */}
-      <div>
+      {membershipUnavailable ? <div className="rounded-xl border border-gray-200 p-5" role="status">{membershipLoading ? 'Loading club membership status…' : <><p>Club membership status could not be loaded. Retry before filtering.</p><button type="button" onClick={() => void retryMemberships()} className="mt-3 min-h-11 rounded-lg border px-4">Retry</button></>}</div> : <div>
         <Suspense fallback={<PortalSectionLoader message="Loading safety section" detail="Preparing this safety view..." />}>
-          {activeTab === 'pilot-currency' && <PilotCurrencyTab />}
-          {activeTab === 'instructor-approvals' && <InstructorApprovalsTab />}
+          {activeTab === 'pilot-currency' && <PilotCurrencyTab membershipFilter={isStaff ? membershipFilter : 'all'} currentMemberIds={currentMemberIds} />}
+          {activeTab === 'instructor-approvals' && <InstructorApprovalsTab membershipFilter={membershipFilter} currentMemberIds={currentMemberIds} />}
           {activeTab === 'safety-reports' && <SafetyReportsTab />}
           {activeTab === 'checklists-docs' && <ChecklistsDocsTab />}
         </Suspense>
-      </div>
+      </div>}
     </div>
   );
 };

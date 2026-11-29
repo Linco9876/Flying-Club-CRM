@@ -169,7 +169,7 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    if (action === "validate-session") {
+    if (action === "validate-session" || action === "booking-members") {
       const sessionGrant = clean(body?.sessionGrant);
       if (!isKioskSessionGrant(sessionGrant)) {
         return json(req, { error: "The kiosk session is not valid." }, 401);
@@ -205,6 +205,21 @@ Deno.serve(async (req: Request) => {
       const identity = await activeAdminIdentity(adminClient, caller.id);
       if (!identity) {
         return json(req, { error: "The kiosk access account is no longer an active administrator." }, 403);
+      }
+
+      if (action === "booking-members") {
+        // Only the names/IDs needed for booking selection leave the privileged client.
+        const members: Array<{ id: string; name: string }> = [];
+        for (let offset = 0; ; offset += 500) {
+          const { data: page, error } = await adminClient.from("users")
+            .select("id,name")
+            .or("portal_access_scope.is.null,portal_access_scope.neq.guest_placeholder")
+            .order("name").order("id").range(offset, offset + 499);
+          if (error) throw error;
+          members.push(...(page || []));
+          if (!page || page.length < 500) break;
+        }
+        return json(req, { members });
       }
 
       const expiresAt = kioskSessionExpiry();
@@ -313,7 +328,7 @@ Deno.serve(async (req: Request) => {
     });
   } catch (error) {
     console.error("kiosk-access failed", error);
-    const publicAction = ["login", "validate-session", "close-session"].includes(action);
+    const publicAction = ["login", "validate-session", "booking-members", "close-session"].includes(action);
     return json(
       req,
       {

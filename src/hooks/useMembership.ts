@@ -1,3 +1,5 @@
+import { getSupabaseFunctionErrorMessage } from '../lib/supabaseFunctionErrors';
+import { loadBatchedQuery, loadPagedQuery } from '../utils/trainingRecordQueries';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
@@ -108,6 +110,8 @@ interface MembershipPaymentPreferenceRow {
   user_id: string;
   payment_method: MembershipPaymentMethod;
   auto_renew: boolean | null;
+  use_credit_first?: boolean;
+  scholarship_recurring?: boolean;
   scholarship_contribution_enabled: boolean | null;
   scholarship_contribution_amount: number | string | null;
   authority_status: MembershipPaymentPreference['authorityStatus'];
@@ -275,6 +279,8 @@ const mapPaymentPreference = (row: MembershipPaymentPreferenceRow): MembershipPa
   userId: row.user_id,
   paymentMethod: row.payment_method,
   autoRenew: Boolean(row.auto_renew),
+  useCreditFirst: Boolean(row.use_credit_first),
+  scholarshipRecurring: Boolean(row.scholarship_recurring),
   scholarshipContributionEnabled: Boolean(row.scholarship_contribution_enabled),
   scholarshipContributionAmount: Number(row.scholarship_contribution_amount ?? 5),
   authorityStatus: row.authority_status,
@@ -332,24 +338,24 @@ export const useMembership = () => {
       const [classesResult, settingsResult, applicationsResult, membershipsResult, changeRequestsResult, periodsResult, preferencesResult] = await Promise.all([
         supabase.from('membership_classes').select('*').order('sort_order'),
         supabase.from('membership_settings').select('*').eq('id', true).maybeSingle(),
-        supabase.from('membership_applications').select(`
+        loadPagedQuery((from, to) => supabase.from('membership_applications').select(`
           *,
           applicant:users!membership_applications_user_id_fkey(name,email),
           membership_class:membership_classes!membership_applications_membership_class_id_fkey(name,code)
-        `).order('submitted_at', { ascending: false }),
-        supabase.from('club_memberships').select(`
+        `).order('submitted_at', { ascending: false }).order('id').range(from, to)),
+        loadPagedQuery((from, to) => supabase.from('club_memberships').select(`
           *,
           member:users!club_memberships_user_id_fkey(name,email,is_active,xero_contact_id,date_of_birth),
           membership_class:membership_classes!club_memberships_membership_class_id_fkey(name,code,has_voting_rights,can_self_book_aircraft)
-        `).order('commenced_at', { ascending: false }),
-        supabase.from('membership_change_requests').select(`
+        `).order('commenced_at', { ascending: false }).order('id').range(from, to)),
+        loadPagedQuery((from, to) => supabase.from('membership_change_requests').select(`
           *,
           member:users!membership_change_requests_user_id_fkey(name,email),
           from_membership_class:membership_classes!membership_change_requests_from_membership_class_id_fkey(name,code),
           to_membership_class:membership_classes!membership_change_requests_to_membership_class_id_fkey(name,code)
-        `).order('submitted_at', { ascending: false }),
+        `).order('submitted_at', { ascending: false }).order('id').range(from, to)),
         supabase.from('membership_financial_periods').select('*').order('financial_year_start', { ascending: false }),
-        supabase.from('membership_payment_preferences').select('*'),
+        loadPagedQuery((from, to) => supabase.from('membership_payment_preferences').select('*').order('user_id').range(from, to)),
       ]);
 
       const firstError = classesResult.error || settingsResult.error || applicationsResult.error || membershipsResult.error || changeRequestsResult.error || periodsResult.error || preferencesResult.error;
@@ -441,6 +447,19 @@ export const useMembership = () => {
 
   const decideApplication = (applicationId: string, decision: 'approve' | 'reject', reason?: string) =>
     runAction(`application:${applicationId}`, async () => {
+      if (decision === 'approve' && financialProviders.xero.accountingAvailable) {
+        const {data: applicationInvoice, error: lookupError} = await supabase
+          .from('membership_application_billing').select('invoice_id')
+          .eq('application_id', applicationId).maybeSingle();
+        if (lookupError) throw lookupError;
+        if (applicationInvoice?.invoice_id) {
+          const {data: refreshed, error: refreshError} = await supabase.functions.invoke('member-xero-balance', {
+            body: {action: 'application-invoice-status', applicationId},
+          });
+          if (refreshError) throw new Error(await getSupabaseFunctionErrorMessage(refreshError, 'Could not verify the membership invoice. Please try approving again.'));
+          if (!refreshed?.connected || refreshed.checking) throw new Error('The membership invoice is still being checked. Please try approving again shortly.');
+        }
+      }
       const { data, error: rpcError } = await supabase.rpc('decide_membership_application', {
         p_application_id: applicationId,
         p_decision: decision,
@@ -457,19 +476,9 @@ export const useMembership = () => {
             console.warn('Membership approved; welcome email deferred:', welcomeError || welcomeData?.error);
             toast('Membership approved. The welcome email will be retried by the daily job.', { icon: 'ℹ️' });
           }
-          if (financialProviders.xero.postingAvailable) {
-            const { data: invoiceData, error: invoiceError } = await supabase.functions.invoke('xero-sync', {
-              body: { action: 'issue-member-membership-invoice', userId: applicantUserId, sendEmail: true },
-            });
-            if (invoiceError || invoiceData?.error) {
-              console.warn('Membership approved; Xero invoice issue deferred:', invoiceError || invoiceData?.error);
-              toast('Membership approved. The Xero invoice will be retried by the daily billing job.', { icon: 'ℹ️' });
-            }
-          } else if (!financialProviders.xero.accountingAvailable) {
-            toast('Membership approved. Booking access is cleared while Xero is disconnected; no payment was collected.');
-          } else {
-            toast('Membership approved. Xero posting is unavailable; the membership invoice still needs attention.');
-          }
+          // Approval attaches the application invoice inside the database
+          // transaction. Invoice creation belongs to the application billing
+          // worker, never to this approval action.
         }
       }
       return data;
@@ -624,8 +633,9 @@ export const useMembership = () => {
       const { data, error: functionError } = await supabase.functions.invoke('member-xero-balance', {
         body: { action: 'invoices', userId: user?.id, priorityRefresh: true },
       });
-      if (functionError) throw functionError;
-      if (data?.error) throw new Error(data.error);
+      if (functionError || data?.error || data?.connected === false) {
+        throw new Error(isAdmin ? data?.error || functionError?.message || 'Xero is disconnected.' : 'Could not refresh the payment status. Please try again.');
+      }
       return data;
     }, 'Xero membership payment refreshed');
 
@@ -655,6 +665,8 @@ export const useMembership = () => {
   const savePaymentPreference = async (input: {
     paymentMethod: MembershipPaymentMethod;
     autoRenew: boolean;
+    useCreditFirst?: boolean;
+    scholarshipRecurring?: boolean;
     scholarshipContributionEnabled: boolean;
     scholarshipContributionAmount: number;
     authorityAccepted: boolean;
@@ -681,12 +693,20 @@ export const useMembership = () => {
       await refetch();
       return data;
     } catch (actionError) {
-      toast.error(errorMessage(actionError, 'Payment preference could not be saved.'));
+      const fallback = 'Payment preference could not be saved. Please try again.';
+      toast.error(isAdmin ? errorMessage(actionError, fallback) : fallback);
       throw actionError;
     } finally {
       setBusyAction(null);
     }
   };
+
+  const stopAutoRenew = () => runAction('stop-auto-renew',async () => {
+    const {data,error}=await supabase.functions.invoke('membership-payment-setup',{body:{action:'stop-auto-renew'}});
+    if(error)throw error;
+    if(data?.error)throw new Error(data.error);
+    return data;
+  },'Future automatic payments stopped; your paid membership stays valid');
 
   const cancelMembership = (reason: string) =>
     runAction('membership-cancel', async () => {
@@ -819,29 +839,32 @@ export const useMembership = () => {
           isFeeExempt: membershipClass.isFeeExempt,
           isActive: membershipClass.isActive,
           sortOrder: membershipClass.sortOrder || index + 1,
-          xeroItemCode: membershipClass.xeroItemCode?.trim().toUpperCase() || null,
+          xeroItemCode: membershipClass.xeroItemCode?.trim() || null,
           xeroAccountCode: membershipClass.xeroAccountCode?.trim().toUpperCase() || null,
         })),
       });
       if (classError) throw classError;
     }, 'Membership settings saved');
 
-  const exportStatutoryRegister = async () => {
+  const exportStatutoryRegister = async (membershipIds: string[]) => {
+    if(!membershipIds.length){toast.error('No members match the current filters.');return;}
     setBusyAction('register:export');
     try {
-      const { data, error: registerError } = await supabase
+      const { data, error: registerError } = await loadBatchedQuery<Record<string,unknown>>(membershipIds,(ids,from,to)=>supabase
         .from('membership_statutory_register')
         .select('*')
-        .order('name');
+        .in('id',ids)
+        .order('name').order('id').range(from,to));
       if (registerError) throw registerError;
-      const csv = statutoryRegisterCsv((data || []) as Array<Record<string, unknown>>);
+      const rows=(data||[]).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')));
+      const csv = statutoryRegisterCsv(rows);
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
       const link = document.createElement('a');
       link.href = url;
       link.download = `bfc-membership-register-${new Date().toISOString().slice(0, 10)}.csv`;
       link.click();
       URL.revokeObjectURL(url);
-      toast.success('Privacy-minimised membership register exported');
+      toast.success(`${rows.length} filtered membership record${rows.length===1?'':'s'} exported`);
     } catch (exportError) {
       toast.error(errorMessage(exportError, 'The membership register could not be exported.'));
       throw exportError;
@@ -901,6 +924,7 @@ export const useMembership = () => {
     refreshOwnXeroInvoices,
     collectApprovedMembership,
     savePaymentPreference,
+    stopAutoRenew,
     cancelMembership,
     requestMembershipChange,
     cancelMembershipChange,

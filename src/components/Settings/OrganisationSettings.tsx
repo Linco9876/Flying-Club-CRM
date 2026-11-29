@@ -1,6 +1,6 @@
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState, useEffect, useRef } from 'react';
-import { Building2, Globe, Phone, Mail, MapPin, Plus, Trash2, X, Loader, Image as ImageIcon, Star, Send, MessageSquare } from 'lucide-react';
+import { Building2, Globe, Phone, Mail, MapPin, Plus, Trash2, X, Loader, Image as ImageIcon, Star, MessageSquare } from 'lucide-react';
 import { useOrganisationSettings } from '../../hooks/useSettings';
 import {
   OrganisationLocationDraft,
@@ -12,9 +12,6 @@ import { useLatestEffect } from '../../hooks/useLatestEffect';
 import { getOrganisationLocationValidationError } from '../../utils/organisationLocationRules';
 import { getOrganisationSettingsValidationError } from '../../utils/organisationSettingsRules';
 import { SettingsLoadError } from './SettingsLoadError';
-import { useAuth } from '../../context/AuthContext';
-import { supabase } from '../../lib/supabase';
-import toast from 'react-hot-toast';
 
 interface OrganisationSettingsProps {
   canEdit: boolean;
@@ -25,7 +22,6 @@ const CLUB_TIMEZONE = 'Australia/Melbourne';
 const CLUB_CURRENCY = 'AUD';
 
 export const OrganisationSettings: React.FC<OrganisationSettingsProps> = ({ canEdit, onFormChange }) => {
-  const { user } = useAuth();
   const { settings, loading, error, updateSettings, refetch } = useOrganisationSettings();
   const {
     locations,
@@ -56,7 +52,6 @@ export const OrganisationSettings: React.FC<OrganisationSettingsProps> = ({ canE
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
   const [locationDrafts, setLocationDrafts] = useState<OrganisationLocationDraft[]>([]);
-  const [sendingReviewTest, setSendingReviewTest] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const logoImageSource = safeImageSource(logoPreview);
 
@@ -233,38 +228,14 @@ export const OrganisationSettings: React.FC<OrganisationSettingsProps> = ({ canE
     );
   }
 
-  const sendReviewTestEmail = async () => {
-    if (!user?.email) {
-      toast.error('Your signed-in account does not have an email address.');
-      return;
-    }
-    if (!settings?.google_review_url) {
-      toast.error('Save a Google review link before sending a test.');
-      return;
-    }
-    setSendingReviewTest(true);
-    try {
-      const { data, error: invokeError } = await supabase.functions.invoke('guest-booking-emails', {
-        body: { action: 'send_review_test' },
-      });
-      if (invokeError) throw invokeError;
-      if (data?.error) throw new Error(data.error);
-      toast.success(`Review email sent to ${user.email}`);
-    } catch (caught) {
-      toast.error(caught instanceof Error ? caught.message : 'The review test email could not be sent.');
-    } finally {
-      setSendingReviewTest(false);
-    }
-  };
-
   const inputClass = (disabled: boolean) =>
     `w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-colors ${
       disabled ? 'bg-gray-50 text-gray-500 cursor-not-allowed border-gray-200' : 'border-gray-300 bg-white'
     }`;
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="flex-1 overflow-y-auto p-6 space-y-8">
+    <div className="flex flex-col">
+      <div className="p-6 space-y-8">
         {/* Header */}
         <div>
           <h2 className="text-xl font-semibold text-gray-900 flex items-center gap-2">
@@ -630,21 +601,6 @@ export const OrganisationSettings: React.FC<OrganisationSettingsProps> = ({ canE
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 rounded-xl border border-blue-100 bg-blue-50 p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-semibold text-blue-950">Inspect the finished email</p>
-              <p className="mt-1 text-xs text-blue-800">The test uses the saved settings and is sent only to your signed-in address, {user?.email || 'your account email'}.</p>
-            </div>
-            <button
-              type="button"
-              onClick={sendReviewTestEmail}
-              disabled={!canEdit || sendingReviewTest || !settings?.google_review_url}
-              className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {sendingReviewTest ? <Loader className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-              {sendingReviewTest ? 'Sending…' : 'Send test email'}
-            </button>
-          </div>
         </section>
 
         <OrganisationDocumentsSettings canEdit={canEdit} />

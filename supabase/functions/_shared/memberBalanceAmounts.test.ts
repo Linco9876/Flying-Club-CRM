@@ -1,0 +1,21 @@
+import { remainingCustomerCredit, outstandingSalesInvoiceTotal } from './memberBalanceAmounts.ts';
+import { readXeroPages } from './xeroPagedRead.ts';
+const equal=(a:unknown,b:unknown)=>{if(a!==b)throw Error(`${a} != ${b}`)};
+const fails=(fn:()=>unknown)=>{let threw=false;try{fn()}catch{threw=true}if(!threw)throw Error('Expected validation failure')};
+const credit={Contact:{ContactID:'member'},Type:'RECEIVE-OVERPAYMENT',Status:'AUTHORISED',RemainingCredit:125,CurrencyCode:'AUD'};
+Deno.test('remaining customer funds exclude spent, supplier, void and unrelated credits',()=>{
+ equal(remainingCustomerCredit(credit,'member'),125);
+ for(const patch of [{Type:'SPEND-OVERPAYMENT'},{Status:'VOIDED'},{Status:'DRAFT'},{Contact:{ContactID:'other'}},{RemainingCredit:0}]) equal(remainingCustomerCredit({...credit,...patch},'member'),0);
+ equal(remainingCustomerCredit({...credit,Type:'ACCRECCREDIT',RemainingCredit:42.3},'member'),42.3);
+ fails(()=>remainingCustomerCredit({...credit,RemainingCredit:undefined},'member'));
+ fails(()=>remainingCustomerCredit({...credit,CurrencyCode:'USD'},'member'));
+});
+Deno.test('only authorised sales invoices contribute remaining amounts, with currency and completeness checks',()=>{
+ equal(outstandingSalesInvoiceTotal([{status:'AUTHORISED',amountDue:10.1},{status:'AUTHORISED',amountDue:0.2},...['PAID','VOIDED','DELETED','DRAFT','SUBMITTED'].map(status=>({status,amountDue:100}))]),10.3);
+ fails(()=>outstandingSalesInvoiceTotal([{status:'AUTHORISED'}]));
+ fails(()=>outstandingSalesInvoiceTotal([{status:'AUTHORISED',amountDue:4,currency:'USD'}]));
+});
+Deno.test('complete multi-page history and fail rather than return partial balances',async()=>{
+ const rows=await readXeroPages(async page=>page===1?Array(100).fill(1):[2]);equal(rows.length,101);
+ let threw=false;try{await readXeroPages(async()=>[1],1,2)}catch{threw=true}equal(threw,true);
+});

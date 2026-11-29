@@ -253,6 +253,7 @@ export const DutyTimePicker: React.FC<DutyTimePickerProps> = ({ label, value, de
                       type="time"
                       value={`${pad(hour24)}:${pad(minute)}`}
                       onChange={event => {
+                        if (!/^\d{2}:\d{2}$/.test(event.target.value)) return;
                         const [nextHour, nextMinute] = event.target.value.split(':').map(Number);
                         if (Number.isFinite(nextHour)) setHour24(nextHour);
                         if (Number.isFinite(nextMinute)) setMinute(nextMinute);

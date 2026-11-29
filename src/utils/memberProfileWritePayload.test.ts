@@ -43,6 +43,7 @@ test('profile values are trimmed and dates use database-safe calendar dates', ()
   const { user, studentProfile } = buildMemberProfileWritePayloads({
     ...baseStudent(),
     name: '  David Weaver  ',
+    phone: '03 5550 0000',
     mobilePhone: ' 0400 000 000 ',
     emergencyContact: {
       name: ' Contact Name ',
@@ -54,6 +55,7 @@ test('profile values are trimmed and dates use database-safe calendar dates', ()
 
   assert.equal(user.name, 'David Weaver');
   assert.equal(user.mobile_phone, '0400 000 000');
+  assert(!Object.hasOwn(user, 'phone'));
   assert.equal(user.emergency_contact_name, 'Contact Name');
   assert.equal(studentProfile.emergency_contact_relationship, 'Friend');
   assert.equal(studentProfile.date_of_birth, '1980-05-12');

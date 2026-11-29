@@ -7,6 +7,9 @@ export interface RpcFlightDetails {
   flightMinutes?: number;
 }
 
+export const isRaausFlightTest = (reviewType?: string) =>
+  reviewType === 'raaus_rpc_flight_test' || reviewType === 'raaus_cross_country_flight_test';
+
 /** Fill blanks only. Saved assessment values (including zero) remain authoritative. */
 export function prefillRpcDetails<T extends Record<string, unknown>>(
   current: T,
@@ -61,12 +64,13 @@ export function recentRpcRetest<T extends RetestRecord>(
   candidateId: string,
   flightDate: string,
   flightLogId?: string,
+  reviewType = 'raaus_rpc_flight_test',
 ): T | undefined {
   return records
     .filter((record) => {
       if (
         record.candidateId !== candidateId ||
-        record.reviewType !== "raaus_rpc_flight_test" ||
+        !isRaausFlightTest(reviewType) || record.reviewType !== reviewType ||
         record.status !== "further_training_required" ||
         !record.flightLogId ||
         record.flightLogId === flightLogId ||
@@ -106,7 +110,7 @@ type RetestItem = {
   carriedFromItemId?: string;
 };
 export const isRpcCompletionItem = (item: RetestItem) =>
-  /^RPC-CMP-/i.test(item.code || item.templateItemKey) ||
+  /^(RPC|XC)-CMP-/i.test(item.code || item.templateItemKey) ||
   /completion|administration|paperwork/i.test(item.section);
 
 export function rpcRetestGroups<T extends RetestItem>(items: T[]) {

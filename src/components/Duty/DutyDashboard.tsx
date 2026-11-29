@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { loadBatchedQuery } from '../../utils/trainingRecordQueries';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useEffect, useMemo, useState } from 'react';
 import { format } from 'date-fns';
@@ -102,6 +104,8 @@ export const DutyDashboard: React.FC = () => {
   const [flightTimeTouched, setFlightTimeTouched] = useState(false);
   const [loggedFlightSummary, setLoggedFlightSummary] = useState<LoggedFlightSummary>({ minutes: 0, count: 0, loading: false });
   const [assignedSupervision, setAssignedSupervision] = useState<SupervisionBooking[]>([]);
+  const pendingSupervision = assignedSupervision.filter(booking => booking.supervisionStatus !== 'acknowledged');
+  const acknowledgedSupervision = assignedSupervision.filter(booking => booking.supervisionStatus === 'acknowledged');
   const [uncoveredBookings, setUncoveredBookings] = useState<SupervisionBooking[]>([]);
 
   const loadSupervision = React.useCallback(async () => {
@@ -114,7 +118,7 @@ export const DutyDashboard: React.FC = () => {
     if (assignedResponse.error || uncoveredResponse.error) return;
     const rows = [...(assignedResponse.data || []), ...(uncoveredResponse.data || [])];
     const ids = Array.from(new Set(rows.map(row => row.instructor_id).filter(Boolean)));
-    const { data: users } = ids.length ? await supabase.from('users').select('id,name').in('id', ids) : { data: [] as StaffOption[] };
+    const { data: users } = ids.length ? await loadBatchedQuery(ids, (batchIds, from, to) => supabase.from('users').select('id,name').in('id', batchIds).order('id').range(from, to)) : { data: [] as StaffOption[] };
     const names = new Map((users || []).map(row => [row.id, row.name]));
     const mapRow = (row: SupervisionBookingRow): SupervisionBooking => ({ id: row.id, instructorId: row.instructor_id, instructorName: names.get(row.instructor_id) || 'Instructor', startTime: new Date(row.start_time), endTime: new Date(row.end_time), location: row.location || 'Bendigo', status: row.status, supervisionStatus: row.supervision_status });
     setAssignedSupervision((assignedResponse.data || []).map(mapRow));
@@ -126,7 +130,7 @@ export const DutyDashboard: React.FC = () => {
       const { data: roleRows } = await supabase.from('user_roles').select('user_id,role').in('role', ['admin', 'senior_instructor', 'instructor']);
       const ids = Array.from(new Set((roleRows || []).map(row => row.user_id)));
       const { data } = ids.length
-        ? await supabase.from('users').select('id,name').in('id', ids).eq('is_active', true).order('name')
+        ? await loadBatchedQuery(ids, (batchIds, from, to) => supabase.from('users').select('id,name').in('id', batchIds).eq('is_active', true).order('name').range(from, to))
         : { data: [] as StaffOption[] };
       setStaff((data || []) as StaffOption[]);
       if (admin && !selectedInstructorId && data?.[0]) setSelectedInstructorId(data[0].id);
@@ -396,6 +400,7 @@ export const DutyDashboard: React.FC = () => {
             <p className="mt-1 max-w-2xl text-sm text-gray-600 dark:text-gray-400">Actual duty records are the historical source of truth. Bookings are used only to forecast a proposed duty day.</p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Link to="/settings?section=roster" className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50">My roster &amp; availability</Link>
             {admin && <button type="button" onClick={() => void exportAudit()} className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50"><Download className="h-4 w-4" /> Audit CSV</button>}
             <button type="button" onClick={openNew} className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50">
               <Plus className="h-4 w-4" /> Add record
@@ -468,8 +473,27 @@ export const DutyDashboard: React.FC = () => {
             <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
               <div className="border-b border-gray-200 px-4 py-3"><h2 className="font-bold text-gray-950">My supervision assignments</h2><p className="text-xs text-gray-500">Acknowledge that you have seen each assigned flight.</p></div>
               <div className="divide-y divide-gray-100">
-                {assignedSupervision.length === 0 ? <p className="p-4 text-sm text-gray-500">No upcoming assignments.</p> : assignedSupervision.map(booking => <div key={booking.id} className="p-4"><div className="flex items-start justify-between gap-3"><div><p className="font-bold text-gray-950">{booking.instructorName}</p><p className="text-sm text-gray-600">{format(booking.startTime, 'dd MMM, HH:mm')}–{format(booking.endTime, 'HH:mm')} · {booking.location}</p></div>{booking.supervisionStatus === 'acknowledged' ? <span className="rounded-full bg-emerald-100 px-2 py-1 text-[11px] font-bold text-emerald-800">Acknowledged</span> : <button type="button" onClick={async () => { const { error } = await supabase.rpc('acknowledge_booking_supervision', { p_booking_id: booking.id }); if (error) toast.error(error.message); else { toast.success('Supervision acknowledged'); await loadSupervision(); } }} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white">Acknowledge</button>}</div></div>)}
+                {pendingSupervision.length === 0 ? <p className="p-4 text-sm text-gray-500">No assignments awaiting your acknowledgement.</p> : pendingSupervision.map(booking => <div key={booking.id} className="p-4"><div className="flex items-start justify-between gap-3"><div><p className="font-bold text-gray-950">{booking.instructorName}</p><p className="text-sm text-gray-600">{format(booking.startTime, 'dd MMM, HH:mm')}–{format(booking.endTime, 'HH:mm')} · {booking.location}</p></div>{booking.supervisionStatus === 'acknowledged' ? <span className="rounded-full bg-emerald-100 px-2 py-1 text-[11px] font-bold text-emerald-800">Acknowledged</span> : <button type="button" onClick={async () => { const { error } = await supabase.rpc('acknowledge_booking_supervision', { p_booking_id: booking.id }); if (error) toast.error(error.message); else { toast.success('Supervision acknowledged'); await loadSupervision(); } }} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white">Acknowledge</button>}</div></div>)}
               </div>
+              {acknowledgedSupervision.length > 0 && (
+                <details className="group border-t border-gray-200">
+                  <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-gray-700 hover:bg-gray-50 dark:text-slate-200 dark:hover:bg-slate-800 [&::-webkit-details-marker]:hidden">
+                    Acknowledged assignments ({acknowledgedSupervision.length})
+                    <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" />
+                  </summary>
+                  <div className="divide-y divide-gray-100">
+                    {acknowledgedSupervision.map(booking => (
+                      <div key={booking.id} className="flex items-start justify-between gap-3 px-4 py-3">
+                        <div>
+                          <p className="font-bold text-gray-950">{booking.instructorName}</p>
+                          <p className="text-sm text-gray-600">{format(booking.startTime, 'dd MMM, HH:mm')}–{format(booking.endTime, 'HH:mm')} · {booking.location}</p>
+                        </div>
+                        <span className="rounded-full bg-emerald-100 px-2 py-1 text-[11px] font-bold text-emerald-800">Acknowledged</span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
             </div>
             {admin && <div className="overflow-hidden rounded-xl border border-orange-200 bg-white shadow-sm"><div className="border-b border-orange-200 bg-orange-50 px-4 py-3"><h2 className="font-bold text-orange-950">Uncovered supervision</h2><p className="text-xs text-orange-800">These bookings remain pending until coverage is available.</p></div><div className="divide-y divide-orange-100">{uncoveredBookings.length === 0 ? <p className="p-4 text-sm text-gray-500">All required flights have coverage.</p> : uncoveredBookings.map(booking => <div key={booking.id} className="p-4"><p className="font-bold text-gray-950">{booking.instructorName}</p><p className="text-sm text-gray-600">{format(booking.startTime, 'dd MMM, HH:mm')}–{format(booking.endTime, 'HH:mm')} · {booking.location}</p><p className="mt-1 text-xs font-semibold text-orange-700">Pending supervision</p></div>)}</div></div>}
           </section>
@@ -498,7 +522,7 @@ export const DutyDashboard: React.FC = () => {
                               {period.isExternal && <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-bold text-violet-800">External duty</span>}
                               {period.entrySource === 'automatic_booking' && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[11px] font-bold text-blue-800">Automatic start</span>}
                               {period.entrySource === 'mobile' && <span className="rounded-full bg-cyan-100 px-2 py-0.5 text-[11px] font-bold text-cyan-800">Duty clock</span>}
-                              {period.autoClosedAtLimit && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">Maximum assumed</span>}
+                              {period.autoClosedAtLimit && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">Auto closed</span>}
                               {period.breakConfirmation === 'not_taken' && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">No break taken</span>}
                             </div>
                               <p className="mt-1 text-sm text-gray-700">{start ? format(start, 'HH:mm') : '—'} – {end ? format(end, 'HH:mm') : 'In progress'}{hours !== null ? ` · ${hours.toFixed(1)} h` : ''}</p>
@@ -507,7 +531,7 @@ export const DutyDashboard: React.FC = () => {
                             </div>
                             <ChevronRight className="h-5 w-5 shrink-0 text-blue-500 transition group-hover:translate-x-0.5" />
                           </button>
-                          <button type="button" onClick={() => openEdit(period)} className="inline-flex items-center justify-center gap-2 rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50"><Edit3 className="h-4 w-4" /> Edit</button>
+                          <button type="button" onClick={() => openEdit(period)} className="inline-flex items-center justify-center gap-2 rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50"><Edit3 className="h-4 w-4" /> {period.autoClosedAtLimit ? 'Correct finish time' : 'Edit'}</button>
                         </article>
                       );
                     })}

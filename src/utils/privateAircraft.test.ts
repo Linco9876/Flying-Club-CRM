@@ -11,7 +11,7 @@ test('private option and ground sessions are not exclusive aircraft resources', 
   assert.equal(isPrivateAircraft(PRIVATE_AIRCRAFT_ID), true);
 });
 
-test('private booking requires instructor, type and registration for both members and guests', () => {
+test('private flight logging requires instructor, type and registration for both members and guests', () => {
   const booking = { aircraftId: PRIVATE_AIRCRAFT_ID, instructorId: 'instructor', privateAircraftType: 'Cessna 172S', privateAircraftRegistration: 'VH-ABC' };
   assert.equal(privateAircraftValidationError(booking), null);
   for (const key of ['instructorId', 'privateAircraftType', 'privateAircraftRegistration']) {
@@ -20,6 +20,17 @@ test('private booking requires instructor, type and registration for both member
   assert.equal(privateAircraftValidationError({ aircraftId: 'club-aircraft' }), null);
   assert.equal(normaliseAircraftRegistration('  vh-abc  '), 'VH-ABC');
   assert.equal(normaliseAircraftRegistration('24-1234'), '24-1234');
+});
+
+test('private bookings may defer either or both aircraft details until logging', () => {
+  const booking = { aircraftId: PRIVATE_AIRCRAFT_ID, instructorId: 'instructor' };
+  for (const details of [{}, { privateAircraftType: 'Cessna 172' }, { privateAircraftRegistration: 'VH-ABC' }, { privateAircraftType: ' ', privateAircraftRegistration: ' ' }]) {
+    assert.equal(privateAircraftValidationError({ ...booking, ...details }, 'booking'), null);
+    assert.ok(privateAircraftValidationError({ ...booking, ...details }, 'log'));
+  }
+  assert.ok(privateAircraftValidationError({ ...booking, instructorId: '' }, 'booking'));
+  assert.ok(privateAircraftValidationError({ ...booking, privateAircraftType: 'x'.repeat(101) }, 'booking'));
+  assert.ok(privateAircraftValidationError({ ...booking, privateAircraftRegistration: 'x'.repeat(31) }, 'booking'));
 });
 
 test('logbook presents the real private aircraft, preserving the source record', () => {

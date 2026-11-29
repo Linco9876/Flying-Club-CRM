@@ -15,9 +15,16 @@ const sections = [
 export const PrivacyNoticePage: React.FC = () => (
   <main className="min-h-screen bg-slate-950 px-4 py-8 text-slate-900 sm:py-12">
     <article className="mx-auto max-w-3xl rounded-3xl bg-white p-6 shadow-2xl sm:p-10">
-      <a href="/join" className="inline-flex items-center gap-2 text-sm font-semibold text-blue-700 hover:text-blue-900">
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to membership
-      </a>
+      <button
+        type="button"
+        onClick={() => {
+          if (window.history.length > 1) window.history.back();
+          else window.location.assign('/');
+        }}
+        className="inline-flex items-center gap-2 text-sm font-semibold text-blue-700 hover:text-blue-900"
+      >
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back
+      </button>
       <div className="mt-6 flex h-12 w-12 items-center justify-center rounded-xl bg-blue-100 text-blue-700">
         <ShieldCheck className="h-6 w-6" aria-hidden="true" />
       </div>

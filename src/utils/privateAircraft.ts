@@ -33,9 +33,12 @@ export const privateAircraftValidationError = (data: {
   instructorId?: string | null;
   privateAircraftType?: string | null;
   privateAircraftRegistration?: string | null;
-}) => {
+}, stage: 'booking' | 'log' = 'log') => {
   if (!isPrivateAircraft(data.aircraftId)) return null;
   if (!data.instructorId) return 'An instructor is required for private aircraft instruction.';
+  if ((data.privateAircraftType?.trim().length || 0) > 100) return 'Aircraft type must be at most 100 characters.';
+  if (normaliseAircraftRegistration(data.privateAircraftRegistration).length > 30) return 'Registration must be at most 30 characters.';
+  if (stage === 'booking') return null;
   if (!data.privateAircraftType?.trim()) return 'Enter the private aircraft type.';
   if (!normaliseAircraftRegistration(data.privateAircraftRegistration)) return 'Enter the private aircraft registration.';
   return null;

@@ -1,5 +1,6 @@
 import { isPrivateAircraft } from '../utils/privateAircraft';
-import { useState } from 'react';
+import { useFinancialProviders } from '../context/financialProviderState';
+import { useState, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { fetchOwnXeroBalance } from '../lib/xeroMemberBalance';
 import { useLatestEffect } from './useLatestEffect';
@@ -47,6 +48,7 @@ export interface DashboardStats {
 }
 
 export function useDashboardStats(userId?: string, userRole?: string, scheduleScope: 'global' | 'user' = 'global') {
+  const { capabilities, loading: providersLoading, error: providersError } = useFinancialProviders();
   const [stats, setStats] = useState<DashboardStats>({
     totalStudents: 0,
     totalAircraft: 0,
@@ -67,10 +69,13 @@ export function useDashboardStats(userId?: string, userRole?: string, scheduleSc
   });
   const [loading, setLoading] = useState(true);
 
+  const generation = useRef(0);
   const fetchStats = async () => {
+    const request = ++generation.current;
     if (!userId) return;
     try {
       setLoading(true);
+      setStats(previous=>({...previous,myCreditVisible:false,myPrepaidBalance:0}));
 
       const now = new Date();
       const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
@@ -273,7 +278,7 @@ export function useDashboardStats(userId?: string, userRole?: string, scheduleSc
             .order('start_time', { ascending: true })
             .limit(1)
             .maybeSingle(),
-          fetchOwnXeroBalance(),
+          (!providersLoading && !providersError && capabilities.xero.accountingAvailable ? fetchOwnXeroBalance().catch(()=>({connected:false,linked:false,availableCredit:undefined})) : Promise.resolve({connected:false,linked:false,availableCredit:undefined})),
           supabase
             .from('bookings')
             .select('id', { count: 'exact' })
@@ -286,7 +291,7 @@ export function useDashboardStats(userId?: string, userRole?: string, scheduleSc
         myFlightHours = (myHoursResult.data || []).reduce((sum, log) => sum + (log.flight_duration || 0), 0);
         myCreditVisible = Boolean(xeroBalanceResult.connected && xeroBalanceResult.linked);
         myPrepaidBalance = xeroBalanceResult.connected && xeroBalanceResult.linked
-          ? Number(xeroBalanceResult.netBalance ?? (Number(xeroBalanceResult.availableCredit ?? 0) - Number(xeroBalanceResult.outstandingInvoiceTotal ?? 0)))
+          ? Number(xeroBalanceResult.availableCredit)
           : 0;
 
         if (myNextBookingResult.data) {
@@ -305,6 +310,7 @@ export function useDashboardStats(userId?: string, userRole?: string, scheduleSc
         myBookingsToday = (myBookingsTodayResult.count || 0);
       }
 
+      if(request !== generation.current)return;
       setStats({
         totalStudents: studentsResult.count || 0,
         totalAircraft: allAircraft.length,
@@ -327,13 +333,14 @@ export function useDashboardStats(userId?: string, userRole?: string, scheduleSc
     } catch (err) {
       console.error('Error fetching dashboard stats:', err);
     } finally {
-      setLoading(false);
+      if(request === generation.current)setLoading(false);
     }
   };
 
   useLatestEffect(() => {
     fetchStats();
-  }, [userId, userRole, scheduleScope]);
+    return () => { generation.current++; };
+  }, [userId, userRole, scheduleScope, providersLoading, providersError, capabilities.xero.accountingAvailable]);
 
   return { stats, loading, refetch: fetchStats };
 }

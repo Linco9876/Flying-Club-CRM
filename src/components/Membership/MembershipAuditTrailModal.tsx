@@ -1,3 +1,4 @@
+import { loadBatchedQuery } from '../../utils/trainingRecordQueries';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CalendarClock,
@@ -148,10 +149,10 @@ export const MembershipAuditTrailModal: React.FC<MembershipAuditTrailModalProps>
       ]));
       let nextActors: Record<string, string> = {};
       if (actorIds.length > 0) {
-        const { data: actorRows, error: actorError } = await supabase
+        const { data: actorRows, error: actorError } = await loadBatchedQuery(actorIds, (batchIds, from, to) => supabase
           .from('users')
           .select('id,name,email')
-          .in('id', actorIds);
+          .in('id', batchIds).order('id').range(from, to));
         if (actorError) {
           if (!cancelled) {
             setError('The history loaded, but staff names could not be resolved.');

@@ -1,3 +1,4 @@
+import { assertBillingActionsEnabled } from '../_shared/billingActions.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { trialVoucherProductBookingSetup } from "../_shared/trialVoucherReadiness.ts";
@@ -60,6 +61,7 @@ Deno.serve(async (req: Request) => {
     const adminClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+    await assertBillingActionsEnabled(adminClient);
     const stripeMode = await getActiveStripeMode(adminClient);
     const stripeSecretKey = stripeMode.secretKey;
     const connectedAccountId = await getConnectedStripeAccountId(adminClient);
@@ -348,6 +350,7 @@ Deno.serve(async (req: Request) => {
     });
   } catch (error) {
     console.error("create-trial-voucher-checkout error:", error);
-    return json({ error: error instanceof Error ? error.message : "Unexpected error" }, 500);
+    const status = Number((error as { status?: number })?.status);
+    return json({ error: error instanceof Error ? error.message : "Unexpected error" }, [400, 401, 403, 409, 503].includes(status) ? status : 500);
   }
 });

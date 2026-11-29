@@ -23,7 +23,6 @@ export const buildEmergencyContactWriteFields = (contact?: {
 export const buildMemberProfileWritePayloads = (student: Omit<Student, 'id'>) => {
   const user: Record<string, unknown> = {
     name: student.name.trim(),
-    phone: nullableText(student.phone),
     mobile_phone: nullableText(student.mobilePhone),
     home_phone: nullableText(student.homePhone),
     work_phone: nullableText(student.workPhone),

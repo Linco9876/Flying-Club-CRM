@@ -91,3 +91,22 @@ export const buildLogbookLessonDestination = ({
   if (lessonId) params.set('lessonId', lessonId);
   return `/students/${encodeURIComponent(studentId)}?${params.toString()}`;
 };
+
+/** Personal activity uses logbook allocations, not student lesson assessments. */
+export const summariseLoggedFlying = (
+  flights: Array<LogbookRoleHoursInput & { start_time: string }>,
+  externalEntries: Array<{ user_id: string; flight_date: string; dual_hours: number; pic_hours: number }>,
+  ownerId: string,
+) => {
+  const entries = [
+    ...flights.map(flight => ({ ...calculateLogbookRoleHours(flight, ownerId), date: flight.start_time })),
+    ...externalEntries.filter(entry => entry.user_id === ownerId).map(entry => ({
+      dualHours: positiveNumber(entry.dual_hours), picHours: positiveNumber(entry.pic_hours), date: entry.flight_date,
+    })),
+  ].filter(entry => entry.dualHours + entry.picHours > 0);
+  const dualHours = entries.reduce((sum, entry) => sum + entry.dualHours, 0);
+  const picHours = entries.reduce((sum, entry) => sum + entry.picHours, 0);
+  const dates = entries.map(entry => new Date(entry.date)).filter(date => Number.isFinite(date.getTime()));
+  return { dualHours, picHours, totalHours: dualHours + picHours, flightCount: entries.length,
+    lastFlightDate: dates.sort((a, b) => b.getTime() - a.getTime())[0] };
+};

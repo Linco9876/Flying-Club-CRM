@@ -1,3 +1,4 @@
+import { normaliseRecurrenceLimit } from './recurrenceLimits.ts';
 import {
   addDays,
   addMonths,
@@ -22,7 +23,7 @@ export interface CalendarBookingPeriod {
 }
 
 export type DowntimeRecurrenceFrequency = 'daily' | 'weekly' | 'monthly';
-export type DowntimeRecurrenceEndMode = 'never' | 'on' | 'after';
+export type DowntimeRecurrenceEndMode = 'on' | 'after';
 
 export interface DowntimeRecurrenceRule {
   enabled: boolean;
@@ -39,7 +40,7 @@ export interface RecurringDowntimeOccurrence {
   endDate: string;
 }
 
-export const MAX_DOWNTIME_RECURRENCE_OCCURRENCES = 52;
+export const MAX_DOWNTIME_RECURRENCE_OCCURRENCES = 12;
 
 export const buildDefaultDowntimeRecurrence = (): DowntimeRecurrenceRule => ({
   enabled: false,
@@ -60,8 +61,12 @@ export const TEMPORARY_DOWNTIME_BACKGROUND = `repeating-linear-gradient(
   rgba(249, 115, 22, 0.10) 9px
 )`;
 
-export const getCalendarUnavailabilityBackground = (source?: 'absence' | 'schedule') =>
-  source === 'absence' ? TEMPORARY_DOWNTIME_BACKGROUND : REGULAR_UNAVAILABLE_BACKGROUND;
+export const BUSY_SUPERVISION_BACKGROUND = 'repeating-linear-gradient(0deg, rgba(6, 182, 212, 0.40) 0 2px, rgba(6, 182, 212, 0.10) 2px 8px)';
+
+export const getCalendarUnavailabilityBackground = (source?: 'absence' | 'schedule', availableForSupervision = false) =>
+  source === 'absence'
+    ? availableForSupervision ? BUSY_SUPERVISION_BACKGROUND : TEMPORARY_DOWNTIME_BACKGROUND
+    : REGULAR_UNAVAILABLE_BACKGROUND;
 
 export const canManageCalendarDowntime = (
   downtimeOwnerId: string | null | undefined,
@@ -149,8 +154,11 @@ export const getTemporaryDowntimeValidationError = (draft: TemporaryDowntimeDraf
 export const getDowntimeRecurrenceValidationError = (
   rule: DowntimeRecurrenceRule,
   firstStartDate: string,
+  maxOccurrences = MAX_DOWNTIME_RECURRENCE_OCCURRENCES,
 ) => {
+  maxOccurrences = normaliseRecurrenceLimit(maxOccurrences);
   if (!rule.enabled) return null;
+  if (!['on', 'after'].includes(rule.endMode)) return 'Choose an end date or a number of occurrences';
   if (!Number.isInteger(rule.interval) || rule.interval < 1 || rule.interval > 12) {
     return 'Choose a repeat interval from 1 to 12';
   }
@@ -160,9 +168,9 @@ export const getDowntimeRecurrenceValidationError = (
   if (rule.endMode === 'after' && (
     !Number.isInteger(rule.count)
     || rule.count < 2
-    || rule.count > MAX_DOWNTIME_RECURRENCE_OCCURRENCES
+    || rule.count > maxOccurrences
   )) {
-    return `Choose between 2 and ${MAX_DOWNTIME_RECURRENCE_OCCURRENCES} occurrences`;
+    return `Choose between 2 and ${maxOccurrences} occurrences`;
   }
   if (rule.endMode === 'on' && (!rule.untilDate || rule.untilDate <= firstStartDate)) {
     return 'Choose an end date after the first downtime period';
@@ -175,7 +183,9 @@ const formatDateOnly = (date: Date) => format(date, 'yyyy-MM-dd');
 export const buildRecurringDowntimeOccurrences = (
   template: Pick<TemporaryDowntimeDraft, 'startDate' | 'endDate'>,
   rule: DowntimeRecurrenceRule,
+  maxOccurrences = MAX_DOWNTIME_RECURRENCE_OCCURRENCES,
 ): RecurringDowntimeOccurrence[] => {
+  maxOccurrences = normaliseRecurrenceLimit(maxOccurrences);
   const firstStart = parseISO(template.startDate);
   const firstEnd = parseISO(template.endDate);
   const durationDays = Math.max(0, differenceInCalendarDays(firstEnd, firstStart));
@@ -185,10 +195,12 @@ export const buildRecurringDowntimeOccurrences = (
   }];
 
   if (!rule.enabled) return occurrences;
+  const error = getDowntimeRecurrenceValidationError(rule, template.startDate, maxOccurrences);
+  if (error) throw new Error(error);
 
   const maximumOccurrences = rule.endMode === 'after'
-    ? Math.min(rule.count, MAX_DOWNTIME_RECURRENCE_OCCURRENCES)
-    : MAX_DOWNTIME_RECURRENCE_OCCURRENCES;
+    ? Math.min(rule.count, maxOccurrences)
+    : maxOccurrences;
   const untilDate = rule.endMode === 'on' ? parseISO(rule.untilDate) : null;
 
   const appendCandidate = (candidateStart: Date) => {

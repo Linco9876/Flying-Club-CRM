@@ -1,3 +1,7 @@
+import { requestBookingRulesSettings } from './useSettings';
+import { bookingCancellationNoticeHours } from '../utils/bookingCancellationNotice';
+import { loadPagedQuery } from '../utils/trainingRecordQueries';
+import { buildAbsenceDateTime } from '../utils/instructorAbsenceTime';
 import { aircraftResourcesConflict, normaliseAircraftRegistration, hasPrivateRegistrationOverlap, privateAircraftValidationError } from '../utils/privateAircraft';
 import { useState, useRef } from 'react';
 import { supabase } from '../lib/supabase';
@@ -41,7 +45,6 @@ const OPTIONAL_BOOKING_COLUMNS = new Set([
   'membership_overridden_at', 'membership_eligibility_snapshot', 'casual_contact_id',
   'booking_purpose', 'recurrence_series_id', 'recurrence_occurrence_index',
   'recurrence_occurrence_count', 'recurrence_notifications_finalised_at',
-  'guest_review_consent', 'guest_review_consent_at',
 ]);
 
 interface AddBookingOptions {
@@ -390,10 +393,10 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
       );
 
       const runBookingsQuery = async () => {
-        const bookingsPromise = supabase
+        const bookingsPromise = loadPagedQuery((from, to) => supabase
           .from(shouldUsePublicCalendarView ? 'calendar_booking_public' : 'bookings')
           .select(getBookingSelectFields())
-          .order('start_time', { ascending: false });
+          .order('start_time', { ascending: false }).order('id').range(from, to));
 
         return Promise.race([
           bookingsPromise,
@@ -563,18 +566,6 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
     return dates;
   };
 
-  const buildAbsenceDateTime = (date: Date, time: string | null | undefined, fallback: 'start' | 'end') => {
-    const [hour, minute] = (time || (fallback === 'start' ? '00:00' : '23:59')).slice(0, 5).split(':').map(Number);
-    return new Date(
-      date.getFullYear(),
-      date.getMonth(),
-      date.getDate(),
-      Number.isFinite(hour) ? hour : fallback === 'start' ? 0 : 23,
-      Number.isFinite(minute) ? minute : fallback === 'start' ? 0 : 59,
-      fallback === 'end' ? 59 : 0
-    );
-  };
-
   const findInstructorAbsenceConflicts = async (
     instructorId: string | null | undefined,
     startTime: Date,
@@ -640,7 +631,7 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
 
   const addBooking = async (bookingData: Omit<Booking, 'id' | 'flightLog'>, options: AddBookingOptions = {}) => {
     try {
-      const privateError = privateAircraftValidationError(bookingData);
+      const privateError = privateAircraftValidationError(bookingData, 'booking');
       if (privateError) throw new Error(privateError);
       if (hasPrivateRegistrationOverlap(bookingData, bookings)) {
         toast('Another booking uses this private aircraft registration at the same time. Check the aircraft arrangements.', { icon: '⚠️', duration: 8000 });
@@ -1156,15 +1147,27 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
       const runUpdate = async (payload: any) => supabase
         .from('bookings')
         .update(payload)
-        .eq('id', id);
+        .eq('id', id)
+        .select('status')
+        .single();
 
-      const { error } = await runBookingMutationWithOptionalColumnRetry(updateData, runUpdate);
+      const { data: savedBooking, error } = await runBookingMutationWithOptionalColumnRetry(updateData, runUpdate);
 
       if (error) {
         setBookings(previousBookings);
         throw error;
       }
 
+      if (savedBooking) {
+        setBookings(previous => previous.map(booking => booking.id === id
+          ? { ...booking, status: savedBooking.status as Booking['status'] }
+          : booking));
+        if (savedBooking.status === 'pending_approval' && !isStaffUser
+          && currentBooking?.studentId === user?.id
+          && (bookingData.startTime !== undefined || bookingData.endTime !== undefined || bookingData.instructorId !== undefined)) {
+          toast.success('Booking change submitted — awaiting instructor approval');
+        }
+      }
       requestBookingCalendarRefresh({ bookingId: id, reason: 'booking-updated' });
 
       if (isWaitlisted) {
@@ -1192,13 +1195,16 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
       ) {
         throw new Error('Student booking cancellation is disabled. Please contact the club.');
       }
+      const cancellationRules = await requestBookingRulesSettings();
+      if (!cancellationRules) throw new Error('Cancellation rules could not be loaded. Please try again.');
+      const noticeHours = bookingCancellationNoticeHours(booking, cancellationRules);
       const isInsideNoticePeriod = Boolean(
         booking &&
-        bookingRules?.enforce_cancellation_notice &&
-        new Date(booking.startTime).getTime() < Date.now() + bookingRules.cancellation_notice_hours * 60 * 60 * 1000
+        cancellationRules.enforce_cancellation_notice &&
+        new Date(booking.startTime).getTime() < Date.now() + noticeHours * 60 * 60 * 1000
       );
       if (isInsideNoticePeriod && !cancellation.reasonId) {
-        throw new Error(`Select a cancellation reason because this booking is within ${bookingRules?.cancellation_notice_hours || 0} hours of departure`);
+        throw new Error(`Select a cancellation reason because this booking is within ${noticeHours} hours of departure`);
       }
 
       let reason: any = null;
@@ -1214,8 +1220,14 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
       }
 
       const cancelledAt = new Date();
-      const cancellationFeeType = isInsideNoticePeriod ? reason?.fee_type || 'none' : 'none';
-      const cancellationFeeAmount = isInsideNoticePeriod ? Number(reason?.fee_amount || 0) : 0;
+      let cancellationFeeType = isInsideNoticePeriod ? reason?.fee_type || 'none' : 'none';
+      let cancellationFeeAmount = 0;
+      if (reason) {
+        const { data: quote, error: quoteError } = await supabase.rpc('quote_booking_cancellation_fee', { p_booking_id: id, p_reason_id: reason.id });
+        if (quoteError) throw quoteError;
+        cancellationFeeType = quote.feeType;
+        cancellationFeeAmount = Number(quote.amount);
+      }
       const cancelledStatus = cancellationFeeType === 'no_show' ? 'no-show' : 'cancelled';
 
       const { data, error } = await supabase
@@ -1263,7 +1275,7 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
           : existing
       ));
       requestBookingCalendarRefresh({ bookingId: id, reason: 'booking-deleted' });
-      toast.success('Booking deleted successfully');
+      toast.success('Booking cancelled');
     } catch (err) {
       console.error('Error deleting booking:', err);
       const message = err instanceof Error && err.message

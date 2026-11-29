@@ -1,3 +1,5 @@
+import { loadPagedQuery } from '../utils/trainingRecordQueries';
+import { confirmedMoney } from '../utils/balancePresentation';
 import { supabase } from './supabase';
 import { fetchAllMemberXeroBalances, fetchUserXeroBalance } from './xeroMemberBalance';
 
@@ -75,19 +77,20 @@ const zeroSummary = (rows: LedgerTransactionRow[] = [], xeroConnected = false): 
   };
 };
 
-export const fetchUserPrepaidLedgerBalance = async (userId: string) => {
-  const { data, error } = await supabase
+export const fetchUserPrepaidLedgerBalance = async (userId: string, options: { readXero?: boolean; forceRefresh?: boolean } = {}) => {
+  const { data, error } = await loadPagedQuery((from, to) => supabase
     .from('account_transactions')
     .select('user_id, type, amount, verified_status, created_at')
     .eq('user_id', userId)
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false }).order('id').range(from, to));
 
   if (error) throw error;
   const rows = (data || []) as LedgerTransactionRow[];
 
+  if (options.readXero === false) return zeroSummary(rows);
   try {
-    const xero = await fetchUserXeroBalance(userId);
-    if (xero.connected && xero.linked !== false) {
+    const xero = await fetchUserXeroBalance(userId, {forceRefresh: options.forceRefresh !== false});
+    if (xero.connected && xero.linked === true && confirmedMoney(xero.availableCredit) !== null) {
       const pendingAndHistory = summarisePrepaidLedger(rows);
       const verifiedBalance = Math.round((Number(xero.availableCredit || 0) + Number.EPSILON) * 100) / 100;
       return {
@@ -105,11 +108,11 @@ export const fetchUserPrepaidLedgerBalance = async (userId: string) => {
   return zeroSummary(rows);
 };
 
-export const fetchAllPrepaidLedgerBalances = async () => {
-  const { data, error } = await supabase
+export const fetchAllPrepaidLedgerBalances = async (options: { readXero?: boolean } = {}) => {
+  const { data, error } = await loadPagedQuery((from, to) => supabase
     .from('account_transactions')
     .select('user_id, type, amount, verified_status, created_at')
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false }).order('id').range(from, to));
 
   if (error) throw error;
 
@@ -125,11 +128,12 @@ export const fetchAllPrepaidLedgerBalances = async () => {
     summaries[userId] = zeroSummary(rows);
   });
 
+  if (options.readXero === false) return summaries;
   try {
     const xero = await fetchAllMemberXeroBalances();
     if (xero.connected) {
       (xero.balances || []).forEach(balance => {
-        if (!balance.userId || balance.linked === false) return;
+        if (!balance.userId || !balance.linked || confirmedMoney(balance.availableCredit) === null) return;
         const pendingAndHistory = summaries[balance.userId] || zeroSummary([]);
         const verifiedBalance = Math.round((Number(balance.availableCredit || 0) + Number.EPSILON) * 100) / 100;
         summaries[balance.userId] = {

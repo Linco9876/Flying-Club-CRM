@@ -1,0 +1,1 @@
+import React from 'react';import{createRoot}from'react-dom/client';import{ReadOnlyBillingView}from'../../src/components/Billing/ReadOnlyBillingView';import'../../src/index.css';createRoot(document.getElementById('root')!).render(<ReadOnlyBillingView memberId='profile-member' canManage={false} showInvoices={true}/>);

@@ -1,12 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  isRaausFlightTest,
   prefillRpcDetails,
   rpcRetestWithinWindow,
   rpcRetestDeadline,
   recentRpcRetest,
   rpcRetestGroups,
 } from "./rpcReviewWorkflow.ts";
+
+test('cross-country continuations never borrow RPC attempts and keep the original deadline', () => {
+  const rpc = { id: 'rpc', candidateId: 'pilot', reviewType: 'raaus_rpc_flight_test', status: 'further_training_required', reviewDate: '2026-09-01', createdAt: '2026-09-01', flightLogId: 'rpc-flight' };
+  const xc = { ...rpc, id: 'xc', reviewType: 'raaus_cross_country_flight_test', flightLogId: 'xc-flight' };
+  const continuation = { ...xc, id: 'continued', reviewDate: '2026-09-15', createdAt: '2026-09-15', flightLogId: 'second-flight', retestOfId: 'xc', retestRootId: 'xc' };
+  assert.equal(isRaausFlightTest(xc.reviewType), true);
+  assert.equal(isRaausFlightTest('raaus_bfr'), false);
+  assert.equal(recentRpcRetest([rpc], 'pilot', '2026-09-20', undefined, xc.reviewType), undefined);
+  assert.equal(recentRpcRetest([rpc, xc], 'pilot', '2026-09-20')?.id, 'rpc');
+  assert.equal(recentRpcRetest([xc, continuation], 'pilot', '2026-10-01', undefined, xc.reviewType)?.id, 'continued');
+  assert.equal(recentRpcRetest([xc, continuation], 'pilot', '2026-10-02', undefined, xc.reviewType), undefined);
+  assert.equal(recentRpcRetest([xc], 'pilot', '2026-09-20', 'xc-flight', xc.reviewType), undefined);
+});
 
 test("prefill fills blanks while preserving saved zero, identifiers and manually entered values", () => {
   assert.deepEqual(

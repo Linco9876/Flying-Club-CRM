@@ -26,10 +26,10 @@ export const MaintenanceSettings: React.FC<MaintenanceSettingsProps> = ({ canEdi
   } = useMaintenanceSettings();
 
   const [formData, setFormData] = useState(settings);
-  const [, setHasChanges] = useState(false);
+  const [hasChanges, setHasChanges] = useState(false);
   useEffect(() => {
-    setFormData(settings);
-  }, [settings]);
+    if (!hasChanges) setFormData(settings);
+  }, [settings, hasChanges]);
 
   const handleInputChange = (field: string, value: string | number | boolean) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -37,87 +37,22 @@ export const MaintenanceSettings: React.FC<MaintenanceSettingsProps> = ({ canEdi
     onFormChange();
   };
 
-  const handleMilestoneBlur = async (id: string, field: string, value: string | number) => {
-    const current = templates.find(template => template.id === id);
-    if (!current) return;
-    if (field === 'name') {
-      const name = String(value).trim();
-      if (!name) {
-        toast.error('Milestone template names cannot be blank.');
-        setTemplateEditValues(previous => {
-          const next = { ...previous };
-          delete next[`${id}-${field}`];
-          return next;
-        });
-        return;
-      }
-      if (templates.some(template => template.id !== id && template.name.trim().toLowerCase() === name.toLowerCase())) {
-        toast.error('Milestone template names must be unique.');
-        setTemplateEditValues(previous => {
-          const next = { ...previous };
-          delete next[`${id}-${field}`];
-          return next;
-        });
-        return;
-      }
-      value = name;
-    }
-    if ((field === 'intervalHours' || field === 'intervalMonths') && (!Number.isFinite(Number(value)) || Number(value) <= 0)) {
-      toast.error('Maintenance intervals must be greater than zero.');
-      setTemplateEditValues(previous => {
-        const next = { ...previous };
-        delete next[`${id}-${field}`];
-        return next;
-      });
-      return;
-    }
-    try {
-      await updateTemplate(id, { [field]: value } as any);
-      setTemplateEditValues(previous => {
-        const next = { ...previous };
-        delete next[`${id}-${field}`];
-        return next;
-      });
-    } catch (error) {
-      console.error('Error updating template:', error);
-      setTemplateEditValues(previous => {
-        const next = { ...previous };
-        delete next[`${id}-${field}`];
-        return next;
-      });
-    }
+  const [templateEditValues, setTemplateEditValues] = useState<Record<string, string | number>>({});
+  const getTemplateType = (id: string, fallback: string) => templateEditValues[`${id}-type`] ?? fallback;
+  const editTemplate = (id: string, field: string, value: string | number) => {
+    setTemplateEditValues(previous => ({ ...previous, [`${id}-${field}`]: value }));
+    setHasChanges(true);
+    onFormChange();
   };
-
-  const [templateEditValues, setTemplateEditValues] = useState<Record<string, any>>({});
-  const getTemplateType = (id: string, fallback: string) =>
-    templateEditValues[`${id}-type`] ?? fallback;
-
-  const handleMilestoneTypeChange = async (
-    id: string,
-    type: 'hours' | 'calendar' | 'both'
-  ) => {
+  const handleMilestoneTypeChange = (id: string, type: 'hours' | 'calendar' | 'both') => {
     const template = templates.find(item => item.id === id);
     if (!template) return;
-    setTemplateEditValues(previous => ({ ...previous, [`${id}-type`]: type }));
-    try {
-      await updateTemplate(id, {
-        type,
-        intervalHours: type === 'hours' || type === 'both'
-          ? Math.max(template.intervalHours, 50)
-          : 0,
-        intervalMonths: type === 'calendar' || type === 'both'
-          ? Math.max(template.intervalMonths, 12)
-          : 0
-      });
-    } catch (error) {
-      console.error('Error changing maintenance template type:', error);
-    } finally {
-      setTemplateEditValues(previous => {
-        const next = { ...previous };
-        delete next[`${id}-type`];
-        return next;
-      });
-    }
+    setTemplateEditValues(previous => ({ ...previous, [`${id}-type`]: type,
+      [`${id}-intervalHours`]: type === 'calendar' ? 0 : Number(previous[`${id}-intervalHours`] ?? template.intervalHours) || 50,
+      [`${id}-intervalMonths`]: type === 'hours' ? 0 : Number(previous[`${id}-intervalMonths`] ?? template.intervalMonths) || 12,
+    }));
+    setHasChanges(true);
+    onFormChange();
   };
 
   const addMilestone = async () => {
@@ -166,7 +101,29 @@ export const MaintenanceSettings: React.FC<MaintenanceSettingsProps> = ({ canEdi
         toast.error(validationError);
         throw new Error(validationError);
       }
+      const drafts = templates.map(template => ({
+        ...template,
+        name: String(templateEditValues[`${template.id}-name`] ?? template.name).trim(),
+        description: String(templateEditValues[`${template.id}-description`] ?? template.description ?? ''),
+        type: getTemplateType(template.id, template.type) as 'hours' | 'calendar' | 'both',
+        intervalHours: Number(templateEditValues[`${template.id}-intervalHours`] ?? template.intervalHours),
+        intervalMonths: Number(templateEditValues[`${template.id}-intervalMonths`] ?? template.intervalMonths),
+      }));
+      const names = new Set<string>();
+      for (const draft of drafts) {
+        if (!draft.name || names.has(draft.name.toLowerCase())) throw new Error('Milestone template names must be non-blank and unique.');
+        names.add(draft.name.toLowerCase());
+        if (draft.type !== 'calendar' && (!Number.isFinite(draft.intervalHours) || draft.intervalHours <= 0)) throw new Error(`${draft.name}: hours must be greater than zero.`);
+        if (draft.type !== 'hours' && (!Number.isInteger(draft.intervalMonths) || draft.intervalMonths <= 0)) throw new Error(`${draft.name}: months must be a positive whole number.`);
+      }
+      for (const draft of drafts) {
+        if (!Object.keys(templateEditValues).some(key => key.startsWith(`${draft.id}-`))) continue;
+        const original = templates.find(template => template.id === draft.id)!;
+        if (draft.name === original.name && draft.description === (original.description || '') && draft.type === original.type && draft.intervalHours === original.intervalHours && draft.intervalMonths === original.intervalMonths) continue;
+        await updateTemplate(draft.id, draft, { refresh: false });
+      }
       await updateSettings(formData);
+      setTemplateEditValues({});
       setHasChanges(false);
     } catch (error) {
       console.error('Error saving settings:', error);
@@ -176,6 +133,7 @@ export const MaintenanceSettings: React.FC<MaintenanceSettingsProps> = ({ canEdi
 
   const handleCancelSettings = () => {
     setFormData(settings);
+    setTemplateEditValues({});
     setHasChanges(false);
   };
 
@@ -186,7 +144,7 @@ export const MaintenanceSettings: React.FC<MaintenanceSettingsProps> = ({ canEdi
       delete (window as any).__maintenanceSettingsSave;
       delete (window as any).__maintenanceSettingsCancel;
     };
-  }, [formData, settings]);
+  }, [formData, settings, templates, templateEditValues]);
 
   if (loading) {
     return (
@@ -370,7 +328,8 @@ export const MaintenanceSettings: React.FC<MaintenanceSettingsProps> = ({ canEdi
 
         {/* Milestone Templates */}
         <div>
-          <h3 className="text-lg font-medium text-gray-900 mb-4">Default Milestone Templates</h3>
+          <h3 className="text-lg font-medium text-gray-900 mb-2">Default Milestone Templates</h3>
+          <p className="mb-4 text-sm text-gray-500">Edit the fields below, then select Save Changes. Moving between fields does not save or refresh the page.</p>
           <div className="space-y-3">
             {templates.map(template => {
               const selectedType = getTemplateType(template.id, template.type);
@@ -382,8 +341,7 @@ export const MaintenanceSettings: React.FC<MaintenanceSettingsProps> = ({ canEdi
                     <input
                       type="text"
                       value={templateEditValues[`${template.id}-name`] ?? template.name}
-                      onChange={(e) => setTemplateEditValues(prev => ({ ...prev, [`${template.id}-name`]: e.target.value }))}
-                      onBlur={(e) => handleMilestoneBlur(template.id, 'name', e.target.value)}
+                      onChange={(e) => editTemplate(template.id, 'name', e.target.value)}
                       disabled={!canEdit}
                       className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
                     />
@@ -415,8 +373,7 @@ export const MaintenanceSettings: React.FC<MaintenanceSettingsProps> = ({ canEdi
                         type="number"
                         min="1"
                         value={templateEditValues[`${template.id}-intervalHours`] ?? template.intervalHours}
-                        onChange={(e) => setTemplateEditValues(prev => ({ ...prev, [`${template.id}-intervalHours`]: e.target.value }))}
-                        onBlur={(e) => handleMilestoneBlur(template.id, 'intervalHours', parseInt(e.target.value))}
+                        onChange={(e) => editTemplate(template.id, 'intervalHours', e.target.value)}
                         disabled={!canEdit}
                         className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
                       />
@@ -430,8 +387,7 @@ export const MaintenanceSettings: React.FC<MaintenanceSettingsProps> = ({ canEdi
                         type="number"
                         min="1"
                         value={templateEditValues[`${template.id}-intervalMonths`] ?? template.intervalMonths}
-                        onChange={(e) => setTemplateEditValues(prev => ({ ...prev, [`${template.id}-intervalMonths`]: e.target.value }))}
-                        onBlur={(e) => handleMilestoneBlur(template.id, 'intervalMonths', parseInt(e.target.value))}
+                        onChange={(e) => editTemplate(template.id, 'intervalMonths', e.target.value)}
                         disabled={!canEdit}
                         className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
                       />
@@ -456,8 +412,7 @@ export const MaintenanceSettings: React.FC<MaintenanceSettingsProps> = ({ canEdi
                   <input
                     type="text"
                     value={templateEditValues[`${template.id}-description`] ?? (template.description || '')}
-                    onChange={(e) => setTemplateEditValues(prev => ({ ...prev, [`${template.id}-description`]: e.target.value }))}
-                    onBlur={(e) => handleMilestoneBlur(template.id, 'description', e.target.value)}
+                    onChange={(e) => editTemplate(template.id, 'description', e.target.value)}
                     disabled={!canEdit}
                     className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
                     placeholder="Brief description of maintenance task"

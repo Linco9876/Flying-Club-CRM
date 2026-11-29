@@ -1,3 +1,4 @@
+import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -105,14 +106,14 @@ export const MembershipAdminControlModal: React.FC<MembershipAdminControlModalPr
   };
 
   return (
-    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/55 p-3 sm:p-4">
+    <KeyboardDialogFrame className="fixed inset-0 z-[95] flex items-center justify-center bg-black/55 p-3 sm:p-4">
       <section
         role="dialog"
         aria-modal="true"
         aria-labelledby="membership-admin-title"
-        className="max-h-[94vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl dark:bg-slate-900"
+        className="portal-form-shell flex flex-col max-h-[94dvh] w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-slate-900"
       >
-        <header className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-5 py-4 dark:border-slate-700 dark:bg-slate-900">
+        <header className="shrink-0 flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-5 py-4 dark:border-slate-700 dark:bg-slate-900">
           <div className="flex min-w-0 items-center gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-200">
               <ShieldCheck className="h-5 w-5" />
@@ -137,7 +138,7 @@ export const MembershipAdminControlModal: React.FC<MembershipAdminControlModalPr
           </button>
         </header>
 
-        <div className="space-y-5 p-5">
+        <div data-form-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-5 p-5">
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/70">
               <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Membership</p>
@@ -250,7 +251,7 @@ export const MembershipAdminControlModal: React.FC<MembershipAdminControlModalPr
           )}
         </div>
 
-        <footer className="sticky bottom-0 flex flex-col-reverse gap-2 border-t border-slate-200 bg-white px-5 py-4 sm:flex-row sm:justify-end dark:border-slate-700 dark:bg-slate-900">
+        <footer data-form-actions className="shrink-0 flex flex-col-reverse gap-2 border-t border-slate-200 bg-white px-5 py-4 sm:flex-row sm:justify-end dark:border-slate-700 dark:bg-slate-900">
           <button
             type="button"
             onClick={onClose}
@@ -270,6 +271,6 @@ export const MembershipAdminControlModal: React.FC<MembershipAdminControlModalPr
           </button>
         </footer>
       </section>
-    </div>
+    </KeyboardDialogFrame>
   );
 };

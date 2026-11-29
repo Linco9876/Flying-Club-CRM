@@ -1,4 +1,6 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import { readEmergencyContact } from '../utils/memberProfileReadFields';
+import { mergeVerifiedVisitorHistory } from '../lib/mergeVerifiedVisitorHistory';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { User, UserRole } from '../types';
 import { detachPwaPushSubscription } from '../utils/pushNotifications';
@@ -111,6 +113,20 @@ const getPrimaryRoleFromRoles = (roles: UserRole[]): UserRole =>
     : roles.includes('pilot') ? 'pilot'
     : 'student';
 
+// Only called after signInWithPassword succeeds, never on token refresh or
+// session hydration. Refetch so the UI uses the persisted account state.
+const fetchSignedInUser = async (userId: string) => {
+  const profile = await fetchUserWithRetry(userId);
+  if (!profile || profile.is_active !== false) return profile;
+  const { error } = await supabase.functions.invoke('invite-user', {
+    body: { action: 'restore_archived_account' },
+  });
+  if (error) throw error;
+  const restored = await fetchUserWithRetry(userId);
+  if (!restored || restored.is_active === false) throw new Error('Account restoration could not be confirmed.');
+  return restored;
+};
+
 const isPasswordRecoveryRoute = (): boolean => {
   if (typeof window === 'undefined') return false;
   const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
@@ -131,11 +147,8 @@ const mapUserData = (userData: any): User => ({
   workPhone: userData.work_phone,
   address: userData.address,
   dateOfBirth: userData.date_of_birth ? new Date(userData.date_of_birth) : undefined,
-  emergencyContact: userData.emergency_contact_name ? {
-    name: userData.emergency_contact_name,
-    phone: userData.emergency_contact_phone || '',
-    relationship: userData.emergency_contact_relationship || ''
-  } : undefined,
+  emergencyContactUpdatedAt: userData.emergency_contact_updated_at || undefined,
+  emergencyContact: readEmergencyContact(userData),
   preferredAircraftId: userData.preferred_aircraft_id,
   avatar: userData.avatar_url,
   coverPhoto: userData.cover_url,
@@ -146,6 +159,15 @@ const mapUserData = (userData: any): User => ({
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const passwordLoginInProgress = useRef(false);
+
+  useEffect(() => {
+    if (!user?.id || user.portalAccessScope === 'guest_placeholder') return;
+    void mergeVerifiedVisitorHistory(user.id).catch(error => {
+      console.error('Verified visitor history merge needs review:', error);
+    });
+  }, [user?.id, user?.email]);
+
 
   useEffect(() => {
     let mounted = true;
@@ -236,6 +258,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Only respond to a genuine new sign-in (e.g. from the login form)
       // If initAuth already set the user for this session, skip to avoid a double-load flash
       if (event === 'SIGNED_IN' && session?.user) {
+        // The login method restores archived profiles before publishing user
+        // state; this concurrent listener must not sign that session out.
+        if (passwordLoginInProgress.current) return;
         if (isPasswordRecoveryRoute()) {
           setIsLoading(false);
           return;
@@ -273,6 +298,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const login = async (email: string, password: string): Promise<{ success: boolean; error?: string }> => {
+    passwordLoginInProgress.current = true;
     setIsLoading(true);
     try {
       const offlineMessage = loginConnectionMessage();
@@ -298,17 +324,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (data.user) {
         try {
-          const userData = await fetchUserWithRetry(data.user.id);
+          const userData = await fetchSignedInUser(data.user.id);
 
           if (userData) {
-            if (userData.is_active === false) {
-              await supabase.auth.signOut();
-              setIsLoading(false);
-              return {
-                success: false,
-                error: 'This account has been archived. Please contact the club if you need access restored.'
-              };
-            }
             setUser(mapUserData(userData));
             setIsLoading(false);
             return { success: true };
@@ -346,6 +364,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsLoading(false);
       const connectionMessage = loginConnectionMessage(error);
       return { success: false, error: connectionMessage || 'An error occurred during login. Please try again.' };
+    } finally {
+      passwordLoginInProgress.current = false;
     }
   };
 
@@ -364,7 +384,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const { data } = await supabase.auth.getUser();
     if (!data.user) return;
     const userData = await fetchUserWithRetry(data.user.id);
-    if (userData) setUser(mapUserData(userData));
+    if (userData) { setUser(mapUserData(userData)); window.dispatchEvent(new Event('bfc:member-profile-updated')); }
   };
 
   return (

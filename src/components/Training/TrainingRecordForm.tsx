@@ -1,3 +1,4 @@
+import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState } from 'react';
 import { X, Save, Send, Clock, User, FileText, Upload, FileSignature as Signature, Check, Plus, Search, Sparkles, RotateCcw, Loader2 } from 'lucide-react';
@@ -368,10 +369,10 @@ export const TrainingRecordForm: React.FC<TrainingRecordFormProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-lg shadow-xl max-w-6xl w-full max-h-[90vh] overflow-hidden flex flex-col">
+    <KeyboardDialogFrame className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div className="keyboard-aware-dialog bg-white rounded-lg shadow-xl max-w-6xl w-full max-h-[90vh] overflow-hidden flex flex-col">
         {/* Header */}
-        <div className="flex justify-between items-center p-6 border-b border-gray-200">
+        <div className="shrink-0 flex justify-between items-center p-3 sm:p-6 border-b border-gray-200">
           <h2 className="text-xl font-semibold text-gray-900">
             {isEdit ? 'Edit Training Record' : 'Training Record Form'}
           </h2>
@@ -381,7 +382,7 @@ export const TrainingRecordForm: React.FC<TrainingRecordFormProps> = ({
         </div>
 
         {/* Tab Navigation */}
-        <div className="app-tab-scroller mb-0 px-4 pt-3 sm:px-6">
+        <div className="app-tab-scroller shrink-0 mb-0 px-4 pt-3 sm:px-6">
           <nav className="app-tab-list">
             {tabs.map(tab => (
               <button
@@ -401,7 +402,7 @@ export const TrainingRecordForm: React.FC<TrainingRecordFormProps> = ({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="p-6 pt-4">
           {activeTab === 'header' && (
             <div className="space-y-6">
@@ -958,7 +959,7 @@ export const TrainingRecordForm: React.FC<TrainingRecordFormProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex justify-between items-center p-6 border-t border-gray-200 bg-gray-50">
+        <div className="shrink-0 flex flex-wrap gap-2 justify-between items-center p-3 sm:p-6 border-t border-gray-200 bg-gray-50">
           <button
             onClick={onClose}
             className="px-4 py-2 text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
@@ -966,7 +967,7 @@ export const TrainingRecordForm: React.FC<TrainingRecordFormProps> = ({
             Close
           </button>
           
-          <div className="flex space-x-3">
+          <div className="flex flex-wrap gap-2">
             <button
               onClick={handleSaveDraft}
               className="flex items-center space-x-2 px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
@@ -985,6 +986,6 @@ export const TrainingRecordForm: React.FC<TrainingRecordFormProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </KeyboardDialogFrame>
   );
 };

@@ -1,3 +1,5 @@
+import { loadPagedQuery } from '../utils/trainingRecordQueries';
+import { loadBatchedQuery } from '../utils/trainingRecordQueries';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
@@ -167,10 +169,10 @@ export const useTrialFlightVouchers = () => {
           .from('trial_flight_voucher_products')
           .select('*')
           .order('created_at', { ascending: false }),
-        supabase
+        loadPagedQuery((from, to) => supabase
           .from('trial_flight_vouchers')
           .select('*, trial_flight_voucher_products(name)')
-          .order('created_at', { ascending: false }),
+          .order('created_at', { ascending: false }).order('id').range(from, to)),
         supabase
           .from('trial_flight_voucher_addons')
           .select('*')
@@ -194,10 +196,10 @@ export const useTrialFlightVouchers = () => {
 
       let bookingRows: any[] = [];
       if (bookedBookingIds.length > 0) {
-        const { data, error } = await supabase
+        const { data, error } = await loadBatchedQuery(bookedBookingIds, (batchIds, from, to) => supabase
           .from('bookings')
           .select('id,start_time,end_time,status,aircraft_id,instructor_id,flight_logged')
-          .in('id', bookedBookingIds);
+          .in('id', batchIds).order('id').range(from, to));
         if (error) throw error;
         bookingRows = data || [];
       }
@@ -208,10 +210,10 @@ export const useTrialFlightVouchers = () => {
 
       const [{ data: aircraftRows, error: aircraftError }, { data: userRows, error: userError }] = await Promise.all([
         aircraftIds.length > 0
-          ? supabase.from('aircraft').select('id,registration,make,model').in('id', aircraftIds)
+          ? loadBatchedQuery(aircraftIds, (batchIds, from, to) => supabase.from('aircraft').select('id,registration,make,model').in('id', batchIds).order('id').range(from, to))
           : Promise.resolve({ data: [], error: null }),
         userIds.length > 0
-          ? supabase.from('users').select('id,name,email').in('id', userIds)
+          ? loadBatchedQuery(userIds, (batchIds, from, to) => supabase.from('users').select('id,name,email').in('id', batchIds).order('id').range(from, to))
           : Promise.resolve({ data: [], error: null }),
       ]);
 

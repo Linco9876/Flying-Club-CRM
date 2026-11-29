@@ -1,3 +1,4 @@
+import { createRetryingReadFetch } from '../utils/loadRecovery';
 import { createClient } from '@supabase/supabase-js';
 import { markPasswordSetupFromCurrentUrl } from '../utils/invitationSetup';
 
@@ -11,4 +12,4 @@ if (!publicSupabaseUrl || !publicSupabaseKey) {
 // Preserve setup intent before the Auth client consumes one-time URL details.
 markPasswordSetupFromCurrentUrl();
 
-export const supabase = createClient(publicSupabaseUrl, publicSupabaseKey);
+export const supabase = createClient(publicSupabaseUrl, publicSupabaseKey, { global: { fetch: createRetryingReadFetch(fetch) } });

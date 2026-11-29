@@ -164,3 +164,12 @@ test('recurring downtime validates its end controls and is exposed in the editor
   assert.match(source, /Save & create series/);
   assert.match(source, /updateAbsenceWithCopies/);
 });
+
+
+test('busy periods have a different colour and stripe direction; roster shading ignores the busy flag', () => {
+  assert.match(getCalendarUnavailabilityBackground('absence', true), /0deg/);
+  assert.match(getCalendarUnavailabilityBackground('absence', true), /6, 182, 212/);
+  assert.notEqual(getCalendarUnavailabilityBackground('absence', true), getCalendarUnavailabilityBackground('absence', false));
+  assert.equal(getCalendarUnavailabilityBackground('absence', false), getCalendarUnavailabilityBackground('absence'));
+  assert.equal(getCalendarUnavailabilityBackground('schedule', true), getCalendarUnavailabilityBackground('schedule'));
+});

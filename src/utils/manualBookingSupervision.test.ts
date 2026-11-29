@@ -255,10 +255,10 @@ test('database and booking actions preserve the safety contract', () => {
   assert.match(cfiMigration, /rosterAvailabilityOverridden', true/i);
   assert.match(cfiMigration, /supervisorAcknowledgementRequired', true/i);
   assert.match(cfiMigration, /cfi_supervisor_allocated/i);
-  assert.match(menu, /CFI supervisor allocation/);
+  assert.match(menu, /onAssignSupervisor/);
   assert.match(menu, /Assign supervisor/);
-  assert.match(menu, /data-mobile-supervision-actions/);
-  assert.match(menu, /Assign a supervisor/);
+  assert.match(menu, /aria-label="Supervision actions"/);
+  assert.doesNotMatch(menu, /data-mobile-supervision-actions/, 'mobile and desktop share the same supervision controls');
   assert.match(allocationModal, /asked to acknowledge the assignment/i);
   assert.match(hook, /assign_booking_supervisor/);
   assert.match(hook, /supervision-assigned/);
@@ -286,7 +286,7 @@ test('database and booking actions preserve the safety contract', () => {
   assert.match(deduplicatedWorkloadMigration, /private\.supervisor_duty_available_for_slot/i);
   assert.match(deduplicatedWorkloadMigration, /private\.supervision_capacity_available_for_slot/i);
   assert.match(deduplicatedWorkloadMigration, /select private\.assert_function_permission_manifest\(\)/i);
-  assert.match(calendar, /<span>Supervision<\/span>/i);
+  assert.match(calendar, /label:'Supervision',description:'Show assignments in instructor columns.'/i);
   assert.match(calendar, /Supervision strip – acknowledged/i);
   assert.match(calendar, /data-supervision-block/i);
   assert.match(calendar, /setSupervisionActionBooking\(booking\)/i);
@@ -299,4 +299,14 @@ test('database and booking actions preserve the safety contract', () => {
   assert.match(browserCalendar, /showSupervision && booking\.supervisingInstructorName/i);
   assert.match(calendarFeed, /!showSupervision && booking\.status === "pending_supervision"/i);
   assert.match(calendarFeed, /showSupervision && supervisor\?\.name/i);
+});
+
+
+test('CFI allocation remains available after an unlogged booking ends, but not for cancelled or logged sessions', () => {
+  const later = new Date('2030-01-01T00:00:00Z');
+  assert.equal(canOfferCfiSupervisorAllocation(booking(), true, later), true);
+  assert.equal(canOfferCfiSupervisorAllocation(booking(), false, later), false);
+  assert.equal(canOfferCfiSupervisorAllocation(booking({ status: 'cancelled' }), true, later), false);
+  assert.equal(canOfferCfiSupervisorAllocation(booking({ flight_logged: true }), true, later), false);
+  assert.equal(canOfferCfiSupervisorAllocation(booking({ ground_session_logged: true }), true, later), false);
 });

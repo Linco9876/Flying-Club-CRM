@@ -4,9 +4,9 @@ import { Plane, Eye, EyeOff } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { ForgotPasswordForm } from './ForgotPasswordForm';
 
-export const LoginForm: React.FC = () => {
+export const LoginForm: React.FC<{ initialEmail?: string; existingAccountOnly?: boolean }> = ({ initialEmail = '', existingAccountOnly = false }) => {
   const { login, isLoading } = useAuth();
-  const [email, setEmail] = useState(() => sessionStorage.getItem('lastPasswordResetEmail') || '');
+  const [email, setEmail] = useState(() => initialEmail || sessionStorage.getItem('lastPasswordResetEmail') || '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showForgotPassword, setShowForgotPassword] = useState(false);
@@ -36,7 +36,7 @@ export const LoginForm: React.FC = () => {
   };
 
   if (showForgotPassword) {
-    return <ForgotPasswordForm onBackToLogin={() => setShowForgotPassword(false)} />;
+    return <ForgotPasswordForm initialEmail={email} onBackToLogin={() => setShowForgotPassword(false)} />;
   }
 
   return (
@@ -63,7 +63,7 @@ export const LoginForm: React.FC = () => {
 
       <div className="relative flex min-h-screen items-center justify-center bg-transparent px-4 py-4 sm:px-6 sm:py-10 lg:-ml-px lg:px-10">
         <div className="relative z-20 w-full max-w-md lg:max-w-lg">
-          <div className="mb-4 text-center sm:mb-8 lg:hidden">
+          <div className="auth-mobile-brand mb-4 text-center sm:mb-8 lg:hidden">
             <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-blue-600 sm:mb-4 sm:h-16 sm:w-16">
               <Plane className="h-6 w-6 text-white sm:h-8 sm:w-8" />
             </div>
@@ -152,13 +152,14 @@ export const LoginForm: React.FC = () => {
           </form>
 
           <div className="mt-4 text-center sm:mt-6">
-            <a
+            {!existingAccountOnly && <><a
               href="/join"
               className="text-sm text-blue-600 hover:text-blue-500 font-medium"
             >
               Don't have an account? Create one
             </a>
-            <span className="mx-2 text-gray-300" aria-hidden="true">·</span>
+            <span className="mx-2 text-gray-300" aria-hidden="true">·</span></>}
+            {existingAccountOnly && <p className="mb-3 text-sm text-gray-600">You already have an account. If you cannot access this email, <a className="text-blue-700 underline" href="mailto:bfc@bendigoflyingclub.com.au">contact the club</a> rather than creating another account.</p>}
             <a href="/privacy" className="text-sm font-medium text-blue-600 hover:text-blue-500">Privacy</a>
           </div>
         </div>

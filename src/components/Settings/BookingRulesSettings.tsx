@@ -17,9 +17,11 @@ export const BookingRulesSettings: React.FC<BookingRulesSettingsProps> = ({ canE
     minBookingNoticeHours: 2,
     maxBookingAdvanceDays: 30,
     maxActiveBookingsPerMember: 0,
+    maxRecurrenceOccurrences: 12,
     allowDoubleBooking: false,
     requireInstructorApproval: false,
     cancellationNoticeHours: 24,
+    privateCancellationNoticeHours: 24,
     enforceMinNotice: true,
     enforceMaxAdvance: true,
     enforceCancellationNotice: true,
@@ -45,9 +47,11 @@ export const BookingRulesSettings: React.FC<BookingRulesSettingsProps> = ({ canE
         minBookingNoticeHours: settings.min_booking_notice_hours,
         maxBookingAdvanceDays: settings.max_booking_advance_days,
         maxActiveBookingsPerMember: settings.max_active_bookings_per_member ?? 0,
+        maxRecurrenceOccurrences: settings.max_recurrence_occurrences ?? 12,
         allowDoubleBooking: settings.allow_double_booking,
         requireInstructorApproval: settings.require_instructor_approval,
-        cancellationNoticeHours: settings.cancellation_notice_hours,
+        cancellationNoticeHours: settings.instructor_cancellation_notice_hours ?? settings.cancellation_notice_hours,
+        privateCancellationNoticeHours: settings.private_cancellation_notice_hours ?? settings.cancellation_notice_hours,
         enforceMinNotice: settings.enforce_min_notice,
         enforceMaxAdvance: settings.enforce_max_advance,
         enforceCancellationNotice: settings.enforce_cancellation_notice,
@@ -82,6 +86,7 @@ export const BookingRulesSettings: React.FC<BookingRulesSettingsProps> = ({ canE
       };
       const validationError = getBookingRulesValidationError(normalisedFormData);
       if (validationError) throw new Error(validationError);
+      if (!Number.isInteger(formData.maxRecurrenceOccurrences) || formData.maxRecurrenceOccurrences < 2 || formData.maxRecurrenceOccurrences > 52) throw new Error('Choose a recurrence limit between 2 and 52.');
       const saveBookingFields = (window as any).__bookingFieldsEmbeddedSave;
       if (typeof saveBookingFields !== 'function') {
         throw new Error('Booking form field settings are not ready. Refresh the page and try again.');
@@ -91,9 +96,12 @@ export const BookingRulesSettings: React.FC<BookingRulesSettingsProps> = ({ canE
         min_booking_notice_hours: formData.minBookingNoticeHours,
         max_booking_advance_days: formData.maxBookingAdvanceDays,
         max_active_bookings_per_member: formData.maxActiveBookingsPerMember,
+        max_recurrence_occurrences: formData.maxRecurrenceOccurrences,
         allow_double_booking: formData.allowDoubleBooking,
         require_instructor_approval: formData.requireInstructorApproval,
         cancellation_notice_hours: formData.cancellationNoticeHours,
+        instructor_cancellation_notice_hours: formData.cancellationNoticeHours,
+        private_cancellation_notice_hours: formData.privateCancellationNoticeHours,
         enforce_min_notice: formData.enforceMinNotice,
         enforce_max_advance: formData.enforceMaxAdvance,
         enforce_cancellation_notice: formData.enforceCancellationNotice,
@@ -119,9 +127,11 @@ export const BookingRulesSettings: React.FC<BookingRulesSettingsProps> = ({ canE
         minBookingNoticeHours: settings.min_booking_notice_hours,
         maxBookingAdvanceDays: settings.max_booking_advance_days,
         maxActiveBookingsPerMember: settings.max_active_bookings_per_member ?? 0,
+        maxRecurrenceOccurrences: settings.max_recurrence_occurrences ?? 12,
         allowDoubleBooking: settings.allow_double_booking,
         requireInstructorApproval: settings.require_instructor_approval,
-        cancellationNoticeHours: settings.cancellation_notice_hours,
+        cancellationNoticeHours: settings.instructor_cancellation_notice_hours ?? settings.cancellation_notice_hours,
+        privateCancellationNoticeHours: settings.private_cancellation_notice_hours ?? settings.cancellation_notice_hours,
         enforceMinNotice: settings.enforce_min_notice,
         enforceMaxAdvance: settings.enforce_max_advance,
         enforceCancellationNotice: settings.enforce_cancellation_notice,
@@ -243,6 +253,13 @@ export const BookingRulesSettings: React.FC<BookingRulesSettingsProps> = ({ canE
             </div>
 
             <div className="bg-gray-50 p-4 rounded-lg border border-gray-200">
+              <label htmlFor="max-recurrence-occurrences" className="block text-sm font-medium text-gray-700 mb-2">Maximum recurring occurrences</label>
+              <input id="max-recurrence-occurrences" type="number" min="2" max="52" step="1" value={formData.maxRecurrenceOccurrences}
+                onChange={event => handleInputChange('maxRecurrenceOccurrences', Number(event.target.value))} disabled={!canEdit}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              <p className="mt-1 text-xs text-gray-500">Default 12. Includes the first booking or Busy/Off duty period. Applies to count and end-date repeats; existing series are unchanged. Allowed range: 2–52.</p>
+            </div>
+            <div className="bg-gray-50 p-4 rounded-lg border border-gray-200">
               <label className="block text-sm font-medium text-gray-700 mb-2">Maximum active future bookings per member</label>
               <input
                 type="number"
@@ -273,7 +290,7 @@ export const BookingRulesSettings: React.FC<BookingRulesSettingsProps> = ({ canE
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Cancellation Notice (hours)</label>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Instructor Flight Cancellation Notice (hours)</label>
                 <input
                   type="number"
                   min="0"
@@ -283,7 +300,17 @@ export const BookingRulesSettings: React.FC<BookingRulesSettingsProps> = ({ canE
                   disabled={!canEdit || !formData.enforceCancellationNotice}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50"
                 />
-                <p className="text-xs text-gray-500 mt-1">Required notice for cancellations</p>
+                <p className="text-xs text-gray-500 mt-1">Bookings with an instructor, including ground sessions.</p>
+                <label className="block text-sm font-medium text-gray-700 mt-4 mb-2" htmlFor="private-cancellation-notice">Private Flight Cancellation Notice (hours)</label>
+                <input
+                  id="private-cancellation-notice"
+                  type="number" min="0" max="72" step="1"
+                  value={formData.privateCancellationNoticeHours}
+                  onChange={(e) => handleInputChange('privateCancellationNoticeHours', Number(e.target.value))}
+                  disabled={!canEdit || !formData.enforceCancellationNotice}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50"
+                />
+                <p className="text-xs text-gray-500 mt-1">Bookings without an instructor, including solo flights. This is based on the booking, not aircraft ownership.</p>
               </div>
             </div>
 

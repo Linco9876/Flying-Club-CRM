@@ -58,8 +58,8 @@ test('disappears after the user scrolls past the calendar body', () => {
   }).visible, false);
 });
 
-test('is limited to desktop day/week calendars outside kiosk mode', () => {
-  assert.equal(getCalendarStickyHeaderTransition({ ...visibleInput, viewportWidth: 767 }).visible, false);
+test('supports phone and desktop day/week calendars outside kiosk mode', () => {
+  assert.equal(getCalendarStickyHeaderTransition({ ...visibleInput, viewportWidth: 390 }).visible, true);
   assert.equal(getCalendarStickyHeaderTransition({ ...visibleInput, viewMode: 'month' }).visible, false);
   assert.equal(getCalendarStickyHeaderTransition({ ...visibleInput, isKioskMode: true }).visible, false);
   assert.equal(getCalendarStickyHeaderTransition({ ...visibleInput, viewMode: 'week' }).visible, true);

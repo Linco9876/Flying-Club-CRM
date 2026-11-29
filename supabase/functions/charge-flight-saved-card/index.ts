@@ -1,3 +1,5 @@
+import { assertBillingActionsEnabled } from '../_shared/billingActions.ts';
+import { splitPaymentLimit } from '../_shared/flightChargeSplit.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getConnectedStripeAccountId, stripeHeaders, stripeIdempotencyKey } from "../_shared/stripeConnectAccount.ts";
@@ -87,22 +89,6 @@ const markFlightPaid = async ({
   const totalPaidDollars = paidBefore + appliedAmount;
   const isFullyPaid = totalPaidDollars + 0.005 >= flightCost;
 
-  const { error: updateError } = await adminClient
-    .from("flight_logs")
-    .update({
-      payment_status: isFullyPaid ? "paid" : "pending",
-      payment_type: paymentMethod?.name || "Stripe Card Payment",
-      stripe_payment_intent_id: paymentIntent.id,
-      stripe_payment_status: paymentIntent.status,
-      stripe_paid_at: isFullyPaid ? now : null,
-      stripe_charge_attempted_at: now,
-      stripe_payment_error: null,
-      updated_at: now,
-      ...stripeModeColumns(stripeMode),
-    })
-    .eq("id", flightLog.id);
-  if (updateError) throw updateError;
-
   if (!existingTx && appliedAmount > 0) {
     const { error: txError } = await adminClient
       .from("account_transactions")
@@ -119,6 +105,23 @@ const markFlightPaid = async ({
       });
     if (txError) throw txError;
   }
+  const { error: updateError } = await adminClient
+    .from("flight_logs")
+    .update({
+      payment_status: isFullyPaid ? "paid" : "pending",
+      payment_type: paymentMethod?.name || "Stripe Card Payment",
+      stripe_payment_intent_id: paymentIntent.id,
+      stripe_payment_status: paymentIntent.status,
+      stripe_paid_at: isFullyPaid ? now : null,
+      stripe_charge_attempted_at: now,
+      stripe_payment_error: null,
+      updated_at: now,
+      ...stripeModeColumns(stripeMode),
+    })
+    .eq("id", flightLog.id);
+  if (updateError) throw updateError;
+
+
 };
 
 Deno.serve(async (req: Request) => {
@@ -132,6 +135,7 @@ Deno.serve(async (req: Request) => {
     const adminClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+    await assertBillingActionsEnabled(adminClient);
     const activeStripeMode = await getActiveStripeMode(adminClient);
     const stripeSecretKey = activeStripeMode.secretKey;
 
@@ -198,9 +202,12 @@ Deno.serve(async (req: Request) => {
     }, 0);
     const remainingCents = Math.max(0, fullAmountCents - paidCents);
     if (remainingCents <= 0) return json({ error: "This flight is already fully paid." }, 409);
+    const splitLimit = await splitPaymentLimit(adminClient, flightLog.id, stripeMethod.id);
+    if (splitLimit !== null) return json({ error: 'Use a Stripe payment link for an approved split flight. This prevents a saved-card charge competing with an outstanding payment link.' }, 409);
+    const methodRemainingCents = splitLimit === null ? remainingCents : Math.min(remainingCents, splitLimit);
     const amountCents = requestedAmountCents && requestedAmountCents > 0
-      ? Math.min(requestedAmountCents, remainingCents)
-      : remainingCents;
+      ? Math.min(requestedAmountCents, methodRemainingCents)
+      : methodRemainingCents;
     if (amountCents <= 0) return json({ error: "Enter an amount greater than $0." }, 400);
 
     const { data: savedCard, error: cardError } = await adminClient

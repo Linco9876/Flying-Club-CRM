@@ -1,3 +1,4 @@
+import { loadPagedQuery } from '../utils/trainingRecordQueries';
 import { useState } from 'react';
 import { supabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
@@ -78,7 +79,7 @@ export const useGroundSessionLogs = (bookingId?: string) => {
         query = query.eq('booking_id', bookingId);
       }
 
-      const { data, error } = await query;
+      const { data, error } = await loadPagedQuery((from, to) => query.order('id').range(from, to));
       if (error) throw error;
       setLogs((data || []).map(mapLog));
     } catch (error) {
@@ -150,6 +151,7 @@ export const useGroundSessionLogs = (bookingId?: string) => {
 
       if (error) {
         const message = await getSupabaseFunctionErrorMessage(error, 'Ground session was saved but Xero invoice sync failed');
+        await supabase.from('ground_session_logs').update({ xero_sync_status: 'needs_review', xero_sync_error: message }).eq('id', groundSessionLogId);
         console.error('Ground session Xero sync failed:', message);
         toast.error(message);
         return false;
@@ -173,6 +175,7 @@ export const useGroundSessionLogs = (bookingId?: string) => {
 
       if (error) {
         const message = await getSupabaseFunctionErrorMessage(error, 'Ground session payment sync failed');
+        toast.error(`Ground session saved; payment needs review: ${message}`);
         console.error('Ground session payment sync failed:', message);
       }
     } catch (error) {
@@ -194,19 +197,6 @@ export const useGroundSessionLogs = (bookingId?: string) => {
       const billableAmount = calculatedCost ?? 0;
       const prepaidSelected = financialCaptureEnabled && isPrepaidLike(logData.payment_type);
 
-      let paymentMethodId: string | null = null;
-      if (financialCaptureEnabled && logData.payment_type) {
-        const query = supabase
-          .from('payment_methods')
-          .select('id, system_key')
-          .eq('active', true);
-        const { data: methods } = prepaidSelected
-          ? await query.eq('system_key', 'pilot_account').limit(1)
-          : await query.ilike('name', logData.payment_type).limit(1);
-        paymentMethodId = methods?.[0]?.id ?? null;
-      }
-
-      let balanceAfter: number | null = null;
       if (prepaidSelected && billableAmount > 0) {
         const ledger = await fetchUserPrepaidLedgerBalance(logData.student_id);
         const available = Number(ledger.verifiedBalance ?? 0);
@@ -219,11 +209,10 @@ export const useGroundSessionLogs = (bookingId?: string) => {
         if (available + 0.005 < billableAmount) {
           throw new Error(`This member only has $${available.toFixed(2)} of Xero credit available, so prepaid cannot cover this ground session. Add a $1000.00 top-up first.`);
         }
-        balanceAfter = Math.round((available - billableAmount + Number.EPSILON) * 100) / 100;
       }
 
       const paymentStatus: GroundSessionLog['paymentStatus'] | null = financialCaptureEnabled
-        ? billableAmount <= 0 ? 'free' : prepaidSelected ? 'paid' : 'pending'
+        ? billableAmount <= 0 ? 'free' : 'pending'
         : null;
 
       const { data, error } = await supabase
@@ -242,26 +231,6 @@ export const useGroundSessionLogs = (bookingId?: string) => {
         .single();
 
       if (error) throw error;
-
-      if (prepaidSelected && billableAmount > 0) {
-        const { error: txError } = await supabase
-          .from('account_transactions')
-          .insert({
-            user_id: logData.student_id,
-            type: 'flight_charge',
-            amount: billableAmount,
-            description: `Ground session charge - ${new Date(logData.start_time).toLocaleDateString('en-AU')}`,
-            ground_session_log_id: data.id,
-            payment_method_id: paymentMethodId,
-            balance_after: balanceAfter,
-            verified_status: 'verified',
-            created_by: currentUser.id,
-          });
-
-        if (txError) {
-          console.error('Failed to record prepaid ground session charge:', txError);
-        }
-      }
 
       if (logData.booking_id) {
         const { error: bookingError } = await supabase
@@ -299,7 +268,7 @@ export const useGroundSessionLogs = (bookingId?: string) => {
     try {
       const current = logs.find(log => log.id === id);
       const nextDuration = roundUpToQuarterHour(Number(updates.duration_hours ?? current?.durationHours ?? 0));
-      if (!financialCaptureEnabled) {
+      if (!financialCaptureEnabled || current?.financialCaptureSuppressed) {
         const operationalUpdates = { ...updates };
         delete operationalUpdates.flight_type_id;
         delete operationalUpdates.payment_type;
@@ -314,8 +283,10 @@ export const useGroundSessionLogs = (bookingId?: string) => {
 
         if (error) throw error;
         await fetchLogs();
-        return { error: null };
+        return { data: { id }, error: null };
       }
+
+      if (current?.xeroInvoiceId) throw new Error('This session has a Xero invoice. Resolve its invoice and payments through financial review before changing the billed log.');
 
       const nextFlightTypeId = updates.flight_type_id ?? current?.flightTypeId;
       const nextDescriptionOptionId = updates.description_option_id ?? current?.descriptionOptionId;
@@ -328,7 +299,7 @@ export const useGroundSessionLogs = (bookingId?: string) => {
         duration_hours: nextDuration,
         flight_type_id: pricing.effectiveFlightTypeId || null,
         calculated_cost: recalculatedCost,
-        payment_status: recalculatedCost <= 0 ? 'free' : isPrepaidLike(nextPaymentType) ? 'paid' : 'pending',
+        payment_status: recalculatedCost <= 0 ? 'free' : 'pending',
         updated_at: new Date().toISOString(),
       };
 
@@ -340,18 +311,18 @@ export const useGroundSessionLogs = (bookingId?: string) => {
       if (error) throw error;
 
       if (recalculatedCost > 0) {
-        await syncXeroInvoiceIfAvailable(id);
-        if (isPrepaidLike(nextPaymentType)) {
+        const synced = await syncXeroInvoiceIfAvailable(id);
+        if (synced && isPrepaidLike(nextPaymentType)) {
           await applyGroundPaymentsIfNeeded(id);
         }
       }
 
       await fetchLogs();
-      return { error: null };
+      return { data: { id }, error: null };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to update ground session log';
       console.error('Error updating ground session log:', error);
-      return { error: message };
+      return { data: null, error: message };
     }
   };
 

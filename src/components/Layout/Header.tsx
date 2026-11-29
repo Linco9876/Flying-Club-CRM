@@ -1,7 +1,8 @@
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { Calendar, CreditCard, Plane, User, LogOut } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { CreditCard, Plane, User, LogOut } from 'lucide-react';
+import { PortalSearch } from './PortalSearch';
 import { NotificationBell } from './NotificationBell';
 import { PwaInstallButton } from './PwaInstallButton';
 import { useOrganisationSettings, usePortalUxSettings } from '../../hooks/useSettings';
@@ -21,22 +22,35 @@ const formatCurrency = (amount: number, decimals: number) =>
   }).format(amount);
 
 export const Header: React.FC = () => {
+  const headerRef = React.useRef<HTMLElement>(null);
+  React.useLayoutEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    const measure = () => document.documentElement.style.setProperty('--portal-header-height', `${header.getBoundingClientRect().height}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty('--portal-header-height');
+    };
+  }, []);
   const { user, logout } = useAuth();
   const { settings } = useOrganisationSettings();
   const { settings: portalSettings } = usePortalUxSettings();
   const { capabilities: financialProviders } = useFinancialProviders();
   const [balance, setBalance] = React.useState<number | null>(null);
   const navigate = useNavigate();
-  const location = useLocation();
   const businessName = settings?.club_name?.trim() || 'Bendigo Flying Club';
   const avatarUrl = user?.avatar?.trim();
   const balanceLabel = balance == null ? undefined : formatCurrency(balance, portalSettings.currency_decimals);
 
   React.useEffect(() => {
     let mounted = true;
+    setBalance(null);
 
     const applyBalance = (data: XeroMemberBalance | null) => {
-      if (!mounted) return;
+      if (!mounted || (data?.userId && data.userId !== user?.id)) return;
       const showLinkedBalance = Boolean(data?.connected && data?.linked);
       const netBalance = Number(data?.netBalance ?? (Number(data?.availableCredit ?? 0) - Number(data?.outstandingInvoiceTotal ?? 0)));
       setBalance(showLinkedBalance && Number.isFinite(netBalance) ? netBalance : null);
@@ -72,19 +86,11 @@ export const Header: React.FC = () => {
     };
   }, [financialProviders.xero.accountingAvailable, user?.id]);
 
-  const topNavItems = [
-    { label: 'Profile', path: '/', icon: User, active: location.pathname === '/' || location.pathname === '/profile' },
-    { label: 'Calendar', path: '/calendar', icon: Calendar, active: location.pathname.startsWith('/calendar') },
-    ...(financialProviders.financeEnabled
-      ? [{ label: 'Balance', value: balanceLabel, path: '/billing', icon: CreditCard, active: location.pathname.startsWith('/billing') }]
-      : []),
-  ];
-
   return (
-    <header className="app-sticky-header sticky top-0 z-40 border-b border-gray-200/80 bg-white shadow-sm dark:border-[#2c2f36] dark:bg-[#171a21]">
+    <header ref={headerRef} className="app-sticky-header sticky top-0 z-40 border-b border-gray-200/80 bg-white shadow-sm dark:border-[#2c2f36] dark:bg-[#171a21]">
       <div className="app-header-safe-area w-full px-3 sm:px-6 lg:px-8">
-        <div className="grid min-h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-1.5 lg:min-h-16 lg:grid-cols-[minmax(18rem,1fr)_auto_minmax(18rem,1fr)] lg:py-0">
-          <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-3 lg:col-start-1 lg:row-start-1">
+        <div className="grid min-h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-1.5 lg:min-h-16 lg:py-0">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             {settings?.logo_url ? (
               <div className="h-9 w-9 flex-shrink-0 overflow-hidden rounded-xl border border-gray-200 bg-white p-1 shadow-sm dark:border-[#363b45] dark:bg-[#11141a] sm:h-10 sm:w-10 lg:h-11 lg:w-11">
                 <img
@@ -99,42 +105,17 @@ export const Header: React.FC = () => {
               </div>
             )}
             <div className="min-w-0">
-              <h1 className="max-w-[10.5rem] truncate text-sm font-bold leading-tight text-gray-950 dark:text-gray-100 min-[390px]:max-w-[13rem] min-[390px]:text-base sm:max-w-none lg:text-xl">{businessName}</h1>
+              <h1 className="line-clamp-2 text-sm font-bold leading-tight text-gray-950 dark:text-gray-100 min-[390px]:text-base sm:block sm:truncate lg:text-xl">{businessName}</h1>
               <p className="hidden text-xs text-gray-500 dark:text-gray-400 lg:block">Members Flight Management System</p>
             </div>
           </div>
 
-          <nav className="no-scrollbar hidden min-w-0 justify-center overflow-x-auto rounded-xl bg-gray-100 p-1 dark:bg-[#11141a] lg:col-start-2 lg:row-start-1 lg:flex">
-            {topNavItems.map(item => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.label}
-                  type="button"
-                  onClick={() => navigate(item.path)}
-                  aria-label={item.label}
-                  className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition-colors sm:flex-none sm:gap-2 sm:px-5 sm:text-sm ${
-                    item.active
-                      ? 'bg-white text-blue-700 shadow-sm dark:bg-[#262b33] dark:text-blue-200'
-                      : 'text-gray-600 hover:text-gray-950 dark:text-gray-300 dark:hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-4 w-4 flex-shrink-0" />
-                  <span className="hidden truncate min-[420px]:inline">{item.label}</span>
-                  {item.value && (
-                    <span className="hidden max-w-24 truncate rounded-full bg-gray-100 px-2 py-0.5 text-xs font-bold text-gray-900 dark:bg-[#11141a] dark:text-gray-100 sm:inline">
-                      {item.value}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="col-start-2 row-start-1 flex items-center justify-end gap-2 sm:gap-3 lg:col-start-3 lg:row-start-1">
+          <div className="flex items-center justify-end gap-1 sm:gap-3">
+            {financialProviders.financeEnabled && <button type="button" onClick={() => navigate('/billing')} aria-label="Net credit less outstanding invoices" title="Net credit: Xero credit less outstanding invoices. This is not the amount available for prepaid payment." className="hidden items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200 lg:inline-flex"><CreditCard className="h-4 w-4" /><span>{balanceLabel ? `Net ${balanceLabel}` : 'Billing'}</span></button>}
             <div className="hidden sm:block">
               <PwaInstallButton />
             </div>
+            <PortalSearch />
             <NotificationBell />
 
             <div className="flex min-w-0 items-center gap-2">

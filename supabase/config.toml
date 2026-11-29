@@ -93,3 +93,33 @@ verify_jwt = false
 # Public email preference links are authenticated with a high-entropy per-email
 # token and expose no booking or profile data.
 verify_jwt = false
+
+[functions.scholarship-booking]
+# Public slot selection; admin actions require AAL2 and email processing requires the worker secret.
+verify_jwt = false
+
+[functions.send-review-acknowledgement]
+verify_jwt = false
+
+[functions.membership-renewals]
+# Scheduled worker secret, or verified AAL2 administrator for preview and configuration.
+verify_jwt = false
+
+[functions.send-instructor-acknowledgement]
+verify_jwt = false
+
+[functions.send-safety-report-email]
+# Scheduled worker authenticates with the private worker secret.
+verify_jwt = false
+
+[functions.membership-application-worker]
+# Private scheduler secret or verified AAL2 administrator; only submitted applications.
+verify_jwt = false
+
+[functions.stripe-connect]
+# OAuth callback has no JWT; POST actions authenticate administrators internally.
+verify_jwt = false
+
+[functions.flight-billing-worker]
+# Internal worker secret or authenticated MFA administrator.
+verify_jwt = false

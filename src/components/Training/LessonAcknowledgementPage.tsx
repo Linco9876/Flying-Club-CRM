@@ -30,6 +30,8 @@ interface LessonAcknowledgementRequest {
   registration?: string;
   dualTimeMin?: number;
   soloTimeMin?: number;
+  flightMinutes?: number;
+  groundMinutes?: number;
   comments?: string;
   formalBriefing?: boolean;
   briefingComments?: string;
@@ -66,7 +68,8 @@ const resultLabel = (value?: string) => {
   return value || '';
 };
 
-export const LessonAcknowledgementPage: React.FC = () => {
+export const LessonAcknowledgementPage: React.FC<{ reviewMode?: boolean; instructorMode?: boolean }> = ({ reviewMode = false, instructorMode = false }) => {
+  const recordLabel = instructorMode ? "instructor review" : reviewMode ? "review or test" : "lesson";
   const tokenRef = React.useRef(new URLSearchParams(window.location.search).get('token') || '');
   const [request, setRequest] = React.useState<LessonAcknowledgementRequest | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -81,7 +84,7 @@ export const LessonAcknowledgementPage: React.FC = () => {
 
     const loadRecord = async () => {
       try {
-        const { data, error } = await supabase.rpc('get_training_record_acknowledgement', {
+        const { data, error } = await supabase.rpc(instructorMode ? 'get_instructor_acknowledgement' : reviewMode ? 'get_review_acknowledgement' : 'get_training_record_acknowledgement', {
           p_token: tokenRef.current,
         });
         if (error) throw error;
@@ -95,17 +98,17 @@ export const LessonAcknowledgementPage: React.FC = () => {
     };
 
     void loadRecord();
-  }, []);
+  }, [reviewMode, instructorMode]);
 
   const handleApprove = async () => {
     if (!request?.valid || !confirmed) {
-      toast.error('Confirm that you have reviewed the lesson record');
+      toast.error('Confirm that you have reviewed the record');
       return;
     }
 
     setSubmitting(true);
     try {
-      const { data, error } = await supabase.rpc('acknowledge_training_record_with_token', {
+      const { data, error } = await supabase.rpc(instructorMode ? 'acknowledge_instructor_with_token' : reviewMode ? 'acknowledge_review_with_token' : 'acknowledge_training_record_with_token', {
         p_token: tokenRef.current,
         p_user_agent: navigator.userAgent,
       });
@@ -113,7 +116,7 @@ export const LessonAcknowledgementPage: React.FC = () => {
       if (!data?.success) throw new Error(data?.error || 'The record could not be approved');
       tokenRef.current = '';
       setApproved(true);
-      toast.success('Lesson record approved');
+      toast.success(reviewMode ? 'Review acknowledged' : 'Lesson record approved');
     } catch (error) {
       console.error('Failed to approve lesson record:', error);
       toast.error(error instanceof Error ? error.message : 'The record could not be approved');
@@ -139,7 +142,7 @@ export const LessonAcknowledgementPage: React.FC = () => {
             </div>
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-blue-200">Bendigo Flying Club</p>
-              <h1 className="text-xl font-bold sm:text-2xl">Review your lesson record</h1>
+              <h1 className="text-xl font-bold sm:text-2xl">Review your {recordLabel} record</h1>
             </div>
           </div>
         </header>
@@ -148,13 +151,13 @@ export const LessonAcknowledgementPage: React.FC = () => {
           <div className="flex min-h-[22rem] items-center justify-center p-8" aria-live="polite">
             <div className="lesson-ack-copy text-center text-slate-600">
               <Loader2 className="mx-auto mb-3 h-8 w-8 animate-spin text-blue-600" aria-hidden="true" />
-              Loading your lesson record…
+              Loading your {recordLabel} record…
             </div>
           </div>
         ) : approved ? (
           <div className="p-7 text-center sm:p-10" role="status">
             <CheckCircle2 className="mx-auto mb-4 h-16 w-16 text-emerald-600" aria-hidden="true" />
-            <h2 className="lesson-ack-heading text-2xl font-bold text-slate-950">Lesson record approved</h2>
+            <h2 className="lesson-ack-heading text-2xl font-bold text-slate-950">{reviewMode ? "Review acknowledged" : "Lesson record approved"}</h2>
             <p className="lesson-ack-copy mx-auto mt-2 max-w-md text-slate-600">
               Thank you. Your acknowledgement is now recorded in your student file. This private link can no longer be used.
             </p>
@@ -162,7 +165,7 @@ export const LessonAcknowledgementPage: React.FC = () => {
         ) : !request?.valid ? (
           <div className="p-7 text-center sm:p-10" role="alert">
             <ShieldAlert className="mx-auto mb-4 h-14 w-14 text-red-600" aria-hidden="true" />
-            <h2 className="lesson-ack-heading text-2xl font-bold text-slate-950">Lesson link unavailable</h2>
+            <h2 className="lesson-ack-heading text-2xl font-bold text-slate-950">Acknowledgement link unavailable</h2>
             <p className="lesson-ack-copy mx-auto mt-2 max-w-md text-slate-600">
               {request?.error || 'This link is invalid or expired.'}
             </p>
@@ -177,14 +180,14 @@ export const LessonAcknowledgementPage: React.FC = () => {
                   <h2 id="lesson-title" className="lesson-ack-heading mt-1 text-2xl font-bold text-slate-950">{request.lessonTitle}</h2>
                   {request.lessonCode && <p className="lesson-ack-subtle mt-1 text-sm text-slate-500">Lesson {request.lessonCode}</p>}
                 </div>
-                <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">Approval required</span>
+                <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">{reviewMode ? "Acknowledgement required" : "Approval required"}</span>
               </div>
             </section>
 
             <section className="lesson-ack-panel grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2" aria-label="Lesson summary">
               <div className="flex gap-3">
                 <Clock3 className="mt-0.5 h-5 w-5 shrink-0 text-blue-600" aria-hidden="true" />
-                <div><p className="lesson-ack-subtle text-xs font-semibold uppercase text-slate-500">Date and time</p><p className="lesson-ack-heading mt-0.5 font-semibold text-slate-900">{formatDate(request.lessonDate)}</p><p className="lesson-ack-copy text-sm text-slate-600">Dual {formatMinutes(request.dualTimeMin)} · Solo {formatMinutes(request.soloTimeMin)}</p></div>
+                <div><p className="lesson-ack-subtle text-xs font-semibold uppercase text-slate-500">Date and time</p><p className="lesson-ack-heading mt-0.5 font-semibold text-slate-900">{formatDate(request.lessonDate)}</p><p className="lesson-ack-copy text-sm text-slate-600">{reviewMode ? `Flight ${formatMinutes(request.flightMinutes)} · Ground ${formatMinutes(request.groundMinutes)}` : `Dual ${formatMinutes(request.dualTimeMin)} · Solo ${formatMinutes(request.soloTimeMin)}`}</p></div>
               </div>
               <div className="flex gap-3">
                 <Plane className="mt-0.5 h-5 w-5 shrink-0 text-blue-600" aria-hidden="true" />
@@ -228,7 +231,7 @@ export const LessonAcknowledgementPage: React.FC = () => {
 
             {request.nextLesson && (
               <section className="lesson-ack-panel rounded-xl border border-blue-200 bg-blue-50 p-4">
-                <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Next lesson</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">{reviewMode ? "Further training plan" : "Next lesson"}</p>
                 <p className="mt-1 font-semibold text-blue-950">{request.nextLesson}</p>
               </section>
             )}
@@ -236,13 +239,13 @@ export const LessonAcknowledgementPage: React.FC = () => {
             <section className="lesson-ack-panel rounded-xl border border-slate-200 bg-slate-50 p-4">
               <label className="flex cursor-pointer items-start gap-3 text-sm text-slate-700">
                 <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} className="mt-0.5 h-5 w-5 rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
-                <span className="lesson-ack-copy">I have reviewed this lesson record and confirm that I acknowledge its comments, assessment and recorded flight time.</span>
+                <span className="lesson-ack-copy">I have reviewed this {recordLabel} record and confirm that I acknowledge its comments, assessment and recorded flight time.</span>
               </label>
             </section>
 
             <button type="button" onClick={handleApprove} disabled={submitting || !confirmed} className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3.5 font-semibold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-500/30 disabled:cursor-not-allowed disabled:opacity-50">
               {submitting ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-5 w-5" aria-hidden="true" />}
-              {submitting ? 'Approving…' : 'Approve lesson record'}
+              {submitting ? 'Saving…' : reviewMode ? 'Acknowledge review or test' : 'Approve lesson record'}
             </button>
             <p className="lesson-ack-subtle text-center text-xs text-slate-500">Private link · No login required · Expires {request.expiresAt ? new Date(request.expiresAt).toLocaleString('en-AU') : 'in 14 days'}</p>
           </div>

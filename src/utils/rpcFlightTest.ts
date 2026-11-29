@@ -40,6 +40,7 @@ const formatHours = (minutes: number) => {
 };
 
 export const buildRpcLogbookEntryExample = ({
+  testTitle = 'RAAus RPC flight test',
   reviewDate,
   aircraftType,
   registration,
@@ -49,6 +50,7 @@ export const buildRpcLogbookEntryExample = ({
   reviewerIdentifier,
   outcome,
 }: {
+  testTitle?: string;
   reviewDate: string;
   aircraftType?: string;
   registration?: string;
@@ -72,7 +74,7 @@ export const buildRpcLogbookEntryExample = ({
   const examinerId = reviewerIdentifier?.trim() || '[RAAus member number]';
 
   return [
-    `RAAus RPC flight test: ${result}.`,
+    `${testTitle}: ${result}.`,
     `Date: ${reviewDate || '[date]'}.`,
     `Aircraft: ${aircraft}.`,
     `Flight time: ${formatHours(flightMinutes)}.`,

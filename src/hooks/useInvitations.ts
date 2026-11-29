@@ -86,6 +86,14 @@ export const useInvitations = () => {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) throw new Error('Not authenticated');
 
+      if (!data.resend) {
+        const { data: match, error: matchError } = await supabase.rpc('preview_guest_email_merge', { p_email: data.email.trim() });
+        if (matchError) throw matchError;
+        if (match?.count > 0 && !window.confirm(
+          `This email matches ${match.count} guest/visitor profile(s): ${(match.names || []).join(', ')}. Creating this portal user will automatically merge their guest bookings, flight logs and linked records into the new profile, preserving the history. Continue?`,
+        )) return;
+      }
+
       const response = await fetch(`${publicSupabaseUrl}/functions/v1/invite-user`, {
         method: 'POST',
         headers: {

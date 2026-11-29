@@ -98,6 +98,7 @@ export const getConsecutivePassReadiness = ({
   lesson,
   currentRecordGrades,
   excludeRecordId,
+  instructorProgressionApproved = false,
 }: {
   course?: TrainingModule | null;
   records: TrainingRecord[];
@@ -105,6 +106,7 @@ export const getConsecutivePassReadiness = ({
   lesson?: TrainingLesson | null;
   currentRecordGrades?: Record<string, string>;
   excludeRecordId?: string;
+  instructorProgressionApproved?: boolean;
 }): ConsecutivePassReadinessResult => {
   if (!course || !studentId || !lesson || !currentRecordGrades) {
     return { blocked: false, missing: [] };
@@ -171,7 +173,7 @@ export const getConsecutivePassReadiness = ({
     .filter(Boolean) as ConsecutivePassReadinessResult['missing'];
 
   return {
-    blocked: missing.length > 0,
+    blocked: !instructorProgressionApproved && missing.length > 0,
     missing,
   };
 };
@@ -183,6 +185,7 @@ export const getTwoOccasionReadiness = ({
   nextLesson,
   currentRecordGrades,
   excludeRecordId,
+  instructorProgressionApproved = false,
 }: {
   course?: TrainingModule | null;
   records: TrainingRecord[];
@@ -190,6 +193,7 @@ export const getTwoOccasionReadiness = ({
   nextLesson?: TrainingLesson | null;
   currentRecordGrades?: Record<string, string>;
   excludeRecordId?: string;
+  instructorProgressionApproved?: boolean;
 }): TwoOccasionReadinessResult => {
   if (!course?.twoOccasionCompetencyRuleEnabled || !studentId || !nextLesson) {
     return { blocked: false, gateType: null, targetGrade: '', targetLessonName: '', missing: [] };
@@ -222,7 +226,7 @@ export const getTwoOccasionReadiness = ({
     .filter((item) => item.count < 2);
 
   return {
-    blocked: missing.length > 0,
+    blocked: !instructorProgressionApproved && missing.length > 0,
     gateType,
     targetGrade,
     targetLessonName: nextLesson.name || nextLesson.sequenceTitle || (gateType === 'solo' ? 'first solo' : 'flight test'),

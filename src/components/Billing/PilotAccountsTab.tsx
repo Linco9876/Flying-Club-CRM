@@ -1,3 +1,4 @@
+import { accountCreditSummary } from '../../utils/balancePresentation';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState } from 'react';
 import { User, ArrowUpDown, Eye, Plus, AlertCircle, CheckCircle } from 'lucide-react';
@@ -145,7 +146,8 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
 
   const linkedAccounts = pilotAccounts.filter(account => account.xeroLinked);
   const unlinkedCount = pilotAccounts.length - linkedAccounts.length;
-  const totalBalance = linkedAccounts.reduce((sum, account) => sum + (account.balance ?? 0), 0);
+  const balanceSummary = accountCreditSummary(pilotAccounts);
+  const totalBalance = balanceSummary.knownTotal;
   const lowBalanceCount = linkedAccounts.filter(account => account.balance !== null && account.balance < 100 && account.balance >= 0).length;
   const negativeCount = linkedAccounts.filter(account => account.balance !== null && account.balance < 0).length;
   const totalUnpaidFlights = linkedAccounts.reduce((sum, account) => sum + (account.unpaidFlightCount ?? 0), 0);
@@ -175,17 +177,18 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
           {unlinkedCount > 0 && <p className="mt-1 text-xs font-medium text-amber-700">{unlinkedCount} need setup</p>}
         </div>
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
-          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{xeroConnected ? 'Xero Credit Held' : 'Xero Credit Unavailable'}</p>
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{xeroConnected ? 'Prepaid credit held' : 'Xero credit unavailable'}</p>
           <p className={`text-2xl font-bold mt-1 ${totalBalance >= 0 ? 'text-gray-900' : 'text-red-600'}`}>
-            ${totalBalance.toFixed(2)}
+            {xeroConnected && balanceSummary.complete ? `$${totalBalance.toFixed(2)}` : 'Unavailable'}
           </p>
+          {balanceSummary.missing > 0 && <p className="mt-1 text-xs text-amber-700">{balanceSummary.missing} linked account balances could not be confirmed. No partial total is shown.</p>}
         </div>
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
           <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Low / Negative</p>
           <p className="text-2xl font-bold text-gray-900 mt-1">
-            <span className="text-amber-500">{lowBalanceCount}</span>
+            <span className="text-amber-500">{xeroConnected && balanceSummary.complete ? lowBalanceCount : '—'}</span>
             <span className="text-gray-300 mx-1">/</span>
-            <span className="text-red-500">{negativeCount}</span>
+            <span className="text-red-500">{xeroConnected && balanceSummary.complete ? negativeCount : '—'}</span>
           </p>
         </div>
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
@@ -213,7 +216,7 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
                   className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide cursor-pointer select-none hover:text-gray-700"
                   onClick={() => handleSort('balance')}
                 >
-                  <span className="flex items-center">{xeroConnected ? 'Xero Credit' : 'Xero Credit'} <SortIcon field="balance" /></span>
+                  <span className="flex items-center">Prepaid credit <SortIcon field="balance" /></span>
                 </th>
                 <th
                   className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide cursor-pointer select-none hover:text-gray-700"
