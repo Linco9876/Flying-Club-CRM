@@ -5,9 +5,11 @@ interface CurrentTimeIndicatorProps {
   isVisible: boolean;
   startHour: number;
   endHour: number;
+  timeColumnWidth: number;
+  verticalLabel?: boolean;
 }
 
-export const CurrentTimeIndicator: React.FC<CurrentTimeIndicatorProps> = ({ isVisible, startHour, endHour }) => {
+export const CurrentTimeIndicator: React.FC<CurrentTimeIndicatorProps> = ({ isVisible, startHour, endHour, timeColumnWidth, verticalLabel = false }) => {
   const [currentMinutes, setCurrentMinutes] = useState(getCurrentTimeInMinutes());
 
   useEffect(() => {
@@ -35,25 +37,26 @@ export const CurrentTimeIndicator: React.FC<CurrentTimeIndicatorProps> = ({ isVi
   // Calculate position within the calendar grid
   const minutesFromStart = currentMinutes - (startHour * 60);
   const positionPercent = (minutesFromStart / totalMinutes) * 100;
+  const timeLabel = `${String(Math.floor(currentMinutes / 60)).padStart(2, '0')}:${String(currentMinutes % 60).padStart(2, '0')}`;
 
   return (
     <div
-      className="absolute left-0 right-0 z-30 pointer-events-none"
+      className="absolute left-0 right-0 h-0 pointer-events-none"
+      role="img"
+      aria-label={`Current time ${timeLabel}`}
       style={{
         top: `${positionPercent}%`,
-        transform: 'translateY(-50%)'
       }}
     >
       {/* Time indicator line */}
-      <div className="flex items-center">
-        <div className="w-2 h-2 bg-red-500 rounded-full ml-20 -mr-1 z-10"></div>
-        <div className="flex-1 h-0.5 bg-red-500"></div>
-      </div>
+      <div className="absolute z-20 right-0 h-0.5 bg-red-500" style={{ left: timeColumnWidth, top: -1 }} />
+      <div className="absolute z-20 w-2 h-2 bg-red-500 rounded-full" style={{ left: timeColumnWidth - 4, top: -4 }} />
       
-      {/* Time label */}
-      <div className="absolute left-2 top-0 transform -translate-y-1/2">
-        <div className="rounded bg-red-600 px-2 py-1 text-xs font-semibold text-white shadow-sm">
-          {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+      {/* Keep the live time badge beside the phone gutter so it doesn't cover hour labels. */}
+      <div className={`sticky z-[35] top-0 -translate-y-1/2 ${verticalLabel ? 'flex justify-center' : 'left-1'}`}
+        style={{ width: timeColumnWidth - (verticalLabel ? 4 : 8), left: verticalLabel ? timeColumnWidth + 3 : undefined }}>
+        <div className={`rounded bg-red-600 text-center font-semibold tabular-nums leading-none text-white shadow-sm ${verticalLabel ? 'whitespace-nowrap px-px py-0.5 text-[9px] [writing-mode:vertical-rl]' : 'py-1 text-xs'}`}>
+          {timeLabel}
         </div>
       </div>
     </div>

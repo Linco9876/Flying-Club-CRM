@@ -29,7 +29,7 @@ export const resolveMembershipRevenueMapping = ({
     membershipClass?.xero_item_code,
     settings?.xero_membership_item_code,
     DEFAULT_MEMBERSHIP_ITEM_CODE,
-  ).toUpperCase(),
+  ),
   membershipAccountCode: configuredCode(
     membershipClass?.xero_account_code,
     defaultRevenueAccountCode,
@@ -37,7 +37,7 @@ export const resolveMembershipRevenueMapping = ({
   scholarshipItemCode: configuredCode(
     settings?.xero_scholarship_item_code,
     DEFAULT_SCHOLARSHIP_ITEM_CODE,
-  ).toUpperCase(),
+  ),
   scholarshipAccountCode: configuredCode(
     settings?.xero_scholarship_account_code,
     defaultRevenueAccountCode,

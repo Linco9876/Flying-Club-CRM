@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "beta": "node scripts/start-portal-beta.mjs",
+    "beta:phone": "node scripts/start-portal-beta-phone.mjs",
     "build": "npm run build:portal && npm run build:duty-clock-pwa",
     "build:portal": "node scripts/verify-production-config.mjs --offline && vite build",
     "build:duty-clock-pwa": "node scripts/build-duty-clock-pwa.mjs",
@@ -122,7 +124,7 @@
     "@types/react-big-calendar": "^1.16.2",
     "@types/react-router-dom": "^5.3.3",
     "date-fns": "^4.1.0",
-    "dompurify": "3.4.13",
+    "dompurify": "^3.5.0",
     "lucide-react": "^0.344.0",
     "pdf-lib": "^1.17.1",
     "qrcode": "^1.5.4",

@@ -92,7 +92,7 @@ export const GuestPromotionModal: React.FC<GuestPromotionModalProps> = ({
         email: normalisedEmail,
         targetUserId: mode === 'existing' ? targetUserId : undefined,
         role,
-        linkAll,
+        linkAll: mode === 'create' || linkAll,
         sendInvitation: mode === 'create' && sendInvitation,
         reactivateProfile: reinstateArchivedProfiles,
       });
@@ -164,7 +164,7 @@ export const GuestPromotionModal: React.FC<GuestPromotionModalProps> = ({
               className={`rounded-xl border p-4 text-left transition ${mode === 'create' ? 'border-blue-600 bg-blue-50 ring-2 ring-blue-100' : 'border-slate-200 hover:border-slate-300'}`}
             >
               <UserPlus className="h-5 w-5 text-blue-700" />
-              <span className="mt-2 block text-sm font-bold text-slate-950">Create portal profile</span>
+              <span className="mt-2 block text-sm font-bold text-slate-950">Create portal profile</span><span className="mt-1 block text-xs text-slate-600">Guests with the same email and their booking history will be merged into this profile.</span>
               <span className="mt-1 block text-xs text-slate-600">No invitation is sent unless you explicitly choose it.</span>
             </button>
           </div>
@@ -232,10 +232,10 @@ export const GuestPromotionModal: React.FC<GuestPromotionModalProps> = ({
           )}
 
           <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-4">
-            <input type="checkbox" checked={linkAll} onChange={(event) => setLinkAll(event.target.checked)} className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600" />
+            <input type="checkbox" checked={mode === 'create' || linkAll} disabled={mode === 'create'} onChange={(event) => setLinkAll(event.target.checked)} className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600" />
             <span>
               <span className="block text-sm font-semibold text-slate-900">Transfer all visits for this casual contact</span>
-              <span className="mt-1 block text-xs text-slate-600">Recommended. Turn this off only when the selected booking was saved against the wrong person.</span>
+              <span className="mt-1 block text-xs text-slate-600">{mode === 'create' ? 'New profiles automatically include all matching guest history.' : 'Turn this off only when the selected booking was saved against the wrong person.'}</span>
             </span>
           </label>
 

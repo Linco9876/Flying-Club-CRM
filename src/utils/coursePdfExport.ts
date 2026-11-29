@@ -1,3 +1,5 @@
+import { loadFlightTestsForExport, testResultLabel } from './flightTestExportData';
+import { linkedTestCommentSections } from './linkedTestPresentation';
 import { Student, StudentExamResult, TrainingModule, TrainingRecord, User } from '../types';
 import { supabase } from '../lib/supabase';
 import { formatSyllabusMatrixText } from '../hooks/useSyllabusMatrix';
@@ -163,6 +165,12 @@ export async function exportCoursePdf({
   download = true,
   preloadedMatrixData,
 }: ExportCoursePdfInput) {
+  const tests = await loadFlightTestsForExport(records.filter(record => record.courseId === course.id && record.status !== 'draft' && record.flightReviewRecordId).map(record => record.flightReviewRecordId!));
+  records = records.map(record => {
+    const test = record.flightReviewRecordId ? tests.get(record.flightReviewRecordId) : undefined;
+    if (!test) return record;
+    return { ...record, reviewDetails: { status: test.record.status, continued: Boolean(test.record.retest_of_id), flightComments: test.record.flight_comments || '', findings: test.record.reviewer_summary || '', followUp: test.record.remedial_plan || '' }, reviewChecklist: test.items.map(item => ({ id: item.id, code: item.code, title: item.title, result: item.result, notes: item.notes || '', carriedFromItemId: item.carried_from_item_id || undefined })) };
+  });
   const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
   const dark = rgb(0.07, 0.13, 0.22);
   const grey = rgb(0.34, 0.39, 0.47);
@@ -1242,7 +1250,7 @@ export async function exportCoursePdf({
         const metaLines = wrapText(meta, regular, 8.2, width - margin * 2 - 24);
         const headingHeight = 36 + metaLines.length * 10;
         const minimumBodySpace = continued ? 28 : 52;
-        if (cursor - headingHeight - minimumBodySpace < margin) newPage();
+        if (cursor - headingHeight - minimumBodySpace < margin + 16) newPage();
 
         page.drawRectangle({
           x: margin,
@@ -1283,7 +1291,7 @@ export async function exportCoursePdf({
 
           lines.forEach((line) => {
             const required = lineHeight + (needsLabel ? 18 : 0);
-            if (cursor - required < margin) {
+            if (cursor - required < margin + 16) {
               newPage();
               drawRecordHeading(true);
               needsLabel = true;
@@ -1304,7 +1312,7 @@ export async function exportCoursePdf({
       };
 
       drawRecordHeading();
-      drawRecordSection(
+      if (!record.flightReviewRecordId) drawRecordSection(
         'Instructor comments',
         [{
           text: comments || 'No instructor comments recorded.',
@@ -1313,11 +1321,23 @@ export async function exportCoursePdf({
         }],
       );
 
+      if (record.studentComments?.trim()) drawRecordSection('Student comments', [{ text: stripHtml(record.studentComments), size: 8.8 }]);
       if (briefing) {
         drawRecordSection('Briefing comments', [{ text: briefing, size: 8.8 }]);
       }
 
-      if (record.isFlightReview || reviewNotes) {
+      if (record.flightReviewRecordId) {
+        drawRecordSection(record.reviewDetails?.continued ? 'Continued flight test' : 'Flight test', [{ text: `Outcome: ${record.reviewDetails?.status?.replaceAll('_', ' ') || record.flightReviewResult || 'Not assessed'}`, font: bold }]);
+        const savedTest = tests.get(record.flightReviewRecordId)?.record;
+        if (savedTest?.candidate_objectives) drawRecordSection('Candidate objectives', [{ text: stripHtml(savedTest.candidate_objectives), size: 8.8 }]);
+        if (savedTest?.minimums_override_reason) drawRecordSection('Duration override reason', [{ text: stripHtml(savedTest.minimums_override_reason), size: 8.8 }]);
+        if (savedTest?.retest_of_id) drawRecordSection('Continuation source', [{ text: `Previous test record: ${savedTest.retest_of_id}`, size: 8 }]);
+        for (const section of linkedTestCommentSections(record)) drawRecordSection(section.title, [{ text: stripHtml(section.text), size: 8.8 }]);
+        drawRecordSection('Test checklist - complete assessment', (record.reviewChecklist || []).flatMap(item => [
+          { text: `${item.code} - ${item.title}: ${testResultLabel(item.result)}${item.carriedFromItemId ? ' [Carried over - previously satisfactory]' : ''}`, font: bold, size: 8.8 },
+          ...(item.notes ? [{ text: `Comments: ${stripHtml(item.notes)}`, size: 8.8 }] : []),
+        ]));
+      } else if (record.isFlightReview || reviewNotes) {
         const reviewLabel = `Review / test - ${record.flightReviewResult || 'not assessed'}`;
         drawRecordSection(reviewLabel, reviewNotes ? [{ text: reviewNotes, size: 8.8 }] : [{ text: 'No formal findings or follow-up recorded.', color: grey, size: 8.8 }], record.flightReviewResult === 'pass' ? green : amber);
       }

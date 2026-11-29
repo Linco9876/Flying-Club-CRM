@@ -1,3 +1,4 @@
+import { loadBatchedQuery } from '../utils/trainingRecordQueries';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
@@ -88,25 +89,25 @@ export const useLogbookDetails = (flightLogs: FlightLog[], logbookOwnerId: strin
       setError(null);
       try {
         const recordSelect = 'id,booking_id,flight_log_id,course_id,lesson_id,status,updated_at,training_courses:course_id(title),training_lessons:lesson_id(name)';
-        const directRecordsPromise = supabase
+        const directRecordsPromise = loadBatchedQuery(flightIds, (batchIds, from, to) => supabase
           .from('training_records')
           .select(recordSelect)
-          .in('flight_log_id', flightIds);
+          .in('flight_log_id', batchIds).order('id').range(from, to));
         const bookingRecordsPromise = bookingIds.length > 0
-          ? supabase.from('training_records').select(recordSelect).in('booking_id', bookingIds)
+          ? loadBatchedQuery(bookingIds, (batchIds, from, to) => supabase.from('training_records').select(recordSelect).in('booking_id', batchIds).order('id').range(from, to))
           : Promise.resolve({ data: [], error: null });
         const bookingsPromise = bookingIds.length > 0
-          ? supabase
+          ? loadBatchedQuery(bookingIds, (batchIds, from, to) => supabase
             .from('bookings')
             .select('id,notes,flight_types:flight_type_id(name,description)')
-            .in('id', bookingIds)
+            .in('id', batchIds).order('id').range(from, to))
           : Promise.resolve({ data: [], error: null });
         const notesPromise = user?.id && logbookOwnerId
-          ? supabase
+          ? loadBatchedQuery(flightIds, (batchIds, from, to) => supabase
             .from('logbook_entry_notes')
             .select('flight_log_id,note')
             .eq('user_id', logbookOwnerId)
-            .in('flight_log_id', flightIds)
+            .in('flight_log_id', batchIds).order('id').range(from, to))
           : Promise.resolve({ data: [], error: null });
 
         const [directResult, bookingRecordResult, bookingResult, notesResult] = await Promise.all([

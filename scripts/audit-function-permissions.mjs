@@ -4,6 +4,8 @@ import { readFile, readdir } from "node:fs/promises";
 const manifestUrl = new URL("../config/database-function-permissions.json", import.meta.url);
 const migrationUrl = new URL("../supabase/migrations/20260803200000_enforce_function_permission_manifest.sql", import.meta.url);
 const manifest = JSON.parse(await readFile(manifestUrl, "utf8"));
+const productionAliases = JSON.parse(await readFile(new URL("../config/production-migration-aliases.json", import.meta.url), "utf8"));
+const reconciliation = "20261130083000_reconcile_deployed_function_permissions.sql";
 const migration = await readFile(migrationUrl, "utf8");
 const migrationsDirectoryUrl = new URL("../supabase/migrations/", import.meta.url);
 const manifestMigrationName = migrationUrl.pathname.split("/").at(-1);
@@ -49,9 +51,20 @@ for (const entry of manifest.functions) {
     `Migrations missing ${entry.signature}`,
   );
 }
-assert.equal(
-  manifest.functions.filter((entry) => entry.classification === "anonymous_token_public").length,
-  5,
+assert.deepEqual(
+  manifest.functions.filter((entry) => entry.classification === "anonymous_token_public")
+    .map((entry) => entry.signature.slice(7).split("(")[0]).sort(),
+  [
+    "acknowledge_instructor_with_token",
+    "acknowledge_review_with_token",
+    "acknowledge_training_record_with_token",
+    "get_declaration_signing_request",
+    "get_instructor_acknowledgement",
+    "get_public_membership_configuration",
+    "get_review_acknowledgement",
+    "get_training_record_acknowledgement",
+    "sign_course_declaration_with_token",
+  ],
 );
 assert.match(migration, /alter default privileges[\s\S]+revoke execute on functions from public,anon,authenticated,service_role/i);
 assert.match(migration, /revoke all privileges on function %s from public,anon,authenticated,service_role/i);
@@ -60,15 +73,20 @@ assert.match(migration, /has_function_privilege\(permission_record\.role_name,pe
 assert.match(migration, /select private\.assert_function_permission_manifest\(\)/i);
 
 const laterMigrationNames = migrationNames.filter((name) => name > manifestMigrationName);
+const reconciliationSql = await readFile(new URL(reconciliation, migrationsDirectoryUrl), "utf8");
+const manifestAssertion = /select\s+private\.assert_function_permission_manifest\s*\(\s*\)\s*;/i;
+assert.match(reconciliationSql, manifestAssertion);
 for (const name of laterMigrationNames) {
   const sql = await readFile(new URL(name, migrationsDirectoryUrl), "utf8");
   const changesPublicFunctionPermissions =
     /\bcreate\s+(?:or\s+replace\s+)?function\s+public\./i.test(sql)
     || /\b(?:grant|revoke)\b[\s\S]{0,160}\bon\s+function\s+public\./i.test(sql);
-  if (changesPublicFunctionPermissions) {
+  // These reviewed historical files already ran on the hosted database. Their
+  // resulting grants are checked together by the forward reconciliation.
+  if (changesPublicFunctionPermissions && !(name < reconciliation && Object.hasOwn(productionAliases, name))) {
     assert.match(
       sql,
-      /select\s+private\.assert_function_permission_manifest\s*\(\s*\)\s*;/i,
+      manifestAssertion,
       `${name} changes a public function but does not enforce the permission manifest afterward`,
     );
   }
@@ -76,5 +94,5 @@ for (const name of laterMigrationNames) {
 
 console.log(
   `Function permission manifest passed: ${manifest.functions.length} signatures; ` +
-    "PUBLIC removed, five anonymous RPCs retained, triggers closed.",
+    "PUBLIC removed, reviewed anonymous RPCs retained, triggers closed.",
 );

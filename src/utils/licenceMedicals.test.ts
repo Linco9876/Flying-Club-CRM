@@ -177,3 +177,14 @@ test("active self-service evidence supports the licence after age 75", () => {
     false,
   );
 });
+
+test('medical warnings distinguish missing declarations from missing licence validity', () => {
+  const missing = assessLicence(licence, [], dob, {}, at);
+  assert.equal(missing.valid, false);
+  assert.match(missing.reason, /Licence is recorded.*medical declaration is missing/);
+  assert.match(assessLicence(licence, [record({ status: 'pending' })], dob, {}, at).reason, /awaiting verification/);
+  assert.match(assessLicence(licence, [record({ validity_mode: 'expiry_date', expires_on: '2025-01-01' })], dob, {}, at).reason, /expired before or during/);
+  assert.match(assessLicence(licence, [record()], undefined, {}, at).reason, /Date of birth required/);
+  assert.match(assessLicence(licence, [record()], new Date(1940, 0, 1), {}, at).reason, /Supporting document required/);
+  assert.match(assessLicence({ ...licence, isActive: false }, [], dob, {}, at).reason, /Licence is inactive/);
+});

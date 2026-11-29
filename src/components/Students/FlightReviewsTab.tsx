@@ -1,4 +1,6 @@
-import { recentRpcRetest } from '../../utils/rpcReviewWorkflow';
+import { loadFlightTestsForExport } from '../../utils/flightTestExportData';
+import { buildFlightTestPdf } from '../../utils/flightTestPdf';
+import { isRaausFlightTest, recentRpcRetest } from '../../utils/rpcReviewWorkflow';
 import { RpcRetestOffer } from '../Training/RpcRetestOffer';
 import { useSearchParams } from 'react-router-dom';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -63,16 +65,26 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
   studentName,
 }) => {
   const { user } = useAuth();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedReviewId = searchParams.get("reviewId");
   const { users } = useUsers();
   const { settings: trainingSettings } = useTrainingSettings();
   const reviews = useFlightReviews({ candidateId: studentId });
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(searchParams.get('reviewId'));
+  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(requestedReviewId);
   useEffect(() => {
-    const id = searchParams.get('reviewId');
-    if (id) { setSelectedRecordId(id); setExpandedId(id); }
-  }, [searchParams]);
+    setSelectedRecordId(requestedReviewId);
+    setExpandedId(requestedReviewId);
+  }, [requestedReviewId]);
+  const closeReview = () => {
+    setSelectedRecordId(null);
+    setExpandedId(null);
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.delete("reviewId");
+      return next;
+    }, { replace: true });
+  };
   const [startOpen, setStartOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startForm, setStartForm] = useState({
@@ -97,8 +109,8 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
   const selectedTemplate = reviews.templates.find(
     (template) => template.id === startForm.templateId,
   );
-  const recentAttempt = selectedTemplate?.configuration.review_type === 'raaus_rpc_flight_test'
-    ? recentRpcRetest(reviews.records, studentId, format(new Date(), 'yyyy-MM-dd')) : undefined;
+  const recentAttempt = isRaausFlightTest(selectedTemplate?.configuration.review_type)
+    ? recentRpcRetest(reviews.records, studentId, format(new Date(), 'yyyy-MM-dd'), undefined, selectedTemplate?.configuration.review_type) : undefined;
   const offeredRetest = recentAttempt && userCanConductReview(user, recentAttempt.templateSnapshot.review_configuration?.allowed_reviewer_roles) ? recentAttempt : undefined;
   const continueRetest = async () => {
     if (!offeredRetest) return;
@@ -291,8 +303,8 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
                 ))}
             </SearchableSelect>
           </label>
-          {offeredRetest && <div className="sm:col-span-2"><RpcRetestOffer previousDate={offeredRetest.reviewDate} originalDate={reviews.records.find(item => item.id === offeredRetest.retestRootId)?.reviewDate || offeredRetest.reviewDate} busy={starting} onContinue={() => void continueRetest()} onFull={() => void beginReview()} /></div>}
-          {selectedTemplate?.configuration.review_type !== 'raaus_rpc_flight_test' && (
+          {offeredRetest && <div className="sm:col-span-2"><RpcRetestOffer reviewType={offeredRetest.reviewType} previousDate={offeredRetest.reviewDate} originalDate={reviews.records.find(item => item.id === offeredRetest.retestRootId)?.reviewDate || offeredRetest.reviewDate} busy={starting} onContinue={() => void continueRetest()} onFull={() => void beginReview()} /></div>}
+          {!isRaausFlightTest(selectedTemplate?.configuration.review_type) && (
           <label className="text-sm font-medium text-gray-700 dark:text-gray-200">
             Review date
             <input
@@ -414,7 +426,7 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
           <button
             type="button"
             onClick={() => setStartOpen(false)}
-            className="min-h-10 rounded-lg border border-gray-300 px-4 py-2 text-sm font-bold dark:border-[#39414d]"
+            className="min-h-11 rounded-lg border border-gray-300 px-4 py-2 text-sm font-bold dark:border-[#39414d]"
           >
             Cancel
           </button>
@@ -422,7 +434,7 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
             type="button"
             onClick={() => void beginReview()}
             disabled={starting}
-            className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
           >
             {starting ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -456,17 +468,17 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
   if (sortedRecords.length === 0) {
     return (
       <div className="space-y-4">
-        <header className="rounded-xl bg-gradient-to-r from-slate-950 via-blue-950 to-slate-900 p-5 text-white shadow-sm">
+        <header className="rounded-2xl border border-gray-200 bg-white p-5 text-gray-900 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <div className="flex items-center gap-2 text-xs font-bold uppercase text-blue-200">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase text-blue-700 dark:text-blue-300">
                 <ShieldCheck className="h-4 w-4" />
                 Currency and checking history
               </div>
               <h2 className="mt-2 text-xl font-bold">
                 Flight Reviews &amp; Tests
               </h2>
-              <p className="mt-1 text-sm text-blue-100">
+              <p className="mt-1 text-sm text-gray-500 dark:text-slate-400">
                 Review outcomes, assessment evidence and acknowledgements for{" "}
                 {studentName}.
               </p>
@@ -500,17 +512,17 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
 
   return (
     <div className="space-y-4">
-      <header className="rounded-xl bg-gradient-to-r from-slate-950 via-blue-950 to-slate-900 p-5 text-white shadow-sm">
+      <header className="rounded-2xl border border-gray-200 bg-white p-5 text-gray-900 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <div className="flex items-center gap-2 text-xs font-bold uppercase text-blue-200">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase text-blue-700 dark:text-blue-300">
               <ShieldCheck className="h-4 w-4" />
               Currency and checking history
             </div>
             <h2 className="mt-2 text-xl font-bold">
               Flight Reviews &amp; Tests
             </h2>
-            <p className="mt-1 text-sm text-blue-100">
+            <p className="mt-1 text-sm text-gray-500 dark:text-slate-400">
               Review outcomes, assessment evidence and acknowledgements for{" "}
               {studentName}.
             </p>
@@ -547,11 +559,12 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
         return (
           <article
             key={record.id}
-            className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-[#2c3440] dark:bg-[#171a21]"
+            className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-[#2c3440] dark:bg-[#171a21]"
           >
             <button
               type="button"
               onClick={() => setExpandedId(expanded ? null : record.id)}
+              aria-expanded={expanded}
               className="flex w-full flex-col gap-3 p-4 text-left hover:bg-gray-50 dark:hover:bg-[#1d222b] sm:flex-row sm:items-center sm:justify-between sm:p-5"
             >
               <div className="min-w-0">
@@ -566,7 +579,7 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
                   </span>
                 </div>
                 <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-                  {record.reviewType === "raaus_rpc_flight_test" && !record.flightLogId ? "Flight not attached" : format(parseISO(record.reviewDate), "d MMM yyyy")} |{" "}
+                  {isRaausFlightTest(record.reviewType) && !record.flightLogId ? "Flight not attached" : format(parseISO(record.reviewDate), "d MMM yyyy")} |{" "}
                   {reviewer}
                 </p>
                 <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
@@ -586,9 +599,61 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
               </div>
             </button>
 
+            {isRaausFlightTest(record.reviewType) && <div className="flex justify-end border-t border-gray-200 px-4 py-2">
+              <button type="button" disabled={starting} className="min-h-11 rounded-lg border border-blue-200 px-4 py-2 text-sm font-semibold text-blue-700 disabled:opacity-50" onClick={async () => {
+                setStarting(true);
+                try {
+                  const entry = (await loadFlightTestsForExport([record.id])).get(record.id)!;
+                  const saved = entry.record;
+                  const bytes = await buildFlightTestPdf({ title: saved.template_snapshot?.title || 'Flight test', candidate: studentName, reviewer, date: saved.review_date, status: saved.status, registration: saved.registration, flightMinutes: saved.flight_minutes, recordId: saved.id, previousId: saved.retest_of_id,
+                    comments: [{title:'Candidate objectives',text:saved.candidate_objectives || ''},{title:'Flight comments / debrief',text:saved.flight_comments || ''},{title:'Findings',text:saved.reviewer_summary || ''},{title:'Further training / follow-up',text:saved.remedial_plan || ''},{title:'Duration override reason',text:saved.minimums_override_reason || ''}],
+                    items: entry.items.map(item => ({code:item.code,title:item.title,result:item.result,notes:item.notes || '',carriedFromItemId:item.carried_from_item_id})),
+                    signature:saved.reviewer_sign_name,signedAt:saved.reviewer_sign_at,acknowledgement:saved.candidate_ack ? `${saved.candidate_ack_name || studentName} | ${saved.candidate_ack_at || ''}` : undefined });
+                  const url = URL.createObjectURL(new Blob([Uint8Array.from(bytes).buffer], {type:'application/pdf'}));
+                  const link = document.createElement('a'); link.href=url; link.download=`${studentName.replace(/[^a-z0-9-]/gi,'-')}-flight-test-${saved.review_date}.pdf`;
+                  document.body.appendChild(link); link.click(); window.setTimeout(() => {link.remove();URL.revokeObjectURL(url);},1000);
+                } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not export the complete test'); }
+                finally { setStarting(false); }
+              }}>Download test PDF</button>
+            </div>}
+
+            {isStaff && record.status !== "cancelled" && userCanConductReview(
+              user,
+              record.templateSnapshot.review_configuration?.allowed_reviewer_roles,
+            ) && (
+              <div className="flex flex-wrap justify-end gap-2 border-t border-gray-200 p-4 dark:border-[#2c3440]">
+                {isRaausFlightTest(record.reviewType) && record.status === 'further_training_required' && (
+                  <button type="button" disabled={starting} onClick={async () => {
+                    setStarting(true);
+                    try { const id = await reviews.startRetest(record.id); setSelectedRecordId(id); }
+                    catch (error) { toast.error(error instanceof Error ? error.message : (error as { message?: string })?.message || 'Could not start retest'); }
+                    finally { setStarting(false); }
+                  }} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-blue-300 px-4 py-2 text-sm font-bold text-blue-700 dark:text-blue-200">Start partial retest</button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedRecordId(record.id)}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-500"
+                >
+                  <Pencil className="h-4 w-4" />
+                  Open review form
+                </button>
+                {['completed', 'further_training_required'].includes(record.status) && !record.candidateAck && acknowledgementRequired && (
+                  <button type="button" disabled={starting} onClick={async () => {
+                    setStarting(true);
+                    try {
+                      const result = await reviews.sendAcknowledgement(record.id);
+                      toast.success(result?.duplicateSuppressed ? 'An acknowledgement email has already been requested for this record' : result?.skipped ? 'This record no longer needs acknowledgement' : 'Acknowledgement email sent');
+                    } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not send acknowledgement email'); }
+                    finally { setStarting(false); }
+                  }} className="rounded-lg border border-blue-300 px-4 py-2 text-sm font-bold text-blue-700 dark:text-blue-200">Send acknowledgement email</button>
+                )}
+              </div>
+            )}
+
             {expanded && (
               <div className="space-y-5 border-t border-gray-200 p-4 dark:border-[#2c3440] sm:p-5">
-                <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                   <div>
                     <dt className="text-xs font-bold uppercase text-gray-500">
                       Authority
@@ -635,7 +700,7 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
                         <h4 className="text-xs font-bold uppercase text-blue-700 dark:text-blue-200">
                           Flight comments
                         </h4>
-                        <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-gray-800 dark:text-gray-100">
+                        <p className="mt-2 whitespace-pre-wrap break-words text-base leading-7 sm:text-sm sm:leading-6 text-gray-800 dark:text-gray-100">
                           {flightComments}
                         </p>
                       </div>
@@ -645,7 +710,7 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
                         <h4 className="text-xs font-bold uppercase text-gray-500">
                           Objectives
                         </h4>
-                        <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-gray-700 dark:text-gray-200">
+                        <p className="mt-2 whitespace-pre-wrap break-words text-base leading-7 sm:text-sm sm:leading-6 text-gray-700 dark:text-gray-200">
                           {record.candidateObjectives}
                         </p>
                       </div>
@@ -655,7 +720,7 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
                         <h4 className="text-xs font-bold uppercase text-gray-500">
                           {FORMAL_REVIEW_FINDINGS_LABEL}
                         </h4>
-                        <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-gray-700 dark:text-gray-200">
+                        <p className="mt-2 whitespace-pre-wrap break-words text-base leading-7 sm:text-sm sm:leading-6 text-gray-700 dark:text-gray-200">
                           {record.reviewerSummary}
                         </p>
                       </div>
@@ -665,7 +730,7 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
                         <h4 className="text-xs font-bold uppercase text-amber-800 dark:text-amber-200">
                           Further training plan
                         </h4>
-                        <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-amber-900 dark:text-amber-100">
+                        <p className="mt-2 whitespace-pre-wrap break-words text-base leading-7 sm:text-sm sm:leading-6 text-amber-900 dark:text-amber-100">
                           {record.remedialPlan}
                         </p>
                       </div>
@@ -683,12 +748,12 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
                         key={item.id}
                         className="rounded-lg border border-gray-200 p-3 dark:border-[#343b46]"
                       >
-                        <div className="flex items-start justify-between gap-3">
+                        <div className="flex flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-3">
                           <div>
                             <p className="text-xs font-bold uppercase text-gray-500">
                               {item.code} | {item.section}
                             </p>
-                            <p className="mt-1 text-sm font-semibold text-gray-950 dark:text-gray-100">
+                            <p className="mt-1 text-base leading-6 font-semibold sm:text-sm text-gray-950 dark:text-gray-100">
                               {item.title}
                             </p>
                           </div>
@@ -721,7 +786,7 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
                           onClick={() =>
                             void openAttachment(attachment.filePath)
                           }
-                          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 dark:border-[#39414d] dark:text-gray-200 dark:hover:bg-[#11141a]"
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 dark:border-[#39414d] dark:text-gray-200 dark:hover:bg-[#11141a]"
                         >
                           <FileText className="h-4 w-4" />
                           {attachment.fileName}
@@ -759,14 +824,14 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
                     </div>
                   </div>
                   {isCandidate &&
-                    record.status === "completed" &&
+                    ["completed", "further_training_required"].includes(record.status) &&
                     !record.candidateAck &&
                     acknowledgementRequired && (
                       <button
                         type="button"
                         onClick={() => void acknowledge(record.id)}
                         disabled={acknowledgingId === record.id}
-                        className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
                       >
                         {acknowledgingId === record.id ? (
                           <Loader2 className="h-4 w-4 animate-spin" />
@@ -777,30 +842,6 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
                       </button>
                     )}
                 </div>
-
-                {isStaff && record.status !== "cancelled" && userCanConductReview(
-                  user,
-                  record.templateSnapshot.review_configuration?.allowed_reviewer_roles,
-                ) && (
-                  <div className="flex flex-wrap justify-end gap-2 border-t border-gray-200 pt-4 dark:border-[#2c3440]">
-                    {record.reviewType === 'raaus_rpc_flight_test' && record.status === 'further_training_required' && (
-                      <button type="button" disabled={starting} onClick={async () => {
-                        setStarting(true);
-                        try { const id = await reviews.startRetest(record.id); setSelectedRecordId(id); }
-                        catch (error) { toast.error(error instanceof Error ? error.message : (error as { message?: string })?.message || 'Could not start retest'); }
-                        finally { setStarting(false); }
-                      }} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-blue-300 px-4 py-2 text-sm font-bold text-blue-700 dark:text-blue-200">Start partial retest</button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setSelectedRecordId(record.id)}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-500"
-                    >
-                      <Pencil className="h-4 w-4" />
-                      Open review form
-                    </button>
-                  </div>
-                )}
               </div>
             )}
           </article>
@@ -830,13 +871,13 @@ export const FlightReviewsTab: React.FC<FlightReviewsTabProps> = ({
           currentUserId={user.id}
           flightComments={reviews.flightCommentsByRecord.get(selectedRecord.id)}
           endorsementOptions={trainingSettings.endorsementTypes}
-          onClose={() => setSelectedRecordId(null)}
+          onClose={closeReview}
           onChangeForm={async () => {
             await reviews.updateReview(selectedRecord.id, {
               status: "cancelled",
               updatedBy: user.id,
             });
-            setSelectedRecordId(null);
+            closeReview();
             openStartForm();
           }}
           onUpdateRecord={reviews.updateReview}

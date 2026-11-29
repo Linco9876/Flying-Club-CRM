@@ -27,6 +27,15 @@ test('students cannot expand acknowledged lesson records', () => {
   }), true);
 });
 
+test('imported locked records start minimised and staff can expand them without an acknowledgement', () => {
+  const imported = { ...record, recordOrigin: 'csv_import' as const, status: 'locked' as const, studentAck: false };
+  const view = { requiresAcknowledgement: false, viewerCanExpand: true, detailsExpanded: false };
+  assert.equal(shouldUseCompactLessonRecord(imported, view), true);
+  assert.equal(shouldUseCompactLessonRecord(imported, { ...view, detailsExpanded: true }), false);
+  assert.equal(shouldUseCompactLessonRecord(imported, { ...view, viewerCanExpand: false, detailsExpanded: true }), true);
+  assert.equal(shouldUseCompactLessonRecord({ ...imported, recordOrigin: 'portal' }, view), false);
+});
+
 test('students cannot expand records that did not require acknowledgement', () => {
   assert.equal(shouldUseCompactLessonRecord({ studentAck: false }, {
     detailsExpanded: true,
@@ -138,9 +147,10 @@ test('the scan-first card keeps requested fields visible and secondary data in m
     'utf8',
   );
 
-  for (const label of ['Date', 'Aircraft type', 'Aircraft reg', 'Dual', 'Solo', 'Total']) {
+  for (const label of ['Date', 'Aircraft type', 'Aircraft reg', 'Solo', 'Total']) {
     assert.match(source, new RegExp(`label="${label}"`));
   }
+  assert.match(source, /label=\{record.groundSessionLogId \? "Ground" : "Dual"\}/);
   assert.match(source, />Lesson<\/dt>/);
   for (const label of ['Instructor', 'Student', 'Formal brief', 'Next lesson']) {
     assert.match(source, new RegExp(`label="${label}"`));

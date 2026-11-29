@@ -15,6 +15,7 @@ export type ProviderAvailability = {
 export type FinancialProviderCapabilities = {
   mode: FinancialProviderMode;
   financeEnabled: boolean;
+  billingActionsEnabled: boolean;
   stripe: ProviderAvailability & {
     paymentsAvailable: boolean;
     mode: "test" | "live";
@@ -30,6 +31,7 @@ export type FinancialProviderCapabilities = {
 };
 
 type CapabilityEvidence = {
+  billingActionsEnabled?: boolean;
   stripeAccountId?: unknown;
   stripeConfigured?: boolean;
   stripeMode?: "test" | "live";
@@ -47,6 +49,7 @@ const clean = (value: unknown) => String(value || "").trim();
 export const deriveFinancialProviderCapabilities = (
   evidence: CapabilityEvidence,
 ): FinancialProviderCapabilities => {
+  const actionsEnabled=evidence.billingActionsEnabled===true;
   const stripeLinked = /^acct_[A-Za-z0-9_]+$/.test(
     clean(evidence.stripeAccountId),
   );
@@ -80,7 +83,7 @@ export const deriveFinancialProviderCapabilities = (
   const xeroConnectionMode = evidence.xeroConnectionMode || "disconnected";
   const xeroPostingAvailable = Boolean(
     xeroConnected &&
-      evidence.xeroPostingEnabled &&
+      actionsEnabled && evidence.xeroPostingEnabled &&
       (xeroConnectionMode === "draft_only" ||
         xeroConnectionMode === "posting"),
   );
@@ -97,6 +100,7 @@ export const deriveFinancialProviderCapabilities = (
   return {
     mode,
     financeEnabled,
+    billingActionsEnabled: actionsEnabled,
     stripe: {
       linked: stripeLinked,
       configured: stripeConfigured,
@@ -107,7 +111,7 @@ export const deriveFinancialProviderCapabilities = (
         : stripeLinked
         ? "Stripe is linked, but the active Stripe credentials are not configured."
         : "Stripe is not connected.",
-      paymentsAvailable: stripeConnected,
+      paymentsAvailable: stripeConnected && actionsEnabled,
       mode: evidence.stripeMode === "live" ? "live" : "test",
     },
     xero: {

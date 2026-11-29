@@ -1,3 +1,4 @@
+import { assertBillingActionsEnabled } from '../_shared/billingActions.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getConnectedStripeAccountId, stripeHeaders, stripeIdempotencyKey } from "../_shared/stripeConnectAccount.ts";
@@ -166,6 +167,7 @@ Deno.serve(async (req) => {
     const adminClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+    await assertBillingActionsEnabled(adminClient);
     const stripeMode = await getActiveStripeMode(adminClient);
     const stripeSecretKey = stripeMode.secretKey;
 
@@ -173,6 +175,8 @@ Deno.serve(async (req) => {
     if (authError || !authData?.user?.id) return json({ error: "Invalid session." }, 401);
 
     const body = await req.json();
+    const requestId = cleanText(body.requestId) || crypto.randomUUID();
+    if (!/^[0-9a-f-]{36}$/i.test(requestId)) return json({ error: "Invalid payment attempt. Please reopen the top-up form." }, 400);
     const requestedUserId = cleanText(body.userId) || authData.user.id;
     const amountCents = dollarsToCents(body.amount || 1000);
     const sendPaymentEmail = body.sendEmail !== false;
@@ -273,7 +277,7 @@ Deno.serve(async (req) => {
       method: "POST",
       headers: stripeHeaders(stripeSecretKey, connectedAccountId, {
         "Content-Type": "application/x-www-form-urlencoded",
-        "Idempotency-Key": stripeIdempotencyKey("member-topup", requestedUserId, amountCents, Date.now()),
+        "Idempotency-Key": stripeIdempotencyKey("member-topup", stripeMode.mode, requestedUserId, requestId),
       }),
       body: form,
     });
@@ -328,6 +332,7 @@ Deno.serve(async (req) => {
     });
   } catch (error) {
     console.error("create-member-topup-checkout error:", error);
-    return json({ error: error instanceof Error ? error.message : "Unexpected error" }, 500);
+    const status = Number((error as { status?: number })?.status);
+    return json({ error: error instanceof Error ? error.message : "Unexpected error" }, [400, 401, 403, 409, 503].includes(status) ? status : 500);
   }
 });

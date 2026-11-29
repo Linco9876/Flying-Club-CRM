@@ -1,6 +1,8 @@
+import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
+import { allowsUnassessedFlightReviewItems, requiredReviewItemAllowsCompletion } from '../../utils/flightReviewCompletion';
 import { RpcRetestChecklist } from './RpcRetestChecklist';
 import { supabase } from '../../lib/supabase';
-import { prefillRpcDetails, type RpcFlightDetails } from '../../utils/rpcReviewWorkflow';
+import { isRaausFlightTest, prefillRpcDetails, type RpcFlightDetails } from '../../utils/rpcReviewWorkflow';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -187,7 +189,8 @@ export const FlightReviewRecordEditor: React.FC<
   const [contextError, setContextError] = useState('');
   const [detailsConfirmed, setDetailsConfirmed] = useState(false);
   const linkedFlight = providedLinkedFlight || context?.flights.find(flight => flight.id === record.flightLogId);
-  const submittedRpc = record.reviewType === 'raaus_rpc_flight_test' && isFinalFlightReviewOutcome(record.status);
+  const isCrossCountryTest = record.reviewType === 'raaus_cross_country_flight_test';
+  const submittedRpc = isRaausFlightTest(record.reviewType) && isFinalFlightReviewOutcome(record.status);
 
   const [form, setForm] = useState({
     status: record.status,
@@ -199,6 +202,10 @@ export const FlightReviewRecordEditor: React.FC<
     registration: record.registration,
     aircraftGroup: record.aircraftGroup || "",
     candidateObjectives: record.candidateObjectives,
+    trainingSchool: record.assessmentDetails.trainingSchool || '',
+    navigationDualHours: record.assessmentDetails.navigationDualHours?.toString() || '',
+    navigationSoloHours: record.assessmentDetails.navigationSoloHours?.toString() || '',
+    testRoute: record.assessmentDetails.testRoute || '',
     applicantMembershipNumber:
       record.assessmentDetails.applicantMembershipNumber || "",
     applicantMembershipExpiry:
@@ -215,9 +222,10 @@ export const FlightReviewRecordEditor: React.FC<
     raausFlightHours:
       record.assessmentDetails.raausFlightHours?.toString() || "",
     endorsementsSought: normaliseRpcEndorsements(
-      record.assessmentDetails.endorsementsSought,
+      isCrossCountryTest ? ['Cross Country'] : record.assessmentDetails.endorsementsSought,
     ),
     emergencyPlanConfirmed: record.emergencyPlanConfirmed,
+    flightComments: record.flightComments,
     reviewerSummary: record.reviewerSummary,
     remedialPlan: record.remedialPlan,
     minimumsOverrideReason: record.minimumsOverrideReason,
@@ -226,7 +234,7 @@ export const FlightReviewRecordEditor: React.FC<
     reviewerSignName: record.reviewerSignName || reviewerName,
   });
   useEffect(() => {
-    if (record.reviewType !== 'raaus_rpc_flight_test') return;
+    if (!isRaausFlightTest(record.reviewType)) return;
     let cancelled = false;
     setDetailsConfirmed(false);
     void supabase.rpc('rpc_review_context', { p_review_id: record.id }).then(({ data, error }) => {
@@ -265,7 +273,7 @@ export const FlightReviewRecordEditor: React.FC<
   const [endorsementMenuOpen, setEndorsementMenuOpen] = useState(false);
   const [attachmentCategory, setAttachmentCategory] =
     useState<FlightReviewAttachmentCategory>(
-      record.reviewType === "raaus_rpc_flight_test"
+      isRaausFlightTest(record.reviewType)
         ? "other"
         : config.required_evidence[0] || "other",
     );
@@ -280,7 +288,8 @@ export const FlightReviewRecordEditor: React.FC<
   const satisfactoryRequired = requiredItems.filter(
     (item) => item.result === "satisfactory",
   ).length;
-  const completionReady = satisfactoryRequired === requiredItems.length;
+  const allowsNotAssessed = allowsUnassessedFlightReviewItems(record.reviewType);
+  const completionReady = requiredItems.every(item => requiredReviewItemAllowsCompletion(record.reviewType, item.result));
   const formalFindingsRequired = requiresFormalReviewFindings({
     reviewStatus: submissionIntent ?? form.status,
     checklistResults: items.map(item => item.result),
@@ -288,7 +297,7 @@ export const FlightReviewRecordEditor: React.FC<
   const belowMinimum =
     Number(form.groundMinutes || 0) < config.minimum_ground_minutes ||
     Number(form.flightMinutes || 0) < config.minimum_flight_minutes;
-  const isRpcFlightTest = record.reviewType === "raaus_rpc_flight_test";
+  const isRpcFlightTest = isRaausFlightTest(record.reviewType);
   const requiresLogbookConfirmation =
     record.reviewType === "raaus_bfr" ||
     config.requires_logbook_confirmation === true;
@@ -299,6 +308,7 @@ export const FlightReviewRecordEditor: React.FC<
     );
   const isPassFail = config.outcome_scheme === "pass_fail";
   const isLinkedToLoggedFlight = Boolean(linkedFlight?.id || record.flightLogId);
+  const flightConfirmationPending = isRpcFlightTest && (!isLinkedToLoggedFlight || !detailsConfirmed);
   const aircraftInputsLocked = isRpcFlightTest || (form.status === "draft" && isLinkedToLoggedFlight);
   const availableEndorsements = useMemo(
     () => rpcEndorsementOptions(endorsementOptions, form.endorsementsSought),
@@ -308,13 +318,14 @@ export const FlightReviewRecordEditor: React.FC<
     !isRpcFlightTest ||
     (Boolean(form.applicantMembershipNumber.trim()) &&
       Boolean(form.applicantMembershipExpiry) &&
-      Boolean(form.totalFlightHours) &&
-      Boolean(form.dualFlightHours) &&
-      Boolean(form.commandFlightHours) &&
-      Boolean(form.raausFlightHours) &&
+      (isCrossCountryTest || (Boolean(form.totalFlightHours) &&
+        Boolean(form.dualFlightHours) &&
+        Boolean(form.commandFlightHours) &&
+        Boolean(form.raausFlightHours))) &&
       form.endorsementsSought.length > 0);
   const logbookEntryExample = useMemo(
     () => buildRpcLogbookEntryExample({
+      testTitle: isCrossCountryTest ? 'RAAus cross-country flight test' : undefined,
       reviewDate: isRpcFlightTest && !isLinkedToLoggedFlight ? "" : form.completionDate || form.reviewDate,
       aircraftType: form.aircraftType,
       registration: form.registration,
@@ -329,6 +340,7 @@ export const FlightReviewRecordEditor: React.FC<
           : "pending",
     }),
     [
+      isCrossCountryTest,
       isRpcFlightTest,
       isLinkedToLoggedFlight,
       form.aircraftType,
@@ -373,12 +385,17 @@ export const FlightReviewRecordEditor: React.FC<
     if (submittedRpc) return;
     if (record.retestOfId && finalOutcome && (!previousRecord || !previousItems?.length || items.some(item => !previousItems.some(prior => prior.templateItemKey === item.templateItemKey)) || !originalTestDate)) { toast.error("Reopen the review to load the previous assessment before submitting."); return; }
     if (pendingItemSaves.current) { toast.error("Wait for the checklist changes to finish saving, then submit again."); return; }
-    if (isRpcFlightTest && finalOutcome && (!isLinkedToLoggedFlight || !detailsConfirmed)) {
-      toast.error('Attach the test flight and confirm the candidate and flight details before submitting.');
+    if (isRpcFlightTest && finalOutcome && !isLinkedToLoggedFlight) {
+      toast.error('Attach the logged test flight before submitting. You can keep saving this assessment as a draft.');
       return;
     }
-    if (isRpcFlightTest && nextStatus === 'further_training_required' && !items.some(item => item.result === 'further_training')) {
-      toast.error('Mark the components requiring further training in the checklist.');
+    if (isRpcFlightTest && finalOutcome && !detailsConfirmed) {
+      toast.error('The flight is attached. Tick the confirmation above the outcome buttons after checking the candidate and flight details.');
+      document.getElementById('review-flight-details-confirmation')?.focus();
+      return;
+    }
+    if (isRpcFlightTest && nextStatus === 'further_training_required' && !items.some(item => item.result === 'further_training' || item.result === 'not_assessed')) {
+      toast.error('Mark at least one component as Further training or Not assessed before submitting this outcome.');
       return;
     }
     if (successfulOutcome && !completionReady) {
@@ -388,7 +405,13 @@ export const FlightReviewRecordEditor: React.FC<
       return;
     }
     if (successfulOutcome && !rpcDetailsComplete) {
-      toast.error("Complete the RPC001 applicant and aeronautical experience details");
+      toast.error(isCrossCountryTest ? "Complete the applicant membership details" : "Complete the applicant and aeronautical experience details");
+      return;
+    }
+    if (successfulOutcome && isCrossCountryTest && (!form.trainingSchool.trim() || !form.testRoute.trim()
+      || form.navigationDualHours === '' || form.navigationSoloHours === ''
+      || Number(form.navigationDualHours) < 0 || Number(form.navigationSoloHours) < 0)) {
+      toast.error('Record the training school, test route and navigation experience before passing the test');
       return;
     }
     if (requiresFormalReviewFindings({
@@ -443,17 +466,21 @@ export const FlightReviewRecordEditor: React.FC<
         candidateObjectives: form.candidateObjectives.trim(),
         assessmentDetails: {
           ...record.assessmentDetails,
+          ...(isCrossCountryTest ? { trainingSchool: form.trainingSchool.trim(), navigationDualHours: Number(form.navigationDualHours || 0), navigationSoloHours: Number(form.navigationSoloHours || 0), testRoute: form.testRoute.trim() } : {}),
           applicantMembershipNumber: form.applicantMembershipNumber.trim(),
           applicantMembershipExpiry: form.applicantMembershipExpiry,
           examinerMembershipNumber: form.examinerMembershipNumber.trim(),
-          totalFlightHours: Number(form.totalFlightHours || 0),
-          dualFlightHours: Number(form.dualFlightHours || 0),
-          commandFlightHours: Number(form.commandFlightHours || 0),
-          raausFlightHours: Number(form.raausFlightHours || 0),
+          ...(!isCrossCountryTest ? {
+            totalFlightHours: Number(form.totalFlightHours || 0),
+            dualFlightHours: Number(form.dualFlightHours || 0),
+            commandFlightHours: Number(form.commandFlightHours || 0),
+            raausFlightHours: Number(form.raausFlightHours || 0),
+          } : {}),
           detailsConfirmed: isRpcFlightTest ? detailsConfirmed : record.assessmentDetails.detailsConfirmed,
           endorsementsSought: form.endorsementsSought,
         },
         emergencyPlanConfirmed: form.emergencyPlanConfirmed,
+        flightComments: (form.flightComments ?? flightComments ?? "").trim(),
         reviewerSummary: form.reviewerSummary.trim(),
         remedialPlan: form.remedialPlan.trim(),
         minimumsOverrideReason: form.minimumsOverrideReason.trim(),
@@ -533,7 +560,7 @@ export const FlightReviewRecordEditor: React.FC<
   };
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-black/55 p-3 backdrop-blur-sm sm:p-6">
+    <KeyboardDialogFrame className="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-black/55 p-3 backdrop-blur-sm sm:p-6">
       <div className="my-auto w-full max-w-6xl overflow-hidden rounded-xl bg-gray-50 shadow-2xl dark:bg-[#0f1218]">
         <header className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-white/10 bg-gradient-to-r from-slate-950 via-blue-950 to-slate-900 px-4 py-4 text-white sm:px-6">
           <div>
@@ -592,6 +619,26 @@ export const FlightReviewRecordEditor: React.FC<
                 <div className="mt-4 space-y-3">
                   {contextError && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{contextError}</p>}
                   {submittedRpc && <p className="rounded-lg bg-slate-100 p-3 text-sm dark:bg-slate-800">Submitted assessment — preserved in history. Start a new attempt from Reviews &amp; Tests for any further assessment.</p>}
+                  {isCrossCountryTest && !submittedRpc && !providedLinkedFlight && <label className="block text-sm font-medium">
+                    Attach the test flight
+                    <SearchableSelect className={inputClass} value={record.flightLogId || ''} disabled={saving || !context} onChange={async event => {
+                      const flight = context?.flights.find(item => item.id === event.target.value);
+                      if (!flight) return;
+                      setSaving(true);
+                      try {
+                        await onUpdateRecord(record.id, { flightLogId: flight.id });
+                        setDetailsConfirmed(false);
+                        setForm(current => ({ ...current, reviewDate: flight.reviewDate || current.reviewDate,
+                          completionDate: flight.reviewDate || current.completionDate, flightMinutes: String(flight.flightMinutes || 0),
+                          aircraftType: flight.aircraftType || '', registration: flight.registration || '' }));
+                      } catch (error) { toast.error((error as { message?: string })?.message || 'Could not attach the test flight'); }
+                      finally { setSaving(false); }
+                    }}>
+                      <option value="">Select a logged flight for this candidate</option>
+                      {(context?.flights || []).map(flight => <option key={flight.id} value={flight.id}>{flight.reviewDate} · {flight.registration} · {flight.flightMinutes} min</option>)}
+                    </SearchableSelect>
+                    <span className="mt-1 block text-xs text-gray-500">Log the flight first, then attach it here. External-school candidates do not need course enrolment.</span>
+                  </label>}
                   {!isLinkedToLoggedFlight ? <p className="text-sm text-gray-600 dark:text-gray-300">Prepare and save the assessment now. Date, flight time and aircraft will come from the test flight log when attached from Outstanding Records.</p> : (
                     <dl className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-900">
                       <div><dt className="text-xs text-slate-500">Test date</dt><dd className="mt-1 font-semibold">{linkedFlight?.reviewDate || record.reviewDate}</dd></div>
@@ -720,12 +767,26 @@ export const FlightReviewRecordEditor: React.FC<
                 <div className="mt-5 rounded-lg border border-blue-200 bg-blue-50 p-4 dark:border-blue-500/25 dark:bg-blue-500/10">
                   <div>
                     <h4 className="font-bold text-blue-950 dark:text-blue-100">
-                      RPC applicant and experience details
+                      {isCrossCountryTest ? 'Cross-country applicant and experience details' : 'RPC applicant and experience details'}
                     </h4>
                     <p className="mt-1 text-xs leading-5 text-blue-800 dark:text-blue-200">
-                      Record the details used by the examiner to confirm eligibility for initial RPC issue.
+                      {isCrossCountryTest ? 'Record the training school, navigation experience and route assessed for the Cross Country endorsement.' : 'Record the details used by the examiner to confirm eligibility for initial RPC issue.'}
                     </p>
                   </div>
+                  {isCrossCountryTest && <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                    <label className="text-sm font-medium">Training school (including external school)
+                      <input className={inputClass} value={form.trainingSchool} onChange={event => setForm(current => ({ ...current, trainingSchool: event.target.value }))} />
+                    </label>
+                    <label className="text-sm font-medium">Test route and aerodromes
+                      <input className={inputClass} value={form.testRoute} onChange={event => setForm(current => ({ ...current, testRoute: event.target.value }))} />
+                    </label>
+                    <label className="text-sm font-medium">Dual navigation hours
+                      <input type="number" min="0" step="0.1" className={inputClass} value={form.navigationDualHours} onChange={event => setForm(current => ({ ...current, navigationDualHours: event.target.value }))} />
+                    </label>
+                    <label className="text-sm font-medium">Solo navigation hours
+                      <input type="number" min="0" step="0.1" className={inputClass} value={form.navigationSoloHours} onChange={event => setForm(current => ({ ...current, navigationSoloHours: event.target.value }))} />
+                    </label>
+                  </div>}
                   <div className="mt-4 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     <label className="text-sm font-medium text-gray-700 dark:text-gray-200">
                       RAAus member number
@@ -772,6 +833,7 @@ export const FlightReviewRecordEditor: React.FC<
                   <div className="mt-4 space-y-4">
                     <div className="relative text-sm font-medium text-gray-700 dark:text-gray-200">
                       Endorsements to issue
+                      {isCrossCountryTest ? <div className={inputClass}>Cross Country</div> : <>
                       <button
                         type="button"
                         aria-expanded={endorsementMenuOpen}
@@ -834,8 +896,9 @@ export const FlightReviewRecordEditor: React.FC<
                           ))}
                         </div>
                       )}
+                      </>}
                     </div>
-                    <div className="grid grid-cols-2 items-end gap-4 xl:grid-cols-4">
+                    {!isCrossCountryTest && <div className="grid grid-cols-2 items-end gap-4 xl:grid-cols-4">
                     {[
                       ["totalFlightHours", "Total flight hours"],
                       ["dualFlightHours", "Dual hours"],
@@ -862,7 +925,7 @@ export const FlightReviewRecordEditor: React.FC<
                         />
                       </label>
                     ))}
-                    </div>
+                    </div>}
                   </div>
                 </div>
               )}
@@ -899,6 +962,7 @@ export const FlightReviewRecordEditor: React.FC<
                     <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
                       {satisfactoryRequired}/{requiredItems.length} required
                       items satisfactory
+                      {allowsNotAssessed && " · Not assessed criteria do not block a pass."}
                     </p>
                   </div>
                   <div className="h-2 w-36 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700">
@@ -1042,15 +1106,21 @@ export const FlightReviewRecordEditor: React.FC<
                 Debrief and outcome
               </h3>
               <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-4 dark:border-blue-500/25 dark:bg-blue-500/10">
-                <h4 className="text-sm font-bold text-blue-950 dark:text-blue-100">
-                  Flight comments
-                </h4>
-                <p className="mt-1 text-xs leading-5 text-blue-800 dark:text-blue-200">
-                  These are the main flight narrative and debrief. Do not repeat them in the formal findings field.
+                <label htmlFor="review-flight-comments" className="text-sm font-bold text-blue-950 dark:text-blue-100">
+                  Flight comments / debrief
+                </label>
+                <p id="review-flight-comments-help" className="mt-1 text-xs leading-5 text-blue-800 dark:text-blue-200">
+                  Record the overall flight narrative, observations and debrief here. Saved with this review or test when you save the draft or submit the outcome.
                 </p>
-                <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-gray-800 dark:text-gray-100">
-                  {flightComments?.trim() || "No flight comments are linked to this record yet."}
-                </p>
+                <textarea
+                  id="review-flight-comments"
+                  aria-describedby="review-flight-comments-help"
+                  rows={6}
+                  value={form.flightComments ?? flightComments ?? ""}
+                  onChange={(event) => setForm(current => ({ ...current, flightComments: event.target.value }))}
+                  placeholder="Describe the flight, the candidate’s performance and the debrief…"
+                  className={`${inputClass} mt-3`}
+                />
               </div>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <label className="text-sm font-medium text-gray-700 dark:text-gray-200">
@@ -1322,14 +1392,28 @@ export const FlightReviewRecordEditor: React.FC<
                   className={inputClass}
                 />
               </label>}
-              {isRpcFlightTest && !submittedRpc && <label className="mt-4 flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-100">
-                <input type="checkbox" checked={detailsConfirmed} onChange={event => setDetailsConfirmed(event.target.checked)} className="mt-1 h-4 w-4 shrink-0" />
-                <span>I have checked the candidate details, experience totals and attached flight details and confirm they are correct.</span>
-              </label>}
+              {isRpcFlightTest && !submittedRpc && <div className="mt-4 space-y-3">
+                <div role="status" className={`rounded-lg border p-3 text-sm ${isLinkedToLoggedFlight ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
+                  <p className="font-semibold">{isLinkedToLoggedFlight ? 'Flight attached' : 'Flight not attached'}</p>
+                  {isLinkedToLoggedFlight && <p className="mt-1 break-words">{linkedFlight?.reviewDate || record.reviewDate} · {linkedFlight?.registration || record.registration} · {linkedFlight?.flightMinutes ?? record.flightMinutes} min</p>}
+                </div>
+                <label className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-100">
+                  <input id="review-flight-details-confirmation" type="checkbox" checked={detailsConfirmed} disabled={!isLinkedToLoggedFlight || saving} onChange={event => setDetailsConfirmed(event.target.checked)} className="mt-1 h-4 w-4 shrink-0" />
+                  <span>I have checked the candidate details, experience totals and attached flight details and confirm they are correct.</span>
+                </label>
+                <p id="review-flight-submission-help" role="status" className="text-sm text-gray-700 dark:text-gray-200">
+                  {!isLinkedToLoggedFlight
+                    ? 'Attach the logged test flight, then check its details and tick the confirmation above. Both submission options are unavailable until then. You can still save a draft.'
+                    : !detailsConfirmed
+                      ? 'Check the details and tick the confirmation above to enable submission. If you edit the form afterwards, confirm the details again. You can still save a draft.'
+                      : 'Flight details confirmed. Complete the assessment requirements for your chosen outcome before submitting.'}
+                </p>
+              </div>}
               <button
                 type="button"
                 onClick={() => void save("completed")}
-                disabled={saving || !completionReady}
+                disabled={saving || !completionReady || flightConfirmationPending}
+                aria-describedby={isRpcFlightTest ? "review-flight-submission-help" : undefined}
                 className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <CheckCircle2 className="h-4 w-4" />
@@ -1338,28 +1422,29 @@ export const FlightReviewRecordEditor: React.FC<
               </button>
               {!completionReady && (
                 <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
-                  Every required item must be satisfactory first.
+                  {allowsNotAssessed ? "Required criteria must be satisfactory or not assessed before passing." : "Every required item must be satisfactory first."}
                 </p>
               )}
               <div className="my-4 border-t border-gray-200 dark:border-[#343b46]" />
               <button
                 type="button"
                 onClick={() => void save("further_training_required")}
-                disabled={saving}
+                disabled={saving || flightConfirmationPending}
+                aria-describedby={isRpcFlightTest ? "review-flight-submission-help" : undefined}
                 className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-amber-700 px-4 py-2 text-sm font-bold text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <ShieldCheck className="h-4 w-4" />
                 Submit – further training required
               </button>
               <p className="mt-2 text-xs leading-5 text-amber-800 dark:text-amber-200">
-                Records the unsuccessful outcome and follow-up without renewing the pilot&apos;s flight review currency.
+                Records the outcome and follow-up without renewing the pilot&apos;s flight review currency. Components you could not assess can remain Not assessed; explain what still needs to be completed in the findings or follow-up.
               </p>
             </section>
           </aside>
         </fieldset>
       </div>
       {changeFormConfirmationOpen && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 p-4" role="dialog" aria-modal="true" aria-labelledby="change-review-form-title">
+        <KeyboardDialogFrame className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 p-4" role="dialog" aria-modal="true" aria-labelledby="change-review-form-title">
           <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-5 shadow-2xl dark:border-[#343b46] dark:bg-[#171a21]">
             <h2 id="change-review-form-title" className="text-lg font-bold text-gray-950 dark:text-gray-100">
               Choose a different form?
@@ -1387,9 +1472,9 @@ export const FlightReviewRecordEditor: React.FC<
               </button>
             </div>
           </div>
-        </div>
+        </KeyboardDialogFrame>
       )}
-    </div>
+    </KeyboardDialogFrame>
   );
 };
 
@@ -1618,7 +1703,7 @@ export const FlightReviewWorkspace: React.FC = () => {
       </section>
 
       {editingTemplate && (
-        <div className="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-black/55 p-3 backdrop-blur-sm sm:p-6">
+        <KeyboardDialogFrame className="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-black/55 p-3 backdrop-blur-sm sm:p-6">
           <div className="my-auto w-full max-w-5xl overflow-hidden rounded-xl bg-gray-50 shadow-2xl dark:bg-[#0f1218]">
             <header className="flex items-start justify-between gap-4 bg-gradient-to-r from-slate-950 via-blue-950 to-slate-900 px-4 py-5 text-white sm:px-6">
               <div>
@@ -2617,7 +2702,7 @@ export const FlightReviewWorkspace: React.FC = () => {
               </button>
             </footer>
           </div>
-        </div>
+        </KeyboardDialogFrame>
       )}
     </div>
   );

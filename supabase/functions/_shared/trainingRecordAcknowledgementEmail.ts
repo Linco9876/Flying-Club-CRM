@@ -7,6 +7,7 @@ export interface TrainingRecordAcknowledgementEmailInput {
   acknowledgementUrl: string;
   isRevision?: boolean;
   clubName?: string;
+  recordKind?: "lesson" | "review";
 }
 
 export interface TrainingRecordAcknowledgementEmail {
@@ -45,20 +46,24 @@ export const renderTrainingRecordAcknowledgementEmail = ({
   lessonDate,
   acknowledgementUrl,
   isRevision = false,
+  recordKind = "lesson",
   clubName = "Bendigo Flying Club",
 }: TrainingRecordAcknowledgementEmailInput): TrainingRecordAcknowledgementEmail => {
   const safeUrl = safeHttpsUrl(acknowledgementUrl);
   if (!safeUrl) throw new Error("A secure acknowledgement URL is required");
 
   const greetingName = firstName(studentName);
+  const recordLabel = recordKind === "review" ? "review or test" : "lesson";
+  const approve = recordKind === "review" ? "acknowledge" : "approve";
+  const approved = recordKind === "review" ? "acknowledged" : "approved";
   const action = isRevision ? "updated" : "completed";
   const safeLessonTitle = singleLine(lessonTitle) || "Lesson record";
   const safeCourseTitle = singleLine(courseTitle) || "Flight training";
   const subject = isRevision
     ? `Your ${safeLessonTitle} record has been updated`
     : `Your ${safeLessonTitle} record is ready to review`;
-  const preheader = `Review and approve your ${safeLessonTitle} record without signing in.`;
-  const heading = isRevision ? "Your lesson record was updated" : "Your lesson record is ready";
+  const preheader = `Review and ${approve} your ${safeLessonTitle} record without signing in.`;
+  const heading = `Your ${recordLabel} record ${isRevision ? "was updated" : "is ready"}`;
   const statusLabel = isRevision ? "Record updated" : "Action required";
 
   const html = `<!doctype html>
@@ -99,7 +104,7 @@ export const renderTrainingRecordAcknowledgementEmail = ({
             <tr>
               <td class="content" style="background:#ffffff;padding:31px 30px 30px">
                 <p class="copy" style="margin:0 0 15px;font-size:18px;line-height:1.5;color:#111827">Hi ${escapeHtml(greetingName)},</p>
-                <p class="copy" style="margin:0 0 22px;font-size:15px;line-height:1.65;color:#334155">${escapeHtml(instructorName || "Your instructor")} has ${action} your lesson record. Please check that it accurately reflects your lesson, then approve it.</p>
+                <p class="copy" style="margin:0 0 22px;font-size:15px;line-height:1.65;color:#334155">${escapeHtml(instructorName || "Your instructor")} has ${action} your ${recordLabel} record. Please read the comments, assessment and flight details, then ${approve} the record.</p>
 
                 <table class="detail-card" role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;margin:0 0 23px;background:#f4f7fb;border:1px solid #dbe5f0;border-radius:13px">
                   <tr>
@@ -114,7 +119,7 @@ export const renderTrainingRecordAcknowledgementEmail = ({
                 <table class="cta-table" role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;margin:0 0 11px">
                   <tr>
                     <td align="center" bgcolor="#2563eb" style="background:#2563eb;border-radius:12px;mso-padding-alt:16px 22px;box-shadow:0 7px 18px rgba(37,99,235,.22)">
-                      <a class="button cta-button" role="button" href="${escapeHtml(safeUrl)}" style="display:block;padding:16px 22px;border-radius:12px;color:#ffffff;font-size:16px;line-height:1.25;font-weight:800;text-align:center;text-decoration:none">Review and approve lesson&nbsp;&nbsp;&rarr;</a>
+                      <a class="button cta-button" role="button" href="${escapeHtml(safeUrl)}" style="display:block;padding:16px 22px;border-radius:12px;color:#ffffff;font-size:16px;line-height:1.25;font-weight:800;text-align:center;text-decoration:none">Review and ${approve} ${recordLabel}&nbsp;&nbsp;&rarr;</a>
                     </td>
                   </tr>
                 </table>
@@ -122,7 +127,7 @@ export const renderTrainingRecordAcknowledgementEmail = ({
 
                 <table class="security-card" role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;background:#f4f7fb;border:1px solid #dbe5f0;border-radius:11px">
                   <tr>
-                    <td class="muted" style="padding:14px 16px;font-size:13px;line-height:1.55;color:#64748b"><strong class="copy" style="color:#334155">This is your private review link.</strong> It expires in 14 days and stops working if the record changes or is approved. Do not forward it to anyone else.</td>
+                    <td class="muted" style="padding:14px 16px;font-size:13px;line-height:1.55;color:#64748b"><strong class="copy" style="color:#334155">This is your private review link.</strong> It expires in 14 days and stops working if the record changes or is ${approved}. Do not forward it to anyone else.</td>
                   </tr>
                 </table>
 
@@ -142,12 +147,12 @@ export const renderTrainingRecordAcknowledgementEmail = ({
   const text = [
     `Hi ${greetingName},`,
     "",
-    `${instructorName || "Your instructor"} has ${action} your lesson record.`,
+    `${instructorName || "Your instructor"} has ${action} your ${recordLabel} record.`,
     `${safeLessonTitle} — ${safeCourseTitle} — ${singleLine(lessonDate)}`,
     "",
-    `Review and approve it: ${safeUrl}`,
+    `Review and ${approve} it: ${safeUrl}`,
     "",
-    "No portal login is required. This private link expires in 14 days and stops working if the record changes or is approved. Do not forward it.",
+    `No portal login is required. This private link expires in 14 days and stops working if the record changes or is ${approved}. Do not forward it.`,
   ].join("\n");
 
   return { subject, html, text };

@@ -2,7 +2,7 @@ export type PortalSignupIntent = 'portal' | 'membership';
 
 export const getPortalSignupSteps = (intent: PortalSignupIntent) => (
   intent === 'membership'
-    ? ['Start', 'Your details', 'Agreements', 'Payment']
+    ? ['Membership', 'Your details', 'Agreements', 'Review']
     : ['Your details']
 );
 
@@ -36,7 +36,7 @@ export const buildPortalSignupMetadata = ({
   const privacyAcceptedAt = new Date().toISOString();
   const common = {
     name: name.trim(),
-    phone: phone.trim() || null,
+    mobile_phone: phone.trim() || null,
     role: 'student',
     portal_signup_intent: intent,
     membership_application: intent === 'membership',

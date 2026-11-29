@@ -1,0 +1,592 @@
+{
+  "20260917090000_scholarship_interview_bookings.sql": {
+    "version": "20260917012837",
+    "digest": "802a8d6d06e72a2adad98054118bc469",
+    "sourceSha256": "429169d1adc30ee19f37f939fd1eb28955e3de0a996f0c23613f2b3e337149a5"
+  },
+  "20260917091000_scholarship_email_retry_recovery.sql": {
+    "version": "20260917013551",
+    "digest": "8e3a5c92eda1cfdb0ca84e72e0c4f0c3",
+    "sourceSha256": "180b8fb6c4a8c45a570b01a71a3aacc42ec2bc64949fe8b0484fc0ec71480670"
+  },
+  "20260918090000_restore_review_evidence_storage_policies.sql": {
+    "version": "20260918025340",
+    "digest": "fd488e5ea73fd7828a3683b5ead9bd6b",
+    "sourceSha256": "24a9d51fc8db3f1e1ed6a574b3beb36bfc4c1849ea6f00873934ffae21b6bdf7"
+  },
+  "20260918100000_review_acknowledgement_emails.sql": {
+    "version": "20260918031011",
+    "digest": "58dbcd699e136b36b71abfc7a9866630",
+    "sourceSha256": "11342f3df8d8ab1bc9d907c917ff368218c0f49f6b9f24ace73a139e90acbf59"
+  },
+  "20260925090000_supervision_duty_override.sql": {
+    "version": "20260925063957",
+    "digest": "571f4ed3b94e761cf5756a1202339576",
+    "sourceSha256": "ae02d9fc1f6e016d837bf84e9ad38cf4d8983f9053278501aeb13358456a8cc8"
+  },
+  "20260930090000_cross_country_flight_test.sql": {
+    "version": "20260930005630",
+    "digest": "bfd7ea99b26f46ba26f17262672b0788",
+    "sourceSha256": "ff724b2cb70c9ea62cd3c9f46d77ae1adf2541888995fc85f98450336ed193a6"
+  },
+  "20260930120000_safety_report_edit_history.sql": {
+    "version": "20260930025900",
+    "digest": "6e6cb56c49d6b315291511bdda5438dd",
+    "sourceSha256": "1f333dfeb5406d007da5939d821b1f8a66a9058e0f79c2fd039cb1fb4423337f"
+  },
+  "20260930140000_membership_renewal_automation.sql": {
+    "version": "20260930060341",
+    "digest": "ace3eda6b4ffc5e0ac3b22639b64a60d",
+    "sourceSha256": "3f6c4ca6ea68d7491106792408e36d302b52a8df989ff8f75ad56a3fbe5401db"
+  },
+  "20260930141000_guard_membership_renewal_lifecycle.sql": {
+    "version": "20260930060738",
+    "digest": "72093e84655709f910f142cf05c9f647",
+    "sourceSha256": "b9466701420b1cf3c8b03482e255cd2ddfbf9c8d6aab154a8d06e35bf796ab91"
+  },
+  "20260930142000_serialize_membership_cessation.sql": {
+    "version": "20260930060834",
+    "digest": "3df729926c7f2d8318dc7a4bf9bcfc63",
+    "sourceSha256": "3828d3d04b45e52a3f9aa4a9e08e9a52394c5d261e98528098d507d0a0935f16"
+  },
+  "20260930143000_share_renewal_cessation_guard.sql": {
+    "version": "20260930060927",
+    "digest": "e713d3c3aaf58d138c95b6e1123b07a8",
+    "sourceSha256": "79780346f47cda01273eb55feda789417cfbc936910c3fb24ebac7c8f29e6d9d"
+  },
+  "20260930144000_require_final_renewal_sms.sql": {
+    "version": "20260930061551",
+    "digest": "494e981f116acf143f41f7a82d23b894",
+    "sourceSha256": "b59d7f14a189e5eff51cf15d885e77ad4c788cbce2cb657ee61fe357790a7a73"
+  },
+  "20261002090000_maintenance_completion_local_date.sql": {
+    "version": "20261001230101",
+    "digest": "8cb0a89ff6ba9476c29fa7560f575e37",
+    "sourceSha256": "53f110c5c13cc46ab9d9a1f5848dd35a89727b29fe7090e1268423bd5ec589e2"
+  },
+  "20261004090000_retrospective_supervision_allocation.sql": {
+    "version": "20261004032151",
+    "digest": "64606f8033675ffec1141d06a5f161a3",
+    "sourceSha256": "df80ec081f6603324a18a0c4d1daeafbff3dc4ed58e6139b6cf118d665685e14"
+  },
+  "20261004091000_register_retrospective_supervision_permission.sql": {
+    "version": "20261004032416",
+    "digest": "76e4b368cdf3f35b85d0fce9a2d268e6",
+    "sourceSha256": "bd7b8b7db7d0314defa0b1c71fd775bf72bc17fef863ae8f4cb5fa0944549b46"
+  },
+  "20261004100000_explain_duty_limit_warnings.sql": {
+    "version": "20261004032748",
+    "digest": "47c47215f909d2392de5011d4aaf8b54",
+    "sourceSha256": "feeab5c2f0f76e0268ad7691629b3197cf8ab1303dc4ec4b67cf1fe77aa1458d"
+  },
+  "20261006010000_storage_backup_inventory.sql": {
+    "version": "20261006003236",
+    "digest": "bac43a30bfdb135d5f14d3ce4d39d705",
+    "sourceSha256": "c5f5e3938335991b7c11ee0362a0e5a8ea159848e63d34b6357f6c5a13c85467"
+  },
+  "20261006011000_harden_backup_inventory_permissions.sql": {
+    "version": "20261006003426",
+    "digest": "71fa4b3f4d268f0b17e92222d01496da",
+    "sourceSha256": "196c881bcf156bb8e7f391cff9b9d45f1dce314f13d7cdffa515081766cf18f1"
+  },
+  "20261006015000_register_existing_renewal_workers.sql": {
+    "version": "20261006040447",
+    "digest": "01706c62879c067fec734e35a50d6b15",
+    "sourceSha256": "d85dcb1ecf50781ac2cbcb1635ef4329f72278faa381a2b83b8f007815dda1f1"
+  },
+  "20261006020000_allow_scholarship_profile_promotion.sql": {
+    "version": "20261006040451",
+    "digest": "e2186e4c56665d022e88b2e1f2d16086",
+    "sourceSha256": "fbd6114559305c52978583b6029d8dcde6013d2b9c21faddc5f95025c5c0ee50"
+  },
+  "20261006030000_review_flight_comments.sql": {
+    "version": "20261006052031",
+    "digest": "1e15ea3de20bc35619d810e7bd9907fa",
+    "sourceSha256": "2b284cb3cb3ee823bf98f1df7b1157f157b61f4f0dd8b0f5f3b1ec44455091a4"
+  },
+  "20261006040000_xc_test_training_hours_only.sql": {
+    "version": "20261006052518",
+    "digest": "c48e44e2d0b492a2be27ceda2fb79172",
+    "sourceSha256": "ba371aa1e1362a8af264809e640482018641d228298d1d396ee50016b004c9d6"
+  },
+  "20261014090000_pax_review_profile_endorsement.sql": {
+    "version": "20261014035106",
+    "digest": "fd2656c92e37dc0cd2c60a47358fc05c",
+    "sourceSha256": "2a058d3bd64d86bd888f489ec121eb6932deb80f7eea04d82765d0a8e4c8fd16"
+  },
+  "20261014100000_xc_review_profile_endorsement.sql": {
+    "version": "20261014041144",
+    "digest": "0c9e8fc864588ddc33a279c0902759d3",
+    "sourceSha256": "8ad433f0e637def1313ac45688f7891f5f93d73f0dcde2aee650ff24c73b5b11"
+  },
+  "20261014110000_restore_guest_training_records_on_promotion.sql": {
+    "version": "20261014041846",
+    "digest": "2027b8ad87b902d7f8baae58f8b41273",
+    "sourceSha256": "bd9b98a13d7826484305f3baa777201a1416b7e2e6b090a38278a704947fc90c"
+  },
+  "20261015090000_goboko_booking_import_identity.sql": {
+    "version": "20261014212426",
+    "digest": "ed47feede65df66cff6c0dcce46475f7",
+    "sourceSha256": "6f84f4d224034c3c945fe7c899455df56ed126ff1674aad98df6bc2faee94f11"
+  },
+  "20261015100000_medical_corrections_and_renewals.sql": {
+    "version": "20261014231042",
+    "digest": "2dbbcaa0b373c1f867110a4b89d71d9e",
+    "sourceSha256": "69e04e7d463811e4f91104fba1ab60067d21616f7f4ad59a85c892f8b1567ec7"
+  },
+  "20261015110000_restore_organisation_document_storage_policies.sql": {
+    "version": "20261015010028",
+    "digest": "5629d2c66f7f760a95c8c373c00ed635",
+    "sourceSha256": "e69c59e1d9557a47136691e6bf98d34357fef8b85c55e9d8f1120cc73eb6a8a7"
+  },
+  "20261015120000_restore_remaining_document_storage_policies.sql": {
+    "version": "20261015034012",
+    "digest": "f0a713b3acd69c3c903cc50bd0210822",
+    "sourceSha256": "86e8ab39ae5b76b88432d1565a1030d550154096b69c330fb7315f94b0962dd0"
+  },
+  "20261016090000_optional_private_aircraft_booking_details.sql": {
+    "version": "20261015203207",
+    "digest": "dc1df07436023681143b97b2ae21c365",
+    "sourceSha256": "70488bc8eedd9093f6a065e013ee07564b9eec404d043114eb9a68726cc91772"
+  },
+  "20261016093000_defer_private_booking_licence_classification.sql": {
+    "version": "20261015205443",
+    "digest": "b5dd43f59970d4e5caab28cf14188123",
+    "sourceSha256": "5835406234db735a06114db0f735c9227d1e650b8c1ef07c5dd7e6c381233d1b"
+  },
+  "20261016100000_external_instructor_review_candidates.sql": {
+    "version": "20261015212308",
+    "digest": "13427fe40becf878889ad84a2b768fac",
+    "sourceSha256": "ce45c9aaf67f9a06a5ae2a08147cad1e5bad629ce7f805240e631ae7e3de52d2"
+  },
+  "20261016130000_keep_import_sources_in_audit.sql": {
+    "version": "20261016004633",
+    "digest": "790936190b50f1d243b55547cc2788c9",
+    "sourceSha256": "28699446ac4a972501c65ee33be8338515146f78debd9d4e121801081eb362f7"
+  },
+  "20261016140000_allow_replacement_of_cancelled_review.sql": {
+    "version": "20261016013851",
+    "digest": "008ed05f07969f87ba2198d4512117a9",
+    "sourceSha256": "465f6ccf6cd21f5c0ff76a47cecac031c1a7de75404a075e969e842d33e027d5"
+  },
+  "20261016150000_instructor_initial_issue_and_upgrade_template.sql": {
+    "version": "20261016014008",
+    "digest": "7aef5a3c3cc52283a3650d3ba18e2989",
+    "sourceSha256": "506e2712fe340b2ffc6431e5b4fe28563961656ef12a6ea79fcb19a0f2febe62"
+  },
+  "20261016160000_allow_unassessed_instructor_renewal_items.sql": {
+    "version": "20261016014114",
+    "digest": "56635f51ec09b11c701a499d2c70dcbd",
+    "sourceSha256": "0c5254abb4714b036f2c1eda088807ea24216f16981e4f2187dd5047421e58c4"
+  },
+  "20261016170000_allow_unassessed_instructor_issue_upgrade.sql": {
+    "version": "20261016015305",
+    "digest": "95d1caf9b36b1dd0eeb68420135a7ef1",
+    "sourceSha256": "10935d29e2fccc4b05765d05a96b7eeb8504901b5512740e602b6b25651d9ae5"
+  },
+  "20261016180000_instructor_acknowledgement_emails.sql": {
+    "version": "20261016073627",
+    "digest": "96e6b702b276dac2b16ae4d81755e2fd",
+    "sourceSha256": "3bea7ba62497ed8e6c77e724a6c4530673952f02b3bff545307b13f4a5a01692"
+  },
+  "20261019120000_instructor_booking_history.sql": {
+    "version": "20261019012018",
+    "digest": "835c7ee92131eeb3a532b757b2d8f96e",
+    "sourceSha256": "820b4e368e543e53d274c87eff503e66e172be7cca59c38ea9ede381e5eb03c1"
+  },
+  "20261019130000_protect_safety_reporter_identity.sql": {
+    "version": "20261019023503",
+    "digest": "a48c5933ac67284bedf795cb9baeaf8b",
+    "sourceSha256": "9b0557bce23ccfb04cc32faa69756289a08c0457aa0783d3fa3d783d087dbf78"
+  },
+  "20261019140000_safety_report_notifications.sql": {
+    "version": "20261019025503",
+    "digest": "abd2479c4b416d20ab936469d70b872b",
+    "sourceSha256": "fd6a77d70fbb2acd8078b413350f6fc8e1931b2cfef53e11a8d97cd3e3bf8512"
+  },
+  "20261019150000_safety_report_attachments.sql": {
+    "version": "20261019025839",
+    "digest": "eda3a338de9effe74213851f64cbf8ed",
+    "sourceSha256": "dd8d9f92fde0a412ce62296fa6e5f4b858b3bb94e04fbaaada7f6d398a195a4a"
+  },
+  "20261019160000_safety_email_attachments.sql": {
+    "version": "20261019065724",
+    "digest": "91ef8725a82f2791b20c95838f0861da",
+    "sourceSha256": "0f8ae3a04c04d0c79076fc273af41e77bd8dbaadd7c39a01cfb9572f26816fe2"
+  },
+  "20261023100000_calendar_filter_preferences.sql": {
+    "version": "20261023031749",
+    "digest": "acf26aa677e83a197cbcc4397580fadf",
+    "sourceSha256": "7f4add4f461f5d82c6f12256d01896b9ccd58c809ecba107da0553655cf3d6b8"
+  },
+  "20261024100000_senior_instructor_review_access.sql": {
+    "version": "20261024025757",
+    "digest": "485eaa703f47418c22c28c6a3513f32f",
+    "sourceSha256": "01f326e43c5cf5eb0df835141dfa3fbe881b8e11595787b63c3c4afcbb701380"
+  },
+  "20261024110000_exclude_clocked_off_duty_gaps.sql": {
+    "version": "20261024032148",
+    "digest": "a3bc01146796e4134775b37ac6243d4d",
+    "sourceSha256": "b6646ab54c4a1e5690d5ff23d40f74f709c6c57626c4b095d5bce28a4897c4a3"
+  },
+  "20261026100000_merge_matching_guest_profiles.sql": {
+    "version": "20261026001323",
+    "digest": "060969bed7a0775bff9bc43bdf5033af",
+    "sourceSha256": "db724d27fdc88613833cc7e072698575c052c9202fd69d5d3238117df81597db"
+  },
+  "20261030100000_guest_email_consent_and_schedule_updates.sql": {
+    "version": "20261029204231",
+    "digest": "8fb9709aa6771cd2e11a2e460de57608",
+    "sourceSha256": "9400a38347b2e2bab9963564bdadd8d29fb9fa0566ee75c975c51a2751e1be96"
+  },
+  "20261030110000_guest_feedback_after_explicit_consent.sql": {
+    "version": "20261029204408",
+    "digest": "8a61f4074a369886d4945deb02df14e7",
+    "sourceSha256": "74d2912813399f001dd735b1752096495f08156679c950693a6da2b254e4df5a"
+  },
+  "20261106100000_scholarship_rounds.sql": {
+    "version": "20261105223228",
+    "digest": "26135b4295a2c23cd0f4b056b4fc6109",
+    "sourceSha256": "4aed0e5a6c136ecbb0752b98bc2eb9a10d672ea4ad96a25f8d1422b8d49b14f2"
+  },
+  "20261106120000_scholarship_candidate_journey.sql": {
+    "version": "20261105231156",
+    "digest": "aed64f9abdbc8868103c64873e1f9474",
+    "sourceSha256": "95b02c2357a4716d6fc44fcd26ace61ed55bfddffd1351562e5b2086747a0bcd"
+  },
+  "20261106130000_scholarship_progress_clock.sql": {
+    "version": "20261106000031",
+    "digest": "7076e92e2027403b47f75b12396658ac",
+    "sourceSha256": "f474c588bf092e06d68f5910a0cf1050da7a606a4195a193fa26f86f1d0a6cfd"
+  },
+  "20261106140000_scholarship_autosave_reminders.sql": {
+    "version": "20261106051146",
+    "digest": "0cb516cbc63f38b1097e9b974ec4e7bf",
+    "sourceSha256": "1f385cada30693f1c5515c23bab8db5583a508f9377e1c0d1553bccf50d12618"
+  },
+  "20261106150000_scholarship_email_activity.sql": {
+    "version": "20261106055636",
+    "digest": "2ec2d8316c62625bfca6bb8816938c93",
+    "sourceSha256": "b40c834aebc33ca22f9c3e30b8b1e540e04f0d7327b11aee0b09f73e3b43df01"
+  },
+  "20261106160000_scholarship_email_resends.sql": {
+    "version": "20261106060839",
+    "digest": "d6f1b9350bfedd7d65d10b6b510d01a4",
+    "sourceSha256": "0d47bd34fecede8669067b1834dcd4d296e5e9bd6e2f490c9dad73b786a380a1"
+  },
+  "20261110090000_personal_booking_email_opt_in.sql": {
+    "version": "20261109210956",
+    "digest": "dabeabeaab1d8897106876e4ba744b00",
+    "sourceSha256": "c5e5ef92497648d6c9ace6f87c5426420d0d7cc1ddb0532366790abd3d022a41"
+  },
+  "20261111090000_flight_charge_split_approval.sql": {
+    "version": "20261111043410",
+    "digest": "9f7a75b79b46f6b858f56655136cf4b9",
+    "sourceSha256": "0dddad6b8ab9a0b619d23ec17925413d0215b9d4ef3632fe605d1b4ba5c37a44"
+  },
+  "20261111091000_split_charge_reason_privacy.sql": {
+    "version": "20261111043632",
+    "digest": "ae3ef7cb0752a3defde517794d52d24e",
+    "sourceSha256": "c0c4de82db6901000218c05b2514f581f04764d4393f14683b457fdccb936924"
+  },
+  "20261111100000_payment_method_account_mappings.sql": {
+    "version": "20261111052433",
+    "digest": "a7157bc2a3b4a53b52cc571d0ed8cb84",
+    "sourceSha256": "77a3fd4943960ae881aadcb84f178f64b6bb6b872579569ca64f8c00ea279724"
+  },
+  "20261111110000_payment_reconciliation.sql": {
+    "version": "20261111052401",
+    "digest": "558a9af060d3229855261800c8fdff1a",
+    "sourceSha256": "d1e3dcce0582a599e4f6a312799f7bdc6b3206283794d39ffb0e7357deea193e"
+  },
+  "20261111111000_link_invoice_refunds_to_flights.sql": {
+    "version": "20261111052524",
+    "digest": "9852c4821bcfe076b38452edc20f76f6",
+    "sourceSha256": "438779e005acc76419972d353f1af6250ec1e5ec5eb453ef8d70bb34f7c709b4"
+  },
+  "20261111112000_allow_verified_allocation_recovery.sql": {
+    "version": "20261111052910",
+    "digest": "38ef78b11dbf7782ed10626bd4028787",
+    "sourceSha256": "f1602adba4868f6a5ca59f859414b93ed7322b2efc2d3853dade0c1d2e343c33"
+  },
+  "20261112090000_financial_read_only_setup.sql": {
+    "version": "20261111213528",
+    "digest": "983a981ce56be17269c84fe4e0579bed",
+    "sourceSha256": "6119857f27166f4d7cd96ed7a370c32e00424286c43dde5c34cd6c9729a13dfd"
+  },
+  "20261112093000_financial_control_safe_updates.sql": {
+    "version": "20261111214719",
+    "digest": "6f7a653bf196a54bd39fe4aedde699e5",
+    "sourceSha256": "dcbb61ea8f3e090c98f1c01e0d6b36c03c3ac578c996f943f1e083afb9f5b1f9"
+  },
+  "20261112094000_read_only_contact_queue.sql": {
+    "version": "20261111215114",
+    "digest": "add6ae7c7351dc044aaa59bc9ce10def",
+    "sourceSha256": "41fd6f56427039e4e573ca0b1ecf52d7ec7ea44d8fd4432e7a27bd3de7ce9fb9"
+  },
+  "20261112110000_member_welcome_setup.sql": {
+    "version": "20261112040410",
+    "digest": "fc161eeab7ea97934a23d45c6921fcfb",
+    "sourceSha256": "f5e1a0166b1c39c38c5dbe7a58fe42c54b93629beee932f8b721d9066b949ee3"
+  },
+  "20261112111000_validate_welcome_plans.sql": {
+    "version": "20261112040747",
+    "digest": "d977c535893797c970387365a6bb0219",
+    "sourceSha256": "297dd920424873a17776539d596d4bb61c8216faecfa254e2f24a06c9ab209c7"
+  },
+  "20261112120000_supervisor_booking_change_alert.sql": {
+    "version": "20261112042652",
+    "digest": "e0873ee88754a116cde0ffb17b602dac",
+    "sourceSha256": "38c62b9afc27ce5fb26eb01ef6492ea84af13efde29ca4f48b250774c162e099"
+  },
+  "20261113090000_verified_paid_membership_invoice_link.sql": {
+    "version": "20261112205727",
+    "digest": "f9ffa9764863f5fdd1c0e0d6aa322579",
+    "sourceSha256": "312d37a4fd1fc610d613ea65ef0e4729a76082c4e954494177eb1cac6921ac78"
+  },
+  "20261113100000_manual_membership_invoices.sql": {
+    "version": "20261112210407",
+    "digest": "f0a6d4eb7e9a2344928f5e50dd290b5d",
+    "sourceSha256": "ae780f5eb1e67526336e1055d42dbc27f9d2a3244c765c223395e18726c6ea68"
+  },
+  "20261113120000_manual_membership_credit.sql": {
+    "version": "20261112211808",
+    "digest": "7e6ace766b9c7325c8dec08e349355a2",
+    "sourceSha256": "8d96cf5b816df138d429630a4e0786f060d904fa40e95f546a0f1d7654247f8e"
+  },
+  "20261113140000_membership_application_invoicing.sql": {
+    "version": "20261112234709",
+    "digest": "4764106c873bf7017b0d0a17ed5f5b84",
+    "sourceSha256": "9dd006a185d5658b16080faf177ab6ec20bfe7e749bf943587446e348432a7f9"
+  },
+  "20261113141000_schedule_membership_application_invoices.sql": {
+    "version": "20261112235236",
+    "digest": "67cb77286f41bda3641b386e7c13dc7f",
+    "sourceSha256": "a24485ca5d4d1be61af738d11c3bfbcb62830252cb8857d9c72ac62572ec8d9b"
+  },
+  "20261113142000_scope_application_billing_to_submissions.sql": {
+    "version": "20261112235414",
+    "digest": "7a89c83ad584f2495b04b459c3adfc0b",
+    "sourceSha256": "3c2e11810e3c276320a10e6c3c5436212c4bf1219755e988e25fff86aa11bdb4"
+  },
+  "20261114010000_expand_pilot_endorsement_catalogue.sql": {
+    "version": "20261113234839",
+    "digest": "066b2c8d011169da2759300472f4b853",
+    "sourceSha256": "9ccc7dbbc4061e06e15710d15b66950898f47be0307451458b997c8a854bc156"
+  },
+  "20261114020000_simplify_aeroplane_endorsements.sql": {
+    "version": "20261113235929",
+    "digest": "70ecb614ff6bfa36a5aa8e4fa4ce1a44",
+    "sourceSha256": "847d851f026d2e1357bb3a4da22ac91af632df2ca53c723126be0a5e5d78c079"
+  },
+  "20261114021000_require_medical_evidence_except_age_declarations.sql": {
+    "version": "20261113235931",
+    "digest": "782e7fa7bffab512019a191dbf4d89bb",
+    "sourceSha256": "9a13c044fa06ee44e626dd0757d9aba0e8ef1462a540739e4c5d723657cc0c5e"
+  },
+  "20261114030000_credential_reminder_preferences.sql": {
+    "version": "20261114002739",
+    "digest": "b725213002455787b3345ab4b3a85462",
+    "sourceSha256": "ebd9fbf74a03457c8e4c4df30ee8fb61ca20a8e6b01a512460d1fdfdeabb7e9d"
+  },
+  "20261115052000_preserve_membership_xero_item_codes.sql": {
+    "version": "20261115050831",
+    "digest": "2d5a48aed60850d92fb0674389908652",
+    "sourceSha256": "69b97a23d93fb9c505d03a0485fe8b8f7cdf794b5fab683f81414b50218de93a"
+  },
+  "20261115070000_verified_aircraft_tracking_links.sql": {
+    "version": "20261115070625",
+    "digest": "abd1ff3089f75747259bf572e3943c45",
+    "sourceSha256": "81d0e396f611d9d63a7760e5d292d3bd2f3913c86e1981feec8a925524daaf88"
+  },
+  "20261115080000_maintenance_pending_schedule.sql": {
+    "version": "20261115072204",
+    "digest": "c0a6af89ca4efebe862d424154c8f79d",
+    "sourceSha256": "6b89ec3ef7d1ecd3140e311afd2dec753ee4eaef12c129be75cce7697dad83fd"
+  },
+  "20261115090000_duplicate_aircraft_check_types.sql": {
+    "version": "20261115072419",
+    "digest": "b13ced368d5c8a4436067a2d98c6775a",
+    "sourceSha256": "ba5f5a24710c9d2cba39ac5ecf2013dbe39130e76eceedb39ac4620b8e20b0d2"
+  },
+  "20261115100000_unique_aircraft_tracking_options.sql": {
+    "version": "20261115074836",
+    "digest": "2f0a478053b67fc2af4719ae92474c02",
+    "sourceSha256": "beaf9240edf6f3ace1962bed9e4a023655db8182ba50cb837791cc2dd6a609ac"
+  },
+  "20261116090000_instructor_setup_area_tracking.sql": {
+    "version": "20261115210811",
+    "digest": "70e5f4eadbb9a3ff0ce7a69685a9a1d4",
+    "sourceSha256": "54b8be8920ed661af270200fffeb444e9f20a4964dd966958393cff57ed39a4d"
+  },
+  "20261116120000_close_overdue_duty_clock_sessions.sql": {
+    "version": "20261115212456",
+    "digest": "4990188a8dd704683f855b627b514914",
+    "sourceSha256": "4fdb111a7f2d05ea0909048e07ae881f726685517a48230258b6340f6cae8a7e"
+  },
+  "20261116121000_close_abandoned_duty_break_timers.sql": {
+    "version": "20261115212656",
+    "digest": "e496b5245df6690d6619fd86f0cb0ccc",
+    "sourceSha256": "be1dd288dee1ba578b60abf3a61e5a5b397767722a1006d3eab1315a194b4e9a"
+  },
+  "20261118090000_unique_ground_session_charge.sql": {
+    "version": "20261118002239",
+    "digest": "d46969ce2c8e323822e4f020db2839f9",
+    "sourceSha256": "af870081deae303a5abbe00160e9573f51ba0fa9499fbdbb15275d23ae71a3e5"
+  },
+  "20261118120000_scoped_flight_billing.sql": {
+    "version": "20261118062437",
+    "digest": "986c0f0c2c0d262c5399b09542260878",
+    "sourceSha256": "19a7221c3a613dabe54580b90e8dd215ecb56261e1fd05d6731f744a6a392408"
+  },
+  "20261118121000_scoped_flight_billing_guards.sql": {
+    "version": "20261118062552",
+    "digest": "1529d9b3f4062650fd7f370592f77e24",
+    "sourceSha256": "0ecd8267cd458937393be5f890cad24381d2382821e28832547b2e9e3aff0123"
+  },
+  "20261118122000_flight_billing_activation.sql": {
+    "version": "20261118062918",
+    "digest": "14bead7b63c99aeef9dd11ea4bff1a2a",
+    "sourceSha256": "a6d8e7d5f7e47ddb6bf20572f5f4e0826f9d8f7a88d7f4a27fa0b388937e694b"
+  },
+  "20261118123000_flight_billing_permissions.sql": {
+    "version": "20261118063236",
+    "digest": "49568296dc94caa9b87c9f1076122728",
+    "sourceSha256": "146b4ce00c7cbeba5441354fbbc5ccc421bcd98b097bf4b011ad6af72dcf8364"
+  },
+  "20261118124000_flight_billing_activation_safe_update.sql": {
+    "version": "20261118063401",
+    "digest": "9ae4d0dbccea6f08c8f80509385e2c64",
+    "sourceSha256": "ded9c6059a9def213fcf76f43428391d3bb39e2dd684f628abbc3cd2db82a2ef"
+  },
+  "20261118125000_flight_billing_pending_lock.sql": {
+    "version": "20261118063606",
+    "digest": "61769a69a07896fec3ee0d51d1058320",
+    "sourceSha256": "bfd4cd384923f2a96fd9be3a30a4a3e475cc71f0010d41df70ebd3e6f4588b7d"
+  },
+  "20261118130000_independent_membership_application_billing.sql": {
+    "version": "20261118064001",
+    "digest": "d6252f8f59f3288ff5ba6deea2a9a65e",
+    "sourceSha256": "e5945ceeef45513902a3494cac0d36bc074323ee81637e90791d5e1849f88eed"
+  },
+  "20261118140000_accounting_review_controls.sql": {
+    "version": "20261118070750",
+    "digest": "3066dee22f66daebab50bab0fe958132",
+    "sourceSha256": "6f59db8a065c326b1d47a95e0c5355a9decda5ea76ae6d57da25405003c87671"
+  },
+  "20261118141000_atomic_accounting_review_retry.sql": {
+    "version": "20261118071541",
+    "digest": "d182c8c72cbc2d780e76fcaf412a1342",
+    "sourceSha256": "a744dab051cfc8e9d8d747d35ae20bf3bd68f8eaf834f42ce7df177e9f085c4d"
+  },
+  "20261118160000_ephemeral_instructor_setup.sql": {
+    "version": "20261118090119",
+    "digest": "d1815edb208ee902fd35b5309d47fe4d",
+    "sourceSha256": "29252a9fbd590012516b86fb81d9e59fc6614f9e19c63576b5816961daa806ad"
+  },
+  "20261120090000_busy_instructor_supervision.sql": {
+    "version": "20261119220139",
+    "digest": "40a6b699f98daa13f3abeb496b606321",
+    "sourceSha256": "5fb9a52a0ebbb4ed1037c3cb542aea19e1ef23d85dc801000f7d0ac8ebd9c9c8"
+  },
+  "20261120100000_recurrence_limits_and_supervision_availability.sql": {
+    "version": "20261119221835",
+    "digest": "101e3bce62d4408b89d9f38b4e99d058",
+    "sourceSha256": "d02e250341e32ff4215972057b19d64b0107ddf487d47404cdaaee3d550454e7"
+  },
+  "20261120110000_training_acknowledgement_resend.sql": {
+    "version": "20261119223127",
+    "digest": "ae2a7a45490f1f7a7a55f23a78cd92e1",
+    "sourceSha256": "8968cd9f42d169465a52671a08203c60d556f323dbb96ea24872e1b4c97c34e8"
+  },
+  "20261120120000_application_invoice_status_refresh.sql": {
+    "version": "20261120003009",
+    "digest": "3d0f0fb7cc7239e0d0fdc8986a5e4ade",
+    "sourceSha256": "b1d7eee2b73971e670658ed9d67197bcb369cb21527f038ecadf78d65b8ffe64"
+  },
+  "20261120130000_verified_signup_visitor_merge.sql": {
+    "version": "20261120003407",
+    "digest": "a2776ec3f91d5514152c0dc0a7903610",
+    "sourceSha256": "6c56ee6a3c171506ace2cceb0145ccac4667e116c442f54d8ed2414e5c39ff6e"
+  },
+  "20261120150000_student_booking_change_reapproval.sql": {
+    "version": "20261120010847",
+    "digest": "c73301a09e6cd98639c9ad53767abb21",
+    "sourceSha256": "9d824a872d745a77b35937db96fa8e0be30224778320fc433c3cc2a093ce21ad"
+  },
+  "20261120160000_split_cancellation_notice.sql": {
+    "version": "20261120011408",
+    "digest": "0ce4a4cfe09c244316f07646a1289416",
+    "sourceSha256": "cc353d25edb3d8cf742d8b35e8009b3ab360396ceb9450b493951ec825a57b9c"
+  },
+  "20261120170000_kiosk_read_cancellation_rules.sql": {
+    "version": "20261120011728",
+    "digest": "e4a0633687ca673a879b6776d7d021b2",
+    "sourceSha256": "0570d05536825413ecb559f64afe5e0a33dec8ec10cd8d628f7796d8bd38c489"
+  },
+  "20261120180000_percentage_cancellation_fees.sql": {
+    "version": "20261120012153",
+    "digest": "fc148e198f96ca2ee9231bebe335625a",
+    "sourceSha256": "bbbc297735743e50eff6dbbea2ec45268347d9b5b6d535719dd2d5a208cc719c"
+  },
+  "20261120190000_full_dual_cancellation_charge.sql": {
+    "version": "20261120013003",
+    "digest": "a26c82c0a4933a79843b9493c0c8a039",
+    "sourceSha256": "7aacacc66c52b2d52024ab7c1a6515a14ef103fbec3ed3924d79ff427be97bbb"
+  },
+  "20261120200000_no_show_after_booking_end.sql": {
+    "version": "20261120041945",
+    "digest": "195659079a4ba172735a0b7077d70059",
+    "sourceSha256": "279060852b71e17a2e8b3916f8904ee8ca78823725624d42d279f3dbc9b5693d"
+  },
+  "20261120210000_require_all_tests_for_course_awards.sql": {
+    "version": "20261120044318",
+    "digest": "89a1385a0a932ec88ba363ea2ef119ae",
+    "sourceSha256": "b2bc7eb7454b27cff93837a969462ec5025881ba19618a0906e47b1acd198d13"
+  },
+  "20261120220000_instructor_manual_due_dates.sql": {
+    "version": "20261120045930",
+    "digest": "62e1a4d0d8a5693ad8c0f6d1f47199b8",
+    "sourceSha256": "482d284583d64ea530c69634b1007180ed9c52caeae2433ab995bbd57f46d60f"
+  },
+  "20261120220100_protect_manual_due_date_audit.sql": {
+    "version": "20261120045949",
+    "digest": "6555b664562f1e76bf076cee10de7790",
+    "sourceSha256": "1e3046911642aa4d5aeaed9cadb6da8bf4e003792dd52532255cbfc3868884b4"
+  },
+  "20261120220200_restrict_manual_date_table_privileges.sql": {
+    "version": "20261120050134",
+    "digest": "067f2bf10569dc42dcaf009b62d394ce",
+    "sourceSha256": "e132695a37fc293ad708f8a885ad97dca22f5ddd5f595471c2bb2e95061ce4a5"
+  },
+  "20261120230000_retire_driver_licence_medical.sql": {
+    "version": "20261120051440",
+    "digest": "4111377d40eaacc7adfae298f3341536",
+    "sourceSha256": "5151e3144a505842869ffa387d0c8287a127bff7e05e0aaa037fef4b0ffe27ba"
+  },
+  "20261121010000_link_logged_tests_before_booking_end.sql": {
+    "version": "20261121020411",
+    "digest": "6e2cc893cfd7f82cf79fa34d9bd69ff4",
+    "sourceSha256": "f24ae8088a60aeb2cc4b42d98dce3f33050b397265a96eec0a26a38fec2838d6"
+  },
+  "20261121020000_allow_unassessed_incomplete_tests.sql": {
+    "version": "20261121022316",
+    "digest": "d590a1741f243e10dc9dd722218347cc",
+    "sourceSha256": "3808c9685c622cb291fdcbd7c424363eceb8d9414b06625c7a5c16fe7519114d"
+  },
+  "20261123010000_cancellation_participant_notifications.sql": {
+    "version": "20261123050652",
+    "digest": "b20c29916c9a9941eb87a3c01b6c2703",
+    "sourceSha256": "cef9bcdfa74f282ce2013e1a3c8807b290a4dc486b0effc08bd74be6ac73f672"
+  },
+  "20261123020000_booking_change_participant_notifications.sql": {
+    "version": "20261123051017",
+    "digest": "51e9f7a3f9b0277a5b76d5f3d1eb5c69",
+    "sourceSha256": "38ba248206dc7542fc00b81eaa94e410cc039c9e191f66ed4f497844d6e40fed"
+  },
+  "20261123030000_sync_shared_member_details.sql": {
+    "version": "20261123071556",
+    "digest": "dba6d884fcaebe2afe23b0349ea02dfc",
+    "sourceSha256": "227d2732c8b4cde5fadf454f26c2e7a3d0737d2353e9a69d3b33dcc3786beb14"
+  }
+}

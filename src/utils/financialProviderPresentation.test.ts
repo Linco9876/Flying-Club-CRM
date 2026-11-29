@@ -9,6 +9,7 @@ import {
   financialProviderModeDescription,
   financialProviderModeLabel,
   shouldCaptureFinancialDetails,
+  shouldCaptureFlightFinancialDetails,
 } from './financialProviderPresentation.ts';
 
 const withMode = (
@@ -16,6 +17,7 @@ const withMode = (
 ): FinancialProviderCapabilities => ({
   ...disabledFinancialProviderCapabilities,
   mode,
+  billingActionsEnabled: true,
   financeEnabled: mode !== 'disabled',
   stripe: {
     ...disabledFinancialProviderCapabilities.stripe,
@@ -54,7 +56,8 @@ test('financial capture is disabled only when neither provider is connected', ()
 test('a stale financeEnabled flag cannot expose payment fields without a connected provider', () => {
   const inconsistent = {
     ...withMode('disabled'),
-    financeEnabled: true,
+    billingActionsEnabled: true,
+  financeEnabled: true,
   };
   assert.equal(shouldCaptureFinancialDetails(inconsistent), false);
 });
@@ -85,6 +88,21 @@ test('booking and logging forms hide payment controls when financial capture is 
   assert.match(bookingForm, /financialCaptureEnabled && isFieldVisible\('paymentType'/);
   assert.match(flightLogModal, /financialCaptureEnabled && \(\s*<div className=\{`\$\{isVoucherBooking/);
   assert.match(groundLogModal, /financialCaptureEnabled && \(\s*<div className="grid grid-cols-1 gap-4 md:grid-cols-2">\s*<label[\s\S]+Payment Type/);
-  assert.match(flightLogModal, /This flight will be saved without financial information/);
-  assert.match(groundLogModal, /This ground session will be saved without financial information/);
+  assert.match(flightLogModal, /!financialProvidersLoading && !financialProvidersError && !financialCaptureEnabled/);
+  assert.match(groundLogModal, /!financialCaptureEnabled/);
+});
+
+test('read-only connections never expose financial capture', () => {
+ const state={...withMode('combined'),billingActionsEnabled:false};
+ assert.equal(shouldCaptureFinancialDetails(state),false);
+ assert.match(financialProviderModeDescription(state),/Read-only/);
+ assert.equal(shouldCaptureFinancialDetails({...state,billingActionsEnabled:undefined}),false);
+});
+
+test('flight-only invoicing does not enable ground billing or card payments',()=>{
+ const state={...disabledFinancialProviderCapabilities,flightInvoicingEnabled:true};
+ assert.equal(shouldCaptureFlightFinancialDetails(state),true);
+ assert.equal(shouldCaptureFinancialDetails(state),false);
+ assert.equal(state.stripe.paymentsAvailable,false);
+ assert.match(financialProviderModeDescription(state),/other automatic billing remain off/);
 });

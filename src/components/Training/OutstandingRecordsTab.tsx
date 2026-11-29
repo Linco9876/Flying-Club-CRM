@@ -1,4 +1,9 @@
-import { recentRpcRetest } from '../../utils/rpcReviewWorkflow';
+import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
+import { useInstructorCompliance } from '../../hooks/useInstructorCompliance';
+import { deleteDeviceDraftsWithUndo, restoreDeletedDeviceDrafts, findLocalTrainingDrafts, type DeletedDeviceDraft, type LocalTrainingDraft } from '../../utils/localTrainingDrafts';
+import { createPortal } from 'react-dom';
+import { trainingRecordLogFields, trainingLogLinkColumn, type TrainingLogKind } from '../../utils/groundTrainingRecords';
+import { isRaausFlightTest, recentRpcRetest } from '../../utils/rpcReviewWorkflow';
 import { RpcRetestOffer } from './RpcRetestOffer';
 import { DeficiencySuggestions } from './DeficiencySuggestions';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -55,6 +60,7 @@ import {
   useTrainingDeficiencies,
 } from '../../hooks/useTrainingDeficiencies';
 import { getDraftStudentRecommendation } from '../../utils/draftStudentRecommendation';
+import { lessonEntryStep } from '../../utils/lessonEntryNavigation';
 
 type Step = 'action' | 'course' | 'lesson' | 'form';
 type RecordEntryType = 'lesson' | 'review_test' | 'instructor_review';
@@ -89,9 +95,12 @@ interface QueuedTrainingRecordSubmit {
   courseTitle?: string;
   lessonTitle?: string;
   flightLogId: string;
+  logKind?: TrainingLogKind;
   recordData: {
     studentId: string;
-    flightLogId: string;
+    flightLogId?: string;
+    groundSessionLogId?: string;
+    groundTimeMin?: number;
     bookingId?: string;
     courseId: string;
     lessonId: string;
@@ -219,12 +228,14 @@ function bestGrade(current: string | undefined, next: string | undefined, system
 interface OutstandingRecordsTabProps {
   popupOnly?: boolean;
   requestedFlightLogId?: string;
+  requestedGroundSessionLogId?: string;
   onPopupClose?: () => void;
 }
 
 export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
   popupOnly = false,
   requestedFlightLogId,
+  requestedGroundSessionLogId,
   onPopupClose,
 }) => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -232,12 +243,15 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
   const { settings: trainingSettings, loading: trainingSettingsLoading } = useTrainingSettings();
   const isAdmin = hasRole(user, 'admin');
   const isCfi = hasRole(user, 'cfi');
+  const canChooseReviewRecord = isCfi || hasRole(user, 'senior_instructor') || Boolean(user?.isSeniorInstructor);
+  const instructorReviews = useInstructorCompliance(isCfi);
+  const [instructorDraftId, setInstructorDraftId] = useState<string | undefined>();
   const canViewAllInstructorRecords = isAdmin || isCfi;
   const { outstandingLogs, dismissedLogs, loading, dismissRecord, restoreRecord, markRecorded, refetch } = useOutstandingRecords(
     canViewAllInstructorRecords ? undefined : user?.id,
     canViewAllInstructorRecords
   );
-  const { trainingRecords, loading: trainingRecordsLoading, addTrainingRecord, updateTrainingRecord, deleteDraftTrainingRecord } = useTrainingRecords();
+  const { trainingRecords, loading: trainingRecordsLoading, addTrainingRecord, updateTrainingRecord, deleteDraftTrainingRecord, refetch: refetchTrainingRecords } = useTrainingRecords();
   const { modules: allCourses, loading: coursesLoading } = useTrainingModules();
   const courses = useMemo(
     () => allCourses.filter(course => (course.coursePurpose ?? 'training') === 'training'),
@@ -257,6 +271,87 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
     startedAt: string;
   } | null>(null);
   const [draftStudentId, setDraftStudentId] = useState('');
+  const [deviceDrafts, setDeviceDrafts] = useState<LocalTrainingDraft[] | null>(null);
+  const [showAllDeviceDrafts, setShowAllDeviceDrafts] = useState(false);
+  const [selectedDeviceDraftKeys, setSelectedDeviceDraftKeys] = useState<Set<string>>(new Set());
+  const [deletedDeviceDraftBatches, setDeletedDeviceDraftBatches] = useState<{ id: number; userId: string; backups: DeletedDeviceDraft[] }[]>([]);
+  const deletedDeviceDraftBatchId = useRef(0);
+  useEffect(() => { setDeletedDeviceDraftBatches([]); }, [user?.id]);
+  const [deviceDraftStudentIds, setDeviceDraftStudentIds] = useState<Record<string, string>>({});
+  const deviceDraftCloseRef = useRef<HTMLButtonElement>(null);
+  const deviceDraftsOpen = deviceDrafts !== null;
+  useEffect(() => {
+    if (!deviceDraftsOpen) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    deviceDraftCloseRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        event.preventDefault();
+        setDeviceDrafts(null);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      previousFocus?.focus();
+    };
+  }, [deviceDraftsOpen]);
+  // Filter saved allocations only: choosing a student for recovery must not hide the card.
+  const visibleDeviceDrafts = (deviceDrafts || []).filter(draft => showAllDeviceDrafts || !draft.studentId);
+  const allocatedDeviceDraftCount = (deviceDrafts || []).filter(draft => !!draft.studentId).length;
+  const selectedVisibleDeviceDrafts = visibleDeviceDrafts.filter(draft => selectedDeviceDraftKeys.has(draft.key));
+
+  function checkDeviceDrafts() {
+    try {
+      setDeviceDrafts(findLocalTrainingDrafts(window.localStorage, user?.id || ''));
+      setShowAllDeviceDrafts(false);
+      setSelectedDeviceDraftKeys(new Set());
+      setDeviceDraftStudentIds({});
+    } catch {
+      toast.error('This browser is blocking access to saved drafts. Allow site storage and try again.');
+    }
+  }
+
+  function deleteDeviceDrafts(drafts: LocalTrainingDraft[]) {
+    if (drafts.length === 0) return;
+    const description = drafts.length === 1 ? 'this draft' : `these ${drafts.length} drafts`;
+    if (!window.confirm(`Delete ${description} from this device? You can undo this while you stay on Outstanding Records. Any record already saved to the portal will be kept.`)) return;
+    try {
+      const { deleted, failed, backups } = deleteDeviceDraftsWithUndo(window.localStorage, user?.id || '', drafts.map(draft => draft.key));
+      if (backups.length > 0) {
+        const batch = { id: ++deletedDeviceDraftBatchId.current, userId: user?.id || '', backups };
+        setDeletedDeviceDraftBatches(current => [...current, batch]);
+      }
+      const deletedKeys = new Set(deleted);
+      setDeviceDrafts(current => current?.filter(item => !deletedKeys.has(item.key)) ?? null);
+      setSelectedDeviceDraftKeys(current => new Set([...current].filter(key => !deletedKeys.has(key))));
+      setDeviceDraftStudentIds(current => {
+        const next = { ...current };
+        deleted.forEach(key => { delete next[key]; });
+        return next;
+      });
+      if (failed.length > 0) toast.error(`${failed.length} device ${failed.length === 1 ? 'draft could' : 'drafts could'} not be deleted and remain in the list. Check browser storage permissions and try again.`);
+    } catch {
+      toast.error('Could not delete device drafts. Check that this browser allows site storage and try again.');
+    }
+  }
+  function undoDeviceDraftDeletion(batchId: number) {
+    const batch = deletedDeviceDraftBatches.find(item => item.id === batchId && item.userId === user?.id);
+    if (!batch) return;
+    try {
+      const failed = restoreDeletedDeviceDrafts(window.localStorage, batch.userId, batch.backups);
+      setDeletedDeviceDraftBatches(current => current.flatMap(item => item.id !== batchId ? [item] : failed.length ? [{ ...item, backups: failed }] : []));
+      setDeviceDrafts(findLocalTrainingDrafts(window.localStorage, batch.userId));
+      setShowAllDeviceDrafts(true);
+      setSelectedDeviceDraftKeys(new Set());
+      if (failed.length) toast.error('Some drafts could not be restored. Check browser storage permissions or whether a newer copy already exists. Undo remains available to retry.');
+    } catch {
+      toast.error('Could not restore device drafts. Check browser storage permissions and try again.');
+    }
+  }
   const [draftStudentPrefillStatus, setDraftStudentPrefillStatus] = useState<'idle' | 'loading' | 'current' | 'next' | 'none' | 'unavailable'>('idle');
   const draftStudentPrefillRequestRef = useRef(0);
   const draftStudentChangedRef = useRef(false);
@@ -285,6 +380,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
   const [popupRequestMissing, setPopupRequestMissing] = useState(false);
   const requestedDraftStudentId = searchParams.get('draftStudentId') || '';
 
+  const isGroundSession = activeLog?.log_kind === 'ground';
   const activeStudentId = activeLog?.student_id;
   const {
     openByCourse: openDeficienciesByCourse,
@@ -539,15 +635,13 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
     });
   }, [activeCriteria, activeMatrixRequirements, form.criteriaGrades, form.matrixGrades, hasMatrixAssessment, selectedLesson]);
 
-  const canProceedWithCarryForward = Boolean(
-    !lessonPassed &&
-    nextLessonAfterSelected
-  );
+  const canProceedWithCarryForward = Boolean(nextLessonAfterSelected);
+  const instructorProgressionApproved = canProceedWithCarryForward && proceedWithCarryForward;
 
   const lessonMeetsProgressionRule = shouldAdvanceToNextLesson(
     trainingSettings.nextLessonRule,
     lessonPassed,
-    canProceedWithCarryForward && proceedWithCarryForward,
+    instructorProgressionApproved,
   );
   const lessonWillProceed = lessonMeetsProgressionRule && nextLessonBlockingDeficiencies.length === 0;
 
@@ -600,9 +694,11 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
     studentId: activeStudentId,
     nextLesson: lessonWillProceed ? nextLessonAfterSelected : null,
     currentRecordGrades: effectiveCriteriaGrades,
+    instructorProgressionApproved,
   }), [
     activeStudentId,
     effectiveCriteriaGrades,
+    instructorProgressionApproved,
     lessonWillProceed,
     nextLessonAfterSelected,
     selectedCourse,
@@ -615,16 +711,18 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
     studentId: activeStudentId,
     lesson: lessonWillProceed ? selectedLesson : null,
     currentRecordGrades: effectiveCriteriaGrades,
+    instructorProgressionApproved,
   }), [
     activeStudentId,
     effectiveCriteriaGrades,
+    instructorProgressionApproved,
     lessonWillProceed,
     selectedCourse,
     selectedLesson,
     trainingRecords,
   ]);
 
-  const nextLessonForRecord = trainingSettings.nextLessonRule === 'manual' && !(canProceedWithCarryForward && proceedWithCarryForward)
+  const nextLessonForRecord = trainingSettings.nextLessonRule === 'manual' && !instructorProgressionApproved
     ? ''
     : lessonWillProceed
       ? consecutivePassReadiness.blocked || twoOccasionReadiness.blocked
@@ -634,13 +732,22 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
         ? (selectedLesson.name || selectedLesson.sequenceTitle || 'Repeat current lesson')
         : '';
 
+  // Keep an explicit override editable, but do not ask for approval when the
+  // assessment already recommends advancing without one.
+  const showProceedToNextLesson = canProceedWithCarryForward && (
+    proceedWithCarryForward ||
+    !lessonWillProceed ||
+    consecutivePassReadiness.blocked ||
+    twoOccasionReadiness.blocked
+  );
+
   const selectedCourseRequiresAck = Boolean(
     trainingSettings.forceStudentAcknowledgementForAllCourses ||
     selectedCourse?.requiresStudentAcknowledgement
   );
   const coursesWithLessons = useMemo(
-    () => courses.filter(course => course.status === 'published' && course.lessons.length > 0),
-    [courses]
+    () => courses.filter(course => course.status === 'published' && course.lessons.some(lesson => !isGroundSession || lesson.stage === 'ground')),
+    [courses, isGroundSession]
   );
   const activeEnrolledCourseIds = useMemo(
     () => new Set(activeStudentEnrolments.filter(enrolment => enrolment.status === 'active').map(enrolment => enrolment.courseId)),
@@ -683,12 +790,12 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
         })
       : course.lessons[0];
 
-    if (!lesson) return null;
+    if (!lesson || (isGroundSession && (lesson.stage !== 'ground' || lesson.isFlightTest))) return null;
     const previousLesson = previousRecord
       ? course.lessons.find(item => item.id === previousRecord.lessonId)
       : undefined;
     return { course, lesson, previousRecord, previousLesson };
-  }, [activeEnrolledCourseIds, activeStudentId, coursesWithLessons, enrolmentsLoading, trainingRecords]);
+  }, [activeEnrolledCourseIds, activeStudentId, coursesWithLessons, enrolmentsLoading, isGroundSession, trainingRecords]);
   const recommendedLessonBlockingDeficiencies = useMemo(() => {
     if (!recommendedLesson) return [];
     const gate = getTrainingDeficiencyGate(recommendedLesson.lesson);
@@ -722,10 +829,10 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
     () => users
       .filter(member => {
         const roles = member.roles?.length ? member.roles : [member.role];
-        return member.isActive !== false && roles.some(role => role === 'student' || role === 'pilot');
+        return member.isActive !== false && (!member.portalAccessScope || member.portalAccessScope === 'full') && (isCfi || roles.some(role => role === 'student' || role === 'pilot'));
       })
       .sort((a, b) => a.name.localeCompare(b.name)),
-    [users]
+    [users, isCfi]
   );
   const prefillDraftStudentFromBooking = useCallback(async () => {
     const requestId = ++draftStudentPrefillRequestRef.current;
@@ -789,7 +896,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
   }, [prefillDraftStudentFromBooking, showDraftComposer]);
   const draftRecords = useMemo(
     () => trainingRecords
-      .filter(record => record.status === 'draft' && !record.flightLogId && (canViewAllInstructorRecords || record.instructorId === user?.id))
+      .filter(record => record.status === 'draft' && !record.flightLogId && !record.groundSessionLogId && (canViewAllInstructorRecords || record.instructorId === user?.id))
       .sort((a, b) => b.date.getTime() - a.date.getTime()),
     [canViewAllInstructorRecords, trainingRecords, user?.id]
   );
@@ -839,15 +946,9 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
       })
     : [];
   const activeCandidate = activeLog ? users.find(member => member.id === activeLog.student_id) : undefined;
-  const activeIsInstructorCompliance = Boolean(
-    activeCandidate
-    && isCfi
-    && (
-      activeCandidate.role === 'instructor'
-      || activeCandidate.role === 'senior_instructor'
-      || activeCandidate.roles?.some(role => role === 'instructor' || role === 'senior_instructor')
-    )
-  );
+  const activeIsInstructorCompliance = Boolean(activeCandidate && isCfi
+    && activeCandidate.isActive !== false
+    && (!activeCandidate.portalAccessScope || activeCandidate.portalAccessScope === 'full'));
   const queueSubmit = useCallback((job: QueuedTrainingRecordSubmit) => {
     const next = enqueueTrainingRecordJob(readQueuedSubmits(), job);
     writeQueuedSubmits(next);
@@ -876,7 +977,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
       const { data: existingRecord, error: existingError } = await supabase
         .from('training_records')
         .select('id')
-        .eq('flight_log_id', job.recordData.flightLogId)
+        .eq(trainingLogLinkColumn(job.logKind), job.recordData.groundSessionLogId || job.recordData.flightLogId)
         .eq('course_id', job.recordData.courseId)
         .eq('lesson_id', job.recordData.lessonId)
         .maybeSingle();
@@ -919,7 +1020,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
     }
 
     if (job.shouldMarkRecorded) {
-      await markRecorded(job.flightLogId);
+      await markRecorded(job.flightLogId, job.logKind);
     }
 
     if (job.shouldNotifyStudent) {
@@ -989,6 +1090,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
   }, [clearDraft, refetch, submitQueuedJob]);
 
   async function attachReviewDraft(log: OutstandingFlightLog, review: FlightReviewRecord) {
+    if (log.log_kind === 'ground') return;
     if (attachingReviewId) return;
     setAttachingReviewId(review.id);
     try {
@@ -1014,6 +1116,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
     toast.remove();
     setActiveLog(log);
     setDraftSession(null);
+    setInstructorDraftId(undefined);
     setActiveDraftRecord(draftRecord ?? null);
     setActiveReviewRecordId(null);
     const draftKey = getDraftKey(user?.id, log.id);
@@ -1040,7 +1143,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
       setStep(draftRecord.lessonId ? 'form' : draftRecord.courseId ? 'lesson' : 'course');
       setProceedWithCarryForward(draftRecord.instructorProgressionApproved === true);
       setDraftSavedAt(null);
-      toast.success('Draft loaded. Review it, then submit to attach it to this flight.');
+      toast.success('Draft loaded. Review it, then submit to attach it to this session.');
     } else if (savedDraft) {
       try {
         const parsed = JSON.parse(savedDraft) as { form?: RecordFormState; step?: Step; savedAt?: string };
@@ -1064,26 +1167,28 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
         setProceedWithCarryForward(false);
       }
     } else {
-      setRecordEntryType(isCfi ? null : 'lesson');
+      setRecordEntryType(canChooseReviewRecord && log.log_kind !== 'ground' ? null : 'lesson');
       setForm({ ...emptyForm(), formalBriefing: trainingSettings.defaultFormalBriefing });
-      setStep(isCfi ? 'action' : 'course');
+      setStep(canChooseReviewRecord && log.log_kind !== 'ground' ? 'action' : 'course');
       setProceedWithCarryForward(false);
       setDraftSavedAt(null);
     }
+    if (log.log_kind === 'ground') setRecordEntryType('lesson');
     setCommentCleanupOriginal(null);
   }
 
-  function openDraftSession(record?: typeof trainingRecords[number]) {
-    const student = users.find(member => member.id === (record?.studentId || draftStudentId));
+  function openDraftSession(record?: typeof trainingRecords[number], recovered?: LocalTrainingDraft, instructorDraft?: {id: string; candidateInstructorId: string}) {
+    const student = users.find(member => member.id === (recovered ? (deviceDraftStudentIds[recovered.key] || recovered.studentId) : (instructorDraft?.candidateInstructorId || record?.studentId || draftStudentId)));
     const aircraft = record?.aircraftId ? aircraftList.find(item => item.id === record.aircraftId) : undefined;
     if (!student?.id) {
       toast.error('Select a student before starting a draft');
       return;
     }
 
+    setInstructorDraftId(instructorDraft?.id);
     toast.remove();
-    const sessionId = record?.id ? `draft-record:${record.id}` : `draft-session:${Date.now()}`;
-    const startedAt = record?.date?.toISOString() || new Date().toISOString();
+    const sessionId = recovered?.sessionId || (record?.id ? `draft-record:${record.id}` : `draft-session:${Date.now()}`);
+    const startedAt = recovered?.startedAt || recovered?.savedAt || record?.date?.toISOString() || new Date().toISOString();
     setDraftSession({
       id: sessionId,
       studentId: student.id,
@@ -1109,7 +1214,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
       aircraft_type: record?.aircraftType || aircraft?.type || undefined,
     });
     setActiveDraftRecord(record ?? null);
-    setRecordEntryType(record ? (record.isFlightReview ? 'review_test' : 'lesson') : (isCfi ? null : 'lesson'));
+    setRecordEntryType(instructorDraft ? 'instructor_review' : record ? (record.isFlightReview ? 'review_test' : 'lesson') : (canChooseReviewRecord ? null : 'lesson'));
     setActiveReviewRecordId(null);
     setForm(record ? {
       ...emptyForm(),
@@ -1125,13 +1230,23 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
       flightReviewResult: record.flightReviewResult || 'not_assessed',
       flightReviewNotes: record.flightReviewNotes || '',
     } : { ...emptyForm(), formalBriefing: trainingSettings.defaultFormalBriefing });
-    setStep(record ? (record.lessonId ? 'form' : record.courseId ? 'lesson' : 'course') : (isCfi ? 'action' : 'course'));
+    setStep(record ? (record.lessonId ? 'form' : record.courseId ? 'lesson' : 'course') : (canChooseReviewRecord ? 'action' : 'course'));
     setProceedWithCarryForward(record?.instructorProgressionApproved === true);
     setCommentCleanupOriginal(null);
     setDraftSavedAt(record ? record.date : null);
+    if (recovered) {
+      setDeviceDrafts(null);
+      setForm({ ...emptyForm(), ...recovered.form } as RecordFormState);
+      setRecordEntryType('lesson');
+      setStep(recovered.step);
+      setProceedWithCarryForward(recovered.proceedWithCarryForward);
+      setDraftSavedAt(recovered.savedAt ? new Date(recovered.savedAt) : null);
+      toast.success('Device draft recovered. Review it and save it to the portal.');
+    }
   }
 
   function closePanel() {
+    setInstructorDraftId(undefined);
     setRetestOffer(null);
     setActiveLog(null);
     setActiveDraftRecord(null);
@@ -1215,6 +1330,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
     const targetCourseId = courseIdOverride || form.courseId;
     const course = courses.find(c => c.id === targetCourseId);
     const lesson = course?.lessons.find(l => l.id === lessonId);
+    if (isGroundSession && (!lesson || lesson.stage !== 'ground' || lesson.isFlightTest)) return;
     const studentPreviousRecords = activeStudentId && course
       ? trainingRecords.filter(record => record.studentId === activeStudentId && record.courseId === course.id && record.status !== 'draft')
       : [];
@@ -1261,17 +1377,14 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
     setActiveReviewRecordId(null);
     if (type === 'lesson') {
       const savedCourse = courses.find(course => course.id === form.courseId);
-      const savedLesson = savedCourse?.lessons.find(lesson => lesson.id === form.lessonId);
-
-      if (!savedCourse) {
+      const nextStep = lessonEntryStep(savedCourse, form.lessonId);
+      if (nextStep === 'course') {
         setForm(current => ({ ...current, courseId: '', lessonId: '' }));
-        setStep('course');
-      } else if (!savedLesson) {
-        setForm(current => ({ ...current, lessonId: '' }));
-        setStep('lesson');
-      } else {
-        setStep('form');
+      } else if (nextStep === 'lesson') {
+        setForm(current => ({ ...current, lessonId: '', isFlightReview: false, flightReviewResult: 'not_assessed', flightReviewNotes: '' }));
+        setProceedWithCarryForward(false);
       }
+      setStep(nextStep);
     } else {
       setStep('action');
     }
@@ -1310,8 +1423,8 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
     }
 
     const template = flightReviews.templates.find(item => item.id === templateId);
-    const previous = !fullTest && template?.configuration.review_type === 'raaus_rpc_flight_test'
-      ? recentRpcRetest(flightReviews.records, activeStudentId, format(isDraftSession ? new Date() : new Date(activeLog.start_time), 'yyyy-MM-dd'), isDraftSession ? undefined : activeLog.id) : undefined;
+    const previous = !fullTest && isRaausFlightTest(template?.configuration.review_type)
+      ? recentRpcRetest(flightReviews.records, activeStudentId, format(isDraftSession ? new Date() : new Date(activeLog.start_time), 'yyyy-MM-dd'), isDraftSession ? undefined : activeLog.id, template?.configuration.review_type) : undefined;
     if (previous && userCanConductReview(user, previous.templateSnapshot.review_configuration?.allowed_reviewer_roles)) {
       setRetestOffer({ templateId, previousId: previous.id });
       return;
@@ -1370,19 +1483,20 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
     }
   }
 
-  async function continueOfferedRetest() {
-    if (!retestOffer || !activeLog) return;
+  async function continueOfferedRetest(previousId = retestOffer?.previousId) {
+    if (!previousId || !activeLog) return;
     setStartingReview(true);
     try {
-      const existing = flightReviews.records.find(item => item.retestOfId === retestOffer.previousId && ['draft', 'in_progress'].includes(item.status));
+      const existing = flightReviews.records.find(item => item.retestOfId === previousId && ['draft', 'in_progress'].includes(item.status));
       if (existing?.flightLogId && (isDraftSession || existing.flightLogId !== activeLog.id)) {
         toast.error('An unfinished retest is already attached to another flight. Open it from Reviews & Tests.');
         return;
       }
-      const id = await flightReviews.startRetest(retestOffer.previousId);
+      const id = await flightReviews.startRetest(previousId);
       if (!isDraftSession) await flightReviews.updateReview(id, { flightLogId: activeLog.id });
       else if (activeDraftRecord?.id && !existing?.sourceTrainingRecordId) await flightReviews.updateReview(id, { sourceTrainingRecordId: activeDraftRecord.id });
       setRetestOffer(null);
+      setRecordEntryType('review_test');
       setActiveReviewRecordId(id);
     } catch (error) { toast.error((error as { message?: string })?.message || 'Could not start partial retest'); }
     finally { setStartingReview(false); }
@@ -1397,6 +1511,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
         updatedBy: user.id,
       });
       setActiveReviewRecordId(null);
+      await refetchTrainingRecords();
     } finally {
       setStartingReview(false);
     }
@@ -1538,8 +1653,8 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
 
   useEffect(() => {
     if (!popupOnly || loading || popupRequestHandled) return;
-    const requestedLog = requestedFlightLogId
-      ? outstandingLogs.find(log => log.id === requestedFlightLogId)
+    const requestedLog = (requestedGroundSessionLogId || requestedFlightLogId)
+      ? outstandingLogs.find(log => log.id === (requestedGroundSessionLogId || requestedFlightLogId))
       : outstandingLogs.find(log => log.instructor_id === user?.id) ?? outstandingLogs[0];
 
     setPopupRequestHandled(true);
@@ -1548,7 +1663,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
     } else {
       setPopupRequestMissing(true);
     }
-  }, [loading, outstandingLogs, popupOnly, popupRequestHandled, requestedFlightLogId, user?.id]);
+  }, [loading, outstandingLogs, popupOnly, popupRequestHandled, requestedFlightLogId, requestedGroundSessionLogId, user?.id]);
 
   useEffect(() => {
     if (!activeLog || typeof window === 'undefined') return undefined;
@@ -1576,12 +1691,13 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
         step,
         proceedWithCarryForward,
         savedAt: savedAt.toISOString(),
+        session: draftSession || undefined,
       }));
       setDraftSavedAt(savedAt);
     }, 350);
 
     return () => window.clearTimeout(timeout);
-  }, [activeLog, form, proceedWithCarryForward, step, user]);
+  }, [activeLog, draftSession, form, proceedWithCarryForward, step, user]);
 
   const buildSubmitJob = (): QueuedTrainingRecordSubmit | null => {
     if (!activeLog || !user || !selectedLesson) return null;
@@ -1602,26 +1718,25 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
       courseTitle: selectedCourse?.title,
       lessonTitle: selectedLesson.name || selectedLesson.sequenceTitle,
       flightLogId: activeLog.id,
+      logKind: activeLog.log_kind,
       recordData: {
         studentId: activeLog.student_id,
-        flightLogId: activeLog.id,
+        ...trainingRecordLogFields(activeLog),
         bookingId: activeLog.booking_id,
         courseId: form.courseId,
         lessonId: form.lessonId,
         date: new Date(activeLog.start_time).toISOString(),
         aircraftId: activeLog.aircraft_id,
-        aircraftType: activeLog.aircraft_type ?? aircraft?.type ?? 'single-engine',
-        registration: activeLog.aircraft_registration ?? aircraft?.registration ?? '',
-        instructorId: user.id,
-        dualTimeMin: Math.round((activeLog.dual_time ?? 0) * 60),
-        soloTimeMin: Math.round((activeLog.solo_time ?? 0) * 60),
+        aircraftType: isGroundSession ? '' : activeLog.aircraft_type ?? aircraft?.type ?? 'single-engine',
+        registration: isGroundSession ? '' : activeLog.aircraft_registration ?? aircraft?.registration ?? '',
+        instructorId: isGroundSession ? activeLog.instructor_id : user.id,
         comments: form.flightComments,
         briefingComments: form.briefingComments,
         formalBriefing: form.formalBriefing,
         criteriaGrades,
         lessonCodes: selectedLesson.sequenceCode ? [selectedLesson.sequenceCode] : [],
         nextLesson: nextLessonForRecord,
-        instructorProgressionApproved: canProceedWithCarryForward && proceedWithCarryForward,
+        instructorProgressionApproved: instructorProgressionApproved,
         status: selectedCourseRequiresAck ? 'submitted' : 'locked',
         studentAck: false,
         studentComments: '',
@@ -1652,12 +1767,16 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
 
   async function handleSubmit() {
     if (!activeLog || !user) return;
+    if (isGroundSession && (selectedLesson?.stage !== 'ground' || selectedLesson?.isFlightTest)) {
+      toast.error('Select a ground lesson for this ground session');
+      return;
+    }
     if (!form.courseId || !form.lessonId) {
       toast.error('Please select a course and lesson');
       return;
     }
     if (trainingSettings.requireFlightComments && !form.flightComments.trim()) {
-      toast.error('Flight comments are required');
+      toast.error(isGroundSession ? 'Ground lesson comments are required' : 'Flight comments are required');
       return;
     }
     if (trainingSettings.requireBriefingCommentsWhenFormal && form.formalBriefing && !form.briefingComments.trim()) {
@@ -1735,7 +1854,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
       criteriaGrades,
       lessonCodes: selectedLesson.sequenceCode ? [selectedLesson.sequenceCode] : [],
       nextLesson: nextLessonForRecord,
-      instructorProgressionApproved: canProceedWithCarryForward && proceedWithCarryForward,
+      instructorProgressionApproved: instructorProgressionApproved,
       status: 'draft' as const,
       studentAck: false,
       studentComments: '',
@@ -1762,6 +1881,8 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
         });
         await refetchDeficiencies();
       }
+      clearDraft(activeLog.id);
+      setDeviceDrafts(null);
       toast.success('Training record draft saved. Attach it to the logged flight when you are back.');
       closePanel();
     } catch (error) {
@@ -1778,12 +1899,12 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
   if (loading) {
     if (popupOnly) {
       return (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Loading outstanding record">
+        <KeyboardDialogFrame className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Loading outstanding record">
           <div className="flex items-center gap-3 rounded-2xl bg-white px-6 py-5 text-sm font-semibold text-slate-700 shadow-2xl dark:bg-[#171a21] dark:text-slate-100">
             <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
             Loading outstanding record...
           </div>
-        </div>
+        </KeyboardDialogFrame>
       );
     }
     return (
@@ -1800,14 +1921,14 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
 
   if (popupOnly && popupRequestMissing) {
     return (
-      <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Outstanding record unavailable">
+      <KeyboardDialogFrame className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Outstanding record unavailable">
         <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl dark:border-[#363b45] dark:bg-[#171a21]">
           <CheckCircle className="mx-auto h-10 w-10 text-emerald-500" />
           <h2 className="mt-3 text-lg font-bold text-slate-950 dark:text-white">Record no longer outstanding</h2>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">It may already have been completed, dismissed, or reassigned.</p>
           <button type="button" onClick={onPopupClose} className="mt-5 min-h-11 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">Close</button>
         </div>
-      </div>
+      </KeyboardDialogFrame>
     );
   }
 
@@ -1837,7 +1958,21 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
     }] : []),
   ];
 
-  const renderRecordTypeSelector = (compact = false) => !isCfi || compact ? null : (
+  const eligibleContinuations = activeLog && !isGroundSession && !reviewForActiveFlight && activeStudentId
+    ? availableReviewTemplates.filter(template => isRaausFlightTest(template.configuration.review_type)).flatMap(template => {
+        const previous = recentRpcRetest(flightReviews.records, activeStudentId, format(isDraftSession ? new Date() : new Date(activeLog.start_time), 'yyyy-MM-dd'), isDraftSession ? undefined : activeLog.id, template.configuration.review_type);
+        return previous && userCanConductReview(user, previous.templateSnapshot.review_configuration?.allowed_reviewer_roles) ? [{ template, previous }] : [];
+      }) : [];
+  const continuationOffers = eligibleContinuations.map(({ template, previous }) => (
+    <RpcRetestOffer key={previous.id} reviewType={previous.reviewType} previousDate={previous.reviewDate}
+      originalDate={flightReviews.records.find(item => item.id === previous.retestRootId)?.reviewDate || previous.reviewDate}
+      busy={startingReview} onContinue={() => void continueOfferedRetest(previous.id)}
+      onFull={() => { setRecordEntryType('review_test'); void handleStartReview(template.id, true); }} />
+  ));
+
+  const renderRecordTypeSelector = (compact = false) => !canChooseReviewRecord || compact || isGroundSession ? null : (
+    <>
+    {continuationOffers}
     <div className={`grid min-w-0 gap-2 ${recordTypeOptions.length === 3 ? 'md:grid-cols-3' : 'sm:grid-cols-2'}`}>
       {recordTypeOptions.map(option => {
         const Icon = option.icon;
@@ -1865,11 +2000,12 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
         );
       })}
     </div>
+    </>
   );
 
   return (
     <div className={popupOnly ? 'contents' : 'flex h-full min-w-0 flex-col gap-4 p-3 sm:p-6'}>
-      <header className={`${popupOnly ? 'hidden' : ''} overflow-hidden rounded-2xl border border-slate-200 bg-gradient-to-r from-slate-950 via-blue-950 to-slate-900 text-white shadow-sm dark:border-blue-400/20`}>
+      <header className={`${popupOnly ? 'hidden' : ''} rounded-2xl border border-slate-200 bg-gradient-to-r from-slate-950 via-blue-950 to-slate-900 text-white shadow-sm dark:border-blue-400/20`}>
         <div className="flex min-w-0 flex-col gap-4 px-4 py-4 sm:px-5">
           <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-center gap-3">
@@ -1880,11 +2016,12 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
                 <p className="text-xs font-semibold uppercase tracking-wide text-blue-200">Training queue</p>
                 <h2 className="mt-0.5 text-2xl font-bold tracking-tight">Outstanding Records</h2>
                 <p className="mt-1 max-w-2xl text-sm leading-5 text-blue-100/80">
-                  Choose a lesson, review or test for each flight, or start an in-flight draft before take-off.
+                  Create lesson records for ground sessions and flights, or start a draft before training.
                 </p>
               </div>
             </div>
 
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <button
               type="button"
               onClick={toggleDraftComposer}
@@ -1898,6 +2035,15 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
               <Save className="h-4 w-4 shrink-0" />
               <span className="truncate">Make Draft</span>
             </button>
+            <div className="group relative w-full sm:w-auto">
+              <button type="button" onClick={checkDeviceDrafts} aria-describedby="device-drafts-help" aria-controls="device-drafts-results" aria-expanded={deviceDrafts !== null} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-blue-300/50 px-4 py-2.5 text-sm font-semibold text-blue-50 hover:bg-white/10">
+                <RotateCcw className="h-4 w-4 shrink-0" /> Check this device for drafts
+              </button>
+              <span id="device-drafts-help" role="tooltip" className="pointer-events-none absolute bottom-full right-0 z-50 mb-2 hidden w-72 max-w-full rounded-lg bg-white p-3 text-xs font-normal leading-5 text-gray-900 shadow-lg group-hover:block group-focus-within:block">
+                Find unfinished pre-flight drafts saved by your account in this browser on this device. Only drafts without an allocated student are shown initially. Choose Show all to include allocated drafts. Older copies may already be saved in the portal.
+              </span>
+            </div>
+            </div>
           </div>
 
           <div className={`grid min-w-0 gap-2 rounded-2xl bg-white/8 p-1.5 ring-1 ring-white/10 sm:grid-cols-2 ${
@@ -1929,6 +2075,74 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
       <div className={`grid min-h-0 min-w-0 gap-4 lg:gap-6 ${popupOnly ? 'contents' : 'grid-cols-1'}`}>
       {/* Left: list of outstanding flights */}
       <div className={`${popupOnly ? 'hidden' : 'flex'} min-w-0 flex-col gap-4 w-full`}>
+        {deviceDrafts !== null && createPortal(<KeyboardDialogFrame className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/50 p-3 sm:p-6" onClick={event => { if (event.target === event.currentTarget) setDeviceDrafts(null); }}>
+        <section id="device-drafts-results" role="dialog" aria-modal="true" aria-labelledby="device-drafts-title" onKeyDown={event => {
+          if (event.key !== 'Tab' || event.defaultPrevented) return;
+          const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="0"]')).filter(element => element.getClientRects().length > 0);
+          const first = controls[0];
+          const last = controls[controls.length - 1];
+          if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+          else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+        }} className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-xl border border-gray-200 bg-white p-4 shadow-xl dark:border-slate-700 dark:bg-[#171a21] sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 id="device-drafts-title" className="text-lg font-semibold text-gray-900 dark:text-gray-100">Drafts on this device</h3>
+            <button ref={deviceDraftCloseRef} type="button" onClick={() => setDeviceDrafts(null)} className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 dark:border-slate-600 dark:text-gray-200">Close</button>
+          </div>
+          {deletedDeviceDraftBatches.filter(batch => batch.userId === user?.id).map(batch => (
+            <div key={batch.id} role="status" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950 dark:border-blue-800 dark:bg-blue-950/30 dark:text-blue-100">
+              <div><p>{batch.backups.length} device {batch.backups.length === 1 ? 'draft deleted' : 'drafts deleted'}.</p><p className="mt-1 text-xs">Undo is available until you leave or refresh Outstanding Records.</p></div>
+              <button type="button" onClick={() => undoDeviceDraftDeletion(batch.id)} className="inline-flex items-center gap-2 rounded-lg border border-blue-300 px-3 py-2 font-semibold hover:bg-blue-100 dark:hover:bg-blue-900"><Undo2 className="h-4 w-4" /> Undo</button>
+            </div>
+          ))}
+          <div className="mt-3">
+            {allocatedDeviceDraftCount > 0 && <button type="button" onClick={() => { setShowAllDeviceDrafts(current => !current); setSelectedDeviceDraftKeys(new Set()); }} aria-pressed={showAllDeviceDrafts} className="rounded-lg border border-blue-300 px-3 py-2 text-sm font-semibold text-blue-700 dark:text-blue-200">
+              {showAllDeviceDrafts ? 'Show unallocated only' : 'Show all'}
+            </button>}
+          </div>
+          {deviceDrafts?.length === 0 && <p role="status" className="mt-3 text-sm text-gray-600 dark:text-gray-300">No pre-flight drafts were found here. Try the browser and device used to write the draft. Drafts already saved to the portal are listed under Make Draft.</p>}
+          {!showAllDeviceDrafts && allocatedDeviceDraftCount > 0 && <p role="status" className="mt-3 text-sm text-gray-600 dark:text-gray-300">
+            {visibleDeviceDrafts.length === 0 ? 'No unallocated drafts were found. ' : ''}{allocatedDeviceDraftCount} {allocatedDeviceDraftCount === 1 ? 'draft is' : 'drafts are'} already allocated to a student. Choose Show all to view them.
+          </p>}
+          {visibleDeviceDrafts.length > 0 && (
+            <div className="mt-3 space-y-3">
+              <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white p-3 dark:border-slate-700 dark:bg-[#171a21]">
+                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+                  <input type="checkbox" checked={selectedVisibleDeviceDrafts.length === visibleDeviceDrafts.length} ref={element => { if (element) element.indeterminate = selectedVisibleDeviceDrafts.length > 0 && selectedVisibleDeviceDrafts.length < visibleDeviceDrafts.length; }} onChange={event => setSelectedDeviceDraftKeys(event.target.checked ? new Set(visibleDeviceDrafts.map(draft => draft.key)) : new Set())} className="h-4 w-4 rounded border-gray-300" />
+                  Select all shown
+                </label>
+                <button type="button" disabled={selectedVisibleDeviceDrafts.length === 0} onClick={() => deleteDeviceDrafts(selectedVisibleDeviceDrafts)} className="inline-flex items-center gap-2 rounded-lg border border-red-300 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950/30"><Trash2 className="h-4 w-4" /> Delete selected ({selectedVisibleDeviceDrafts.length})</button>
+              </div>
+              <p role="status" className="text-sm text-gray-600 dark:text-gray-300">Showing {visibleDeviceDrafts.length} {showAllDeviceDrafts ? 'device' : 'unallocated'} {visibleDeviceDrafts.length === 1 ? 'draft' : 'drafts'}. Older copies may already have been saved to the portal. Review the details before saving another record.</p>
+              {visibleDeviceDrafts.map(draft => {
+                const course = courses.find(item => item.id === draft.form.courseId);
+                const lesson = course?.lessons.find(item => item.id === draft.form.lessonId);
+                const comments = [draft.form.briefingComments, draft.form.flightComments].filter(value => typeof value === 'string' && value.trim()).join(' — ');
+                return <div key={draft.key} className="rounded-lg border border-gray-200 p-3 dark:border-slate-700">
+                  <label className="flex items-start gap-2 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                    <input type="checkbox" checked={selectedDeviceDraftKeys.has(draft.key)} onChange={event => {
+                      const checked = event.target.checked;
+                      setSelectedDeviceDraftKeys(current => { const next = new Set(current); if (checked) next.add(draft.key); else next.delete(draft.key); return next; });
+                    }} className="mt-0.5 h-4 w-4 shrink-0 rounded border-gray-300" />
+                    <span>{lesson?.name || lesson?.sequenceTitle || course?.title || 'Unfinished lesson draft'}</span>
+                  </label>
+                  <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">{draft.savedAt ? `Saved on this device ${format(new Date(draft.savedAt), 'd MMM yyyy, h:mm a')}` : 'Saved time unavailable'}</p>
+                  {comments && <p className="mt-2 whitespace-pre-wrap text-sm text-gray-700 dark:text-gray-200">{comments.slice(0, 400)}{comments.length > 400 ? '…' : ''}</p>}
+                  <label className="mt-3 block text-sm text-gray-700 dark:text-gray-200">
+                    {draft.studentId ? 'Student / pilot' : 'Student was not stored with this older draft — select who it belongs to'}
+                    <SearchableSelect value={deviceDraftStudentIds[draft.key] || draft.studentId || ''} onChange={event => setDeviceDraftStudentIds(current => ({ ...current, [draft.key]: event.target.value }))} className="mt-1 w-full rounded-lg border border-gray-300 bg-white p-2 text-gray-900 dark:bg-slate-900 dark:text-gray-100">
+                      <option value="">Select student/pilot</option>
+                      {studentOptions.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
+                    </SearchableSelect>
+                  </label>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <button type="button" disabled={!(deviceDraftStudentIds[draft.key] || draft.studentId)} onClick={() => openDraftSession(undefined, draft)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Recover draft</button>
+                    <button type="button" onClick={() => deleteDeviceDrafts([draft])} className="inline-flex items-center gap-2 rounded-lg border border-red-300 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950/30"><Trash2 className="h-4 w-4" /> Delete draft</button>
+                  </div>
+                </div>;
+              })}
+            </div>
+          )}
+        </section></KeyboardDialogFrame>, document.body)}
         {showDraftComposer && (
         <div className="rounded-xl border border-blue-200 bg-gradient-to-br from-blue-50 to-white p-4 shadow-sm dark:border-blue-400/25 dark:from-blue-950/25 dark:to-[#171a21]">
           <div className="flex items-start gap-3">
@@ -2035,6 +2249,13 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
         </div>
         )}
 
+        {isCfi && instructorReviews.records.some(record => record.status === 'draft' && record.examinerCfiId === user?.id && !record.flightLogId) && <section className="rounded-xl border border-cyan-200 bg-white p-4">
+          <h3 className="font-semibold text-cyan-900">Instructor review drafts</h3>
+          <div className="mt-2 space-y-2">{instructorReviews.records.filter(record => record.status === 'draft' && record.examinerCfiId === user?.id && !record.flightLogId).map(record =>
+            <button key={record.id} type="button" onClick={() => openDraftSession(undefined, undefined, record)} className="block w-full rounded border p-3 text-left hover:bg-cyan-50">
+              {users.find(member => member.id === record.candidateInstructorId)?.name || 'Portal user'} — {record.checkType === 'renewal' ? 'Instructor renewal' : 'S&P'} — {record.checkDate}
+            </button>)}</div>
+        </section>}
         {reviewDrafts.error && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Review drafts could not be loaded. <button type="button" className="underline" onClick={() => void reviewDrafts.refetch()}>Retry</button></p>}
         {queueView !== 'dismissed' && visibleOutstandingLogs.length === 0 ? (
           <div className="bg-white rounded-xl border border-gray-200 p-8 text-center dark:border-[#2c2f36] dark:bg-[#171a21] sm:p-12">
@@ -2053,9 +2274,13 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
             const isActive = activeLog?.id === log.id;
             const expanded = expandedLogs.has(log.id);
             const flightDate = new Date(log.start_time);
-            const durationH = ((log.dual_time ?? 0) + (log.solo_time ?? 0)).toFixed(1);
-            const matchingReviews = reviewDrafts.records.filter(review => review.candidateId === log.student_id && !review.flightLogId && userCanConductReview(user, review.templateSnapshot.review_configuration?.allowed_reviewer_roles));
-            const matchingDrafts = (draftRecordsByStudent.get(log.student_id) ?? []).filter(record => !reviewDrafts.records.some(review => review.sourceTrainingRecordId === record.id));
+            const durationH = (log.log_kind === 'ground' ? (log.ground_minutes ?? 0) / 60 : (log.dual_time ?? 0) + (log.solo_time ?? 0)).toFixed(1);
+            const matchingReviews = log.log_kind === 'ground' ? [] : reviewDrafts.records.filter(review => review.candidateId === log.student_id && !review.flightLogId && userCanConductReview(user, review.templateSnapshot.review_configuration?.allowed_reviewer_roles));
+            const matchingInstructorDrafts = isCfi && log.log_kind !== 'ground' && log.instructor_id === user?.id
+              ? instructorReviews.records.filter(record => record.status === 'draft'
+                && record.candidateInstructorId === log.student_id && record.examinerCfiId === user?.id
+                && (!record.flightLogId || record.flightLogId === log.id)) : [];
+            const matchingDrafts = (draftRecordsByStudent.get(log.student_id) ?? []).filter(record => (log.log_kind !== 'ground' || (!record.isFlightReview && allCourses.find(c => c.id === record.courseId)?.lessons.find(l => l.id === record.lessonId)?.stage === 'ground')) && !reviewDrafts.records.some(review => review.sourceTrainingRecordId === record.id));
             const isMine = log.instructor_id === user?.id;
             const candidate = users.find(member => member.id === log.student_id);
             const isInstructorCandidate = Boolean(
@@ -2152,6 +2377,21 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
                       <ChevronRight className="h-4 w-4" />
                     </button>
                   </div>
+                  {matchingInstructorDrafts.length > 0 && (
+                    <div className="mt-3 space-y-2 rounded-lg border border-cyan-200 bg-cyan-50 p-3 dark:border-cyan-400/20 dark:bg-cyan-950/20">
+                      <p className="text-xs font-semibold text-cyan-900 dark:text-cyan-100">Saved instructor reviews for this flight</p>
+                      {matchingInstructorDrafts.map(draft => (
+                        <button key={draft.id} type="button" onClick={() => {
+                          openLog(log);
+                          setInstructorDraftId(draft.id);
+                          setRecordEntryType('instructor_review');
+                        }} className="flex w-full flex-wrap items-center justify-between gap-2 rounded-md bg-white p-3 text-left text-sm text-cyan-950 dark:bg-slate-900 dark:text-cyan-100">
+                          <span>{draft.checkType === 'renewal' ? 'Instructor renewal' : 'S&P check'} · {draft.checkDate}</span>
+                          <span className="font-semibold">Use saved instructor draft</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {matchingReviews.length > 0 && (
                     <div className="mt-3 space-y-2 rounded-lg border border-blue-100 bg-blue-50 p-3 dark:border-blue-400/20 dark:bg-blue-950/20">
                       <p className="text-xs font-semibold text-blue-900 dark:text-blue-100">Review / test drafts available for this member</p>
@@ -2217,7 +2457,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
           <div className="rounded-xl border border-gray-200 bg-white p-8 text-center shadow-sm dark:border-[#2c2f36] dark:bg-[#171a21]">
             <Undo2 className="mx-auto mb-3 h-10 w-10 text-gray-300 dark:text-gray-600" />
             <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">No restorable records</h3>
-            <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">No logged flights are currently marked as no record needed.</p>
+            <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">No logged sessions are currently marked as no record needed.</p>
           </div>
         )}
 
@@ -2360,7 +2600,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
       )}
 
       {activeLog && recordEntryType === 'instructor_review' && activeIsInstructorCompliance && activeCandidate && user && (
-        <div
+        <KeyboardDialogFrame
           className="fixed inset-0 z-[110] space-y-3 overflow-y-auto bg-slate-950/65 p-2 backdrop-blur-sm sm:p-4 lg:p-6 [&>*]:mx-auto [&>*]:w-full [&>*]:max-w-6xl"
           role="dialog"
           aria-modal="true"
@@ -2371,16 +2611,21 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
             <RotateCcw className="h-3.5 w-3.5" /> Change record type
           </button>
           <InstructorComplianceRecordForm
+            key={`${activeLog.id}:${instructorDraftId || "new"}`}
             flightLog={activeLog}
+            isDraftSession={isDraftSession}
+            initialDraftId={instructorDraftId}
+            availableFlights={outstandingLogs}
+            onDraftSaved={instructorReviews.refetch}
             candidate={activeCandidate}
             examiner={user}
             onClose={closePanel}
-            onCompleted={async () => {
-              await markRecorded(activeLog.id);
+            onCompleted={async (flightLogId) => {
+              await markRecorded(flightLogId);
               await refetch();
             }}
           />
-        </div>
+        </KeyboardDialogFrame>
       )}
       {activeLog && recordEntryType === 'review_test' && !activeReviewRecord && (
         <section
@@ -2460,6 +2705,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
                 </div>
               ) : (
                 <div className="space-y-3">
+                  {continuationOffers}
                   <div className="grid gap-3 xl:grid-cols-2">
                   {availableReviewTemplates.map(template => (
                     <button
@@ -2488,7 +2734,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
         </section>
       )}
       {activeLog && recordEntryType === 'lesson' && (
-        <div
+        <KeyboardDialogFrame
           className="fixed inset-0 z-[110] overflow-y-auto bg-slate-950/65 p-2 backdrop-blur-sm sm:p-4 lg:p-6 [&>*]:mx-auto [&>*]:w-full [&>*]:max-w-6xl"
           role="dialog"
           aria-modal="true"
@@ -2500,15 +2746,15 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
             <div className="flex items-start justify-between gap-3 border-b border-gray-200 bg-gray-50 px-4 py-4 dark:border-[#2c2f36] dark:bg-[#11141a] sm:px-6">
               <div className="min-w-0">
                 <h3 className="font-semibold text-gray-900 dark:text-gray-100">
-                  {isDraftSession ? 'In-flight Draft Record' : activeDraftRecord ? 'Attach Draft Training Record' : 'Training Record'}
+                  {isDraftSession ? 'Draft Training Record' : activeDraftRecord ? 'Attach Draft Training Record' : isGroundSession ? 'Ground Lesson Record' : 'Training Record'}
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
                   <StudentFileLink studentId={activeLog.student_id} name={activeLog.student_name || 'Unknown member'} />
-                  {' '}&middot; {isDraftSession ? 'Started' : 'Flight'} {format(new Date(activeLog.start_time), 'd MMM yyyy')}
+                  {' '}&middot; {isDraftSession ? 'Started' : isGroundSession ? 'Ground session' : 'Flight'} {format(new Date(activeLog.start_time), 'd MMM yyyy')}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                {isCfi && (
+                {canChooseReviewRecord && !isGroundSession && (
                   <button type="button" onClick={handleChangeRecordType} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50 dark:text-blue-200 dark:hover:bg-blue-950/30">
                     <RotateCcw className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">Change type</span>
@@ -2579,7 +2825,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
               {/* Step: course selection */}
               {step === 'course' && (
                 <div>
-                  <p className="text-sm font-medium text-gray-700 mb-4">Which course was this flight for?</p>
+                  <p className="text-sm font-medium text-gray-700 mb-4">Which course was this session for?</p>
                   {recommendedLesson && (
                     <button
                       type="button"
@@ -2661,6 +2907,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
                   <p className="text-xs text-gray-400 mb-4">{selectedCourse.title}</p>
                   <div className="space-y-2">
                     {selectedCourse.lessons.map((lesson, idx) => {
+                      if (isGroundSession && (lesson.stage !== 'ground' || lesson.isFlightTest)) return null;
                       const gate = getTrainingDeficiencyGate(lesson);
                       const blockingCount = gate
                         ? selectedCourseOpenDeficiencies.filter(deficiency => deficiency.stage === gate).length
@@ -2694,9 +2941,12 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
               {/* Step: form */}
               {step === 'form' && selectedLesson?.flightReviewTemplateId && (
                 <div className="rounded-xl border border-blue-200 bg-blue-50 p-5">
-                  <h3 className="font-semibold text-blue-950">RAAus RPC Flight Test</h3>
+                  <button type="button" onClick={() => setStep('lesson')} className="mb-4 flex items-center gap-1 text-sm font-semibold text-blue-700 hover:text-blue-900">
+                    <ChevronRight className="h-3.5 w-3.5 rotate-180" /> Choose a different lesson
+                  </button>
+                  <h3 className="font-semibold text-blue-950">{selectedLesson.name || selectedLesson.sequenceTitle}</h3>
                   <p className="mt-2 text-sm text-blue-900">This lesson uses the RPC review form. Its submitted outcome will appear in this course and Reviews &amp; Tests.</p>
-                  <button type="button" disabled={startingReview} onClick={() => { setRecordEntryType('review_test'); void handleStartReview(selectedLesson.flightReviewTemplateId!); }} className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white">Open RPC flight test form</button>
+                  <button type="button" disabled={startingReview} onClick={() => { setRecordEntryType('review_test'); void handleStartReview(selectedLesson.flightReviewTemplateId!); }} className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white">Open review or test form</button>
                 </div>
               )}
               {step === 'form' && selectedCourse && selectedLesson && !selectedLesson.flightReviewTemplateId && (
@@ -2786,7 +3036,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
                   {/* Flight Comments */}
                   <div>
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                      <label className="block text-sm font-semibold text-gray-800 dark:text-gray-100">Flight Comments</label>
+                      <label className="block text-sm font-semibold text-gray-800 dark:text-gray-100">{isGroundSession ? 'Ground Lesson Comments' : 'Flight Comments'}</label>
                       <div className="flex items-center gap-2">
                         {commentCleanupOriginal !== null && (
                           <button
@@ -2805,7 +3055,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
                           disabled={commentCleanupLoading !== null || !form.flightComments.trim()}
                           className="inline-flex h-8 items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-blue-400/40 dark:bg-blue-950/50 dark:text-blue-200 dark:hover:bg-blue-900/60"
                           title="Fix grammar with AI"
-                          aria-label="Fix flight comment grammar with AI"
+                          aria-label="Fix lesson comment grammar with AI"
                         >
                           {commentCleanupLoading === 'grammar' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
                           Grammar
@@ -2816,7 +3066,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
                           disabled={commentCleanupLoading !== null || !form.flightComments.trim()}
                           className="inline-flex h-8 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-emerald-400/40 dark:bg-emerald-950/50 dark:text-emerald-200 dark:hover:bg-emerald-900/60"
                           title="Rewrite for readability without adding facts"
-                          aria-label="Rewrite flight comments for readability with AI"
+                          aria-label="Rewrite lesson comments for readability with AI"
                         >
                           {commentCleanupLoading === 'readability' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BookOpen className="h-3.5 w-3.5" />}
                           Rewrite
@@ -3349,7 +3599,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
                         {twoOccasionReadiness.missing.length > 4 ? ` and ${twoOccasionReadiness.missing.length - 4} more` : ''}.
                       </p>
                     )}
-                    {canProceedWithCarryForward && (
+                    {showProceedToNextLesson && (
                       <label className="mt-3 flex cursor-pointer items-center gap-3 border-t border-current/15 pt-3 font-semibold">
                         <input
                           type="checkbox"
@@ -3357,7 +3607,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
                           onChange={event => setProceedWithCarryForward(event.target.checked)}
                           className="h-4 w-4 rounded border-amber-300 text-blue-600 focus:ring-blue-500"
                         />
-                        <span>Proceed to next lesson anyway</span>
+                        <span>Proceed to next lesson</span>
                       </label>
                     )}
                   </div>
@@ -3452,7 +3702,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
                     </div>
                     <p className="text-xs text-gray-400 text-center mt-2">
                       {isDraftSession
-                        ? 'Drafts stay hidden from the student until they are attached to a logged flight and submitted.'
+                        ? 'Drafts stay hidden from the student until they are attached to a logged session and submitted.'
                         : selectedCourseRequiresAck
                         ? 'The student will be asked to acknowledge this record.'
                         : 'This course does not require acknowledgement; the record will lock on submit.'}
@@ -3462,18 +3712,18 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
               )}
             </div>
           </div>
-        </div>
+        </KeyboardDialogFrame>
       )}
       </div>
       {retestOffer && activeLog && (() => {
         const previous = flightReviews.records.find(item => item.id === retestOffer.previousId);
         if (!previous) return null;
-        return <div role="dialog" aria-modal="true" aria-label="Choose RPC test pathway" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-4">
+        return <KeyboardDialogFrame role="dialog" aria-modal="true" aria-label="Choose RPC test pathway" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-4">
           <div className="w-full max-w-xl rounded-xl bg-white p-4 dark:bg-slate-900">
-            <RpcRetestOffer previousDate={previous.reviewDate} originalDate={flightReviews.records.find(item => item.id === previous.retestRootId)?.reviewDate || previous.reviewDate} busy={startingReview} onContinue={() => void continueOfferedRetest()} onFull={() => { const id = retestOffer.templateId; setRetestOffer(null); void handleStartReview(id, true); }} />
+            <RpcRetestOffer reviewType={previous.reviewType} previousDate={previous.reviewDate} originalDate={flightReviews.records.find(item => item.id === previous.retestRootId)?.reviewDate || previous.reviewDate} busy={startingReview} onContinue={() => void continueOfferedRetest()} onFull={() => { const id = retestOffer.templateId; setRetestOffer(null); void handleStartReview(id, true); }} />
             <button type="button" disabled={startingReview} onClick={() => setRetestOffer(null)} className="mt-3 rounded-lg px-3 py-2 text-sm text-slate-700 dark:text-slate-200">Cancel</button>
           </div>
-        </div>;
+        </KeyboardDialogFrame>;
       })()}
       {activeReviewRecord && activeLog && user && canConductActiveReview && (
         <FlightReviewRecordEditor
@@ -3504,6 +3754,10 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
               ? { ...input, flightLogId: activeLog.id }
               : input;
             const updated = await flightReviews.updateReview(id, updateInput);
+            if (input.status === 'cancelled') {
+              closePanel();
+              await refetchTrainingRecords();
+            }
             if (isFinalFlightReviewOutcome(input.status)) {
               if (!isDraftSession) await markRecorded(activeLog.id);
               closePanel();

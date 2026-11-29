@@ -182,6 +182,43 @@ const sendBrevoEmail = async ({
   }
 };
 
+async function processParticipantEmails(admin: any, businessName: string, replyToEmail: string) {
+  const { data: deliveries, error } = await admin.rpc("claim_participant_booking_emails");
+  if (error) throw error;
+  for (const { delivery_id: id, attempt } of deliveries || []) {
+    const result: Record<string, unknown> = {};
+    try {
+      const { data: row, error: lookupError } = await admin.rpc("participant_booking_email_details", {
+        p_id: id, p_attempt: attempt,
+      }).maybeSingle();
+      if (lookupError) throw lookupError;
+      if (!row || !validEmail(row.email)) {
+        result.status = "suppressed";
+      } else {
+        const message = buildGuestBookingEmail({
+          kind: row.kind, startTime: row.start_time, endTime: row.end_time,
+          aircraftLabel: row.aircraft_label, instructorName: row.instructor_name,
+          location: row.location, businessName,
+        });
+        result.provider_message_id = await sendBrevoEmail({
+          to: validEmail(row.email), toName: row.recipient_name, ...message, replyToEmail, businessName,
+          headers: { idempotencyKey: id },
+        });
+        result.sent_at = new Date().toISOString();
+        result.status = "sent";
+      }
+    } catch (cause) {
+      result.status = attempt >= 5 ? "failed" : "pending";
+      result.next_attempt_at = new Date(Date.now() + guestBookingEmailRetryDelaySeconds(attempt) * 1000).toISOString();
+      result.last_error = clean(cause instanceof Error ? cause.message : cause);
+    }
+    const { error: saveError } = await admin.from("participant_booking_emails").update(result)
+      .eq("id", id).eq("attempts", attempt).eq("status", "processing");
+    if (saveError) throw saveError;
+  }
+  return deliveries?.length || 0;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeadersForRequest(req) });
@@ -492,8 +529,10 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  const participantClaimed = await processParticipantEmails(admin, businessName, replyToEmail);
   return json(req, {
     ok: true,
+    participantClaimed,
     claimed: (deliveries || []).length,
     sent,
     failed,

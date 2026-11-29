@@ -1,3 +1,4 @@
+import { useFinancialProviders } from '../../context/financialProviderState';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Clock3, Loader2, RefreshCw, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -54,6 +55,8 @@ const statusPillClass = (status: string) => {
 };
 
 export const XeroSyncQueueCard: React.FC = () => {
+  const { capabilities, loading: providersLoading, error: providerError } = useFinancialProviders();
+  const canSend = !providersLoading && !providerError && capabilities.billingActionsEnabled === true && capabilities.xero.postingAvailable;
   const [statusFilter, setStatusFilter] = useState<QueueStatus>('all');
   const [loading, setLoading] = useState(false);
   const [processingId, setProcessingId] = useState<string | null>(null);
@@ -61,6 +64,8 @@ export const XeroSyncQueueCard: React.FC = () => {
   const [queue, setQueue] = useState<XeroQueueItem[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  const busy = processingId !== null || retryingId !== null;
 
   const loadQueue = useCallback(async (status: QueueStatus) => {
     setLoading(true);
@@ -89,9 +94,10 @@ export const XeroSyncQueueCard: React.FC = () => {
   }, [loadQueue, statusFilter]);
 
   const processNext = async () => {
+    if (!canSend || busy || !window.confirm('Send the next pending job to Xero? This may create or update accounting records.')) return;
     setProcessingId('next');
     try {
-      const { data, error } = await supabase.functions.invoke<{ processed?: boolean; message?: string }>('xero-sync', {
+      const { data, error } = await supabase.functions.invoke<{ processed?: boolean; message?: string; result?: {needsReview?: boolean; deferred?: boolean; message?: string} }>('xero-sync', {
         body: { action: 'process-next' },
       });
       if (error) {
@@ -99,6 +105,10 @@ export const XeroSyncQueueCard: React.FC = () => {
       }
       if (!data?.processed) {
         toast(data?.message || 'No pending Xero sync work');
+      } else if (data.result?.needsReview) {
+        toast.error(data.result.message || 'This job needs review; it has not completed successfully.');
+      } else if (data.result?.deferred) {
+        toast(data.result.message || 'Delayed for a later retry; not completed yet.');
       } else {
         toast.success('Processed the next Xero queue item');
       }
@@ -113,15 +123,18 @@ export const XeroSyncQueueCard: React.FC = () => {
   };
 
   const processItem = async (queueId: string) => {
+    if (!canSend || busy || !window.confirm('Send this job to Xero? This may create or update accounting records.')) return;
     setProcessingId(queueId);
     try {
-      const { error } = await supabase.functions.invoke('xero-sync', {
+      const { data, error } = await supabase.functions.invoke('xero-sync', {
         body: { action: 'process-item', queueId },
       });
       if (error) {
         throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to process Xero queue item'));
       }
-      toast.success('Xero queue item processed');
+      if (data?.result?.needsReview) toast.error(data.result.message || 'This job needs review; it has not completed successfully.');
+      else if (data?.result?.deferred) toast(data.result.message || 'Delayed for a later retry; not completed yet.');
+      else toast.success('Xero queue item processed');
       await loadQueue(statusFilter);
     } catch (error: unknown) {
       console.error('Failed to process Xero queue item:', error);
@@ -133,10 +146,11 @@ export const XeroSyncQueueCard: React.FC = () => {
   };
 
   const retryItem = async (queueId: string) => {
+    if (!canSend || busy || !window.confirm('Have you resolved the issue and checked Xero for an existing result? This returns the job to the queue. Cancelled jobs and uncertain operations cannot be retried here.')) return;
     setRetryingId(queueId);
     try {
       const { error } = await supabase.functions.invoke('xero-sync', {
-        body: { action: 'retry-item', queueId },
+        body: { action: 'retry-item', queueId, confirm: true },
       });
       if (error) {
         throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to retry Xero queue item'));
@@ -190,15 +204,16 @@ export const XeroSyncQueueCard: React.FC = () => {
             <button
               type="button"
               onClick={processNext}
-              disabled={processingId === 'next'}
+              disabled={!canSend || busy || !(counts.pending > 0)}
               className="inline-flex items-center gap-2 rounded-md bg-gray-900 px-3 py-2 text-sm font-semibold text-white hover:bg-gray-800 disabled:opacity-60"
             >
               {processingId === 'next' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clock3 className="h-4 w-4" />}
-              Process next
+              Send next pending job
             </button>
           </div>
         </div>
 
+        {!canSend && <p role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Sending and retrying are disabled while billing or Xero posting is off, or its status cannot be confirmed. You can still review these jobs. Contact jobs are customer-detail work, not invoices or amounts owed.</p>}
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {summary.map(item => (
             <div key={item.label} className="rounded-lg border border-gray-200 bg-gray-50 p-3">
@@ -250,8 +265,8 @@ export const XeroSyncQueueCard: React.FC = () => {
             </div>
           ) : (
             queue.map(item => {
-              const canProcess = item.status === 'pending' || item.status === 'needs_review';
-              const canRetry = item.status === 'failed' || item.status === 'needs_review' || item.status === 'cancelled';
+              const canProcess = item.status === 'pending';
+              const canRetry = item.status === 'failed' || item.status === 'needs_review';
               return (
                 <div key={item.id} className="rounded-lg border border-gray-200 bg-white p-4">
                   <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
@@ -292,18 +307,18 @@ export const XeroSyncQueueCard: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => processItem(item.id)}
-                          disabled={processingId === item.id}
+                          disabled={!canSend || busy}
                           className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
                         >
                           {processingId === item.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                          Process
+                          Send to Xero
                         </button>
                       )}
                       {canRetry && (
                         <button
                           type="button"
                           onClick={() => retryItem(item.id)}
-                          disabled={retryingId === item.id}
+                          disabled={!canSend || busy}
                           className="inline-flex items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
                         >
                           {retryingId === item.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}

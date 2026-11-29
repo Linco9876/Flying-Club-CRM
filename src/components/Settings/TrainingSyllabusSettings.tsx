@@ -1,3 +1,4 @@
+import { endorsementDisplayName } from '../../utils/pilotStatus';
 import { licenceKey, licenceMedicalRule } from '../../utils/licenceMedicals';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useEffect, useState } from 'react';
@@ -449,7 +450,7 @@ export const TrainingSyllabusSettings: React.FC<TrainingSyllabusSettingsProps> =
                           </div>
                         ) : (
                           <>
-                            <p className="truncate text-sm font-medium text-gray-900">{type}</p>
+                            <p className="truncate text-sm font-medium text-gray-900">{endorsementDisplayName(type)}</p>
                             {endorsementRenames[type] && (
                               <p className="text-xs text-blue-700">Rename will update member, course, and aircraft records on save.</p>
                             )}
@@ -567,7 +568,7 @@ export const TrainingSyllabusSettings: React.FC<TrainingSyllabusSettingsProps> =
                     />
                   ) : (
                     <div>
-                      <p className="text-sm font-medium text-gray-900">{type}</p>
+                      <p className="text-sm font-medium text-gray-900">{endorsementDisplayName(type)}</p>
                       <details className="mt-2"><summary className="cursor-pointer text-xs font-medium text-blue-700">Medical requirements</summary>
                       <fieldset disabled={!canEdit} className="mt-3 space-y-2 text-xs text-gray-700">
                         <label className="flex items-center gap-2"><input type="checkbox" checked={licenceMedicalRule(type, formData.licenceMedicalRequirements).required} onChange={event => setField('licenceMedicalRequirements', { ...formData.licenceMedicalRequirements, [licenceKey(type)]: { ...licenceMedicalRule(type, formData.licenceMedicalRequirements), required: event.target.checked } })} />Requires a current medical</label>

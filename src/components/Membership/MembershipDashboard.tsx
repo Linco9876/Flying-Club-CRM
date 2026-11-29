@@ -1,3 +1,11 @@
+import { OrganisationDocumentLibrary } from './OrganisationDocumentLibrary';
+import { MembershipApplicationApprovalCard } from './MembershipApplicationApprovalCard';
+import { ManualMembershipInvoiceButton } from './ManualMembershipInvoiceButton';
+import { ApplyMembershipCreditButton } from './ApplyMembershipCreditButton';
+import { ApplicationInvoiceStatus } from './ApplicationInvoiceStatus';
+import { readXeroReference } from '../../lib/xeroReadCache';
+import { MembershipRenewalAdmin } from './MembershipRenewalAdmin';
+import { MembershipRenewalPayment } from './MembershipRenewalPayment';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useMemo, useState } from 'react';
 import {
@@ -31,15 +39,15 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { supabase } from '../../lib/supabase';
+
 import { isFinanciallyCleared, membershipStatusLabel, rolloutModeDescription, useMembership } from '../../hooks/useMembership';
 import { useUsers } from '../../hooks/useUsers';
 import { MembershipApplication, MembershipChangeRequest, MembershipClass, MembershipFinancialPeriod, MembershipPaymentMethod, MembershipProrationMethod, MembershipRolloutMode } from '../../types';
-import { MembershipDocumentLinks } from './MembershipDocumentLinks';
-import { AddressAutocomplete } from '../common/AddressAutocomplete';
-import { useMembershipDocuments } from '../../hooks/useMembershipDocuments';
+
+
+
 import { StudentFileLink } from '../Students/StudentFileLink';
-import { membershipDocumentsAreReady } from '../../utils/membershipDocumentRules';
+
 import {
   membershipProductCodeIsValid,
   membershipProductsAreValid,
@@ -53,12 +61,7 @@ import { ExistingMemberCsvImportModal } from './ExistingMemberCsvImportModal';
 import { MembershipChangeModal } from './MembershipChangeModal';
 import { MembershipAdminControlModal } from './MembershipAdminControlModal';
 import { MembershipAuditTrailModal } from './MembershipAuditTrailModal';
-import {
-  isUnder18On,
-  localDateString,
-  membershipClassEligibility,
-  membershipClassRequiresFinancialStatus,
-} from '../../utils/membershipChangeRules';
+import { localDateString, membershipClassEligibility, membershipClassRequiresFinancialStatus } from '../../utils/membershipChangeRules';
 import {
   buildMembershipDashboardSummary,
   currentMembershipPeriodMap,
@@ -259,122 +262,17 @@ const MembershipBillingStatus = ({ period }: { period?: MembershipFinancialPerio
   </div>;
 };
 
-const MembershipApplicationForm = ({ onSubmit, busy, classes }: {
-  onSubmit: (input: {
-    membershipClassCode: string;
-    residentialAddress: string;
-    serviceAddress: string;
-    dateOfBirth?: string;
-    guardianName?: string;
-    guardianConsent: boolean;
-    privacyNoticeAccepted: boolean;
-    acknowledgedDocumentIds: string[];
-  }) => Promise<unknown>;
-  busy: boolean;
-  classes: Array<{ code: string; name: string; annualFee: number }>;
-}) => {
-  const { user } = useAuth();
-  const [sameAddress, setSameAddress] = useState(true);
-  const [accepted, setAccepted] = useState(false);
-  const [privacyAccepted, setPrivacyAccepted] = useState(false);
-  const {
-    documents: membershipDocuments,
-    loading: membershipDocumentsLoading,
-    error: membershipDocumentsError,
-  } = useMembershipDocuments({ currentOnly: true, acknowledgementOnly: true });
-  const [form, setForm] = useState({
-    membershipClassCode: 'full',
-    residentialAddress: user?.address || '',
-    serviceAddress: user?.address || '',
-    dateOfBirth: user?.dateOfBirth ? new Date(user.dateOfBirth).toISOString().slice(0, 10) : '',
-    guardianName: '',
-    guardianConsent: false,
-  });
-  const isJunior = isUnder18On(form.dateOfBirth);
-  const membershipDocumentsReady = membershipDocumentsAreReady(
-    membershipDocuments,
-    membershipDocumentsLoading,
-    membershipDocumentsError,
-  );
 
-  React.useEffect(() => {
-    if (form.membershipClassCode !== 'junior' || isJunior) return;
-    setForm(current => ({ ...current, membershipClassCode: 'full' }));
-  }, [form.membershipClassCode, isJunior]);
-
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!accepted || !privacyAccepted || !membershipDocumentsReady) return;
-    if (form.membershipClassCode === 'junior' && !isJunior) return;
-    await onSubmit({
-      ...form,
-      serviceAddress: sameAddress ? form.residentialAddress : form.serviceAddress,
-      privacyNoticeAccepted: privacyAccepted,
-      acknowledgedDocumentIds: membershipDocuments.map(document => document.id),
-    });
-  };
-
-  return (
-    <form onSubmit={submit} className="space-y-5 rounded-2xl border border-blue-200 bg-white p-5 shadow-sm">
-      <div>
-        <h2 className="text-lg font-bold text-slate-950">Apply for BFC membership</h2>
-        <p className="mt-1 text-sm text-slate-600">Membership commences when approved by the committee, or 30 days after a complete application is submitted.</p>
-      </div>
-      <div className="grid gap-4 md:grid-cols-2">
-        <label className="text-sm font-semibold text-slate-700">Membership class
-          <SearchableSelect value={form.membershipClassCode} onChange={event => setForm(current => ({ ...current, membershipClassCode: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal">
-            {classes
-              .filter(item => item.code !== 'junior' || isJunior)
-              .map(item => <option key={item.code} value={item.code}>{item.name} — {moneyLabel(item.annualFee)}/year</option>)}
-          </SearchableSelect>
-          {!isJunior && <span className="mt-1 block text-xs font-normal text-slate-500">Junior becomes available only when the recorded date of birth shows the applicant is under 18.</span>}
-        </label>
-        <label className="text-sm font-semibold text-slate-700">Date of birth
-          <input type="date" value={form.dateOfBirth} onChange={event => setForm(current => ({ ...current, dateOfBirth: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal" />
-          {form.membershipClassCode === 'junior' && !isJunior && <span className="mt-1 block text-xs font-normal text-red-700">Junior membership requires an applicant under 18.</span>}
-        </label>
-        <label className="text-sm font-semibold text-slate-700 md:col-span-2">Residential address
-          <AddressAutocomplete required value={form.residentialAddress} onChange={residentialAddress => setForm(current => ({ ...current, residentialAddress }))} className="mt-1" />
-        </label>
-        <label className="flex items-center gap-2 text-sm text-slate-700 md:col-span-2">
-          <input type="checkbox" checked={sameAddress} onChange={event => setSameAddress(event.target.checked)} className="h-4 w-4 rounded border-slate-300" />
-          Use this address for formal notices
-        </label>
-        {!sameAddress && <label className="text-sm font-semibold text-slate-700 md:col-span-2">Address for service
-          <AddressAutocomplete required value={form.serviceAddress} onChange={serviceAddress => setForm(current => ({ ...current, serviceAddress }))} className="mt-1" placeholder="Start typing your address for formal notices" autoComplete="street-address" />
-        </label>}
-        {isJunior && <div className="grid gap-4 rounded-xl border border-amber-200 bg-amber-50 p-4 md:col-span-2 md:grid-cols-2">
-          <label className="text-sm font-semibold text-amber-950">Parent or guardian name
-            <input required value={form.guardianName} onChange={event => setForm(current => ({ ...current, guardianName: event.target.value }))} className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2.5 font-normal" />
-          </label>
-          <label className="flex items-center gap-2 self-end pb-2 text-sm text-amber-950">
-            <input type="checkbox" required checked={form.guardianConsent} onChange={event => setForm(current => ({ ...current, guardianConsent: event.target.checked }))} className="h-4 w-4 rounded border-amber-300" />
-            Guardian consent has been provided
-          </label>
-        </div>}
-      </div>
-      <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
-        <input type="checkbox" required disabled={!membershipDocumentsReady} checked={accepted} onChange={event => setAccepted(event.target.checked)} className="mt-0.5 h-4 w-4 rounded border-slate-300 disabled:opacity-50" />
-        <span>I support the purposes of Bendigo Flying Club, accept the member guarantee, and confirm I have read and agree to each current membership document listed below. I understand the document versions and my acknowledgement will be retained with my application.<MembershipDocumentLinks documents={membershipDocuments} loading={membershipDocumentsLoading} error={membershipDocumentsError} /></span>
-      </label>
-      <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
-        <input type="checkbox" required checked={privacyAccepted} onChange={event => setPrivacyAccepted(event.target.checked)} className="mt-0.5 h-4 w-4 rounded border-slate-300" />
-        <span>
-          I have read the <a href="/privacy" target="_blank" rel="noreferrer" className="font-semibold text-blue-700 underline">portal privacy notice</a> and understand how my information is used for membership, bookings, safety, training, accounting and portal security.
-        </span>
-      </label>
-      <button disabled={busy || !accepted || !privacyAccepted || !membershipDocumentsReady || (form.membershipClassCode === 'junior' && !isJunior)} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
-        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileCheck2 className="h-4 w-4" />} Submit application
-      </button>
-    </form>
-  );
-};
 
 const MembershipPaymentPreferencesCard = ({ membershipApi }: { membershipApi: ReturnType<typeof useMembership> }) => {
+  const { user } = useAuth();
+  const isAdmin = (user?.roles?.length ? user.roles : [user?.role]).includes('admin');
   const { capabilities: financialProviders } = useFinancialProviders();
   const preference = membershipApi.ownPaymentPreference;
   const [paymentMethod, setPaymentMethod] = useState<MembershipPaymentMethod>(preference?.paymentMethod || 'becs');
   const [autoRenew, setAutoRenew] = useState(preference?.autoRenew || false);
+  const [useCreditFirst,setUseCreditFirst]=useState(preference?.useCreditFirst || false);
+  const [scholarshipRecurring,setScholarshipRecurring]=useState(preference?.scholarshipRecurring || false);
   const [scholarshipEnabled, setScholarshipEnabled] = useState(preference?.scholarshipContributionEnabled || false);
   const [scholarshipAmount, setScholarshipAmount] = useState(String(
     preference?.scholarshipContributionAmount || membershipApi.settings.scholarshipDefaultAmount,
@@ -386,6 +284,8 @@ const MembershipPaymentPreferencesCard = ({ membershipApi }: { membershipApi: Re
     if (!preference) return;
     setPaymentMethod(preference.paymentMethod);
     setAutoRenew(preference.autoRenew);
+    setUseCreditFirst(Boolean(preference.useCreditFirst));
+    setScholarshipRecurring(Boolean(preference.scholarshipRecurring));
     setScholarshipEnabled(
       membershipApi.settings.scholarshipContributionAvailable
       && preference.scholarshipContributionEnabled
@@ -428,10 +328,11 @@ const MembershipPaymentPreferencesCard = ({ membershipApi }: { membershipApi: Re
     ))
     || (needsAuthority && !authorityAccepted);
 
-  if (!financialProviders.financeEnabled) {
+  if (!financialProviders.financeEnabled && !financialProviders.xero.accountingAvailable) {
     return <FinancialProviderStatus />;
   }
   if (methods.length === 0) {
+    if (!isAdmin) return null;
     return <section className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950 shadow-sm">
       <FinancialProviderStatus compact />
       <div>
@@ -447,7 +348,7 @@ const MembershipPaymentPreferencesCard = ({ membershipApi }: { membershipApi: Re
   return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
     <div className="flex items-start gap-3">
       <CircleDollarSign className="mt-0.5 h-5 w-5 text-blue-700" />
-      <div><h2 className="font-bold text-slate-950">Payment preference</h2><p className="mt-1 text-sm text-slate-600">The setup screen only saves your payment method. Nothing is charged or transferred until membership commences. {financialProviders.xero.postingAvailable ? 'Xero records the invoice and payment.' : 'Stripe records the payment while Xero posting is unavailable.'}</p></div>
+      <div><h2 className="font-bold text-slate-950">Payment preference</h2><p className="mt-1 text-sm text-slate-600">The setup screen only saves your payment method. Nothing is charged or transferred until membership commences. {isAdmin && (financialProviders.xero.postingAvailable ? 'Xero records the invoice and payment.' : 'Stripe records the payment while Xero posting is unavailable.')}</p></div>
     </div>
     <div className="mt-4 grid gap-3 md:grid-cols-3">
       {methods.map(method => { const Icon = method.icon; const selected = paymentMethod === method.id; return <button key={method.id} type="button" onClick={() => { setPaymentMethod(method.id); setAuthorityAccepted(false); setReplacePaymentMethod(false); }} className={`relative rounded-xl border p-4 text-left transition ${selected ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-100' : 'border-slate-200 hover:border-slate-300'}`}>
@@ -469,9 +370,11 @@ const MembershipPaymentPreferencesCard = ({ membershipApi }: { membershipApi: Re
         <span className="mt-1 block text-xs font-normal text-violet-700">Minimum {moneyLabel(membershipApi.settings.scholarshipMinimumAmount)}</span>
       </label>}
     </div>}
+    {autoRenew && <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={useCreditFirst} onChange={e=>setUseCreditFirst(e.target.checked)} /><span>Use my available Xero credit first each year, then charge the remaining balance.</span></label>}
+    {scholarshipEnabled && <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={scholarshipRecurring} onChange={e=>setScholarshipRecurring(e.target.checked)} /><span>Include this scholarship donation in future annual renewals.</span></label>}
     {needsAuthority && <label className="mt-4 flex items-start gap-3 text-sm text-slate-700"><input type="checkbox" checked={authorityAccepted} onChange={event => setAuthorityAccepted(event.target.checked)} className="mt-0.5 h-4 w-4 rounded border-slate-300" /><span>I authorise the initial membership payment using this method. {autoRenew ? 'I also authorise future annual renewal payments after advance notice.' : 'I am not authorising future annual renewal payments.'}</span></label>}
     {preference && <div className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Current: <span className="font-bold text-slate-800">{preference.paymentMethodDisplay || membershipStatusLabel(preference.paymentMethod)}</span>{preferenceIsReady ? <span className="ml-2 text-emerald-700">Ready</span> : preference.authorityStatus === 'ready' ? <span className="ml-2 font-semibold text-amber-700">Setup incomplete - save again</span> : <span className="ml-2 capitalize text-amber-700">{membershipStatusLabel(preference.authorityStatus)}</span>}{preferenceIsReady && preference.paymentMethod !== 'invoice' && <button type="button" onClick={() => { setReplacePaymentMethod(true); setAuthorityAccepted(false); }} className="ml-3 font-semibold text-blue-700 underline underline-offset-2">Use a different {preference.paymentMethod === 'card' ? 'card' : 'bank account'}</button>}{preference.lastCollectionError && <span className="mt-1 block text-red-700">{preference.lastCollectionError}</span>}</div>}
-    <button disabled={saveDisabled} onClick={() => void membershipApi.savePaymentPreference({ paymentMethod, autoRenew: paymentMethod === 'invoice' ? false : autoRenew, scholarshipContributionEnabled: membershipApi.settings.scholarshipContributionAvailable && scholarshipEnabled, scholarshipContributionAmount: parsedScholarshipAmount, authorityAccepted: needsAuthority ? authorityAccepted : false, forceSetup: replacePaymentMethod })} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
+    <button disabled={saveDisabled} onClick={() => void membershipApi.savePaymentPreference({ paymentMethod, autoRenew: paymentMethod === 'invoice' ? false : autoRenew, useCreditFirst, scholarshipRecurring, scholarshipContributionEnabled: membershipApi.settings.scholarshipContributionAvailable && scholarshipEnabled, scholarshipContributionAmount: parsedScholarshipAmount, authorityAccepted: needsAuthority ? authorityAccepted : false, forceSetup: replacePaymentMethod })} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
       {membershipApi.busyAction === 'payment-preference' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />} {opensSecureSetup ? `Continue to secure ${paymentMethod === 'card' ? 'card' : 'bank'} setup` : 'Save payment preference'}
     </button>
   </section>;
@@ -573,7 +476,7 @@ const OwnMembershipChangeCard = ({
 
 const MyMembership = ({ membershipApi }: { membershipApi: ReturnType<typeof useMembership> }) => {
   const { capabilities: financialProviders } = useFinancialProviders();
-  const { ownApplication, ownMembership, ownPeriods, classes, busyAction, submitApplication, refreshOwnXeroInvoices } = membershipApi;
+  const { ownApplication, ownMembership, ownPeriods, busyAction, refreshOwnXeroInvoices } = membershipApi;
   const xeroLinked = financialProviders.xero.accountingAvailable && Boolean(ownMembership?.xeroLinked);
   const today = new Date().toISOString().slice(0, 10);
   const currentPeriod = ownPeriods.find(period =>
@@ -581,10 +484,11 @@ const MyMembership = ({ membershipApi }: { membershipApi: ReturnType<typeof useM
   ) || ownPeriods[0];
   const upcomingPeriod = ownPeriods.find(period => period.financialYearStart > today);
   if (!ownApplication && !ownMembership) {
-    return <MembershipApplicationForm classes={classes.filter(item => item.code !== 'life' && item.isActive)} busy={busyAction === 'application:submit'} onSubmit={submitApplication} />;
+    return <div className="rounded-2xl border bg-white p-6"><h2 className="text-xl font-bold">Join Bendigo Flying Club</h2><p className="mt-2 text-sm text-slate-600">Review your details, choose a membership and confirm the exact fee before submitting. An account alone does not create an invoice.</p><a href="/membership-join" className="mt-4 inline-flex rounded-lg bg-blue-700 px-4 py-3 text-sm font-bold text-white">Start membership application</a></div>;
   }
 
   return <div className="space-y-5">
+    {ownApplication&&<ApplicationInvoiceStatus applicationId={ownApplication.id} />}
     {ownMembership ? <>
       <div className="grid gap-4 md:grid-cols-3">
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -604,8 +508,8 @@ const MyMembership = ({ membershipApi }: { membershipApi: ReturnType<typeof useM
           <div className="flex items-center justify-between"><CircleDollarSign className="h-5 w-5 text-blue-700" /><StatusPill value={currentPeriod?.feeDisposition} /></div>
           <p className="mt-4 text-xs font-bold uppercase tracking-wide text-blue-700">Membership payment</p>
           <p className="mt-1 text-lg font-extrabold">{currentPeriod ? membershipStatusLabel(currentPeriod.feeDisposition) : 'Awaiting fee record'}</p>
-          <p className="mt-1 text-sm">Stripe payments remain available. Xero balances and invoices are hidden while Xero is disconnected.</p>
-        </div> : <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 shadow-sm text-amber-950">
+          {membershipApi.isAdmin && <p className="mt-1 text-sm">Stripe payments remain available. Xero balances and invoices are hidden while Xero is disconnected.</p>}
+        </div> : membershipApi.isAdmin && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 shadow-sm text-amber-950">
           <div className="flex items-center justify-between"><CircleDollarSign className="h-5 w-5 text-amber-700" /><AlertTriangle className="h-5 w-5 text-amber-700" /></div>
           <p className="mt-4 text-xs font-bold uppercase tracking-wide text-amber-700">Financial services</p>
           <p className="mt-1 text-lg font-extrabold">Payments unavailable</p>
@@ -618,7 +522,8 @@ const MyMembership = ({ membershipApi }: { membershipApi: ReturnType<typeof useM
           <p className="mt-1 text-sm text-slate-600">Voting rights are determined by the membership product configured by the club.</p>
         </div>
       </div>
-      {financialProviders.financeEnabled && <MembershipBillingStatus period={currentPeriod} />}
+      <MembershipRenewalPayment preference={membershipApi.ownPaymentPreference} periods={ownPeriods} onPaid={membershipApi.refetch} />
+      {membershipApi.isAdmin && financialProviders.financeEnabled && <MembershipBillingStatus period={currentPeriod} />}
       {xeroLinked && upcomingPeriod && <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5 text-blue-950"><div className="flex items-start gap-3"><CalendarClock className="mt-0.5 h-5 w-5 shrink-0" /><div><h3 className="font-bold">Next renewal prepared</h3><p className="mt-1 text-sm">{moneyLabel(upcomingPeriod.amountDue)} is due {dateLabel(upcomingPeriod.dueDate)}. This future invoice does not affect your current-year booking access.</p></div></div></div>}
       {financialProviders.financeEnabled && currentPeriod && !isFinanciallyCleared(currentPeriod.feeDisposition) && <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-amber-950">
         <div className="flex gap-3"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" /><div><h3 className="font-bold">Aircraft self-booking is unavailable</h3><p className="mt-1 text-sm">Your legal membership continues until {dateLabel(currentPeriod.graceExpiresAt)}, but the fee must be paid or waived before you can book an aircraft yourself.</p></div></div>
@@ -626,6 +531,7 @@ const MyMembership = ({ membershipApi }: { membershipApi: ReturnType<typeof useM
       </div>}
       {ownMembership.canSelfBookAircraft === false && <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-amber-950"><div className="flex gap-3"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" /><div><h3 className="font-bold">Aircraft self-booking is not included</h3><p className="mt-1 text-sm">Your membership remains current, but this membership product requires an instructor or administrator to create aircraft bookings for you.</p></div></div></div>}
       {currentPeriod?.waiverReason && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900"><span className="font-bold">Fee waiver:</span> {currentPeriod.waiverReason}</div>}
+      {membershipApi.ownPaymentPreference?.autoRenew && <div className="rounded-xl border bg-white p-4"><p className="text-sm">Automatic renewal is enabled. The next annual payment is due {dateLabel(upcomingPeriod?.dueDate || `${Number(today.slice(0,4))+(today.slice(5)>='07-01'?1:0)}-07-01`)}. Turning it off keeps your paid membership valid.</p><button className="mt-2 rounded border px-3 py-2 text-sm font-semibold" disabled={busyAction==='stop-auto-renew'} onClick={()=>void membershipApi.stopAutoRenew()}>Stop future automatic payments</button></div>}
       {financialProviders.financeEnabled && ownMembership.legalStatus === 'current' && <MembershipPaymentPreferencesCard membershipApi={membershipApi} />}
       <OwnMembershipChangeCard membershipApi={membershipApi} currentPeriod={currentPeriod} />
       <MembershipCancellation membershipApi={membershipApi} />
@@ -739,15 +645,16 @@ const ApplicationsAdmin = ({ membershipApi }: { membershipApi: ReturnType<typeof
   const [rejecting, setRejecting] = useState<MembershipApplication | null>(null);
   const [reason, setReason] = useState('');
   return <div className="space-y-4">
-    {pending.length === 0 ? <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-600"><BadgeCheck className="mx-auto mb-3 h-8 w-8 text-emerald-600" />No new membership applications are waiting for a decision.</div> : pending.map(application => {
-      const daysLeft = Math.max(0, Math.ceil((new Date(application.automaticCommencementAt).getTime() - Date.now()) / 86400000));
-      return <article key={application.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div><div className="flex flex-wrap items-center gap-2"><h3 className="text-lg font-bold text-slate-950"><StudentFileLink studentId={application.userId} name={application.userName || 'Applicant'} /></h3><StatusPill value={application.status} /></div><p className="mt-1 text-sm text-slate-600">{application.userEmail} · {application.membershipClassName}</p><p className="mt-3 text-sm text-slate-700">Submitted {dateLabel(application.submittedAt)} · automatic commencement in {daysLeft} day{daysLeft === 1 ? '' : 's'}</p><p className="mt-1 text-sm text-slate-600">{application.residentialAddress}</p></div>
-          <div className="flex gap-2"><button disabled={membershipApi.busyAction === `application:${application.id}`} onClick={() => { setApproving(application); setReason(''); }} className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white hover:bg-emerald-800"><CheckCircle2 className="h-4 w-4" /> Approve</button><button onClick={() => { setRejecting(application); setReason(''); }} className="inline-flex items-center gap-2 rounded-lg border border-red-300 px-3 py-2 text-sm font-bold text-red-700 hover:bg-red-50"><XCircle className="h-4 w-4" /> Reject</button></div>
-        </div>
-      </article>;
-    })}
+    {pending.length === 0 ? <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-600"><BadgeCheck className="mx-auto mb-3 h-8 w-8 text-emerald-600" />No new membership applications are waiting for a decision.</div> : pending.map(application => (
+      <MembershipApplicationApprovalCard key={application.id} application={application}
+        applicantName={<StudentFileLink studentId={application.userId} name={application.userName || 'Applicant'} />}
+        payment={<ApplicationInvoiceStatus applicationId={application.id} admin compact />}
+        busy={membershipApi.busyAction === `application:${application.id}`}
+        onApprove={() => {setApproving(application);setReason('');}}
+        onReject={() => {setRejecting(application);setReason('');}}
+      />
+    ))}
+    <details className="text-sm text-slate-500"><summary className="cursor-pointer py-2">Invoice issues</summary><div className="pt-2"><ApplicationInvoiceStatus admin /></div></details>
     {approving && <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4"><div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl"><h3 className="text-lg font-bold text-slate-950">Approve <StudentFileLink studentId={approving.userId} name={approving.userName} />'s application</h3><p className="mt-1 text-sm text-slate-600">Membership commences immediately. Add the committee meeting or delegated-authority reference when one is available.</p><input autoFocus value={reason} onChange={event => setReason(event.target.value)} className="mt-4 w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="e.g. Committee minutes 28 July 2026 (optional)" /><div className="mt-4 flex justify-end gap-2"><button onClick={() => setApproving(null)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Cancel</button><button disabled={membershipApi.busyAction === `application:${approving.id}`} onClick={async () => { await membershipApi.decideApplication(approving.id, 'approve', reason); setApproving(null); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Approve and commence</button></div></div></div>}
     {rejecting && <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4"><div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl"><h3 className="text-lg font-bold text-slate-950">Reject <StudentFileLink studentId={rejecting.userId} name={rejecting.userName} />'s application</h3><p className="mt-1 text-sm text-slate-600">The reason is retained in the audit history.</p><textarea autoFocus value={reason} onChange={event => setReason(event.target.value)} rows={4} className="mt-4 w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="Reason for rejection" /><div className="mt-4 flex justify-end gap-2"><button onClick={() => setRejecting(null)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Cancel</button><button disabled={!reason.trim()} onClick={async () => { await membershipApi.decideApplication(rejecting.id, 'reject', reason); setRejecting(null); }} className="rounded-lg bg-red-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Reject application</button></div></div></div>}
     <MembershipChangeRequestsAdmin membershipApi={membershipApi} />
@@ -798,6 +705,8 @@ const MembershipAdminDashboard = ({
   onOpenApplications: () => void;
   onOpenRegister: (focus: MembershipRegisterFocus) => void;
 }) => {
+  const { user } = useAuth();
+  const isAdmin = (user?.roles?.length ? user.roles : [user?.role]).includes('admin');
   const { capabilities: financialProviders } = useFinancialProviders();
   const today = localDateString();
   const summary = useMemo(() => buildMembershipDashboardSummary({
@@ -975,11 +884,11 @@ const MembershipAdminDashboard = ({
     <div className="grid gap-5 lg:grid-cols-3">
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
         <h2 className="font-extrabold text-slate-950 dark:text-white">Financial overview</h2>
-        {financialProviders.financeEnabled ? <dl className="mt-4 space-y-3 text-sm"><div className="flex justify-between gap-3"><dt className="text-slate-600 dark:text-slate-300">Outstanding balance</dt><dd className="font-bold text-slate-950 dark:text-white">{moneyLabel(summary.outstandingAmount)}</dd></div><div className="flex justify-between gap-3"><dt className="text-slate-600 dark:text-slate-300">Uncleared members</dt><dd className="font-bold text-slate-950 dark:text-white">{summary.financiallyOutstanding}</dd></div><div className="flex justify-between gap-3"><dt className="text-slate-600 dark:text-slate-300">Overdue</dt><dd className="font-bold text-amber-700 dark:text-amber-300">{summary.overdueAccounts}</dd></div><div className="flex justify-between gap-3"><dt className="text-slate-600 dark:text-slate-300">Auto-renew enabled</dt><dd className="font-bold text-slate-950 dark:text-white">{summary.autoRenewEnabled}</dd></div></dl> : <p className="mt-4 text-sm text-slate-600 dark:text-slate-300">Membership finance is disabled, so no payment status or balance is inferred.</p>}
+        {financialProviders.financeEnabled ? <dl className="mt-4 space-y-3 text-sm"><div className="flex justify-between gap-3"><dt className="text-slate-600 dark:text-slate-300">Membership fees outstanding</dt><dd className="font-bold text-slate-950 dark:text-white">{moneyLabel(summary.outstandingAmount)}</dd></div><div className="flex justify-between gap-3"><dt className="text-slate-600 dark:text-slate-300">Uncleared members</dt><dd className="font-bold text-slate-950 dark:text-white">{summary.financiallyOutstanding}</dd></div><div className="flex justify-between gap-3"><dt className="text-slate-600 dark:text-slate-300">Overdue</dt><dd className="font-bold text-amber-700 dark:text-amber-300">{summary.overdueAccounts}</dd></div><div className="flex justify-between gap-3"><dt className="text-slate-600 dark:text-slate-300">Auto-renew enabled</dt><dd className="font-bold text-slate-950 dark:text-white">{summary.autoRenewEnabled}</dd></div></dl> : <p className="mt-4 text-sm text-slate-600 dark:text-slate-300">Membership finance is disabled, so no payment status or balance is inferred.</p>}
       </section>
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+      {isAdmin && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
         <h2 className="font-extrabold text-slate-950 dark:text-white">Systems readiness</h2><dl className="mt-4 space-y-3 text-sm"><div className="flex justify-between gap-3"><dt className="text-slate-600 dark:text-slate-300">Stripe payments</dt><dd className={`font-bold ${financialProviders.stripe.paymentsAvailable ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-500 dark:text-slate-400'}`}>{financialProviders.stripe.paymentsAvailable ? 'Available' : 'Unavailable'}</dd></div><div className="flex justify-between gap-3"><dt className="text-slate-600 dark:text-slate-300">Xero accounting</dt><dd className={`font-bold ${financialProviders.xero.accountingAvailable ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-500 dark:text-slate-400'}`}>{financialProviders.xero.accountingAvailable ? 'Connected' : 'Not connected'}</dd></div>{financialProviders.xero.accountingAvailable && <div className="flex justify-between gap-3"><dt className="text-slate-600 dark:text-slate-300">Members linked to Xero</dt><dd className="font-bold text-slate-950 dark:text-white">{summary.xeroLinkedMembers} / {summary.currentMembers}</dd></div>}<div className="flex justify-between gap-3"><dt className="text-slate-600 dark:text-slate-300">Lifecycle mode</dt><dd className="font-bold text-slate-950 dark:text-white">{membershipStatusLabel(membershipApi.settings.rolloutMode)}</dd></div></dl>
-      </section>
+      </section>}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
         <h2 className="font-extrabold text-slate-950 dark:text-white">Recent activity</h2><div className="mt-4 space-y-3">{recentActivity.length ? recentActivity.map(item => <div key={item.id} className="border-l-2 border-blue-200 pl-3 dark:border-blue-800"><p className="text-sm font-semibold text-slate-800 dark:text-slate-200">{item.title}</p><p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{item.type} · {dateLabel(item.date)}</p></div>) : <p className="text-sm text-slate-600 dark:text-slate-300">No membership activity is recorded yet.</p>}</div>
       </section>
@@ -1009,6 +918,7 @@ const RegisterAdmin = ({
   const { users } = useUsers();
   const [query, setQuery] = useState("");
   const [focus, setFocus] = useState<MembershipRegisterFocus>(initialFocus);
+  const [membershipClassFilter,setMembershipClassFilter]=useState('all');
   const [waiverPeriod, setWaiverPeriod] =
     useState<MembershipFinancialPeriod | null>(null);
   const [waiverType, setWaiverType] = useState(
@@ -1048,6 +958,7 @@ const RegisterAdmin = ({
   }), [financialProviders, membershipApi.applications, membershipApi.changeRequests, membershipApi.memberships, membershipApi.paymentPreferences, membershipApi.periods, today]);
   const filtered = membershipApi.memberships.filter((item) =>
     membershipMatchesDashboardFocus(item, focus, dashboardSummary)
+    && (membershipClassFilter==='all'||item.membershipClassId===membershipClassFilter)
     && `${item.userName} ${item.userEmail} ${item.membershipClassName}`
       .toLowerCase()
       .includes(query.trim().toLowerCase()),
@@ -1066,8 +977,8 @@ const RegisterAdmin = ({
   }, [importForm.membershipClassCode, importJuniorEligible]);
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="grid w-full gap-2 sm:max-w-2xl sm:grid-cols-[minmax(0,1fr)_220px]">
+      <div className="flex flex-col gap-3">
+        <div className="grid w-full gap-2 md:grid-cols-[minmax(0,1fr)_220px_200px]">
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -1084,14 +995,18 @@ const RegisterAdmin = ({
             <option value="aged_out">Aged-out Junior members</option>
             <option value="ceased">Ceased memberships</option>
           </SearchableSelect>
+          <SearchableSelect value={membershipClassFilter} onChange={event=>setMembershipClassFilter(event.target.value)} aria-label="Filter by membership class" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 dark:border-slate-600 dark:bg-slate-900 dark:text-white">
+            <option value="all">All membership classes</option>
+            {membershipApi.classes.map(item=><option key={item.id} value={item.id}>{item.name}{item.isActive?'':' (inactive)'}</option>)}
+          </SearchableSelect>
         </div>
         <div className="flex flex-wrap gap-2">
           <button
-            disabled={membershipApi.busyAction === "register:export"}
-            onClick={() => void membershipApi.exportStatutoryRegister()}
+            disabled={membershipApi.busyAction === "register:export" || filtered.length===0}
+            onClick={() => void membershipApi.exportStatutoryRegister(filtered.map(item=>item.id))}
             className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
-            <Download className="h-4 w-4" /> Export register
+            <Download className="h-4 w-4" /> Export filtered members ({filtered.length})
           </button>
           <button
             onClick={() => setShowImport(true)}
@@ -1153,7 +1068,7 @@ const RegisterAdmin = ({
           <tbody className="divide-y divide-slate-100">
             {filtered.map((membership) => {
               const period = periodByMembership.get(membership.id);
-              if (!financialProviders.financeEnabled) {
+              if (!financialProviders.financeEnabled && !financialProviders.xero.accountingAvailable) {
                 return (
                   <tr key={membership.id}>
                     <td data-label="Member" className="px-4 py-3">
@@ -1346,8 +1261,14 @@ const RegisterAdmin = ({
                       >
                         Manage
                       </button>
+                      {period && !period.xeroInvoiceId && membership.legalStatus === 'current' && membership.xeroLinked && financialProviders.xero.accountingAvailable && ['invoice_required','invoiced','overdue'].includes(period.feeDisposition) && (
+                        <ManualMembershipInvoiceButton key={period.id} period={period} memberName={membership.userName || membership.userEmail || 'Member'} onCreated={membershipApi.refetch} />
+                      )}
+                      {period?.xeroInvoiceId && membership.legalStatus === 'current' && membership.xeroLinked && financialProviders.xero.accountingAvailable && ['invoiced','overdue'].includes(period.feeDisposition) && (
+                        <ApplyMembershipCreditButton key={`credit-${period.id}`} period={period} memberName={membership.userName || membership.userEmail || 'Member'} onApplied={membershipApi.refetch} />
+                      )}
                       {period &&
-                        canUseXero &&
+                        canUseXero && !!period.xeroInvoiceId &&
                         !["waived", "fee_exempt"].includes(
                           period.feeDisposition,
                         ) && (
@@ -1733,9 +1654,8 @@ const MembershipSettingsPanel = ({ membershipApi }: { membershipApi: ReturnType<
         return;
       }
       setXeroAccountsLoading(true);
-      const { data, error } = await supabase.functions.invoke<{
-        accounts?: Array<{ code: string; name: string; type?: string; status?: string }>;
-      }>('xero-sync', { body: { action: 'list-accounts' } });
+      const result = await readXeroReference<{accounts?: Array<{code:string;name:string;type?:string;status?:string}>}>('list-accounts').then(data=>({data,error:null})).catch(error=>({data:null,error}));
+      const {data,error}=result;
       if (!cancelled) {
         if (error) {
           console.warn('Xero account choices are unavailable; manual entry remains enabled:', error);
@@ -1784,6 +1704,7 @@ const MembershipSettingsPanel = ({ membershipApi }: { membershipApi: ReturnType<
     || invalidScholarshipSettings;
   return <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
     <div className="space-y-5">
+      <MembershipRenewalAdmin />
       <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div><h2 className="text-lg font-bold text-slate-950">Membership products and permissions</h2><p className="mt-1 text-sm text-slate-600">Create membership options and control their GST-inclusive fee, member permissions and Xero revenue mapping. Fee changes apply to newly created financial periods; existing product codes stay fixed so historical records remain reliable.</p></div>
@@ -1821,7 +1742,7 @@ const MembershipSettingsPanel = ({ membershipApi }: { membershipApi: ReturnType<
               </div>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <MembershipSettingField inputId={`membership-${membershipClass.id}-xero-item`} label="Xero item code" setting="productXeroItem" activeHelp={activeHelp} onHelp={openHelp} hint={<span className="mt-1 block text-xs text-slate-500">May be shared across membership products.</span>}>
-                  <input id={`membership-${membershipClass.id}-xero-item`} value={membershipClass.xeroItemCode || ''} onChange={event => updateClass(membershipClass.id, { xeroItemCode: event.target.value.toUpperCase() })} className={inputClass} placeholder={`BFC-${code || 'MEMBERSHIP'}`} />
+                  <input id={`membership-${membershipClass.id}-xero-item`} value={membershipClass.xeroItemCode || ''} onChange={event => updateClass(membershipClass.id, { xeroItemCode: event.target.value })} className={inputClass} placeholder={`BFC-${code || 'MEMBERSHIP'}`} />
                 </MembershipSettingField>
                 <MembershipSettingField inputId={`membership-${membershipClass.id}-xero-account`} label="Accounting code" setting="productXeroAccount" activeHelp={activeHelp} onHelp={openHelp} hint={<span className="mt-1 block text-xs text-slate-500">Xero revenue account; may be the same or different for each product.</span>}>
                   {xeroAccounts.length > 0 ? <SearchableSelect id={`membership-${membershipClass.id}-xero-account`} value={membershipClass.xeroAccountCode || ''} onChange={event => updateClass(membershipClass.id, { xeroAccountCode: event.target.value || null })} className={inputClass}><option value="">Use the default Xero revenue account</option>{membershipClass.xeroAccountCode && !xeroAccounts.some(account => account.code === membershipClass.xeroAccountCode) && <option value={membershipClass.xeroAccountCode}>{membershipClass.xeroAccountCode} — saved code</option>}{xeroAccounts.map(account => <option key={account.code} value={account.code}>{account.code} — {account.name}</option>)}</SearchableSelect> : <input id={`membership-${membershipClass.id}-xero-account`} value={membershipClass.xeroAccountCode || ''} onChange={event => updateClass(membershipClass.id, { xeroAccountCode: event.target.value.toUpperCase() })} className={inputClass} placeholder={xeroAccountsLoading ? 'Loading Xero accounts…' : 'Example: 200'} />}
@@ -1974,7 +1895,7 @@ export const MembershipDashboard: React.FC = () => {
     setRegisterFocus(focus);
     setTab('register');
   };
-  return <div className="space-y-6 p-3 sm:p-6"><header><p className="text-sm font-bold uppercase tracking-[0.18em] text-blue-700 dark:text-blue-300">Bendigo Flying Club</p><h1 className="mt-1 text-2xl font-extrabold text-slate-950 dark:text-white sm:text-3xl">Club membership</h1><p className="mt-2 max-w-3xl text-sm text-slate-600 dark:text-slate-300">BFC membership, approvals and financial clearance. RAAus membership remains a separate aviation-compliance record.</p></header><nav className="flex gap-2 overflow-x-auto border-b border-slate-200 pb-2 dark:border-slate-700">{tabs.map(item => { const Icon = item.icon; return <button key={item.id} onClick={() => { if (item.id === 'register' && tab !== 'register') setRegisterFocus('current'); setTab(item.id); }} className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold ${tab === item.id ? 'bg-blue-700 text-white' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}`}><Icon className="h-4 w-4" />{item.label}</button>; })}</nav>{tab === 'dashboard' && membershipApi.isAdmin && <MembershipAdminDashboard membershipApi={membershipApi} onOpenApplications={() => setTab('applications')} onOpenRegister={openRegister} />}{tab === 'mine' && <MyMembership membershipApi={membershipApi} />}{tab === 'applications' && membershipApi.isAdmin && <ApplicationsAdmin membershipApi={membershipApi} />}{tab === 'register' && membershipApi.isAdmin && <RegisterAdmin membershipApi={membershipApi} initialFocus={registerFocus} />}{tab === 'settings' && membershipApi.isAdmin && <MembershipSettingsPanel membershipApi={membershipApi} />}</div>;
+  return <div className="space-y-6 p-3 sm:p-6"><header><p className="text-sm font-bold uppercase tracking-[0.18em] text-blue-700 dark:text-blue-300">Bendigo Flying Club</p><h1 className="mt-1 text-2xl font-extrabold text-slate-950 dark:text-white sm:text-3xl">Club membership</h1><p className="mt-2 max-w-3xl text-sm text-slate-600 dark:text-slate-300">BFC membership, approvals and financial clearance. RAAus membership remains a separate aviation-compliance record.</p></header><nav className="flex gap-2 overflow-x-auto border-b border-slate-200 pb-2 dark:border-slate-700">{tabs.map(item => { const Icon = item.icon; return <button key={item.id} onClick={() => { if (item.id === 'register' && tab !== 'register') setRegisterFocus('current'); setTab(item.id); }} className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold ${tab === item.id ? 'bg-blue-700 text-white' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}`}><Icon className="h-4 w-4" />{item.label}</button>; })}</nav>{tab === 'dashboard' && membershipApi.isAdmin && <MembershipAdminDashboard membershipApi={membershipApi} onOpenApplications={() => setTab('applications')} onOpenRegister={openRegister} />}{tab === 'mine' && <><MyMembership membershipApi={membershipApi} /><OrganisationDocumentLibrary /></>}{tab === 'applications' && membershipApi.isAdmin && <ApplicationsAdmin membershipApi={membershipApi} />}{tab === 'register' && membershipApi.isAdmin && <RegisterAdmin membershipApi={membershipApi} initialFocus={registerFocus} />}{tab === 'settings' && membershipApi.isAdmin && <MembershipSettingsPanel membershipApi={membershipApi} />}</div>;
 };
 
 export default MembershipDashboard;

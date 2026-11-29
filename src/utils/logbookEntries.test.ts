@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  summariseLoggedFlying,
   buildLogbookLessonDestination,
   calculateLogbookRoleHours,
   toLogbookDateKey,
@@ -72,4 +73,23 @@ test('lesson links carry the course, lesson and exact record destination', () =>
 test('calendar date links use the viewer local date', () => {
   const date = new Date(2026, 7, 7, 15, 30, 0);
   assert.equal(toLogbookDateKey(date.toISOString()), '2026-08-07');
+});
+
+test('profile activity counts instructor PIC, personal dual/solo and external entries without lesson records', () => {
+  const summary = summariseLoggedFlying([
+    { student_id: 'student', instructor_id: 'me', flight_duration: 1.4, dual_time: 0.9, solo_time: 0.5, start_time: '2026-11-01' },
+    { student_id: 'me', instructor_id: 'other', flight_duration: 1, dual_time: 0.6, solo_time: 0.4, start_time: '2026-11-02' },
+    { student_id: 'student', instructor_id: 'me', flight_duration: 1, dual_time: 0, solo_time: 1, start_time: '2026-11-12' },
+    { student_id: 'unrelated', flight_duration: 10, start_time: '2026-11-13' },
+  ], [{ user_id: 'me', flight_date: '2026-11-03', dual_hours: 0, pic_hours: 2 }], 'me');
+  assert.equal(summary.flightCount, 3);
+  assert.equal(summary.dualHours, 0.6);
+  assert.equal(summary.picHours, 3.3);
+  assert.equal(summary.totalHours, 3.9);
+  assert.equal(summary.lastFlightDate?.toISOString().slice(0,10), '2026-11-03');
+});
+test('empty personal flight history has no fabricated last flight', () => {
+  const summary = summariseLoggedFlying([], [], 'me');
+  assert.equal(summary.flightCount, 0);
+  assert.equal(summary.lastFlightDate, undefined);
 });

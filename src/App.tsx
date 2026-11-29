@@ -1,4 +1,8 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { buildRecurringStartTimes } from './utils/bookingRecurrence';
+import { loadRecurrenceLimit } from './lib/recurrenceLimits';
+import { InstructorSetupDialog } from './components/Profile/InstructorSetupDialog';
+import { lazyWithRecovery as lazy } from './lib/lazyWithRecovery';
+import React, { Suspense, useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, useLocation, useNavigate, useParams, Navigate } from 'react-router-dom';
 import toast, { Toaster } from 'react-hot-toast';
 import { RouteGuard } from './components/Layout/RouteGuard';
@@ -11,8 +15,9 @@ import { Header } from './components/Layout/Header';
 import { Sidebar } from './components/Layout/Sidebar';
 import { AppErrorBoundary } from './components/Layout/AppErrorBoundary';
 import { PortalSectionLoader } from './components/Layout/PortalSectionLoader';
+import { MemberWelcomePage } from './components/Auth/MemberWelcomePage';
 import { LoginForm } from './components/Auth/LoginForm';
-import { format, addDays, addWeeks, addMonths } from 'date-fns';
+import { format } from 'date-fns';
 import { usePortalUxSettings, useUserPreferences } from './hooks/useSettings';
 import { applyPortalTheme, getStoredPortalTheme, storePortalTheme } from './utils/theme';
 import { KioskLoginForm } from './components/Kiosk/KioskLoginForm';
@@ -63,6 +68,8 @@ const TrialVoucherRedeemPage = lazy(() => import('./components/Vouchers/TrialVou
 const TrialVoucherSalesPage = lazy(() => import('./components/Vouchers/TrialVoucherSalesPage').then(module => ({ default: module.TrialVoucherSalesPage })));
 const CalendarBookingPage = lazy(() => import('./components/Calendar/CalendarBookingPage').then(module => ({ default: module.CalendarBookingPage })));
 const KIOSK_SESSION_KEY = 'bfc_kiosk_access_grant';
+const ScholarshipPage = lazy(() => import('./components/Scholarship/ScholarshipPage'));
+const ScholarshipAdminPage = lazy(() => import('./components/Scholarship/ScholarshipAdminPage'));
 
 const buildCopiedBookingFormData = (booking: Booking) => ({
   bookingKind: booking.bookingKind || 'flight',
@@ -90,58 +97,6 @@ const buildCopiedBookingFormData = (booking: Booking) => ({
   locationId: booking.locationId || '',
   copiedFromBookingId: booking.id,
 });
-
-const getRecurringDateOffset = (date: Date, frequency: string, index: number, interval = 1) => {
-  const step = Math.max(1, interval);
-  if (frequency === 'daily') return addDays(date, index * step);
-  if (frequency === 'monthly') return addMonths(date, index * step);
-  return addWeeks(date, index * step);
-};
-
-const buildRecurringStartTimes = (startTime: Date, recurrence: any) => {
-  if (!recurrence?.enabled) return [startTime];
-
-  const maxOccurrences = 52;
-  const requestedCount = recurrence.endMode === 'never'
-    ? maxOccurrences
-    : recurrence.endMode === 'on'
-    ? maxOccurrences
-    : Math.max(1, Math.min(Number(recurrence.count) || 1, maxOccurrences));
-  const untilDate = recurrence.endMode === 'on' && recurrence.untilDate
-    ? new Date(`${recurrence.untilDate}T23:59:59`)
-    : null;
-  const frequency = recurrence.frequency || 'weekly';
-  const interval = Math.max(1, Number(recurrence.interval) || 1);
-
-  if (frequency !== 'weekly') {
-    const dates: Date[] = [];
-    for (let index = 0; index < requestedCount; index += 1) {
-      const candidate = getRecurringDateOffset(startTime, frequency, index, interval);
-      if (untilDate && candidate > untilDate) break;
-      dates.push(candidate);
-    }
-    return dates.length > 0 ? dates : [startTime];
-  }
-
-  const selectedWeekdays = Array.isArray(recurrence.weekdays) && recurrence.weekdays.length > 0
-    ? [...recurrence.weekdays].map(Number).filter(day => day >= 0 && day <= 6)
-    : [startTime.getDay()];
-  const startWeekAnchor = addDays(startTime, -startTime.getDay());
-  const dates: Date[] = [];
-
-  for (let weekIndex = 0; dates.length < requestedCount && weekIndex < maxOccurrences * interval; weekIndex += interval) {
-    for (const weekday of selectedWeekdays) {
-      const candidate = addDays(startWeekAnchor, weekIndex * 7 + weekday);
-      candidate.setHours(startTime.getHours(), startTime.getMinutes(), startTime.getSeconds(), startTime.getMilliseconds());
-      if (candidate < startTime) continue;
-      if (untilDate && candidate > untilDate) return dates.length > 0 ? dates : [startTime];
-      dates.push(new Date(candidate));
-      if (dates.length >= requestedCount) break;
-    }
-  }
-
-  return dates.length > 0 ? dates : [startTime];
-};
 
 const PortalBootScreen = ({
   message = 'Preparing your flight desk',
@@ -293,13 +248,13 @@ const AppNotifications = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isKioskRoute = location.pathname.startsWith('/kiosk');
-  const [outstandingPopup, setOutstandingPopup] = useState<{ key: number; flightLogId?: string } | null>(null);
+  const [outstandingPopup, setOutstandingPopup] = useState<{ key: number; flightLogId?: string; groundSessionLogId?: string } | null>(null);
 
   useEffect(() => {
     const openPopup = (event: Event) => {
       const detail = (event as CustomEvent<OutstandingRecordPopupRequest>).detail ?? {};
       toast.remove();
-      setOutstandingPopup({ key: Date.now(), flightLogId: detail.flightLogId });
+      setOutstandingPopup({ key: Date.now(), flightLogId: detail.flightLogId, groundSessionLogId: detail.groundSessionLogId });
     };
     window.addEventListener(OUTSTANDING_RECORD_POPUP_EVENT, openPopup);
     return () => window.removeEventListener(OUTSTANDING_RECORD_POPUP_EVENT, openPopup);
@@ -368,6 +323,7 @@ const AppNotifications = () => {
             key={outstandingPopup.key}
             popupOnly
             requestedFlightLogId={outstandingPopup.flightLogId}
+            requestedGroundSessionLogId={outstandingPopup.groundSessionLogId}
             onPopupClose={() => setOutstandingPopup(null)}
           />
         </Suspense>
@@ -450,6 +406,10 @@ const AppContent: React.FC = () => {
   const normalisedPathname = location.pathname.replace(/\/+$/, '') || '/';
   const isKioskRoute = location.pathname.startsWith('/kiosk');
 
+  if (normalisedPathname === '/scholarship') {
+    return <Suspense fallback={<PageLoader />}><ScholarshipPage /></Suspense>;
+  }
+
   if (normalisedPathname === '/declaration-sign') {
     return (
       <PageLoadGate routeKey="declaration-sign">
@@ -460,11 +420,11 @@ const AppContent: React.FC = () => {
     );
   }
 
-  if (normalisedPathname === '/lesson-acknowledgement') {
+  if (normalisedPathname === '/lesson-acknowledgement' || normalisedPathname === '/review-acknowledgement' || normalisedPathname === '/instructor-acknowledgement') {
     return (
       <PageLoadGate routeKey="lesson-acknowledgement">
         <Suspense fallback={<PageLoader />}>
-          <LessonAcknowledgementPage />
+          <LessonAcknowledgementPage reviewMode={normalisedPathname !== '/lesson-acknowledgement'} instructorMode={normalisedPathname === '/instructor-acknowledgement'} />
         </Suspense>
       </PageLoadGate>
     );
@@ -485,7 +445,7 @@ const AppContent: React.FC = () => {
     return (
       <PageLoadGate routeKey="membership-join">
         <Suspense fallback={<PageLoader />}>
-          <MembershipJoinPage intent="membership" />
+          <MembershipJoinPage intent={user ? "membership" : "portal"} />
         </Suspense>
       </PageLoadGate>
     );
@@ -596,6 +556,8 @@ const AppContent: React.FC = () => {
     }
     localStorage.removeItem(KIOSK_SESSION_KEY);
   }
+
+  if (normalisedPathname === '/welcome') return <MemberWelcomePage />;
 
   if (!user) {
     return <LoginForm />;
@@ -813,6 +775,7 @@ const KioskAuthenticatedRoute: React.FC<{
           isGuestBooking: bookingData.isGuestBooking || false,
           guestName: bookingData.guestName || undefined,
           guestEmail: bookingData.guestEmail || undefined,
+          guestReviewConsent: Boolean(bookingData.isGuestBooking && bookingData.guestReviewConsent),
           guestPhone: bookingData.guestPhone || undefined,
           trialFlightVoucherId: bookingData.trialFlightVoucherId || undefined,
           casualContactId: bookingData.casualContactId || undefined,
@@ -829,7 +792,7 @@ const KioskAuthenticatedRoute: React.FC<{
         }
     } else {
       const recurrence = bookingData.recurrence;
-      const occurrenceStarts = buildRecurringStartTimes(startTime, recurrence);
+      const occurrenceStarts = buildRecurringStartTimes(startTime, recurrence, recurrence?.enabled ? await loadRecurrenceLimit() : 12);
       const occurrenceCount = occurrenceStarts.length;
       const durationMs = endTime.getTime() - startTime.getTime();
       const recurrenceSeriesId = occurrenceCount > 1 ? crypto.randomUUID() : undefined;
@@ -853,6 +816,7 @@ const KioskAuthenticatedRoute: React.FC<{
             isGuestBooking: bookingData.isGuestBooking || false,
             guestName: bookingData.guestName || undefined,
             guestEmail: bookingData.guestEmail || undefined,
+            guestReviewConsent: Boolean(bookingData.isGuestBooking && bookingData.guestReviewConsent),
             guestPhone: bookingData.guestPhone || undefined,
             trialFlightVoucherId: bookingData.trialFlightVoucherId || undefined,
             casualContactId: bookingData.casualContactId || undefined,
@@ -1096,6 +1060,7 @@ const AuthenticatedApp: React.FC<{
           isGuestBooking: bookingData.isGuestBooking || false,
           guestName: bookingData.guestName || undefined,
           guestEmail: bookingData.guestEmail || undefined,
+          guestReviewConsent: Boolean(bookingData.isGuestBooking && bookingData.guestReviewConsent),
           guestPhone: bookingData.guestPhone || undefined,
           trialFlightVoucherId: bookingData.trialFlightVoucherId || undefined,
           casualContactId: bookingData.casualContactId || undefined,
@@ -1112,7 +1077,7 @@ const AuthenticatedApp: React.FC<{
         }
     } else {
       const recurrence = bookingData.recurrence;
-      const occurrenceStarts = buildRecurringStartTimes(startTime, recurrence);
+      const occurrenceStarts = buildRecurringStartTimes(startTime, recurrence, recurrence?.enabled ? await loadRecurrenceLimit() : 12);
       const occurrenceCount = occurrenceStarts.length;
       const durationMs = endTime.getTime() - startTime.getTime();
       const recurrenceSeriesId = occurrenceCount > 1 ? crypto.randomUUID() : undefined;
@@ -1136,6 +1101,7 @@ const AuthenticatedApp: React.FC<{
             isGuestBooking: bookingData.isGuestBooking || false,
             guestName: bookingData.guestName || undefined,
             guestEmail: bookingData.guestEmail || undefined,
+            guestReviewConsent: Boolean(bookingData.isGuestBooking && bookingData.guestReviewConsent),
             guestPhone: bookingData.guestPhone || undefined,
             trialFlightVoucherId: bookingData.trialFlightVoucherId || undefined,
             casualContactId: bookingData.casualContactId || undefined,
@@ -1288,6 +1254,8 @@ const AuthenticatedApp: React.FC<{
         return <BillingDashboard mode="financial" />;
       case 'gift-vouchers':
         return <TrialFlightVouchersPage />;
+      case 'scholarship-admin':
+        return <ScholarshipAdminPage />;
       case 'reports':
         return <ReportsDashboard />;
       case 'safety':
@@ -1407,6 +1375,7 @@ const viewPathMap: Record<string, string> = {
   billing: '/billing',
   'financial-dashboard': '/financial-dashboard',
   'gift-vouchers': '/gift-vouchers',
+  'scholarship-admin': '/scholarship-admin',
   reports: '/reports',
   safety: '/safety',
   profile: '/profile',
@@ -1453,6 +1422,7 @@ const getRequiredActionForView = (view: string) => {
     'billing': 'view-billing',
     'financial-dashboard': 'view-billing',
     'gift-vouchers': 'view-billing',
+    'scholarship-admin': 'view-settings',
     'reports': 'view-reports',
     'safety': 'view-safety',
     'profile': 'edit-personal-settings',
@@ -1488,6 +1458,7 @@ function App() {
           <TrainingModulesProvider>
             <AppContent />
             <AppNotifications />
+            <InstructorSetupDialog />
           </TrainingModulesProvider>
         </FinancialProviderProvider>
       </AuthProvider>

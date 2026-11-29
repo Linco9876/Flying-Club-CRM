@@ -19,6 +19,7 @@ export interface FlightType {
 }
 
 export interface PaymentMethod {
+  xeroAccountReference?: string | null;
   id: string;
   name: string;
   description: string;
@@ -112,6 +113,7 @@ export const useBillingSettings = (options: UseBillingSettingsOptions = {}) => {
           displayOrder: pm.display_order,
           allowAccountTopup: pm.allow_account_topup !== false,
           isSystem: pm.is_system === true,
+          xeroAccountReference: pm.xero_account_reference ?? null,
           systemKey: pm.system_key ?? null
         })));
       }
@@ -241,6 +243,8 @@ export const useBillingSettings = (options: UseBillingSettingsOptions = {}) => {
   const updatePaymentMethod = async (id: string, updates: Partial<PaymentMethod>) => {
     try {
       const dbUpdates: any = {};
+      if (updates.xeroAccountReference !== undefined) dbUpdates.xero_account_reference = updates.xeroAccountReference?.trim() || null;
+
       if (updates.name !== undefined) dbUpdates.name = updates.name;
       if (updates.description !== undefined) dbUpdates.description = updates.description;
       if (updates.active !== undefined) dbUpdates.active = updates.active;
@@ -301,6 +305,7 @@ export const useBillingSettings = (options: UseBillingSettingsOptions = {}) => {
               : method.name.trim(),
           description: method.description?.trim() || null,
           active: method.active,
+          xero_account_reference: method.xeroAccountReference?.trim() || null,
           allow_account_topup: method.allowAccountTopup !== false,
           display_order: index + 1,
           is_system: method.isSystem === true,

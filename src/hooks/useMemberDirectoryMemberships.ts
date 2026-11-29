@@ -11,12 +11,13 @@ interface MemberDirectoryMembershipRow {
   application_class_name: string | null;
 }
 
-export const useMemberDirectoryMemberships = () => {
+export const useMemberDirectoryMemberships = (enabled = true) => {
   const [summaries, setSummaries] = useState<MemberDirectoryMembershipSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<string | null>(null);
 
   const refetch = useCallback(async () => {
+    if (!enabled) { setLoading(false); return; }
     setLoading(true);
     const { data, error: queryError } = await supabase.rpc('get_member_directory_membership_summaries');
 
@@ -38,7 +39,7 @@ export const useMemberDirectoryMemberships = () => {
     })));
     setError(null);
     setLoading(false);
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
     void refetch();

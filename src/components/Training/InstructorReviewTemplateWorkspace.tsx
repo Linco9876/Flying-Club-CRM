@@ -1,3 +1,4 @@
+import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
 import React, { useMemo, useState } from "react";
 import {
   ArrowDown,
@@ -341,7 +342,7 @@ export const InstructorReviewTemplateWorkspace: React.FC = () => {
       </section>
 
       {draft && (
-        <div className="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-black/55 p-3 backdrop-blur-sm sm:p-6">
+        <KeyboardDialogFrame className="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-black/55 p-3 backdrop-blur-sm sm:p-6">
           <div className="my-auto w-full max-w-6xl overflow-hidden rounded-xl bg-gray-50 shadow-2xl dark:bg-[#0f1218]">
             <header className="flex items-start justify-between gap-4 bg-gradient-to-r from-slate-950 via-cyan-950 to-slate-900 px-4 py-5 text-white sm:px-6">
               <div>
@@ -826,7 +827,7 @@ export const InstructorReviewTemplateWorkspace: React.FC = () => {
               </button>
             </footer>
           </div>
-        </div>
+        </KeyboardDialogFrame>
       )}
     </div>
   );

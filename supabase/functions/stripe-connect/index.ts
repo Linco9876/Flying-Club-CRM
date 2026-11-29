@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
   getActiveStripeMode,
+  getStripeConnectClientIdForMode,
   getStripeModeSettings,
   getStripeSecretKeyForMode,
   getStripeSecretStatus,
@@ -97,27 +98,6 @@ const stripeFormPost = async (url: string, form: URLSearchParams, secretKey: str
   return body;
 };
 
-const createConnectedAccount = async (secretKey: string) => {
-  const form = new URLSearchParams();
-  form.set("type", "standard");
-  form.set("business_profile[name]", "Bendigo Flying Club");
-  form.set("business_profile[url]", appUrl());
-  form.set("metadata[crm]", "bendigo-flying-club-portal");
-  return stripeFormPost("https://api.stripe.com/v1/accounts", form, secretKey);
-};
-
-const createAccountLink = async (accountId: string, secretKey: string) => {
-  const form = new URLSearchParams();
-  form.set("account", accountId);
-  form.set("type", "account_onboarding");
-  form.set("return_url", settingsUrl({ stripe_connect: "success" }));
-  form.set("refresh_url", settingsUrl({
-    stripe_connect: "error",
-    stripe_error: "The Stripe onboarding link expired. Click Connect this club's Stripe again.",
-  }));
-  return stripeFormPost("https://api.stripe.com/v1/account_links", form, secretKey);
-};
-
 const getStatus = async (adminClient: SupabaseAdminClient, supabaseUrl: string) => {
   const { data, error } = await adminClient
     .from("stripe_connect_settings")
@@ -134,10 +114,11 @@ const getStatus = async (adminClient: SupabaseAdminClient, supabaseUrl: string) 
     String(data?.stripe_user_id || "").trim(),
   );
   const configured = Boolean(
-    activeSecrets.secretKey && activeSecrets.webhookSecret,
+    activeSecrets.secretKey && activeSecrets.webhookSecret && Boolean(getStripeConnectClientIdForMode(modeSettings.mode)),
   );
   return {
-    connected: linked && configured,
+    connected: linked,
+    paymentsConfigured: activeSecrets.secretKey && activeSecrets.webhookSecret,
     accountId: data?.stripe_user_id || null,
     scope: data?.scope || null,
     livemode: Boolean(data?.livemode),
@@ -151,7 +132,7 @@ const getStatus = async (adminClient: SupabaseAdminClient, supabaseUrl: string) 
     activePublishableKeyConfigured: activeSecrets.publishableKey,
     activeWebhookConfigured: activeSecrets.webhookSecret,
     configured,
-    hasClientId: Boolean(Deno.env.get("STRIPE_CONNECT_CLIENT_ID")),
+    hasClientId: Boolean(getStripeConnectClientIdForMode(modeSettings.mode)),
     hasSecretKey: activeSecrets.secretKey,
     callbackUrl: callbackUrl(supabaseUrl),
   };
@@ -204,13 +185,31 @@ Deno.serve(async (req: Request) => {
 
       let stripeSecretKey = "";
       try {
-        stripeSecretKey = (await getActiveStripeMode(adminClient)).secretKey;
+        const requestedMode = state.startsWith("live:") ? "live" : state.startsWith("test:") ? "test" : null;
+        if (!requestedMode || requestedMode !== (await getStripeModeSettings(adminClient)).mode) {
+          throw new Error("Stripe mode changed during connection. Start again from Settings.");
+        }
+        stripeSecretKey = getStripeSecretKeyForMode(requestedMode);
       } catch (error) {
         return redirect(settingsUrl({
           stripe_connect: "error",
           stripe_error: error instanceof Error ? error.message : "Stripe secret key is not configured.",
         }));
       }
+
+      // A link started by a removed administrator must not retain administrative authority.
+      const [{ data: owner, error: ownerError }, { data: ownerRoles, error: ownerRolesError }] = await Promise.all([
+        adminClient.from("users").select("role").eq("id", oauthState.requested_by).maybeSingle(),
+        adminClient.from("user_roles").select("role").eq("user_id", oauthState.requested_by),
+      ]);
+      if (ownerError || ownerRolesError || !owner || !(owner.role === "admin" || ownerRoles?.some((row: any) => row.role === "admin"))) {
+        return redirect(settingsUrl({ stripe_connect: "error", stripe_error: "An active administrator must start the Stripe connection." }));
+      }
+      // Consume state atomically before exchanging the single-use authorization code.
+      const { data: claimed, error: claimError } = await adminClient.from("stripe_connect_oauth_states")
+        .update({ used_at: new Date().toISOString() }).eq("id", oauthState.id)
+        .is("used_at", null).gt("expires_at", new Date().toISOString()).select("id").maybeSingle();
+      if (claimError || !claimed) return redirect(settingsUrl({ stripe_connect: "error", stripe_error: "This connection request has already been used or expired. Start again." }));
 
       const form = new URLSearchParams();
       form.set("grant_type", "authorization_code");
@@ -222,6 +221,7 @@ Deno.serve(async (req: Request) => {
         throw new Error("Stripe did not return a connected account ID.");
       }
 
+      if (Boolean(token?.livemode) !== state.startsWith("live:")) throw new Error("Stripe returned credentials for the wrong mode. Connection was not saved.");
       const { error: upsertError } = await adminClient
         .from("stripe_connect_settings")
         .upsert({
@@ -238,10 +238,7 @@ Deno.serve(async (req: Request) => {
 
       if (upsertError) throw upsertError;
 
-      await adminClient
-        .from("stripe_connect_oauth_states")
-        .update({ used_at: new Date().toISOString() })
-        .eq("id", oauthState.id);
+
 
       return redirect(settingsUrl({ stripe_connect: "success" }));
     }
@@ -259,9 +256,8 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "start") {
-      let stripeSecretKey = "";
       try {
-        stripeSecretKey = (await getActiveStripeMode(adminClient)).secretKey;
+        await getActiveStripeMode(adminClient);
       } catch (error) {
         return json({
           error: error instanceof Error ? error.message : "Stripe Connect is not configured yet.",
@@ -270,41 +266,21 @@ Deno.serve(async (req: Request) => {
         }, 503);
       }
 
-      const { data: existing, error: existingError } = await adminClient
-        .from("stripe_connect_settings")
-        .select("stripe_user_id")
-        .eq("id", true)
-        .maybeSingle();
-      if (existingError) throw existingError;
-
-      let accountId = cleanStripeId(existing?.stripe_user_id);
-      if (!/^acct_[A-Za-z0-9_]+$/.test(accountId)) {
-        const account = await createConnectedAccount(stripeSecretKey);
-        accountId = cleanStripeId(account?.id);
-        if (!/^acct_[A-Za-z0-9_]+$/.test(accountId)) {
-          throw new Error("Stripe did not return a connected account ID.");
-        }
-
-        const { error: upsertError } = await adminClient
-          .from("stripe_connect_settings")
-          .upsert({
-            id: true,
-            stripe_user_id: accountId,
-            stripe_publishable_key: null,
-            scope: "account_link",
-            livemode: Boolean(account?.livemode),
-            stripe_mode: account?.livemode ? "live" : "test",
-            connected_by: auth.userId,
-            connected_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          }, { onConflict: "id" });
-        if (upsertError) throw upsertError;
-      }
-
-      const accountLink = await createAccountLink(accountId, stripeSecretKey);
-      if (!accountLink?.url) throw new Error("Stripe did not return an onboarding link.");
-
-      return json({ url: accountLink.url, accountId, callbackUrl: callbackUrl(supabaseUrl) });
+      const mode = await getStripeModeSettings(adminClient);
+      const clientId = getStripeConnectClientIdForMode(mode.mode);
+      if (!clientId) return json({ error: "Stripe Connect client ID is missing. Add it before connecting the existing club account." }, 503);
+      const state = `${mode.mode}:${crypto.randomUUID()}:${crypto.randomUUID()}`;
+      const { error: insertError } = await adminClient.from("stripe_connect_oauth_states").insert({
+        state, requested_by: auth.userId, redirect_to: settingsUrl({}),
+        expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+      });
+      if (insertError) throw insertError;
+      const authorizeUrl = new URL("https://connect.stripe.com/oauth/authorize");
+      authorizeUrl.search = new URLSearchParams({
+        response_type: "code", client_id: clientId, scope: "read_write",
+        redirect_uri: callbackUrl(supabaseUrl), state,
+      }).toString();
+      return json({ url: authorizeUrl.toString(), callbackUrl: callbackUrl(supabaseUrl) });
     }
 
     if (action === "disconnect") {
@@ -314,8 +290,8 @@ Deno.serve(async (req: Request) => {
         .eq("id", true)
         .maybeSingle();
 
-      const clientId = Deno.env.get("STRIPE_CONNECT_CLIENT_ID");
       const activeMode = await getStripeModeSettings(adminClient);
+      const clientId = getStripeConnectClientIdForMode(activeMode.mode);
       let stripeSecretKey = "";
       try {
         stripeSecretKey = getStripeSecretKeyForMode(activeMode.mode);

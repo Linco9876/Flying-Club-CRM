@@ -1072,7 +1072,7 @@ export const MaintenanceBoard: React.FC = () => {
                         className="flex items-center justify-center gap-1 rounded-xl border border-yellow-300 bg-yellow-50 px-3 py-2 text-xs font-semibold text-yellow-800 transition-colors hover:bg-yellow-100 sm:rounded sm:py-1.5"
                       >
                         <EditIcon className="h-3 w-3" />
-                        <span>Correct deadline</span>
+                        <span>{milestone.schedulingPending ? 'Set deadline' : 'Correct deadline'}</span>
                       </button>
                       <button
                         onClick={() => setSelectedMaintenance({ milestone, aircraftId: milestone.aircraftId, mode: 'register' })}
@@ -1190,7 +1190,8 @@ export const MaintenanceBoard: React.FC = () => {
                               <div className="min-w-0">
                                 <p className="truncate text-sm font-semibold">{milestone.title}</p>
                                 <div className="mt-1 space-y-0.5 text-xs">
-                                  {milestone.nextDueHours !== undefined && (
+                                  {milestone.schedulingPending && <p className="text-xs font-medium text-amber-700">Due details not set</p>}
+                            {milestone.nextDueHours !== undefined && (
                                     <p>Due: {milestone.nextDueHours.toFixed(1)} hrs{hoursRemaining !== null ? ` (${hoursRemaining.toFixed(1)} remaining)` : ''}</p>
                                   )}
                                   {milestone.nextDueDate && (
@@ -1204,7 +1205,7 @@ export const MaintenanceBoard: React.FC = () => {
                                     onClick={() => setSelectedMaintenance({ milestone, aircraftId: ac.id, mode: 'correct' })}
                                     className="rounded-xl border border-yellow-300 bg-yellow-50 px-3 py-2 text-xs font-semibold text-yellow-800 transition-colors hover:bg-yellow-100"
                                   >
-                                    Correct deadline
+                                    {milestone.schedulingPending ? 'Set deadline' : 'Correct deadline'}
                                   </button>
                                   <button
                                     onClick={() => setSelectedMaintenance({ milestone, aircraftId: ac.id, mode: 'register' })}
@@ -1278,6 +1279,7 @@ export const MaintenanceBoard: React.FC = () => {
                       return (
                         <td key={`${ac.id}-${milestoneTitle}`} className={`px-4 py-3 ${bgColor}`}>
                           <div className="space-y-2">
+                            {milestone.schedulingPending && <p className="text-xs font-medium text-amber-700">Due details not set</p>}
                             {milestone.nextDueHours !== undefined && (
                               <div className={`text-sm ${statusColor}`}>
                                 <span className="font-medium">Due: {milestone.nextDueHours.toFixed(1)} hrs</span>
@@ -1301,7 +1303,7 @@ export const MaintenanceBoard: React.FC = () => {
                                   className="flex items-center space-x-1 rounded border border-yellow-300 bg-yellow-50 px-3 py-1 text-xs font-medium text-yellow-800 transition-colors hover:bg-yellow-100"
                                 >
                                   <EditIcon className="h-3 w-3" />
-                                  <span>Correct deadline</span>
+                                  <span>{milestone.schedulingPending ? 'Set deadline' : 'Correct deadline'}</span>
                                 </button>
                                 <button
                                   onClick={() => setSelectedMaintenance({ milestone, aircraftId: ac.id, mode: 'register' })}

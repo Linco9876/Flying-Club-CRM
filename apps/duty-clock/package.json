@@ -14,8 +14,8 @@
   "dependencies": {
     "@expo/metro-runtime": "~57.0.15",
     "@supabase/supabase-js": "^2.112.3",
-    "expo": "~57.0.21",
-    "expo-location": "~57.0.16",
+    "expo": "~57.0.34",
+    "expo-location": "~57.0.20",
     "expo-status-bar": "~57.0.1",
     "image-size": "file:vendor/image-size",
     "queue": "6.0.2",
@@ -33,6 +33,9 @@
   },
   "overrides": {
     "image-size": "file:vendor/image-size",
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "@expo/fingerprint": {
+      "minimatch": "11.0.9"
+    }
   }
 }

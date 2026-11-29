@@ -1,3 +1,4 @@
+import { CancellationFeeDefinitions } from '../Bookings/CancellationFeeDefinitions';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { useState } from 'react';
 import { Pencil, Plus, Save, Trash2, X } from 'lucide-react';
@@ -19,6 +20,8 @@ const emptyReason = (): BookingCancellationReasonInput => ({
   description: '',
   feeType: 'none',
   feeAmount: 0,
+  feeCalculation: 'fixed',
+  feePercentage: 0,
   isActive: true,
   displayOrder: 100,
 });
@@ -36,6 +39,8 @@ export const CancellationReasonsSettings = ({ canEdit }: CancellationReasonsSett
       description: reason.description || '',
       feeType: reason.feeType,
       feeAmount: reason.feeAmount,
+      feeCalculation: reason.feeCalculation,
+      feePercentage: reason.feePercentage,
       isActive: reason.isActive,
       displayOrder: reason.displayOrder,
     } : emptyReason());
@@ -91,6 +96,8 @@ export const CancellationReasonsSettings = ({ canEdit }: CancellationReasonsSett
         )}
       </div>
 
+      <CancellationFeeDefinitions />
+
       {draft && (
         <div className="grid gap-3 rounded-md border border-blue-200 bg-blue-50 p-4 md:grid-cols-2">
           <div>
@@ -109,12 +116,20 @@ export const CancellationReasonsSettings = ({ canEdit }: CancellationReasonsSett
             <label className="mb-1 block text-sm font-medium text-gray-700">Description</label>
             <input value={draft.description || ''} onChange={(e) => setDraft({ ...draft, description: e.target.value })} className="w-full rounded-md border border-gray-300 px-3 py-2" />
           </div>
-          {draft.feeType !== 'none' && (
+          {draft.feeType !== 'none' && <>
             <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Fee amount (incl. GST)</label>
-              <input type="number" min="0" step="0.01" value={draft.feeAmount} onChange={(e) => setDraft({ ...draft, feeAmount: Number(e.target.value) })} className="w-full rounded-md border border-gray-300 px-3 py-2" />
+              <label className="mb-1 block text-sm font-medium text-gray-700">Calculate fee as</label>
+              <SearchableSelect value={draft.feeCalculation} onChange={e => setDraft({ ...draft, feeCalculation: e.target.value as 'fixed' | 'percentage' })} className="w-full rounded-md border border-gray-300 px-3 py-2">
+                <option value="fixed">Fixed dollar amount</option>
+                <option value="percentage">Percentage of expected charge</option>
+              </SearchableSelect>
             </div>
-          )}
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">{draft.feeCalculation === 'percentage' ? 'Percentage (0–100%)' : 'Fee amount (incl. GST)'}</label>
+              <input type="number" min="0" max={draft.feeCalculation === 'percentage' ? 100 : undefined} step="0.01" value={draft.feeCalculation === 'percentage' ? draft.feePercentage : draft.feeAmount} onChange={e => setDraft({ ...draft, [draft.feeCalculation === 'percentage' ? 'feePercentage' : 'feeAmount']: Number(e.target.value) })} className="w-full rounded-md border border-gray-300 px-3 py-2" />
+            </div>
+            {draft.feeCalculation === 'percentage' && <p className="text-sm text-blue-900 md:col-span-2">Uses the booked duration and payment type. Instructor bookings use the full dual flight charge; private / solo flights use the solo hire rate. Flat rates apply once. Ground sessions use their hourly instruction rate. Configured aircraft surcharges are included. The calculated fee is saved for admin review.</p>}
+          </>}
           <label className="flex items-center gap-2 text-sm text-gray-700">
             <input type="checkbox" checked={draft.isActive} onChange={(e) => setDraft({ ...draft, isActive: e.target.checked })} className="h-4 w-4 rounded border-gray-300 text-blue-600" />
             Available for new cancellations
@@ -133,7 +148,7 @@ export const CancellationReasonsSettings = ({ canEdit }: CancellationReasonsSett
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium text-gray-900">{reason.name}</span>
                 <span className={`rounded-full px-2 py-0.5 text-xs ${reason.feeType === 'none' ? 'bg-gray-100 text-gray-700' : 'bg-amber-100 text-amber-800'}`}>
-                  {reason.feeType === 'none' ? 'No fee' : `${reason.feeType === 'no_show' ? 'No-show' : 'Late cancel'} $${reason.feeAmount.toFixed(2)}`}
+                  {reason.feeType === 'none' ? 'No fee' : `${reason.feeType === 'no_show' ? 'No-show' : 'Late cancel'} · ${reason.feeCalculation === 'percentage' ? `${reason.feePercentage}% of expected charge` : `$${reason.feeAmount.toFixed(2)}`}`}
                 </span>
                 {!reason.isActive && <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-500">Inactive</span>}
               </div>

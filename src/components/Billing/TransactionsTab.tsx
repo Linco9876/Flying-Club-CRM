@@ -696,7 +696,7 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
         [
           r.rowType === 'unpaid' ? 'Outstanding flight' : r.isTopup ? 'Account top-up' : 'CRM transaction',
           r.paymentMethod ? `Payment method: ${r.paymentMethod}` : null,
-          r.balanceAfter != null ? `Balance after: $${r.balanceAfter.toFixed(2)}` : null,
+          r.balanceAfter != null ? `Portal balance after: $${r.balanceAfter.toFixed(2)}` : null,
         ].filter(Boolean).join(' | '),
         format(parseISO(r.date), 'dd/MM/yyyy'),
         format(parseISO(r.date), 'dd/MM/yyyy'),
@@ -1127,7 +1127,7 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
                     )}
                     {row.balanceAfter != null && (
                       <p className={`text-xs ${row.balanceAfter < 0 ? 'text-red-600' : 'text-gray-500'}`}>
-                        Balance ${row.balanceAfter.toFixed(2)}
+                        Portal balance ${row.balanceAfter.toFixed(2)}
                       </p>
                     )}
                   </div>
@@ -1173,7 +1173,7 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Description</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Amount</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Method</th>
-                <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Balance After</th>
+                <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Portal balance after</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Status</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Actions</th>
               </tr>

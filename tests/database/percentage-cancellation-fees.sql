@@ -1,0 +1,62 @@
+begin;
+update booking_rules_settings set enforce_cancellation_notice=true,instructor_cancellation_notice_hours=24,private_cancellation_notice_hours=6;
+create temp table cancellation_fixture as select * from public.bookings where false;
+do $$
+declare b bookings; r booking_cancellation_reasons; q jsonb; rid uuid; instructor uuid; saved jsonb; failed boolean:=false;
+begin
+  select rate.id into strict rid from aircraft_rates rate join flight_types f on f.id=rate.flight_type_id
+    where f.name='PAYG' and rate.charge_type='tach' limit 1;
+  update aircraft_rates set solo_rate=190,dual_rate=345,flat_surcharge=0,weekend_surcharge=0 where id=rid;
+  select * into strict b from bookings where instructor_id is not null limit 1;
+  select aircraft_id,flight_type_id into b.aircraft_id,b.flight_type_id from aircraft_rates where id=rid;
+  instructor:=b.instructor_id;
+  b.booking_kind:='flight'; b.deleted_at:=null; b.status:='confirmed';
+  b.start_time:=clock_timestamp()+interval '2 hours'; b.end_time:=b.start_time+interval '90 minutes';
+  select * into strict r from booking_cancellation_reasons where fee_type='late_cancel' and is_active limit 1;
+  r.fee_calculation:='percentage'; r.fee_percentage:=50;
+  q:=private.calculate_booking_cancellation_fee(b,r,clock_timestamp());
+  if (q->>'amount')::numeric<>258.75 then raise exception 'Wrong instructor fee: %',q; end if;
+  b.instructor_id:=null;
+  q:=private.calculate_booking_cancellation_fee(b,r,clock_timestamp());
+  if (q->>'amount')::numeric<>142.50 then raise exception 'Wrong solo fee: %',q; end if;
+  b.start_time:=clock_timestamp()+interval '10 hours'; b.end_time:=b.start_time+interval '90 minutes';
+  if (private.calculate_booking_cancellation_fee(b,r,clock_timestamp())->>'amount')::numeric<>0 then raise exception 'Outside solo notice charged'; end if;
+  b.instructor_id:=instructor;
+  if (private.calculate_booking_cancellation_fee(b,r,clock_timestamp())->>'amount')::numeric<>258.75 then raise exception 'Instructor notice not respected'; end if;
+  update aircraft_rates set flat_surcharge=20,weekend_surcharge=10 where id=rid;
+  if (private.calculate_booking_cancellation_fee(b,r,clock_timestamp())->>'amount')::numeric <> (268.75 + case when extract(isodow from b.start_time at time zone 'Australia/Sydney') in (6,7) then 5 else 0 end) then raise exception 'Configured surcharges missing from full charge'; end if;
+  update aircraft_rates set charge_type='free' where id=rid;
+  if (private.calculate_booking_cancellation_fee(b,r,clock_timestamp())->>'amount')::numeric<>0 then raise exception 'Free flight charged surcharges'; end if;
+  update aircraft_rates set charge_type='tach',flat_surcharge=0,weekend_surcharge=0 where id=rid;
+  r.fee_calculation:='fixed'; r.fee_amount:=60;
+  if (private.calculate_booking_cancellation_fee(b,r,clock_timestamp())->>'amount')::numeric<>60 then raise exception 'Fixed fee changed'; end if;
+  r.fee_calculation:='percentage';
+  update aircraft_rates set charge_type='flat' where id=rid;
+  if (private.calculate_booking_cancellation_fee(b,r,clock_timestamp())->>'amount')::numeric<>172.50 then raise exception 'Flat rate multiplied by duration'; end if;
+  update aircraft_rates set charge_type='tach' where id=rid;
+  update booking_cancellation_reasons set fee_calculation='percentage',fee_percentage=50 where id=r.id;
+  b.id:=gen_random_uuid(); b.cancellation_reason_id:=r.id; b.cancellation_fee_calculation:=null;
+  insert into cancellation_fixture select b.*;
+  b.id:=gen_random_uuid(); b.instructor_id:=null; b.start_time:=clock_timestamp()+interval '2 hours'; b.end_time:=b.start_time+interval '90 minutes';
+  insert into cancellation_fixture select b.*;
+  b.flight_type_id:=gen_random_uuid();
+  begin perform private.calculate_booking_cancellation_fee(b,r,clock_timestamp()); exception when others then failed:=true; end;
+  if not failed then raise exception 'Missing pricing silently accepted'; end if;
+end $$;
+set local session_replication_role=replica;
+insert into public.bookings(id,student_id,instructor_id,aircraft_id,start_time,end_time,status,booking_kind,payment_type,flight_type_id,cancellation_reason_id)
+select id,student_id,instructor_id,aircraft_id,start_time,end_time,status,booking_kind,payment_type,flight_type_id,cancellation_reason_id from cancellation_fixture;
+set local session_replication_role=origin;
+select set_config('request.jwt.claims','{"sub":"f0b05234-4be9-4791-86be-25a288fb54c3","role":"authenticated","aal":"aal2"}',true);
+update public.bookings set deleted_at=clock_timestamp(),status='cancelled',cancellation_fee_amount=9999 where id in(select id from cancellation_fixture);
+do $$ declare saved jsonb; bid uuid; begin
+  select id into bid from cancellation_fixture where instructor_id is not null;
+  if (select cancellation_fee_amount from public.bookings where id in(select id from cancellation_fixture where instructor_id is null))<>142.50 then raise exception 'Batch solo fee wrong'; end if;
+  select cancellation_fee_calculation into saved from public.bookings where id=bid;
+  if (saved->>'amount')::numeric<>258.75 or (select cancellation_fee_amount from public.bookings where id=bid)<>258.75 then raise exception 'Server did not override client fee: %',saved; end if;
+  update aircraft_rates set dual_rate=999 where id=(saved->>'rateId')::uuid;
+  update public.bookings set notes='Audit retained' where id=bid;
+  if (select cancellation_fee_calculation from public.bookings where id=bid)<>saved then raise exception 'Historical calculation changed'; end if;
+end $$;
+select 'PASS: full dual charge, solo hire, notices, fixed/flat fees, server enforcement, saved audit and missing pricing' result;
+rollback;

@@ -34,6 +34,9 @@ export interface MedicalRecord {
     | "suspended";
   restrictions: string | null;
   document_id: string | null;
+  review_state?: "not_required" | "pending" | "approved" | "changes_requested";
+  review_note?: string | null;
+  supersedes_id?: string | null;
   verified_at: string | null;
   verified_by: string | null;
   legacy_snapshot: Record<string, unknown> | null;
@@ -131,7 +134,7 @@ export function medicalEntryRequirements(
   );
   return {
     missingDateOfBirth: Boolean(ageLimited && !birthday),
-    documentRequired: Boolean(ageLimited && birthday && !underAge),
+    documentRequired: !underAge,
     automaticExpiry:
       underAge && birthday
         ? `${birthday.getFullYear()}-${String(birthday.getMonth() + 1).padStart(2, "0")}-${String(birthday.getDate()).padStart(2, "0")}`

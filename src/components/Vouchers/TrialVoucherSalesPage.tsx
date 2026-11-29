@@ -234,7 +234,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
       console.error('Failed to load trial flight voucher products:', error);
       setProducts([]);
       setAdminContactEmails([]);
-      setProductsError(error instanceof Error ? error.message : 'Could not load voucher options');
+      setProductsError('Try again, or contact the club to arrange a voucher.');
     } finally {
       setLoading(false);
     }
@@ -433,7 +433,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
     } catch (error) {
       console.error('Failed to load book-now trial flight slots:', error);
       setBookNowSlots([]);
-      setBookNowSlotsError(error instanceof Error ? error.message : 'Could not load available trial flight times');
+      setBookNowSlotsError('Could not load flight times. Please try again.');
     } finally {
       setBookNowSlotsLoading(false);
     }
@@ -618,7 +618,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
       window.location.href = data.checkoutUrl;
     } catch (error) {
       console.error('Failed to start voucher checkout:', error);
-      toast.error(error instanceof Error ? error.message : 'Could not start online checkout');
+      toast.error('Could not open checkout. Please try again.');
     } finally {
       setCheckoutLoading(false);
     }
@@ -626,12 +626,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
 
   const startCheckout = async () => {
     if (!selectedProduct) return;
-    if (!selectedProduct.bookingAvailable) {
-      toast.error('This voucher is temporarily unavailable online.');
-      return;
-    }
-    if (!selectedProduct.checkoutAvailable) {
-      toast('Online card payment is not enabled for this voucher yet. Use the manual request option and the club can issue it for you.');
+    if (!selectedProduct.bookingAvailable || !selectedProduct.checkoutAvailable) {
       setPurchaseMode('manual');
       return;
     }
@@ -814,33 +809,27 @@ export const TrialVoucherSalesPage: React.FC = () => {
                 )}
 
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <button
+                  {selectedCatalogProduct.checkoutAvailable && <button
                     type="button"
                     onClick={() => resetPurchaseForm(selectedCatalogProduct, 'book-now')}
-                    disabled={!selectedCatalogProduct.checkoutAvailable}
-                    className="inline-flex items-center justify-center gap-2 rounded-2xl bg-blue-600 px-5 py-4 text-sm font-black text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+                    className="inline-flex items-center justify-center gap-2 rounded-2xl bg-blue-600 px-5 py-4 text-sm font-black text-white transition hover:bg-blue-700"
                   >
                     Choose a time and book
                     <ArrowRight className="h-4 w-4" />
-                  </button>
+                  </button>}
                   <button
                     type="button"
                     onClick={() => resetPurchaseForm(selectedCatalogProduct, selectedCatalogProduct.checkoutAvailable ? 'checkout' : 'manual')}
                     className="inline-flex items-center justify-center gap-2 rounded-2xl border border-slate-200 px-5 py-4 text-sm font-black text-slate-800 transition hover:bg-slate-50"
                   >
-                    Buy gift certificate
+                    {selectedCatalogProduct.checkoutAvailable ? 'Buy gift certificate' : 'Request gift certificate'}
                     <Gift className="h-4 w-4" />
                   </button>
                 </div>
-                {!selectedCatalogProduct.checkoutAvailable && (
-                  <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">
-                    Online payment is not ready for this voucher. You can still contact the club to purchase.
-                  </div>
-                )}
               </div>
             ) : (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-slate-600">
-                Voucher products have not been published yet. Contact Bendigo Flying Club and we can arrange a trial instructional flight voucher manually.
+                Contact Bendigo Flying Club to arrange a trial instructional flight voucher.
               </div>
             )}
           </section>
@@ -872,7 +861,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
                   ? 'By default the voucher email goes to the purchaser, so you can forward it or print it when you are ready. Tick direct recipient delivery if you want the voucher emailed to the recipient after payment, either immediately or at the date and time you choose.'
                   : purchaseMode === 'book-now'
                     ? 'Enter the participant details, choose an available trial flight time, then pay securely. The time is held while checkout is in progress and the booking is only confirmed after payment succeeds.'
-                  : 'Online card payment is not enabled for this voucher yet. Enter the details below and we will open a prefilled email to the club so staff can take payment, issue the voucher, and schedule recipient delivery if needed.'}
+                  : 'Enter your details to prepare an email to the club. Staff will arrange payment, issue the voucher and schedule delivery if needed.'}
               </div>
               {selectedProductAddons.length > 0 && (
                 <div className="rounded-2xl border border-slate-200 p-3">

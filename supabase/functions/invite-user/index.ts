@@ -1,3 +1,4 @@
+import { buildMemberWelcomeEmail } from "../_shared/memberWelcomeEmail.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {
   createClient,
@@ -800,6 +801,37 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
 
+    if (body.action === "merge_matching_visitors") {
+      // The target comes only from the verified session, never request fields.
+      if (!callerUser.email_confirmed_at) return jsonResponse({ error: "Verify your email before linking visitor records." }, 403);
+      const { data, error } = await adminClient.rpc("merge_verified_portal_guest_history", { p_user_id: callerUser.id });
+      if (error) return jsonResponse({ error: error.message }, 409);
+      return jsonResponse({ merged: data });
+    }
+
+    if (body.action === "restore_archived_account") {
+      // The verified caller is the only possible target. Never accept a user ID
+      // or email from the request for self-service restoration.
+      const { data: profile, error: profileError } = await adminClient
+        .from("users")
+        .select("id,is_active,portal_access_scope")
+        .eq("id", callerUser.id)
+        .maybeSingle();
+      if (profileError) return jsonResponse({ error: "Unable to check your account." }, 500);
+      if (!profile || profile.portal_access_scope === "guest_placeholder") {
+        return jsonResponse({ error: "This account cannot be restored through sign-in." }, 403);
+      }
+      if (profile.is_active !== false) return jsonResponse({ restored: false });
+      const { data: restored, error: restoreError } = await adminClient
+        .from("users")
+        .update({ is_active: true, updated_at: new Date().toISOString() })
+        .eq("id", callerUser.id)
+        .eq("is_active", false)
+        .select("id");
+      if (restoreError) return jsonResponse({ error: "Unable to restore your account. Please try signing in again." }, 500);
+      return jsonResponse({ restored: Boolean(restored?.length) });
+    }
+
     if (body.action === "accept_current") {
       const acceptedAt = new Date().toISOString();
       const { data: pendingAccount, error: pendingLookupError } =
@@ -860,6 +892,23 @@ Deno.serve(async (req: Request) => {
     }
     const callerRoleNames = (callerRoles || []).map((row) => String(row.role));
     const callerIsAdmin = callerRoleNames.includes("admin");
+
+    if (body.action === "send_welcome_setup_test") {
+      if (!callerIsAdmin || !callerUser.email) return jsonResponse({ error: "Administrator access required" }, 403);
+      const apiKey = Deno.env.get("BREVO_API_KEY");
+      if (!apiKey) return jsonResponse({ error: "Email delivery is not configured" }, 503);
+      const { data: profile } = await adminClient.from("users").select("name").eq("id", callerUser.id).single();
+      const welcomeUrl = new URL("/welcome", Deno.env.get("PORTAL_ORIGIN") || defaultPortalOrigin).toString();
+      const name = String(profile?.name || "Member");
+      const welcomeEmail = await buildMemberWelcomeEmail({name, welcomeUrl, test: true});
+      const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+        method: "POST", headers: { "api-key": apiKey, "Content-Type": "application/json" },
+        body: JSON.stringify({sender:{email:Deno.env.get("BREVO_SENDER_EMAIL") || "no-reply@bendigoflyingclub.com.au",name:Deno.env.get("BREVO_SENDER_NAME") || "Bendigo Flying Club"},to:[{email:callerUser.email,name}],...welcomeEmail, tags:["member-welcome-test"]})
+      });
+      const delivery = await response.json();
+      if (!response.ok) return jsonResponse({error:"Welcome test email could not be sent",detail:delivery.message},502);
+      return jsonResponse({sent:true,to:callerUser.email,messageId:delivery.messageId});
+    }
 
     if (body.action === "get_mfa_status") {
       if (!callerIsAdmin) {
@@ -1164,6 +1213,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const primaryRole = getPrimaryRole(userRoles);
+    let guestMerge: unknown = null;
     try {
       const { error: profileWriteError } = await adminClient.from("users")
         .upsert({
@@ -1218,6 +1268,13 @@ Deno.serve(async (req: Request) => {
           if (error) throw error;
         }
       }
+      // Last provisioning write: the RPC transfers all matching history atomically.
+      // If it fails its changes roll back before the existing account cleanup.
+      const { data: mergedGuests, error: mergeError } = await adminClient.rpc(
+        "merge_guest_history_for_new_profile", { p_user_id: userId, p_actor_id: callerUser.id },
+      );
+      if (mergeError) throw mergeError;
+      guestMerge = mergedGuests;
     } catch (writeError) {
       if (createdAuthUser) await removeProvisionedAuthUser(adminClient, userId);
       throw writeError;
@@ -1225,6 +1282,7 @@ Deno.serve(async (req: Request) => {
 
     if (!sendInvitation) {
       return jsonResponse({
+        guestMerge,
         accountCreatedWithoutInvite: true,
         emailSent: false,
         message:
@@ -1245,6 +1303,7 @@ Deno.serve(async (req: Request) => {
     });
 
     return jsonResponse({
+      guestMerge,
       emailSent: delivery.sent,
       manualLink: delivery.sent ? undefined : scannerSafeLink,
       message: delivery.sent

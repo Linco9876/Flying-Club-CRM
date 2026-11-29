@@ -1,4 +1,8 @@
 import React from 'react';
+import { CredentialReminderActions } from './CredentialReminderActions';
+import toast from 'react-hot-toast';
+import { useCredentialReminders } from '../../hooks/useCredentialReminders';
+import { routineCredentialConcerns, type RoutineConcern } from '../../utils/credentialReminders';
 import { AlertTriangle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
@@ -25,6 +29,8 @@ const isDismissedForSession = (storageKey: string) => {
 
 export const SafetyLoginWarningModal: React.FC = () => {
   const { user } = useAuth();
+  const reminders = useCredentialReminders(user?.id);
+  const [savingKey, setSavingKey] = React.useState<string | null>(null);
   const navigate = useNavigate();
   const { students, loading: studentsLoading, error: studentsError } = useStudents();
   const { flightLogs, loading: flightLogsLoading, error: flightLogsError } = useFlightLogs(user?.id);
@@ -45,20 +51,21 @@ export const SafetyLoginWarningModal: React.FC = () => {
   const student = user ? students.find((candidate) => candidate.id === user.id) : null;
   const candidateSummary = React.useMemo(
     () => student
-      ? buildSafetyComplianceSummary(student, settings, flightLogs, {
+      ? (() => { const summary = buildSafetyComplianceSummary(student, settings, flightLogs, {
           perspective: 'firstPerson',
           baselines: logbookBaselines,
           externalEntries: externalLogbookEntries,
           timeZone: organisationSettings?.timezone,
-        })
+        }); return { ...summary, concerns: routineCredentialConcerns(student, summary).filter(item => !reminders.isHidden(item.reminderKey)) }; })()
       : null,
-    [externalLogbookEntries, flightLogs, logbookBaselines, organisationSettings?.timezone, settings, student]
+    [externalLogbookEntries, flightLogs, logbookBaselines, organisationSettings?.timezone, settings, student, reminders.isHidden]
   );
-  const storageKey = user ? `safety-login-warning-dismissed:${user.id}` : '';
+  const storageKey = user ? `safety-login-warning-reminder-choices:${user.id}` : '';
   const dismissed = Boolean(
     user && (dismissedUserId === user.id || isDismissedForSession(storageKey))
   );
   const dataReady = !studentsLoading
+    && !reminders.loading
     && !flightLogsLoading
     && !externalLogbookLoading
     && !safetySettingsLoading
@@ -89,7 +96,7 @@ export const SafetyLoginWarningModal: React.FC = () => {
   const summary = displayedWarning && displayedWarning.userId === user?.id
     ? displayedWarning.summary
     : null;
-  const concerns = summary?.concerns ?? [];
+  const concerns = ((summary?.concerns ?? []) as RoutineConcern[]).filter(item => !reminders.isHidden(item.reminderKey));
   const hasRenewalRelatedConcern = concerns.some((concern) => ['medical', 'licence', 'bfr'].includes(concern.type));
 
   const handleDismiss = () => {
@@ -109,11 +116,21 @@ export const SafetyLoginWarningModal: React.FC = () => {
     navigate('/settings?section=account-info');
   };
 
+  const chooseReminder = async (concern: RoutineConcern, choice: 'dismiss' | 'later') => {
+    if (!concern.reminderKey) return;
+    setSavingKey(concern.reminderKey);
+    try {
+      await reminders.save(concern.reminderKey, concern.label, choice);
+      toast.success(choice === 'dismiss' ? 'Routine reminders turned off. You can re-enable them in notification settings.' : 'We’ll remind you on a portal visit in 7 days or later.');
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not save your reminder choice'); }
+    finally { setSavingKey(null); }
+  };
+
   if (!user || !student || dismissed || concerns.length === 0) return null;
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black bg-opacity-50 p-4">
-      <div className="w-full max-w-lg rounded-xl bg-white shadow-2xl">
+      <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-xl bg-white shadow-2xl">
         <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
           <div className="flex items-start gap-3">
             <div className="rounded-full bg-amber-100 p-2 text-amber-700">
@@ -130,8 +147,10 @@ export const SafetyLoginWarningModal: React.FC = () => {
             <div key={`${concern.type}-${concern.label}`} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
               <p className="text-sm font-semibold text-amber-950">{concern.label}</p>
               <p className="text-sm text-amber-900">{concern.message}</p>
+              {concern.reminderKey && <CredentialReminderActions disabled={savingKey !== null} onChoose={choice => void chooseReminder(concern, choice)} />}
             </div>
           ))}
+          <p className="text-xs text-gray-500">Reminder choices apply to your account on all devices. Aircraft bookings still check the qualifications required for that flight.</p>
           {concerns.some((concern) => concern.type === 'recency') && (
             <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-950">
               <p>{settings.recencyWarningMessage}</p>

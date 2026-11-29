@@ -1,3 +1,5 @@
+import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
+import { endorsementDisplayName } from '../../utils/pilotStatus';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatDistanceToNow } from 'date-fns';
@@ -1125,7 +1127,7 @@ const CourseMatrixPanel: React.FC<CourseMatrixPanelProps> = ({
       </div>
 
       <div className="grid min-h-[calc(100vh-12rem)] items-start gap-4 xl:grid-cols-[18rem_minmax(0,1fr)]">
-        <div className="rounded-xl border border-slate-200 bg-white p-3 xl:sticky xl:top-4 xl:max-h-[calc(100vh-8rem)] xl:overflow-hidden">
+        <div style={{ top: 'calc(var(--portal-header-height, 65px) + 12px)' }} className="course-matrix-navigation rounded-xl border border-slate-200 bg-white p-3 xl:sticky xl:max-h-[calc(100vh-8rem)] xl:overflow-hidden">
           <p className="px-2 pb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Lessons</p>
           <div className="space-y-1 pr-1 xl:max-h-[calc(100vh-12rem)] xl:overflow-y-auto">
             {course.lessons.map((lesson, index) => {
@@ -2936,7 +2938,7 @@ export const TrainingCourseCatalog: React.FC = () => {
                     >
                       <option value="">Select endorsement</option>
                       {endorsementTypes.map((type) => (
-                        <option key={type} value={type}>{type}</option>
+                        <option key={type} value={type}>{endorsementDisplayName(type)}</option>
                       ))}
                     </SearchableSelect>
                     <span className="mt-1 text-[11px] font-normal text-emerald-700">
@@ -2964,7 +2966,7 @@ export const TrainingCourseCatalog: React.FC = () => {
               </label>
               {newCourse.completionLicenceEnabled && (
                 <div className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_180px]">
-                  <label className="flex flex-col text-xs font-medium text-blue-950">Licence<SearchableSelect value={newCourse.completionLicenceType} onChange={event => setNewCourse(prev => ({ ...prev, completionLicenceType: event.target.value }))} className="mt-1 rounded-md border border-blue-200 bg-white px-3 py-2 text-sm text-gray-900"><option value="">Select licence</option>{licenceTypes.map(type => <option key={type} value={type}>{type}</option>)}</SearchableSelect></label>
+                  <label className="flex flex-col text-xs font-medium text-blue-950">Licence<SearchableSelect value={newCourse.completionLicenceType} onChange={event => setNewCourse(prev => ({ ...prev, completionLicenceType: event.target.value }))} className="mt-1 rounded-md border border-blue-200 bg-white px-3 py-2 text-sm text-gray-900"><option value="">Select licence</option>{licenceTypes.map(type => <option key={type} value={type}>{endorsementDisplayName(type)}</option>)}</SearchableSelect></label>
                   <label className="flex flex-col text-xs font-medium text-blue-950">Expiry months<input type="number" min={1} value={newCourse.completionLicenceExpiryMonths} onChange={event => setNewCourse(prev => ({ ...prev, completionLicenceExpiryMonths: event.target.value }))} placeholder="No expiry" className="mt-1 rounded-md border border-blue-200 bg-white px-3 py-2 text-sm text-gray-900" /></label>
                 </div>
               )}
@@ -3772,7 +3774,7 @@ export const TrainingCourseCatalog: React.FC = () => {
                             >
                               <option value="">Select endorsement</option>
                               {endorsementTypes.map((type) => (
-                                <option key={type} value={type}>{type}</option>
+                                <option key={type} value={type}>{endorsementDisplayName(type)}</option>
                               ))}
                             </SearchableSelect>
                             <span className="mt-1 text-[11px] font-normal text-emerald-700">
@@ -3800,7 +3802,7 @@ export const TrainingCourseCatalog: React.FC = () => {
                       </label>
                       {editCourse.completionLicenceEnabled && (
                         <div className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_180px]">
-                          <label className="flex flex-col text-xs font-medium text-blue-950">Licence<SearchableSelect value={editCourse.completionLicenceType} onChange={event => setEditCourse(prev => ({ ...prev, completionLicenceType: event.target.value }))} className="mt-1 rounded-md border border-blue-200 bg-white px-3 py-2 text-sm text-gray-900"><option value="">Select licence</option>{licenceTypes.map(type => <option key={type} value={type}>{type}</option>)}</SearchableSelect></label>
+                          <label className="flex flex-col text-xs font-medium text-blue-950">Licence<SearchableSelect value={editCourse.completionLicenceType} onChange={event => setEditCourse(prev => ({ ...prev, completionLicenceType: event.target.value }))} className="mt-1 rounded-md border border-blue-200 bg-white px-3 py-2 text-sm text-gray-900"><option value="">Select licence</option>{licenceTypes.map(type => <option key={type} value={type}>{endorsementDisplayName(type)}</option>)}</SearchableSelect></label>
                           <label className="flex flex-col text-xs font-medium text-blue-950">Expiry months<input type="number" min={1} value={editCourse.completionLicenceExpiryMonths} onChange={event => setEditCourse(prev => ({ ...prev, completionLicenceExpiryMonths: event.target.value }))} placeholder="No expiry" className="mt-1 rounded-md border border-blue-200 bg-white px-3 py-2 text-sm text-gray-900" /></label>
                         </div>
                       )}
@@ -4057,7 +4059,7 @@ export const TrainingCourseCatalog: React.FC = () => {
               )}
 
               {showLessonForm && (
-                <div
+                <KeyboardDialogFrame
                   className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-950/60 p-2 backdrop-blur-[1px] sm:p-6"
                   onMouseDown={handleCancelLesson}
                 >
@@ -4516,7 +4518,7 @@ export const TrainingCourseCatalog: React.FC = () => {
                   </div>
                   </div>
                   )}
-                  <div className="sticky bottom-0 z-20 -mx-4 -mb-4 mt-6 flex flex-wrap justify-end gap-2 border-t border-blue-200 bg-blue-50/95 px-4 py-4 backdrop-blur dark:border-blue-400/25 dark:bg-blue-950/95 sm:-mx-6 sm:-mb-6 sm:px-6">
+                  <div className="-mx-4 -mb-4 mt-6 flex flex-wrap justify-end gap-2 border-t border-blue-200 bg-blue-50/95 px-4 py-4 backdrop-blur dark:border-blue-400/25 dark:bg-blue-950/95 sm:-mx-6 sm:-mb-6 sm:px-6">
                     <button
                       onClick={handleCancelLesson}
                       className="rounded-lg border border-blue-200 px-4 py-2 text-sm font-medium text-blue-900 transition hover:bg-blue-100"
@@ -4550,7 +4552,7 @@ export const TrainingCourseCatalog: React.FC = () => {
                     </button>
                   </div>
                 </div>
-                </div>
+                </KeyboardDialogFrame>
               )}
 
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
@@ -4920,7 +4922,7 @@ export const TrainingCourseCatalog: React.FC = () => {
       </div>
 
       {courseReferenceModal && selectedModule && (
-        <div
+        <KeyboardDialogFrame
           className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-[1px] sm:p-6"
           onMouseDown={() => setCourseReferenceModal(null)}
         >
@@ -5028,7 +5030,7 @@ export const TrainingCourseCatalog: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+        </KeyboardDialogFrame>
       )}
     </div>
   );

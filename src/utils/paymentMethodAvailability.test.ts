@@ -9,6 +9,7 @@ import {
 
 const capabilities = (mode: FinancialProviderMode): FinancialProviderCapabilities => ({
   mode,
+  billingActionsEnabled: true,
   financeEnabled: mode !== 'disabled',
   stripe: {
     linked: mode === 'stripe_only' || mode === 'combined',
@@ -61,4 +62,11 @@ test('top-up availability also respects the method setting', () => {
   assert.equal(isTopUpPaymentMethodAvailable(methods.stripe, capabilities('stripe_only')), true);
   assert.equal(isTopUpPaymentMethodAvailable(methods.pilot, capabilities('combined')), false);
   assert.equal(isTopUpPaymentMethodAvailable({ ...methods.cash, active: false }, capabilities('combined')), false);
+});
+
+test('read-only disables every method and payment type even with both providers', () => {
+ const state={...capabilities('combined'),billingActionsEnabled:false};
+ for(const method of Object.values(methods)) assert.equal(isPaymentMethodAvailable(method,state),false);
+ assert.equal(isPaymentTypeAvailable({name:'Prepaid'},Object.values(methods),state),false);
+ assert.equal(isTopUpPaymentMethodAvailable(methods.cash,state),false);
 });

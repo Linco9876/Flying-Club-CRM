@@ -1,6 +1,10 @@
 import type { MembershipStatusEvent } from '../types';
 
 const EVENT_TITLES: Record<string, string> = {
+  manual_membership_credit_requested: 'Prepaid credit confirmed by administrator',
+  manual_membership_credit_applied: 'Prepaid credit applied',
+  manual_membership_credit_needs_review: 'Prepaid credit needs reconciliation',
+  membership_invoice_reference_updated: 'Invoice reference updated',
   application_submitted: 'Membership application submitted',
   application_rejected: 'Membership application rejected',
   membership_commenced: 'Membership approved and commenced',
@@ -55,6 +59,14 @@ export const membershipAuditEventDescription = (
   const authorityReference = text(details.authorityReference);
 
   switch (event.eventType) {
+    case 'manual_membership_credit_requested':
+      return `${money(details.amount)} prepaid credit confirmed for invoice ${text(details.invoiceNumber) || 'in Xero'}.`;
+    case 'manual_membership_credit_applied':
+      return `${money(details.amount)} prepaid credit applied to ${text(details.invoiceNumber) || 'the invoice'}. Remaining balance: ${money(details.remaining)}.`;
+    case 'manual_membership_credit_needs_review':
+      return text(details.error) || 'An interrupted credit application needs reconciliation before another can be submitted.';
+    case 'membership_invoice_reference_updated':
+      return `Reference changed from “${text(details.previousReference)}” to “${text(details.reference)}”.`;
     case 'application_submitted':
       return source ? `Submitted through ${source.toLowerCase()}.` : 'Submitted through the membership portal.';
     case 'application_rejected':

@@ -1,3 +1,4 @@
+import { MedicalReviewQueue } from "./MedicalReviewQueue";
 import { SearchableSelect } from '../common/SearchableSelect';
 import React from 'react';
 import { useEffect, useMemo, useState } from 'react';
@@ -44,6 +45,8 @@ import {
   memberCardAttentionItems,
   memberCardMembershipPresentation,
 } from '../../utils/memberCardSummary';
+
+const slimDirectoryColumns = 'xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,0.95fr)_minmax(0,0.8fr)_76px]';
 
 export const StudentList: React.FC = () => {
   const navigate = useNavigate();
@@ -255,15 +258,15 @@ export const StudentList: React.FC = () => {
     }
   };
 
-  const getPrimaryPhone = (student: Student) =>
-    student.mobilePhone || student.phone || student.homePhone || student.workPhone || student.alternatePhone || '';
+  const getContactNumber = (student: Student) =>
+    student.mobilePhone || student.homePhone || student.workPhone || student.alternatePhone || student.phone || '';
 
   const getMemberAttentionItems = (
     student: Student,
     stats: { lessonCount: number; lastFlight?: Date },
   ) => memberCardAttentionItems({
     email: student.email,
-    phone: getPrimaryPhone(student),
+    phone: getContactNumber(student),
     hasFlyingRecords: Boolean(
       stats.lastFlight
       || stats.lessonCount > 0
@@ -530,6 +533,7 @@ export const StudentList: React.FC = () => {
   return (
     <div className="min-h-full bg-transparent p-3 sm:p-6">
       <div className="mx-auto max-w-6xl">
+        <div className="mb-4"><MedicalReviewQueue /></div>
         <section className="mb-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-col gap-3 bg-gradient-to-r from-slate-950 via-slate-900 to-blue-950 px-4 py-4 text-white sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <div>
@@ -711,21 +715,21 @@ export const StudentList: React.FC = () => {
         </section>
 
       {viewMode === 'slim' ? (
-        <div className="overflow-visible rounded-xl border border-gray-200 bg-white shadow-sm">
-          <div className="hidden grid-cols-[minmax(150px,1.1fr)_minmax(190px,1.35fr)_minmax(145px,0.9fr)_minmax(135px,0.9fr)_minmax(115px,0.75fr)_auto] gap-3 border-b border-gray-100 px-4 py-2 text-xs font-bold uppercase tracking-wide text-gray-500 lg:grid">
+        <div className="overflow-visible rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <div className={`hidden ${slimDirectoryColumns} items-center gap-4 rounded-t-2xl border-b border-slate-200 bg-slate-50 px-5 py-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-400 xl:grid`}>
             <span>Name</span>
             <span>Contact</span>
             <span>Club membership</span>
             <span>Portal roles</span>
             <span>Last flight</span>
-            <span className="sr-only">Actions</span>
+            <span className="text-right">Actions</span>
           </div>
-          <div className="divide-y divide-gray-100">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {visibleMembers.map(student => {
               const memberRoles = getMemberRoles(student);
               const isArchived = student.isActive === false;
               const stats = getStudentStats(student.id);
-              const phone = getPrimaryPhone(student);
+              const phone = getContactNumber(student);
               const attentionItems = getMemberAttentionItems(student, stats);
               const membership = memberCardMembershipPresentation(
                 membershipSummaries.get(student.id),
@@ -738,44 +742,51 @@ export const StudentList: React.FC = () => {
                   key={student.id}
                   onPointerEnter={prefetchStudentProfile}
                   onFocusCapture={prefetchStudentProfile}
-                  className="relative grid gap-3 px-3 py-3 pr-14 transition-colors hover:bg-gray-50 sm:grid-cols-2 lg:grid-cols-[minmax(150px,1.1fr)_minmax(190px,1.35fr)_minmax(145px,0.9fr)_minmax(135px,0.9fr)_minmax(115px,0.75fr)_auto] lg:items-center lg:gap-3 lg:px-4"
+                  className={`relative grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 px-4 py-4 transition-colors last:rounded-b-2xl hover:bg-slate-50/80 focus-within:bg-blue-50/40 dark:hover:bg-slate-800/50 dark:focus-within:bg-blue-950/30 xl:min-h-[88px] ${slimDirectoryColumns} xl:items-center xl:gap-4 xl:px-5 xl:py-3`}
                 >
                   <button
                     type="button"
                     onClick={() => openViewDetails(student)}
-                    className="min-w-0 text-left"
+                    className="col-span-2 flex min-w-0 items-center gap-3 rounded-lg pr-20 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 xl:col-span-1 xl:pr-0"
                   >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <p className="truncate text-sm font-semibold text-gray-900">{student.name}</p>
+                    {renderAvatar(student, 'h-9 w-9', 'h-4 w-4')}
+                    <div className="min-w-0">
+                      <p title={student.name} className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{student.name}</p>
                       {isArchived && (
-                        <span className="flex-shrink-0 rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold text-gray-700">
+                        <span className="mt-1 inline-flex rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold text-gray-700">
                           Archived
                         </span>
                       )}
                     </div>
                   </button>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm text-gray-700">{student.email || 'Email not recorded'}</p>
-                    <p className={`truncate text-xs ${phone ? 'text-gray-500' : 'font-semibold text-amber-700'}`}>{phone || 'Phone not recorded'}</p>
+                  <div className="col-span-2 min-w-0 space-y-1 sm:col-span-1">
+                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400 xl:hidden">Contact</p>
+                    <p title={student.email || undefined} className="flex min-w-0 items-center gap-2 text-sm text-slate-700 dark:text-slate-200"><Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" /><span className="truncate">{student.email || 'Email not recorded'}</span></p>
+                    <p title={phone || undefined} className={`flex min-w-0 items-center gap-2 text-xs tabular-nums ${phone ? 'text-slate-500 dark:text-slate-400' : 'font-medium text-amber-700 dark:text-amber-400'}`}><Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" /><span className="truncate">{phone || 'Phone not recorded'}</span></p>
                   </div>
                   <div className="min-w-0">
+                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400 xl:hidden">Club membership</p>
                     <span className={`inline-flex max-w-full rounded-full border px-2 py-0.5 text-[11px] font-semibold ${membershipToneClass(membership.tone)}`}>
                       <span className="truncate">{membership.label}</span>
                     </span>
-                    <p className="mt-1 truncate text-xs text-gray-600">{membership.detail}</p>
+                    <p title={membership.detail} className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">{membership.detail}</p>
                   </div>
-                  <div className="flex flex-wrap gap-1">
+                  <div className="min-w-0">
+                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400 xl:hidden">Portal roles</p>
+                    <div className="flex flex-wrap items-center gap-1">
                     {memberRoles.map(role => (
                       <span key={role} className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${roleBadgeClass(role)}`}>
                         {roleLabels[role]}
                       </span>
                     ))}
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-sm font-semibold text-gray-800">{formatActivityDate(stats.lastFlight)}</p>
-                    <p className="text-xs text-gray-500">{stats.lessonCount} student record{stats.lessonCount === 1 ? '' : 's'}</p>
+                  <div className="min-w-0">
+                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400 xl:hidden">Last flight</p>
+                    <p className="whitespace-nowrap text-sm font-medium tabular-nums text-slate-800 dark:text-slate-200">{formatActivityDate(stats.lastFlight)}</p>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{stats.lessonCount} student record{stats.lessonCount === 1 ? '' : 's'}</p>
                   </div>
-                  <div className="absolute right-3 top-3 lg:static">
+                  <div className="absolute right-4 top-4 flex w-[76px] justify-end xl:static xl:justify-self-end">
                     {renderActionsMenu(student, 'desktop', attentionItems)}
                   </div>
                 </div>
@@ -794,7 +805,7 @@ export const StudentList: React.FC = () => {
           const stats = getStudentStats(student.id);
           const memberRoles = getMemberRoles(student);
           const isArchived = student.isActive === false;
-          const phone = getPrimaryPhone(student);
+          const phone = getContactNumber(student);
           const membership = memberCardMembershipPresentation(
             membershipSummaries.get(student.id),
             membershipSummariesLoading,

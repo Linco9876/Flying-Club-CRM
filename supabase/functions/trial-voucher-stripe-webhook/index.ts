@@ -1,10 +1,17 @@
+import { verifyStripeSignature } from "../_shared/stripeWebhookSignature.ts";
+import { resolveRawReceiptAccount } from '../_shared/paymentAccountMapping.ts';
+import { isReversalEvent, ingestStripeReversal } from '../_shared/paymentReconciliation.ts';
+import { getFreshXeroConnection } from "../_shared/xeroConnection.ts";
+import { syncMembershipInvoiceState } from "../_shared/membershipInvoiceState.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
   getConnectedStripeAccountId,
+  assertStripeEventAccount,
   stripeHeaders,
 } from "../_shared/stripeConnectAccount.ts";
 import {
+  getStripeModeSettings,
   getStripeSecretKeyForMode,
   getStripeWebhookSecretForMode,
   type StripeMode,
@@ -23,79 +30,6 @@ const json = (body: Record<string, unknown>, status = 200) =>
 
 const stripeModeFromEvent = (event: any): StripeMode =>
   event?.livemode === true ? "live" : "test";
-
-const getSignatureParts = (header: string) => {
-  const parts = new Map<string, string[]>();
-  header.split(",").forEach((part) => {
-    const [key, value] = part.split("=");
-    if (!key || !value) return;
-    const values = parts.get(key) || [];
-    values.push(value);
-    parts.set(key, values);
-  });
-  return {
-    timestamp: parts.get("t")?.[0],
-    signatures: parts.get("v1") || [],
-  };
-};
-
-const toHex = (buffer: ArrayBuffer) =>
-  Array.from(new Uint8Array(buffer))
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-
-const safeHexEquals = (a: string, b: string) => {
-  if (a.length !== b.length) return false;
-  let mismatch = 0;
-  for (let index = 0; index < a.length; index += 1) {
-    mismatch |= a.charCodeAt(index) ^ b.charCodeAt(index);
-  }
-  return mismatch === 0;
-};
-
-const verifyStripeSignature = async ({
-  rawBody,
-  signatureHeader,
-  secret,
-}: {
-  rawBody: string;
-  signatureHeader: string | null;
-  secret: string;
-}) => {
-  if (!signatureHeader) throw new Error("Missing Stripe-Signature header");
-  const { timestamp, signatures } = getSignatureParts(signatureHeader);
-  if (!timestamp || signatures.length === 0) {
-    throw new Error("Invalid Stripe-Signature header");
-  }
-
-  const timestampSeconds = Number(timestamp);
-  if (!Number.isFinite(timestampSeconds)) {
-    throw new Error("Invalid Stripe webhook timestamp");
-  }
-  const ageSeconds = Math.abs(Date.now() / 1000 - timestampSeconds);
-  if (ageSeconds > 300) {
-    throw new Error("Stripe webhook signature timestamp is outside tolerance");
-  }
-
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const signedPayload = `${timestamp}.${rawBody}`;
-  const signature = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    new TextEncoder().encode(signedPayload),
-  );
-  const expected = toHex(signature);
-
-  if (!signatures.some((candidate) => safeHexEquals(expected, candidate))) {
-    throw new Error("Stripe webhook signature verification failed");
-  }
-};
 
 const parseAndVerifyStripeEvent = async ({
   rawBody,
@@ -156,8 +90,7 @@ const stripeCurrency = (value: unknown) => {
 const clean = asString;
 const money = (value: unknown) =>
   Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
-const basicAuthHeader = (clientId: string, clientSecret: string) =>
-  `Basic ${btoa(`${clientId}:${clientSecret}`)}`;
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const parseRetryAfterMs = (value: string | null) => {
   if (!value) return 0;
@@ -331,63 +264,12 @@ const xeroRequest = async ({
   throw new Error("Xero request failed after retrying.");
 };
 
-const refreshXeroAccessToken = async (
-  adminClient: SupabaseAdminClient,
-  connection: any,
-) => {
-  const clientId = Deno.env.get("XERO_CLIENT_ID");
-  const clientSecret = Deno.env.get("XERO_CLIENT_SECRET");
-  if (!clientId || !clientSecret) {
-    throw new Error("Xero client ID and secret are not configured.");
+
+
+const getXeroPaymentContext = async (adminClient: SupabaseAdminClient, mode: StripeMode) => {
+  if (mode === "test" && !(await getStripeModeSettings(adminClient)).allowTestModeXeroSync) {
+    throw new Error("Test Stripe payments are not permitted to update Xero. The payment remains available for reconciliation.");
   }
-  if (!connection?.refresh_token) throw new Error("Xero is not connected.");
-
-  const expiresAt = connection.expires_at
-    ? new Date(connection.expires_at).getTime()
-    : 0;
-  if (connection.access_token && expiresAt - Date.now() > 120_000) {
-    return connection;
-  }
-
-  const form = new URLSearchParams();
-  form.set("grant_type", "refresh_token");
-  form.set("refresh_token", connection.refresh_token);
-
-  const response = await fetch("https://identity.xero.com/connect/token", {
-    method: "POST",
-    headers: {
-      Authorization: basicAuthHeader(clientId, clientSecret),
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: form,
-  });
-  const token = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(
-      token?.error_description || token?.error ||
-        `Xero token refresh failed with HTTP ${response.status}`,
-    );
-  }
-
-  const expiresInSeconds = Number(token?.expires_in || 0);
-  const update = {
-    access_token: clean(token.access_token),
-    refresh_token: clean(token.refresh_token) || connection.refresh_token,
-    token_type: clean(token.token_type) || connection.token_type,
-    scope: clean(token.scope) || connection.scope,
-    expires_at: expiresInSeconds > 0
-      ? new Date(Date.now() + expiresInSeconds * 1000).toISOString()
-      : null,
-    updated_at: new Date().toISOString(),
-  };
-  const { error } = await adminClient.from("xero_connection_settings").update(
-    update,
-  ).eq("id", true);
-  if (error) throw error;
-  return { ...connection, ...update };
-};
-
-const getXeroPaymentContext = async (adminClient: SupabaseAdminClient) => {
   const [
     { data: connection, error: connectionError },
     { data: settings, error: settingsError },
@@ -408,10 +290,13 @@ const getXeroPaymentContext = async (adminClient: SupabaseAdminClient) => {
       "Set the Xero Stripe clearing account before taking invoice payments.",
     );
   }
+  const freshConnection=await getFreshXeroConnection(adminClient);
+  const accounts=await xeroRequest({path:'Accounts',tenantId:freshConnection.tenant_id,accessToken:freshConnection.access_token});
   return {
-    connection: await refreshXeroAccessToken(adminClient, connection),
+    connection: freshConnection,
     settings: settings || {},
     stripeClearingAccountCode: accountCode,
+    stripeReceiptAccount: resolveRawReceiptAccount(accounts?.Accounts||[],accountCode),
   };
 };
 
@@ -905,7 +790,7 @@ const handleMemberTopupStripeEvent = async ({
     return json({ received: true, userId, topupStatus: "failed" });
   }
 
-  if (session.payment_status && session.payment_status !== "paid") {
+  if (session.payment_status !== "paid") {
     return json({ received: true, userId, topupStatus: "pending" });
   }
 
@@ -1018,6 +903,10 @@ const handleXeroInvoicePaymentStripeEvent = async ({
   if (recordError) throw recordError;
   if (!record) throw new Error("Xero invoice payment record not found.");
   if (record.xero_payment_id && record.status === "paid") {
+    const ctx=await getXeroPaymentContext(adminClient, stripeModeFromEvent(event));
+    const result=await xeroRequest({path:`Invoices/${encodeURIComponent(invoiceId)}`,tenantId:ctx.connection.tenant_id,accessToken:ctx.connection.access_token});
+    if(result?.Invoices?.[0])await syncMembershipInvoiceState(adminClient,invoiceId,result.Invoices[0]);
+
     await syncFlightLogFromXeroInvoicePayment({
       adminClient,
       session,
@@ -1047,7 +936,7 @@ const handleXeroInvoicePaymentStripeEvent = async ({
     return json({ received: true, paymentRecordId, status: "failed" });
   }
 
-  if (session.payment_status && session.payment_status !== "paid") {
+  if (session.payment_status !== "paid") {
     await adminClient.from("xero_invoice_portal_payments").update({
       status: "pending",
       stripe_checkout_session_id: sessionId ||
@@ -1059,7 +948,7 @@ const handleXeroInvoicePaymentStripeEvent = async ({
     return json({ received: true, paymentRecordId, status: "pending" });
   }
 
-  const ctx = await getXeroPaymentContext(adminClient);
+  const ctx = await getXeroPaymentContext(adminClient, stripeModeFromEvent(event));
   const invoiceResult = await xeroRequest({
     path: `Invoices/${encodeURIComponent(invoiceId)}`,
     tenantId: ctx.connection.tenant_id,
@@ -1100,10 +989,11 @@ const handleXeroInvoicePaymentStripeEvent = async ({
     path: "Payments",
     tenantId: ctx.connection.tenant_id,
     accessToken: ctx.connection.access_token,
+    idempotencyKey: `portal-invoice-payment-${sessionId}`,
     body: {
       Payments: [{
         Invoice: { InvoiceID: invoiceId },
-        Account: { Code: ctx.stripeClearingAccountCode },
+        Account: ctx.stripeReceiptAccount,
         Date: new Date().toISOString().slice(0, 10),
         Amount: amountToApply,
         Reference: `Stripe invoice payment ${sessionId}`,
@@ -1113,6 +1003,8 @@ const handleXeroInvoicePaymentStripeEvent = async ({
   const xeroPayment = paymentResult?.Payments?.[0];
   const xeroPaymentId = asString(xeroPayment?.PaymentID);
   if (!xeroPaymentId) throw new Error("Xero did not return a payment ID.");
+  await syncMembershipInvoiceState(adminClient,invoiceId,{...invoice,AmountDue:Math.max(0,amountDue-amountToApply),Status:amountDue-amountToApply<=0.005?'PAID':invoice.Status});
+
 
   await adminClient.from("xero_invoice_portal_payments").update({
     status: money(amountPaidToStripe) > amountToApply + 0.005
@@ -1605,7 +1497,7 @@ const handleMembershipInvoicePaymentIntentEvent = async ({
     return json({ received: true, duplicate: true, paymentRecordId });
   }
 
-  const ctx = await getXeroPaymentContext(adminClient);
+  const ctx = await getXeroPaymentContext(adminClient, stripeModeFromEvent(event));
   const invoiceResult = await xeroRequest({
     path: `Invoices/${encodeURIComponent(invoiceId)}`,
     tenantId: ctx.connection.tenant_id,
@@ -1660,7 +1552,7 @@ const handleMembershipInvoicePaymentIntentEvent = async ({
     body: {
       Payments: [{
         Invoice: { InvoiceID: invoiceId },
-        Account: { Code: ctx.stripeClearingAccountCode },
+        Account: ctx.stripeReceiptAccount,
         Date: new Date().toISOString().slice(0, 10),
         Amount: amountToApply,
         Reference: `Stripe membership payment ${asString(paymentIntent.id)}`,
@@ -1895,21 +1787,6 @@ const handleFlightLogPaymentIntentEvent = async ({
     });
     const isFullyPaid = paidAfter + 0.005 >= flightCost;
 
-    const { error: updateError } = await adminClient
-      .from("flight_logs")
-      .update({
-        payment_status: isFullyPaid ? "paid" : "pending",
-        payment_type: paymentMethod?.name || "Stripe Card Payment",
-        stripe_payment_intent_id: paymentIntent.id,
-        stripe_payment_status: paymentIntent.status,
-        stripe_paid_at: isFullyPaid ? now : null,
-        stripe_payment_error: null,
-        updated_at: now,
-        ...stripeModeColumns(stripeModeFromEvent(event)),
-      })
-      .eq("id", flightLog.id);
-    if (updateError) throw updateError;
-
     if (!alreadyRecorded && appliedAmount > 0) {
       const { error: txError } = await adminClient
         .from("account_transactions")
@@ -1926,6 +1803,23 @@ const handleFlightLogPaymentIntentEvent = async ({
         });
       if (txError) throw txError;
     }
+
+    const { error: updateError } = await adminClient
+      .from("flight_logs")
+      .update({
+        payment_status: isFullyPaid ? "paid" : "pending",
+        payment_type: paymentMethod?.name || "Stripe Card Payment",
+        stripe_payment_intent_id: paymentIntent.id,
+        stripe_payment_status: paymentIntent.status,
+        stripe_paid_at: isFullyPaid ? now : null,
+        stripe_payment_error: null,
+        updated_at: now,
+        ...stripeModeColumns(stripeModeFromEvent(event)),
+      })
+      .eq("id", flightLog.id);
+    if (updateError) throw updateError;
+
+
 
     return json({
       received: true,
@@ -2019,7 +1913,7 @@ const handleFlightLogStripeEvent = async ({
       return json({ received: true, flightLogId: flightLog.id, pending: true });
     }
 
-    if (session.payment_status && session.payment_status !== "paid") {
+    if (session.payment_status !== "paid") {
       await adminClient
         .from("flight_logs")
         .update({
@@ -2060,17 +1954,6 @@ const handleFlightLogStripeEvent = async ({
     });
     const isFullyPaid = roundCurrency(paidAfter) + 0.005 >= flightCost;
 
-    const { error: updateError } = await adminClient
-      .from("flight_logs")
-      .update({
-        ...updateBase,
-        payment_status: isFullyPaid ? "paid" : "pending",
-        payment_type: paymentMethod?.name || "Stripe Card Payment",
-        stripe_paid_at: isFullyPaid ? new Date().toISOString() : null,
-      })
-      .eq("id", flightLog.id);
-    if (updateError) throw updateError;
-
     if (!alreadyRecorded && appliedAmount > 0) {
       const { error: txError } = await adminClient
         .from("account_transactions")
@@ -2086,6 +1969,19 @@ const handleFlightLogStripeEvent = async ({
         });
       if (txError) throw txError;
     }
+
+    const { error: updateError } = await adminClient
+      .from("flight_logs")
+      .update({
+        ...updateBase,
+        payment_status: isFullyPaid ? "paid" : "pending",
+        payment_type: paymentMethod?.name || "Stripe Card Payment",
+        stripe_paid_at: isFullyPaid ? new Date().toISOString() : null,
+      })
+      .eq("id", flightLog.id);
+    if (updateError) throw updateError;
+
+
 
     await markFlightEventProcessed(adminClient, event.id);
     return json({
@@ -2611,6 +2507,11 @@ Deno.serve(async (req: Request) => {
   let voucherId: string | null = null;
 
   try {
+    assertStripeEventAccount(event, await getConnectedStripeAccountId(adminClient));
+    if (isReversalEvent(event.type)) {
+      await ingestStripeReversal(adminClient, event, webhookMode, stripeSecretKey);
+      return json({ received: true, reconciliationRequired: true });
+    }
     if (
       ![
         "checkout.session.completed",
@@ -2791,7 +2692,7 @@ Deno.serve(async (req: Request) => {
       return json({ received: true, voucherId: voucher.id, failed: true });
     }
 
-    if (session.payment_status && session.payment_status !== "paid") {
+    if (session.payment_status !== "paid") {
       await adminClient
         .from("trial_flight_vouchers")
         .update({

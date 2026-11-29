@@ -1,5 +1,5 @@
 import { SearchableSelect } from '../common/SearchableSelect';
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -36,10 +36,14 @@ import { StudentFileLink } from "../Students/StudentFileLink";
 
 interface InstructorComplianceRecordFormProps {
   flightLog: OutstandingFlightLog;
+  isDraftSession?: boolean;
+  initialDraftId?: string;
+  availableFlights?: OutstandingFlightLog[];
+  onDraftSaved?: () => void | Promise<void>;
   candidate: User;
   examiner: User;
   onClose: () => void;
-  onCompleted: () => Promise<void> | void;
+  onCompleted: (flightLogId: string) => Promise<void> | void;
 }
 
 const resultOptions: Array<{
@@ -72,7 +76,13 @@ const formatCurrencyDate = (value?: string) =>
 
 export const InstructorComplianceRecordForm: React.FC<
   InstructorComplianceRecordFormProps
-> = ({ flightLog, candidate, examiner, onClose, onCompleted }) => {
+> = ({ flightLog: originalFlightLog, candidate, examiner, onClose, onCompleted, isDraftSession: draftMode = false, initialDraftId, onDraftSaved, availableFlights = [] }) => {
+  const [selectedFlight, setSelectedFlight] = useState<OutstandingFlightLog>();
+  const flightLog = selectedFlight || originalFlightLog;
+  const isDraftSession = draftMode && !selectedFlight;
+  const attachableFlights = availableFlights.filter(log => log.log_kind !== 'ground'
+    && log.training_record_status === 'pending' && log.student_id === candidate.id
+    && log.instructor_id === examiner.id);
   const {
     courses,
     items,
@@ -86,9 +96,12 @@ export const InstructorComplianceRecordForm: React.FC<
   const isSenior =
     candidate.roles?.includes("senior_instructor") ||
     candidate.role === "senior_instructor";
-  const instructorLevel: InstructorComplianceLevel = isSenior
-    ? "senior_instructor"
-    : "instructor";
+  const isClubInstructor = isSenior || candidate.role === 'instructor' || candidate.roles?.includes('instructor');
+  const [externalLevel, setExternalLevel] = useState<InstructorComplianceLevel>('instructor');
+  const instructorLevel: InstructorComplianceLevel = isClubInstructor ? (isSenior ? 'senior_instructor' : 'instructor') : externalLevel;
+  const [savedDraftId, setSavedDraftId] = useState<string | undefined>(initialDraftId);
+  const [savedAttachment, setSavedAttachment] = useState<{path: string; name: string} | undefined>();
+  const initialDraftLoaded = useRef(false);
   const [courseId, setCourseId] = useState("");
   const [checkDate, setCheckDate] = useState(() =>
     format(new Date(flightLog.start_time), "yyyy-MM-dd"),
@@ -120,6 +133,42 @@ export const InstructorComplianceRecordForm: React.FC<
   const [showTolerances, setShowTolerances] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  const loadDraft = (id: string) => {
+    const draft = records.find(record => record.id === id && record.status === 'draft' && record.candidateInstructorId === candidate.id && record.examinerCfiId === examiner.id);
+    if (!draft) return;
+    setRenewalForm(null);
+    setSavedDraftId(draft.id); setCourseId(draft.courseId); setExternalLevel(draft.instructorLevel);
+    if (isDraftSession) { setCheckDate(draft.checkDate); setFlightMinutes(draft.flightMinutes); }
+    setGroundMinutes(draft.groundMinutes); setBriefingLesson(draft.briefingLesson);
+    setEmergencyControlPlanConfirmed(draft.emergencyControlPlanConfirmed); setMedicalSighted(draft.medicalSighted);
+    setLogbookEntriesConfirmed(draft.logbookEntriesConfirmed); setAuthoritySubmissionConfirmed(draft.authoritySubmissionConfirmed);
+    setResults(Object.fromEntries(draft.checklist.map(item => [item.itemId, item])));
+    setStrengths(draft.strengths); setDeficiencies(draft.deficiencies); setDevelopmentPlan(draft.developmentPlan); setCfiComments(draft.cfiComments);
+    setSavedAttachment(draft.raausFormPath ? {path:draft.raausFormPath,name:draft.raausFormName || 'Renewal form'} : undefined);
+  };
+  useEffect(() => {
+    if (!loading && initialDraftId && !initialDraftLoaded.current) { initialDraftLoaded.current = true; loadDraft(initialDraftId); }
+  }, [loading, initialDraftId, records]);
+  const saveDraft = async () => {
+    if (!course || submitting) return;
+    setSubmitting(true);
+    let attachment = savedAttachment;
+    let uploaded: {path: string; name: string} | undefined;
+    let saved = false;
+    try {
+      if (renewalForm) { uploaded = await uploadRenewalForm(candidate.id, renewalForm); attachment = uploaded; }
+      const result = await saveRecord({ id:savedDraftId, courseId:course.id, candidateInstructorId:candidate.id, examinerCfiId:examiner.id,
+        bookingId:isDraftSession ? undefined : flightLog.booking_id, flightLogId:isDraftSession ? undefined : flightLog.id,
+        checkType,instructorLevel,checkDate,status:'draft',outcome:'not_assessed',groundMinutes,flightMinutes,
+        briefingLesson,emergencyControlPlanConfirmed,medicalSighted,logbookEntriesConfirmed,authoritySubmissionConfirmed,
+        checklist:applicableItems.map(item => results[item.id] || {itemId:item.id,code:item.code,title:item.title,result:'not_assessed',notes:''}),
+        strengths,deficiencies,developmentPlan,cfiComments,raausFormPath:attachment?.path,raausFormName:attachment?.name });
+      saved = true; setSavedDraftId(result.id); setSavedAttachment(attachment); setRenewalForm(null);
+      await onDraftSaved?.(); toast.success('Instructor review draft saved');
+    } catch (error) { if (uploaded && !saved) await deleteRenewalForm(uploaded.path).catch(() => {}); toast.error(instructorComplianceSaveFailureMessage(error, 'record-save')); }
+    finally { setSubmitting(false); }
+  };
+
   const activeCourses = useMemo(
     () => courses.filter((item) => item.isActive && item.checkType),
     [courses],
@@ -148,8 +197,8 @@ export const InstructorComplianceRecordForm: React.FC<
   }, [applicableItems]);
 
   useEffect(() => {
-    if (!courseId && activeCourses[0]?.id) setCourseId(activeCourses[0].id);
-  }, [activeCourses, courseId]);
+    if (!courseId && !initialDraftId && activeCourses[0]?.id) setCourseId(activeCourses[0].id);
+  }, [activeCourses, courseId, initialDraftId]);
 
   useEffect(() => {
     setResults((current) => {
@@ -231,6 +280,7 @@ export const InstructorComplianceRecordForm: React.FC<
   };
 
   const handleSubmit = async () => {
+    if (isDraftSession) { toast.error("Attach this draft to a logged flight before completing it"); return; }
     if (!course) {
       toast.error("The CFI/DCFI compliance form is not available");
       return;
@@ -264,7 +314,7 @@ export const InstructorComplianceRecordForm: React.FC<
       toast.error("An instructor check cannot be completed with a future date");
       return;
     }
-    if (checkType === "renewal" && !renewalForm) {
+    if (checkType === "renewal" && !renewalForm && !savedAttachment) {
       toast.error("Attach the completed RAAus instructor renewal form");
       return;
     }
@@ -301,6 +351,7 @@ export const InstructorComplianceRecordForm: React.FC<
       const outcome = assessmentOutcome;
       saveStage = "record-save";
       await saveRecord({
+        id: savedDraftId,
         courseId: course.id,
         candidateInstructorId: candidate.id,
         examinerCfiId: examiner.id,
@@ -332,13 +383,13 @@ export const InstructorComplianceRecordForm: React.FC<
         deficiencies: deficiencies.trim(),
         developmentPlan: developmentPlan.trim(),
         cfiComments: cfiComments.trim(),
-        raausFormPath: formUpload?.path,
-        raausFormName: formUpload?.name,
+        raausFormPath: formUpload?.path || savedAttachment?.path,
+        raausFormName: formUpload?.name || savedAttachment?.name,
       });
       recordSaved = true;
 
       saveStage = "flight-finalise";
-      await onCompleted();
+      await onCompleted(flightLog.id);
       toast.success(
         outcome === "satisfactory"
           ? "Instructor check completed"
@@ -407,6 +458,20 @@ export const InstructorComplianceRecordForm: React.FC<
         </div>
       ) : (
         <div className="space-y-6 p-4 sm:p-6">
+          {!isClubInstructor && <label className="block text-sm font-semibold">External instructor level
+            <select value={externalLevel} onChange={event => setExternalLevel(event.target.value as InstructorComplianceLevel)} className="ml-3 rounded border p-2">
+              <option value="instructor">Instructor</option><option value="senior_instructor">Senior Instructor</option>
+            </select><p className="mt-1 text-xs font-normal text-gray-500">Records the candidate's qualification for this review. Does not grant club staff access.</p>
+          </label>}
+          {records.some(record => record.status === 'draft' && record.candidateInstructorId === candidate.id && record.examinerCfiId === examiner.id && (!record.flightLogId || record.flightLogId === flightLog.id)) &&
+            <label className="block text-sm font-semibold">Saved instructor review draft
+              <select value={savedDraftId || ''} onChange={event => { if (event.target.value && window.confirm('Load this saved draft and replace the form contents?')) loadDraft(event.target.value); }} className="ml-3 rounded border p-2">
+                <option value="">Choose a saved draft</option>
+                {records.filter(record => record.status === 'draft' && record.candidateInstructorId === candidate.id && record.examinerCfiId === examiner.id && (!record.flightLogId || record.flightLogId === flightLog.id)).map(record => <option key={record.id} value={record.id}>{record.checkType === 'renewal' ? 'Renewal' : 'S&P'} — {record.checkDate}</option>)}
+              </select>
+            </label>}
+          {savedAttachment && <p className="text-sm text-gray-600">Saved renewal form: {savedAttachment.name}</p>}
+          {isDraftSession && <p className="rounded bg-blue-50 p-3 text-sm text-blue-900">Draft only. After logging the flight, open its Instructor Review and select this saved draft to complete it.</p>}
           <section className="grid gap-4 rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-[#343943] dark:bg-[#11141a] md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             <label className="block text-sm font-semibold text-gray-800 dark:text-gray-100">
               Review form
@@ -465,6 +530,7 @@ export const InstructorComplianceRecordForm: React.FC<
                   min="0"
                   step="5"
                   value={flightMinutes}
+                  readOnly={!isDraftSession}
                   onChange={(event) =>
                     setFlightMinutes(Number(event.target.value))
                   }
@@ -734,12 +800,12 @@ export const InstructorComplianceRecordForm: React.FC<
                 <p className="font-bold text-gray-900 dark:text-gray-100">
                   {unsatisfactoryCount > 0
                     ? "Remedial action required"
-                    : checkType === "sp_check"
+                    : canLeaveRequiredItemNotAssessed(checkType)
                       ? "Satisfactory — no items need attention"
                       : "Satisfactory when all required items are assessed"}
                 </p>
                 <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-                  {checkType === "sp_check" ? (
+                  {canLeaveRequiredItemNotAssessed(checkType) ? (
                     <>
                       {notAssessedCount} not assessed; {unsatisfactoryCount} need
                       {unsatisfactoryCount === 1 ? "s" : ""} attention.
@@ -773,6 +839,29 @@ export const InstructorComplianceRecordForm: React.FC<
             </div>
           </section>
 
+          {draftMode && <label className="block rounded-lg border border-cyan-200 bg-cyan-50 p-4 text-sm font-semibold text-cyan-950">
+            Attach to logged flight
+            <select aria-label="Attach to logged flight" disabled={submitting} value={selectedFlight?.id || ''} onChange={event => {
+              const log = attachableFlights.find(item => item.id === event.target.value);
+              setSelectedFlight(log);
+              if (log) {
+                setCheckDate(format(new Date(log.start_time), 'yyyy-MM-dd'));
+                setFlightMinutes(Math.round(((log.dual_time || 0) + (log.solo_time || 0)) * 60));
+              }
+            }} className="mt-2 block w-full rounded border border-cyan-300 bg-white p-2 text-gray-900">
+              <option value="">Select a logged flight</option>
+              {attachableFlights.map(log => <option key={log.id} value={log.id}>{format(new Date(log.start_time), 'd MMM yyyy, h:mm a')} · {log.aircraft_registration || log.private_aircraft_registration || 'Aircraft'} · {Math.round(((log.dual_time || 0) + (log.solo_time || 0)) * 60)} minutes</option>)}
+            </select>
+            <span className="mt-2 block font-normal">{attachableFlights.length ? 'The selected flight supplies the check date and flight time. Your assessment and attachment are kept.' : 'No outstanding flights found for this pilot and examiner. Restore the flight from No record needed if it was dismissed.'}</span>
+          </label>}
+          <div className="flex justify-end"><button type="button" disabled={submitting} onClick={() => void saveDraft()} className="rounded-lg border border-cyan-700 px-4 py-2 font-semibold text-cyan-800 disabled:opacity-50">{submitting ? 'Saving…' : 'Save draft'}</button></div>
+          <p className="text-sm text-gray-600 dark:text-gray-300" role="status">
+            {isDraftSession
+              ? 'Select a logged flight above to enable submission.'
+              : requiredIncomplete.length > 0
+                ? `Submission is unavailable: ${requiredIncomplete.length} required criteria still need assessment.`
+                : `Ready to submit against the logged flight on ${format(new Date(flightLog.start_time), 'd MMM yyyy')} (${flightMinutes} flight minutes). The form will check your confirmations when you submit.`}
+          </p>
           <footer className="flex flex-col-reverse gap-3 border-t border-gray-200 pt-5 dark:border-[#343943] sm:flex-row sm:justify-end">
             <button
               type="button"
@@ -783,7 +872,7 @@ export const InstructorComplianceRecordForm: React.FC<
             </button>
             <button
               type="button"
-              disabled={submitting || requiredIncomplete.length > 0}
+              disabled={submitting || isDraftSession || requiredIncomplete.length > 0}
               onClick={handleSubmit}
               className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-cyan-700 px-5 py-2 text-sm font-bold text-white transition hover:bg-cyan-800 disabled:cursor-not-allowed disabled:opacity-50"
             >

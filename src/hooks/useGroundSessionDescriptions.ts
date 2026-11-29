@@ -14,6 +14,7 @@ const mapRate = (row: any): GroundSessionRate => ({
 const mapRow = (row: any, rates: GroundSessionRate[] = []): GroundSessionDescriptionOption => ({
   id: row.id,
   name: row.name || '',
+  requiresTrainingRecord: row.requires_training_record !== false,
   description: row.description || '',
   active: row.active !== false,
   displayOrder: Number(row.display_order || 0),
@@ -85,6 +86,7 @@ export const useGroundSessionDescriptions = () => {
               name: option.trim(),
               description: existing?.description || '',
               active: existing?.active ?? true,
+              requiresTrainingRecord: existing?.requiresTrainingRecord ?? true,
               displayOrder: index + 1,
               pricingMode: existing?.pricingMode || 'flight_type_hourly',
               fixedRate: existing?.fixedRate || 0,
@@ -99,6 +101,7 @@ export const useGroundSessionDescriptions = () => {
             name: String(option?.name || '').trim(),
             description: String(option?.description || '').trim(),
             active: option?.active ?? existing?.active ?? true,
+            requiresTrainingRecord: option?.requiresTrainingRecord ?? existing?.requiresTrainingRecord ?? true,
             displayOrder: index + 1,
             pricingMode: option?.pricingMode === 'fixed' ? 'fixed' : 'flight_type_hourly',
             fixedRate: Number(option?.fixedRate ?? existing?.fixedRate ?? 0),
@@ -114,6 +117,7 @@ export const useGroundSessionDescriptions = () => {
       for (const option of cleaned) {
         const payload = {
           name: option.name,
+          requires_training_record: option.requiresTrainingRecord,
           description: option.description || null,
           active: option.active,
           display_order: option.displayOrder,

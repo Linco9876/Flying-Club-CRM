@@ -9,7 +9,7 @@ interface SupervisorAssignmentModalProps {
   supervisors: ManualSupervisorOption[];
   assigning?: boolean;
   currentSupervisorName?: string;
-  onAssign: (supervisorId: string) => Promise<void> | void;
+  onAssign: (supervisorId: string, availabilityReason?: string) => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -22,6 +22,8 @@ export const SupervisorAssignmentModal: React.FC<SupervisorAssignmentModalProps>
   onClose,
 }) => {
   const [supervisorId, setSupervisorId] = React.useState('');
+  const [availabilityReason, setAvailabilityReason] = React.useState('');
+  const isPastBooking = new Date(booking.endTime).getTime() <= Date.now();
   const supervisorName = supervisors.find(supervisor => supervisor.id === supervisorId)?.name;
 
   React.useEffect(() => {
@@ -85,7 +87,7 @@ export const SupervisorAssignmentModal: React.FC<SupervisorAssignmentModalProps>
         </div>
 
         <div className="mt-5 rounded-xl border border-cyan-200 bg-cyan-50 p-3 text-xs leading-5 text-cyan-950 dark:border-cyan-800/70 dark:bg-cyan-950/30 dark:text-cyan-100">
-          This CFI allocation can override roster availability. The selected supervisor must still have the right authorisation, current qualification, duty capacity and concurrent-supervision capacity. They will be notified and asked to acknowledge the assignment.
+          This CFI allocation can override roster availability. If duty limits block the assignment, you can review the reasons and record an override. Authorisation, qualification and concurrent-supervision capacity are still required. The supervisor will be asked to acknowledge the assignment.
         </div>
 
         <label htmlFor={`supervisor-${booking.id}`} className="mt-5 block text-sm font-bold text-slate-800 dark:text-slate-100">
@@ -111,6 +113,14 @@ export const SupervisorAssignmentModal: React.FC<SupervisorAssignmentModalProps>
           </div>
         )}
 
+        <label className="mt-4 block text-sm font-bold text-slate-800 dark:text-slate-100">
+          {isPastBooking ? 'Actual supervision / availability override reason (required)' : 'Availability override reason (optional)'}
+          <textarea value={availabilityReason} onChange={event => setAvailabilityReason(event.target.value)} disabled={assigning} rows={3}
+            placeholder="Supervisor attended in person despite being marked unavailable."
+            className="mt-2 w-full rounded-xl border border-slate-300 bg-white p-3 text-sm font-normal dark:border-slate-600 dark:bg-slate-950 dark:text-white" />
+          {isPastBooking && <span className="mt-1 block text-xs font-normal text-slate-600 dark:text-slate-300">Confirm who actually supervised this session. Enter at least 10 characters. This reason and your approval are saved in the booking history. This does not log the flight.</span>}
+        </label>
+
         <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <button
             type="button"
@@ -122,8 +132,8 @@ export const SupervisorAssignmentModal: React.FC<SupervisorAssignmentModalProps>
           </button>
           <button
             type="button"
-            disabled={!supervisorId || assigning}
-            onClick={() => void Promise.resolve(onAssign(supervisorId))
+            disabled={!supervisorId || assigning || (isPastBooking && availabilityReason.trim().length < 10)}
+            onClick={() => void Promise.resolve(onAssign(supervisorId, availabilityReason.trim() || undefined))
               .then(onClose)
               .catch(() => undefined)}
             className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-sm font-bold text-white hover:bg-cyan-800 disabled:cursor-not-allowed disabled:opacity-50"

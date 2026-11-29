@@ -1,4 +1,7 @@
-import React, { useEffect, useState } from "react";
+import { loadBatchedQuery } from '../../utils/trainingRecordQueries';
+import { useCredentialReminders } from '../../hooks/useCredentialReminders';
+import { medicalReminderKey } from '../../utils/credentialReminders';
+import React, { useEffect, useRef, useState } from "react";
 import { Plus, FileText, Loader2, X, ChevronDown } from "lucide-react";
 import toast from "react-hot-toast";
 import { supabase } from "../../lib/supabase";
@@ -16,7 +19,12 @@ import {
 } from "../../utils/medicalRecords";
 import { studentDocumentValidationError } from "../../utils/studentDocumentUpload";
 
-type Draft = Partial<MedicalRecord> & { user_id: string };
+type Draft = Partial<MedicalRecord> & {
+  user_id: string;
+  request_id?: string;
+  replaces_id?: string;
+  replaces_updated_at?: string;
+};
 const inputClass =
   "mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100";
 export function MedicalRecordsPanel({
@@ -29,6 +37,7 @@ export function MedicalRecordsPanel({
   canEdit?: boolean;
 }) {
   const { user } = useAuth();
+  const reminders = useCredentialReminders(user?.id);
   const {
     settings,
     loading: settingsLoading,
@@ -57,16 +66,31 @@ export function MedicalRecordsPanel({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [proof, setProof] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
+  const [reviewing, setReviewing] = useState(false);
   const [history, setHistory] = useState(false);
   const [audit, setAudit] = useState<Array<{
     id: string;
     action: string;
     created_at: string;
+    before_record: Partial<MedicalRecord> | null;
+    after_record: Partial<MedicalRecord>;
+    actor_name?: string;
   }> | null>(null);
   const current = records.filter(
     (record) => !["superseded", "withdrawn"].includes(record.status),
   );
-  const shown = history ? records : current;
+  const previous = records.filter((r) =>
+    ["superseded", "withdrawn"].includes(r.status),
+  );
+  const shown = history ? previous : current;
+  const duplicate =
+    draft && !draft.id && !draft.replaces_id
+      ? current.find((r) => r.type_id === draft.type_id)
+      : undefined;
+  const original = records.find(
+    (r) => r.id === (draft?.id || draft?.replaces_id),
+  );
   const type = settings.medicalTypes.find((item) => item.id === draft?.type_id);
   const requirements = medicalEntryRequirements(
     type ||
@@ -84,13 +108,18 @@ export function MedicalRecordsPanel({
     );
   const start = (record?: MedicalRecord, renew = false) => {
     setProof(null);
+    setReviewing(false);
     setDraft(
       record
         ? {
             ...record,
+            request_id: crypto.randomUUID(),
             ...(renew
               ? {
                   id: undefined,
+                  replaces_id: record.id,
+                  replaces_updated_at: record.updated_at,
+                  document_id: null,
                   issued_on: null,
                   expires_on: null,
                   review_due_on: null,
@@ -103,11 +132,16 @@ export function MedicalRecordsPanel({
                 ? "active"
                 : record.status,
           }
-        : { user_id: userId, status: "active", accepted_operations: [] },
+        : {
+            user_id: userId,
+            request_id: crypto.randomUUID(),
+            status: "active",
+            accepted_operations: [],
+          },
     );
   };
   const save = async () => {
-    if (!draft || !user) return;
+    if (!draft || !user || saving.current || duplicate) return;
     if (draft.status === "active") {
       if (requirements.missingDateOfBirth) {
         toast.error("Add a date of birth to the profile first.");
@@ -124,6 +158,11 @@ export function MedicalRecordsPanel({
         return;
       }
     }
+    if (!reviewing) {
+      setReviewing(true);
+      return;
+    }
+    saving.current = true;
     setBusy(true);
     try {
       let documentId = draft.document_id;
@@ -174,6 +213,7 @@ export function MedicalRecordsPanel({
       });
       if (saveError) throw saveError;
       setDraft(null);
+      setAudit(null);
       window.dispatchEvent(new Event(MEDICALS_UPDATED));
       toast.success("Medical record saved");
     } catch (failure) {
@@ -184,6 +224,7 @@ export function MedicalRecordsPanel({
               "Medical could not be saved",
       );
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   };
@@ -225,7 +266,7 @@ export function MedicalRecordsPanel({
             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50 dark:text-blue-300 dark:hover:bg-blue-950/40"
           >
             <Plus size={13} />
-            Add medical
+            {current.length ? "Add another medical type" : "Add medical"}
           </button>
         )}
       </div>
@@ -242,21 +283,22 @@ export function MedicalRecordsPanel({
         <>
           {shown.length === 0 && (
             <p className="py-2 text-xs text-slate-500 dark:text-slate-400">
-              No medicals recorded.
+              {history ? "No previous medicals." : "No medicals recorded."}
             </p>
           )}
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {shown.map((record) => {
               const currency = medicalRecordCurrency(record, dateOfBirth);
+              const reminderHidden = user?.id === userId && reminders.isHidden(medicalReminderKey(record.medical_type));
               return (
-                <details key={record.id} className="group">
+                <details key={record.id} open={!history && !reminderHidden} className="group">
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-md py-2.5 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 [&::-webkit-details-marker]:hidden">
                     <span className="min-w-0 font-medium">
                       {record.medical_type}
                     </span>
                     <span className="flex shrink-0 items-center gap-2">
                       <span
-                        className={`text-xs ${currency.state === "expired" || record.status === "suspended" ? "text-amber-700 dark:text-amber-300" : "text-slate-500 dark:text-slate-400"}`}
+                        className={`text-xs ${(!reminderHidden && currency.state === "expired") || record.status === "suspended" ? "text-amber-700 dark:text-amber-300" : "text-slate-500 dark:text-slate-400"}`}
                       >
                         {record.status === "suspended"
                           ? "Suspended · "
@@ -286,10 +328,21 @@ export function MedicalRecordsPanel({
                       {["active", "verified", "legacy", "pending"].includes(
                         record.status,
                       )
-                        ? "Recorded"
+                        ? record.review_state === "approved"
+                          ? "Staff verified"
+                          : record.review_state === "pending"
+                            ? "Awaiting staff review"
+                            : record.review_state === "changes_requested"
+                              ? "Correction requested"
+                              : "Self-declared - not staff verified"
                         : record.status}{" "}
                       · {currency.label}
                     </p>
+                    {record.review_note && (
+                      <p className="mt-2 text-sm text-amber-700">
+                        Staff review: {record.review_note}
+                      </p>
+                    )}
                     {record.restrictions && (
                       <p className="mt-2 text-sm">
                         Conditions / review note: {record.restrictions}
@@ -306,12 +359,12 @@ export function MedicalRecordsPanel({
                           View evidence
                         </button>
                       )}
-                      {canEdit && (
+                      {canEdit && !history && record.status !== "suspended" && (
                         <button
                           type="button"
                           onClick={() => start(record, true)}
                         >
-                          Renew / add replacement
+                          Renew medical
                         </button>
                       )}
                       {canEdit &&
@@ -324,7 +377,7 @@ export function MedicalRecordsPanel({
                             "withdrawn",
                           ].includes(record.status)) && (
                           <button type="button" onClick={() => start(record)}>
-                            Edit medical
+                            Correct details
                           </button>
                         )}
                     </div>
@@ -334,14 +387,18 @@ export function MedicalRecordsPanel({
             })}
           </div>
           <details className="text-xs text-slate-500 dark:text-slate-400">
-            <summary className="w-fit cursor-pointer py-1">History</summary>
+            <summary className="w-fit cursor-pointer py-1">
+              Previous medicals and change history
+            </summary>
             <div className="flex flex-wrap gap-4 py-2 text-xs">
               <button
                 type="button"
                 onClick={() => setHistory(!history)}
                 className="text-blue-700 dark:text-blue-300"
               >
-                {history ? "Hide archived records" : "Show archived records"}
+                {history
+                  ? "Back to current medicals"
+                  : `Previous medicals (${previous.length})`}
               </button>
               <button
                 type="button"
@@ -352,11 +409,35 @@ export function MedicalRecordsPanel({
                   }
                   const { data, error: auditError } = await supabase
                     .from("member_medical_audit")
-                    .select("id,action,created_at")
+                    .select(
+                      "id,action,created_at,before_record,after_record,actor_id",
+                    )
                     .eq("user_id", userId)
                     .order("created_at", { ascending: false });
                   if (auditError) toast.error("Audit could not be loaded");
-                  else setAudit(data || []);
+                  else {
+                    const actorIds = [
+                      ...new Set(
+                        (data || []).map((row) => row.actor_id).filter(Boolean),
+                      ),
+                    ];
+                    const actors = actorIds.length
+                      ? await loadBatchedQuery(actorIds, (batchIds, from, to) => supabase
+                          .from("users")
+                          .select("id,name")
+                          .in("id", batchIds).order('id').range(from, to))
+                      : { data: [] };
+                    setAudit(
+                      (data || []).map((row) => ({
+                        ...row,
+                        actor_name:
+                          actors.data?.find(
+                            (actor) => actor.id === row.actor_id,
+                          )?.name ||
+                          (row.actor_id ? "Recorded user" : "System"),
+                      })),
+                    );
+                  }
                 }}
                 className="text-blue-700 dark:text-blue-300"
               >
@@ -368,7 +449,52 @@ export function MedicalRecordsPanel({
                 {audit.map((item) => (
                   <li key={item.id}>
                     {new Date(item.created_at).toLocaleString()} ·{" "}
-                    {item.action.replaceAll("_", " ")}
+                    {item.action.replaceAll("_", " ")} · {item.actor_name}
+                    {(
+                      [
+                        "expires_on",
+                        "status",
+                        "restrictions",
+                        "review_state",
+                        "review_note",
+                      ] as const
+                    )
+                      .filter(
+                        (key) =>
+                          item.before_record?.[key] !==
+                          item.after_record?.[key],
+                      )
+                      .map((key) => (
+                        <div key={key}>
+                          {key.replaceAll("_", " ")}:{" "}
+                          {String(item.before_record?.[key] || "Not recorded")}{" "}
+                          → {String(item.after_record?.[key] || "Not recorded")}
+                        </div>
+                      ))}
+                    {item.before_record?.document_id &&
+                      item.before_record.document_id !==
+                        item.after_record.document_id && (
+                        <button
+                          type="button"
+                          className="text-blue-700"
+                          onClick={() =>
+                            void openEvidence(item.before_record!.document_id!)
+                          }
+                        >
+                          View previous document
+                        </button>
+                      )}
+                    {item.after_record?.document_id && (
+                      <button
+                        type="button"
+                        className="ml-2 text-blue-700"
+                        onClick={() =>
+                          void openEvidence(item.after_record.document_id!)
+                        }
+                      >
+                        View saved document
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -380,7 +506,13 @@ export function MedicalRecordsPanel({
         <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-950/30">
           <div className="flex justify-between">
             <h4 className="font-semibold">
-              {draft.id ? "Edit medical" : "Add medical / declaration"}
+              {reviewing
+                ? "Check your changes"
+                : draft.id
+                  ? "Correct details"
+                  : draft.replaces_id
+                    ? "Renew medical"
+                    : "Add medical / declaration"}
             </h4>
             <button
               type="button"
@@ -391,127 +523,206 @@ export function MedicalRecordsPanel({
               <X size={18} />
             </button>
           </div>
-          <label className="block text-sm">
-            Medical type
-            <select
-              className={inputClass}
-              value={draft.type_id || ""}
-              onChange={(event) => {
-                const selected = settings.medicalTypes.find(
-                  (item) => item.id === event.target.value,
-                );
-                setDraft((previous) => ({
-                  ...previous!,
-                  type_id: event.target.value,
-                  medical_type: selected?.name,
-                  accepted_operations:
-                    selected?.acceptedOperations ||
-                    defaultMedicalOperations(selected?.name || ""),
-                }));
-              }}
-            >
-              <option value="">Choose medical type</option>
-              {settings.medicalTypes
-                .filter((item) => item.isActive || item.id === draft.type_id)
-                .map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
+          <p className="text-xs">
+            {draft.replaces_id
+              ? "Your previous medical and documents will be kept in history."
+              : "Correct dates or documents here. Every change is kept in history."}
+          </p>
+          <fieldset disabled={busy || reviewing} className="space-y-3">
+            <label className="block text-sm">
+              Medical type
+              <select
+                className={inputClass}
+                value={draft.type_id || ""}
+                disabled={Boolean(draft.id || draft.replaces_id)}
+                onChange={(event) => {
+                  const selected = settings.medicalTypes.find(
+                    (item) => item.id === event.target.value,
+                  );
+                  setDraft((previous) => ({
+                    ...previous!,
+                    type_id: event.target.value,
+                    medical_type: selected?.name,
+                    accepted_operations:
+                      selected?.acceptedOperations ||
+                      defaultMedicalOperations(selected?.name || ""),
+                  }));
+                }}
+              >
+                <option value="">Choose medical type</option>
+                {settings.medicalTypes
+                  .filter((item) => item.isActive || item.id === draft.type_id)
+                  .map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            {duplicate && (
+              <div
+                role="alert"
+                className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900"
+              >
+                A current {duplicate.medical_type} already exists.{" "}
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => start(duplicate)}
+                >
+                  Update existing medical
+                </button>{" "}
+                or{" "}
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => start(duplicate, true)}
+                >
+                  Renew medical
+                </button>
+                .
+              </div>
+            )}
+            {requirements.missingDateOfBirth && (
+              <p
+                role="alert"
+                className="text-sm text-amber-700 dark:text-amber-300"
+              >
+                Add a date of birth to the profile to calculate this medical's
+                expiry.
+              </p>
+            )}
+            <label className="block text-sm">
+              Expiry date
+              <input
+                type="date"
+                className={inputClass}
+                value={requirements.automaticExpiry || draft.expires_on || ""}
+                readOnly={Boolean(requirements.automaticExpiry)}
+                required={!requirements.automaticExpiry}
+                onChange={(event) =>
+                  set("expires_on", event.target.value || null)
+                }
+              />
+            </label>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              {requirements.automaticExpiry
+                ? `Valid until age ${type?.validUntilAge || draft.valid_until_age}. This date is calculated from your date of birth. Correct your profile date of birth if it is wrong. No supporting document is required before that birthday.`
+                : requirements.documentRequired
+                  ? `From age ${type?.validUntilAge || draft.valid_until_age}, add a supporting document and its expiry date to keep using this medical type.`
+                  : "Enter the expiry date shown on the medical and attach a supporting document."}
+            </p>
+            <label className="block text-sm">
+              Existing evidence
+              <select
+                className={inputClass}
+                value={draft.document_id || ""}
+                onChange={(e) => set("document_id", e.target.value || null)}
+              >
+                <option value="">No existing document selected</option>
+                {documents.map((document) => (
+                  <option key={document.id} value={document.id}>
+                    {document.display_name}
                   </option>
                 ))}
-            </select>
-          </label>
-          {requirements.missingDateOfBirth && (
-            <p
-              role="alert"
-              className="text-sm text-amber-700 dark:text-amber-300"
-            >
-              Add a date of birth to the profile to calculate this medical's
-              expiry.
-            </p>
-          )}
-          <label className="block text-sm">
-            Expiry date
-            <input
-              type="date"
-              className={inputClass}
-              value={requirements.automaticExpiry || draft.expires_on || ""}
-              readOnly={Boolean(requirements.automaticExpiry)}
-              required={!requirements.automaticExpiry}
-              onChange={(event) =>
-                set("expires_on", event.target.value || null)
-              }
-            />
-          </label>
-          <p className="text-xs text-slate-600 dark:text-slate-300">
-            {requirements.automaticExpiry
-              ? `Valid until age ${type?.validUntilAge || draft.valid_until_age}. No supporting document is required before that birthday.`
-              : requirements.documentRequired
-                ? `From age ${type?.validUntilAge || draft.valid_until_age}, add a supporting document and its expiry date to keep using this medical type.`
-                : "Enter the expiry date shown on the medical. A supporting document is optional."}
-          </p>
-          <label className="block text-sm">
-            Existing evidence
-            <select
-              className={inputClass}
-              value={draft.document_id || ""}
-              onChange={(e) => set("document_id", e.target.value || null)}
-            >
-              <option value="">No existing document selected</option>
-              {documents.map((document) => (
-                <option key={document.id} value={document.id}>
-                  {document.display_name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block text-sm">
-            Supporting document{" "}
-            {requirements.documentRequired ? "(required)" : "(optional)"}
-            <input
-              type="file"
-              className={inputClass}
-              onChange={(e) => setProof(e.target.files?.[0] || null)}
-            />
-          </label>
-          <label className="block text-sm">
-            Operating restrictions / notes
-            <textarea
-              className={inputClass}
-              rows={2}
-              value={draft.restrictions || ""}
-              onChange={(e) => set("restrictions", e.target.value)}
-            />
-          </label>
-          <label className="block text-sm">
-            Record status
-            <select
-              className={inputClass}
-              value={draft.status}
-              onChange={(e) => set("status", e.target.value)}
-            >
-              <option value="active">Active</option>
-              {staff && (
-                <>
-                  <option value="superseded">Superseded</option>
-                  <option value="suspended">
-                    Suspended — requires medical review
-                  </option>
-                </>
-              )}
-              <option value="withdrawn">Withdrawn</option>
-            </select>
-          </label>
+              </select>
+            </label>
+            <label className="block text-sm">
+              Supporting document{" "}
+              {requirements.documentRequired ? "(required)" : "(optional)"}
+              <input
+                type="file"
+                className={inputClass}
+                onChange={(e) => setProof(e.target.files?.[0] || null)}
+              />
+            </label>
+            <label className="block text-sm">
+              Operating restrictions / notes
+              <textarea
+                className={inputClass}
+                rows={2}
+                value={draft.restrictions || ""}
+                onChange={(e) => set("restrictions", e.target.value)}
+              />
+            </label>
+            {staff && (
+              <label className="block text-sm">
+                Record status
+                <select
+                  className={inputClass}
+                  value={draft.status}
+                  onChange={(e) => set("status", e.target.value)}
+                >
+                  <option value="active">Active</option>
+                  {staff && (
+                    <>
+                      <option value="superseded">Superseded</option>
+                      <option value="suspended">
+                        Suspended — requires medical review
+                      </option>
+                    </>
+                  )}
+                  <option value="withdrawn">Withdrawn</option>
+                </select>
+              </label>
+            )}
+          </fieldset>
           <p className="text-xs">
-            Medical records take effect when saved, subject to their expiry and
-            evidence requirements. No approval is needed.
+            Currency and staff verification are shown separately. Evidence goes
+            to staff for review; existing expiry and eligibility rules still
+            apply.
           </p>
+          {reviewing && (
+            <div className="rounded-lg bg-white p-3 text-sm dark:bg-slate-900">
+              <p>{draft.medical_type}</p>
+              <p>
+                Expiry: {original?.expires_on || "Not recorded"} →{" "}
+                {requirements.automaticExpiry ||
+                  draft.expires_on ||
+                  "Not recorded"}
+              </p>
+              <p>Status: {draft.status}</p>
+              <p>Notes: {draft.restrictions || "None"}</p>
+              <p>
+                Document:{" "}
+                {proof?.name ||
+                  documents.find((d) => d.id === draft.document_id)
+                    ?.display_name ||
+                  "None"}
+              </p>
+              <p>
+                {draft.replaces_id
+                  ? "The previous medical will move to history."
+                  : draft.id
+                    ? "This updates the existing record and retains its history."
+                    : "A new medical record will be created."}
+              </p>
+              <button
+                type="button"
+                disabled={busy}
+                className="mt-2 text-blue-700"
+                onClick={() => {
+                  setReviewing(false);
+                  set("request_id", crypto.randomUUID());
+                }}
+              >
+                Back to edit
+              </button>
+            </div>
+          )}
           <button
             type="button"
-            disabled={busy || (!draft.type_id && !draft.id)}
+            disabled={
+              busy || Boolean(duplicate) || (!draft.type_id && !draft.id)
+            }
             onClick={() => void save()}
             className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
           >
-            {busy ? "Saving…" : "Save medical record"}
+            {busy
+              ? "Saving…"
+              : reviewing
+                ? "Confirm and save"
+                : "Review changes"}
           </button>
         </div>
       )}

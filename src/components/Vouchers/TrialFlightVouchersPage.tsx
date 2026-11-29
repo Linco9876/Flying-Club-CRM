@@ -1,3 +1,4 @@
+import { loadBatchedQuery } from '../../utils/trainingRecordQueries';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CalendarDays, CheckCircle, Copy, Download, ExternalLink, Loader2, Mail, Maximize2, Minimize2, Pencil, Plane, Plus, Save, Search, ShieldCheck, Ticket, Users, XCircle } from 'lucide-react';
@@ -299,10 +300,10 @@ export const TrialFlightVouchersPage: React.FC = () => {
         return;
       }
 
-      const { data, error } = await supabase
+      const { data, error } = await loadBatchedQuery(instructorIds, (batchIds, from, to) => supabase
         .from('endorsements')
         .select('student_id,type,expiry_date,is_active')
-        .in('student_id', instructorIds);
+        .in('student_id', batchIds).order('id').range(from, to));
 
       if (error) {
         console.warn('Failed to load instructor endorsements for voucher readiness:', error);

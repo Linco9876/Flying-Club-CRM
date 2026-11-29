@@ -24,6 +24,7 @@ interface StripeConnectStatus {
   allowTestModeXeroSync?: boolean;
   testCredentialsConfigured?: boolean;
   liveCredentialsConfigured?: boolean;
+  paymentsConfigured?: boolean;
   activeModeConfigured?: boolean;
   activePublishableKeyConfigured?: boolean;
   activeWebhookConfigured?: boolean;
@@ -68,7 +69,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
     if (!result) return;
 
     if (result === 'success') {
-      toast.success('Stripe account linked');
+      toast.success('Stripe connection returned; checking the saved account');
       loadStripeStatus();
       requestFinancialProviderRefresh();
     } else {
@@ -121,7 +122,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
   const updateStripeMode = async (mode: 'test' | 'live') => {
     if (!canEdit || !stripeStatus || mode === stripeStatus.stripeMode) return;
     const confirmLiveSwitch = mode !== 'live' || window.confirm(
-      'Switch Stripe back to Live mode? Real card payments can be created immediately after this change. Continue?'
+      'Select live credentials? Real payments will only be available when billing is separately enabled. Continue?'
     );
     if (!confirmLiveSwitch) return;
 
@@ -149,6 +150,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
 
   const updateTestXeroSync = async (allow: boolean) => {
     if (!canEdit || !stripeStatus) return;
+    if (allow && !window.confirm('Test payments may create accounting entries in the connected Xero organisation. Only enable this for a separate test organisation. Continue?')) return;
     setSavingMode(true);
     try {
       const { data, error } = await supabase.functions.invoke<StripeConnectStatus>('stripe-connect', {
@@ -173,8 +175,8 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
 
   const connected = Boolean(stripeStatus?.connected);
   const configured = Boolean(stripeStatus?.configured);
-  const stripeMode = stripeStatus?.stripeMode || 'live';
-  const activeModeMissing = Boolean(connected && !stripeStatus?.activeModeConfigured);
+  const stripeMode = stripeStatus?.stripeMode || 'test';
+  const activeModeMissing = Boolean(connected && !stripeStatus?.paymentsConfigured);
   const statusLabel = statusLoadError
     ? 'Could not confirm status'
     : connected
@@ -185,9 +187,9 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
   const statusDetail = statusLoadError
     ? 'The CRM could not confirm whether Stripe is connected. Refresh the status before changing this integration.'
     : connected
-    ? 'Online voucher payments, pilot top-ups and card payments can use this club Stripe account.'
+    ? 'The club account is linked. Connecting Stripe does not enable billing or automatic charges.'
     : configured
-      ? 'Connect the club Stripe account to start taking online payments.'
+      ? 'Choose the club’s existing Stripe account. Billing stays off until separately enabled.'
       : 'The CRM owner needs to finish the platform Stripe setup before this club can connect.';
 
   if (!stripeLoaded) {
@@ -268,6 +270,23 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
           </div>
         )}
 
+        {!statusLoadError && <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-950">
+          <p className="font-semibold">Set up safely in three steps</p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5">
+            <li>Start in test mode and connect the club’s existing Stripe account.</li>
+            <li>Test a payment, a refund and the matching Xero entries before accepting real money.</li>
+            <li>Review the accounting mappings, then enable billing separately when ready.</li>
+          </ol>
+          <p className="mt-2">Connecting or changing mode does not switch billing on.</p>
+          <details className="mt-3">
+            <summary className="cursor-pointer font-medium">Technical setup details</summary>
+            <p className="mt-2">Register this exact OAuth redirect URL in Stripe Connect:</p>
+            <code className="block break-all text-xs">{stripeStatus?.callbackUrl}</code>
+            <p className="mt-2">Configure a snapshot webhook for connected-account events at:</p>
+            <code className="block break-all text-xs">{stripeStatus?.callbackUrl?.replace(/stripe-connect$/, 'trial-voucher-stripe-webhook')}</code>
+            <p className="mt-2">Keep test and live keys and webhook signing secrets separate. Store secrets on the server only.</p>
+          </details>
+        </div>}
         {!statusLoadError && <div className="mt-5 grid gap-3 md:grid-cols-3">
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
             <p className="flex items-center gap-2 text-sm font-semibold text-gray-900">
@@ -373,7 +392,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
         {stripeStatus && !statusLoadError && !configured && (
           <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             <p className="font-semibold">Stripe is not ready yet.</p>
-            <p className="mt-1">The CRM platform Stripe key needs to be added before this club can connect payments.</p>
+            <p className="mt-1">The Stripe Connect client ID, secret key and payment confirmation webhook must be configured for the selected mode before connecting.</p>
           </div>
         )}
 

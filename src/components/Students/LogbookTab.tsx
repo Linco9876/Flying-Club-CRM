@@ -1,3 +1,4 @@
+import { flightLogPerson, logbookCsvCell } from '../../utils/flightLogPerson';
 import { isPrivateAircraft } from '../../utils/privateAircraft';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -185,6 +186,8 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
   } = useLogbookDetails(flightLogs, userId);
   const [filters, setFilters] = useState<LogbookFilterState>(DEFAULT_LOGBOOK_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [mobileVisibleCount, setMobileVisibleCount] = useState(20);
+  useEffect(() => setMobileVisibleCount(20), [filters, userId]);
   const [externalLogbookOpen, setExternalLogbookOpen] = useState(false);
   const [externalEditor, setExternalEditor] = useState<ExternalLogbookEditorState>(null);
 
@@ -194,7 +197,7 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
 
   const enrichedLogs = useMemo(() => flightLogs.map(log => {
     const aircraft = log.aircraft || aircraftList.find(item => item.id === log.aircraft_id);
-    const student = log.student || users.find(item => item.id === log.student_id);
+    const student = flightLogPerson(log, users.find(item => item.id === log.student_id));
     const instructor = log.instructor || (log.instructor_id ? users.find(item => item.id === log.instructor_id) : null);
     const context = contextByFlightId[log.id] || emptyContext;
     const roleHours = calculateLogbookRoleHours(log, userId);
@@ -235,7 +238,7 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
       flightTypeName: context.flightTypeName,
       courseTitle: context.courseTitle,
       lessonDestination: buildLogbookLessonDestination({
-        studentId: log.student_id,
+        studentId: student.id,
         courseId: context.courseId,
         lessonId: context.lessonId,
         trainingRecordId: context.trainingRecordId,
@@ -370,6 +373,7 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
   };
 
   const exportCsv = () => {
+    if (loading || externalLogbookLoading || detailsLoading || flightLogError || externalLogbookError || detailsError) return;
     const rows: Array<Record<string, string | number>> = visibleLogs.map(log => ({
       Source: log.source === 'external' ? 'External flight' : 'Portal flight',
       Date: formatDate(log.start_time),
@@ -443,7 +447,7 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
     });
 
     const headers = Object.keys(rows[0] || {});
-    const escapeCell = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
+    const escapeCell = logbookCsvCell;
     const csv = [
       headers.map(escapeCell).join(','),
       ...rows.map(row => headers.map(header => escapeCell(row[header])).join(',')),
@@ -538,7 +542,7 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
             <button
               type="button"
               onClick={exportCsv}
-              disabled={visibleLogs.length === 0 && !baseline}
+              disabled={(visibleLogs.length === 0 && !baseline) || detailsLoading || !!flightLogError || !!externalLogbookError || !!detailsError}
               className="logbook-export-button inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-green-600 px-3 py-2 text-sm font-semibold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Download className="h-4 w-4" aria-hidden="true" /> Export visible entries
@@ -643,7 +647,7 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
         ) : (
           <>
             <div className="divide-y divide-gray-200 lg:hidden">
-              {visibleLogs.map(log => {
+              {visibleLogs.slice(0, mobileVisibleCount).map(log => {
                 const calendarDestination = `/calendar?date=${toLogbookDateKey(log.start_time)}`;
                 return (
                   <article key={log.id} className={`logbook-mobile-card space-y-4 p-4 ${log.source === 'external' ? 'bg-indigo-50/30' : ''}`}>
@@ -694,8 +698,13 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
                   </article>
                 );
               })}
+              {visibleLogs.length > 20 && <div className="space-y-3 p-4 text-center">
+                <p className="text-sm text-gray-500">Showing {Math.min(mobileVisibleCount, visibleLogs.length)} of {visibleLogs.length} matching flights</p>
+                {mobileVisibleCount < visibleLogs.length && <button type="button" onClick={() => setMobileVisibleCount(count => count + 20)} className="min-h-11 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-700">Show more flights</button>}
+                {mobileVisibleCount > 20 && <button type="button" onClick={() => setMobileVisibleCount(20)} className="ml-2 min-h-11 rounded-xl border border-gray-200 px-4 py-2 text-sm font-semibold text-gray-700">Show fewer</button>}
+              </div>}
               <div className="grid grid-cols-2 gap-3 bg-gray-100 p-4 text-sm font-bold text-gray-800">
-                <span>Visible entries ({visibleLogs.length})</span><span className="text-right">{formatHours(visibleTotals.totalHours)} hrs</span>
+                <span>Matching flights ({visibleLogs.length})</span><span className="text-right">{formatHours(visibleTotals.totalHours)} hrs</span>
                 <span>Dual {formatHours(visibleTotals.dualHours)}</span><span className="text-right">PIC {formatHours(visibleTotals.picHours)}</span>
               </div>
             </div>

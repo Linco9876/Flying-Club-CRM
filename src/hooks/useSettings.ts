@@ -46,6 +46,8 @@ export interface BookingRulesSettings {
   allow_double_booking: boolean;
   require_instructor_approval: boolean;
   cancellation_notice_hours: number;
+  instructor_cancellation_notice_hours: number;
+  private_cancellation_notice_hours: number;
   enforce_min_notice: boolean;
   enforce_max_advance: boolean;
   enforce_cancellation_notice: boolean;
@@ -53,6 +55,7 @@ export interface BookingRulesSettings {
   enforce_max_duration: boolean;
   max_booking_duration_hours: number;
   max_active_bookings_per_member: number;
+  max_recurrence_occurrences?: number;
   fatigue_rules_enabled: boolean;
   fatigue_late_finish_time: string;
   fatigue_early_start_time: string;
@@ -69,7 +72,7 @@ export interface BookingRulesSettings {
 let bookingRulesSettingsRequest: Promise<BookingRulesSettings | null> | null = null;
 let lastBookingRulesErrorToastAt = 0;
 
-const requestBookingRulesSettings = () => {
+export const requestBookingRulesSettings = () => {
   if (bookingRulesSettingsRequest) return bookingRulesSettingsRequest;
 
   const request = (async () => {
@@ -162,6 +165,7 @@ export interface UserPreferences {
   user_id: string;
   preferences?: Record<string, unknown>;
   email_notifications: boolean;
+  booking_email_opt_in: boolean;
   sms_notifications: boolean;
   booking_reminders: boolean;
   currency_alerts: boolean;
@@ -184,6 +188,7 @@ export interface UserPreferences {
 export const defaultUserPreferences = (userId: string): Omit<UserPreferences, 'id'> => ({
   user_id: userId,
   email_notifications: true,
+  booking_email_opt_in: false,
   sms_notifications: false,
   booking_reminders: true,
   currency_alerts: true,
@@ -555,6 +560,8 @@ export const useBookingRulesSettings = () => {
         allow_double_booking: updates.allow_double_booking ?? settings?.allow_double_booking ?? false,
         require_instructor_approval: updates.require_instructor_approval ?? settings?.require_instructor_approval ?? false,
         cancellation_notice_hours: updates.cancellation_notice_hours ?? settings?.cancellation_notice_hours ?? 0,
+        instructor_cancellation_notice_hours: updates.instructor_cancellation_notice_hours ?? settings?.instructor_cancellation_notice_hours ?? settings?.cancellation_notice_hours ?? 24,
+        private_cancellation_notice_hours: updates.private_cancellation_notice_hours ?? settings?.private_cancellation_notice_hours ?? settings?.cancellation_notice_hours ?? 24,
         enforce_min_notice: updates.enforce_min_notice ?? settings?.enforce_min_notice ?? false,
         enforce_max_advance: updates.enforce_max_advance ?? settings?.enforce_max_advance ?? false,
         enforce_cancellation_notice: updates.enforce_cancellation_notice ?? settings?.enforce_cancellation_notice ?? false,
@@ -562,6 +569,7 @@ export const useBookingRulesSettings = () => {
         enforce_max_duration: updates.enforce_max_duration ?? settings?.enforce_max_duration ?? false,
         max_booking_duration_hours: updates.max_booking_duration_hours ?? settings?.max_booking_duration_hours ?? 8,
         max_active_bookings_per_member: updates.max_active_bookings_per_member ?? settings?.max_active_bookings_per_member ?? 0,
+        max_recurrence_occurrences: updates.max_recurrence_occurrences ?? settings?.max_recurrence_occurrences ?? 12,
         fatigue_rules_enabled: updates.fatigue_rules_enabled ?? settings?.fatigue_rules_enabled ?? true,
         fatigue_late_finish_time: updates.fatigue_late_finish_time ?? settings?.fatigue_late_finish_time ?? '22:00',
         fatigue_early_start_time: updates.fatigue_early_start_time ?? settings?.fatigue_early_start_time ?? '07:00',
@@ -745,7 +753,7 @@ export const useUserPreferences = (userId: string) => {
     };
   };
 
-  const fetchPreferences = async () => {
+  const fetchPreferences = async (background = false) => {
     if (!userId) {
       setPreferences(null);
       setLoading(false);
@@ -753,7 +761,7 @@ export const useUserPreferences = (userId: string) => {
     }
 
     try {
-      setLoading(true);
+      if (!background) setLoading(true);
       const { data, error } = await supabase
         .from('user_preferences')
         .select('*')
@@ -799,7 +807,7 @@ export const useUserPreferences = (userId: string) => {
     if (!userId) return;
 
     const handlePreferencesUpdated = () => {
-      fetchPreferences();
+      fetchPreferences(true);
     };
 
     window.addEventListener('user-preferences-updated', handlePreferencesUpdated);
@@ -823,7 +831,10 @@ export const useUserPreferences = (userId: string) => {
 
       const { error } = await supabase
         .from('user_preferences')
-        .upsert(buildPreferencesPayload(nextPreferences), { onConflict: 'user_id' });
+        .upsert({
+          ...buildPreferencesPayload(nextPreferences),
+          ...(updates.booking_email_opt_in === undefined ? {} : { booking_email_opt_in: updates.booking_email_opt_in }),
+        }, { onConflict: 'user_id' });
 
       if (error) throw error;
 
@@ -841,6 +852,17 @@ export const useUserPreferences = (userId: string) => {
   const updatePreferencesSilent = async (updates: Partial<UserPreferences>) => {
     if (!userId) return;
 
+    // Merge JSON preferences in the database, preserving concurrent calendar/layout changes.
+    if (Object.keys(updates).every(key => key === 'preferences')) {
+      const { data, error } = await supabase.rpc('merge_my_preferences', {
+        p_preferences: updates.preferences || {},
+      });
+      if (error) throw error;
+      setPreferences(normalizePreferences(data));
+      window.dispatchEvent(new Event('user-preferences-updated'));
+      return;
+    }
+
     const nextPreferences = {
       ...defaultUserPreferences(userId),
       ...(preferences || {}),
@@ -854,7 +876,10 @@ export const useUserPreferences = (userId: string) => {
 
     const { error } = await supabase
       .from('user_preferences')
-      .upsert(buildPreferencesPayload(nextPreferences), { onConflict: 'user_id' });
+      .upsert({
+        ...buildPreferencesPayload(nextPreferences),
+        ...(updates.booking_email_opt_in === undefined ? {} : { booking_email_opt_in: updates.booking_email_opt_in }),
+      }, { onConflict: 'user_id' });
 
     if (error) throw error;
 

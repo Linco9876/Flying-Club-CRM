@@ -15,7 +15,7 @@
     "npm:@types/react-dom@^18.3.0": "18.3.7_@types+react@18.3.31",
     "npm:@types/react-router-dom@^5.3.3": "5.3.3",
     "npm:@types/react@^18.3.5": "18.3.31",
-    "npm:@vitejs/plugin-react@6.0.5": "6.0.5_vite@8.2.1__@types+node@24.13.3_@types+node@24.13.3",
+    "npm:@vitejs/plugin-react@6.0.5": "6.0.5_vite@8.2.1_@types+node@24.13.3",
     "npm:autoprefixer@^10.4.18": "10.5.4_postcss@8.5.25",
     "npm:browserstack-local@^1.5.13": "1.5.13",
     "npm:date-fns@^4.1.0": "4.4.0",
@@ -28,10 +28,10 @@
     "npm:pdf-lib@^1.17.1": "1.17.1",
     "npm:postcss@8.5.25": "8.5.25",
     "npm:qrcode@^1.5.4": "1.5.4",
-    "npm:react-big-calendar@^1.19.4": "1.20.0_react@18.3.1_react-dom@18.3.1__react@18.3.1",
+    "npm:react-big-calendar@^1.19.4": "1.20.0_react@18.3.1_react-dom@18.3.1",
     "npm:react-dom@^18.3.1": "18.3.1_react@18.3.1",
-    "npm:react-hot-toast@^2.6.0": "2.6.0_react@18.3.1_react-dom@18.3.1__react@18.3.1",
-    "npm:react-router-dom@7.18.2": "7.18.2_react@18.3.1_react-dom@18.3.1__react@18.3.1",
+    "npm:react-hot-toast@^2.6.0": "2.6.0_react@18.3.1_react-dom@18.3.1",
+    "npm:react-router-dom@7.18.2": "7.18.2_react@18.3.1_react-dom@18.3.1",
     "npm:react@^18.3.1": "18.3.1",
     "npm:selenium-webdriver@^4.46.0": "4.47.0",
     "npm:tailwindcss@^3.4.1": "3.4.19",
@@ -535,7 +535,7 @@
     "@types/warning@3.0.4": {
       "integrity": "sha512-CqN8MnISMwQbLJXO3doBAV4Yw9hx9/Pyr2rZ78+NfaCnhyRA/nKrpyk6E7mKw17ZOaQdLpK9GiUjrqLzBlN3sg=="
     },
-    "@typescript-eslint/eslint-plugin@8.67.0_@typescript-eslint+parser@8.67.0__eslint@10.8.1__typescript@5.9.3_eslint@10.8.1_typescript@5.9.3": {
+    "@typescript-eslint/eslint-plugin@8.67.0_@typescript-eslint+parser@8.67.0_eslint@10.8.1_typescript@5.9.3": {
       "integrity": "sha512-Un7Heoyj65NREbKAyIrFxeM143NZpExWmy1Nep4DLeQOeLlTeumPjoNKnBrU5D5moWXbPJgRa5Uwcdu0faVNGQ==",
       "dependencies": [
         "@eslint-community/regexpp",
@@ -633,7 +633,7 @@
         "eslint-visitor-keys@5.0.1"
       ]
     },
-    "@vitejs/plugin-react@6.0.5_vite@8.2.1__@types+node@24.13.3_@types+node@24.13.3": {
+    "@vitejs/plugin-react@6.0.5_vite@8.2.1_@types+node@24.13.3": {
       "integrity": "sha512-BOVzne/NL162sMdResB25mUv+vWMF5NoAjNf09TeGlE7ZpszZWSD3winycicLJw72yeVsoCn/2kOhEuCvEShMA==",
       "dependencies": [
         "@rolldown/pluginutils",
@@ -1792,7 +1792,7 @@
     "queue-microtask@1.2.3": {
       "integrity": "sha512-NuaNSa6flKT5JaSYQzJok04JzTL1CA6aGhv5rfLW3PgqA+M2ChpZQnAC8h8i4ZFkBS8X5RqkDBHA7r4hej3K9A=="
     },
-    "react-big-calendar@1.20.0_react@18.3.1_react-dom@18.3.1__react@18.3.1": {
+    "react-big-calendar@1.20.0_react@18.3.1_react-dom@18.3.1": {
       "integrity": "sha512-Lp1mvG34l/9xtb/2LsBb4UAF3iPcUkmDqbmpsvDHzp/n8GA5gtn3+nf8BsULWw08opKDgv38nQi75dQlOOqzkg==",
       "dependencies": [
         "@babel/runtime",
@@ -1823,7 +1823,7 @@
         "scheduler"
       ]
     },
-    "react-hot-toast@2.6.0_react@18.3.1_react-dom@18.3.1__react@18.3.1": {
+    "react-hot-toast@2.6.0_react@18.3.1_react-dom@18.3.1": {
       "integrity": "sha512-bH+2EBMZ4sdyou/DPrfgIouFpcRLCJ+HoCA32UoAYHn6T3Ur5yfcDCeSr5mwldl6pFOsiocmrXMuoCJ1vV8bWg==",
       "dependencies": [
         "csstype",
@@ -1838,7 +1838,7 @@
     "react-lifecycles-compat@3.0.4": {
       "integrity": "sha512-fBASbA6LnOU9dOU2eW7aQ8xmYBSXUIWr+UmF9b1efZBazGNO+rcXT/icdKnYm2pTwcRylVUYwW7H1PHfLekVzA=="
     },
-    "react-overlays@5.2.1_react@18.3.1_react-dom@18.3.1__react@18.3.1": {
+    "react-overlays@5.2.1_react@18.3.1_react-dom@18.3.1": {
       "integrity": "sha512-GLLSOLWr21CqtJn8geSwQfoJufdt3mfdsnIiQswouuQ2MMPns+ihZklxvsTDKD3cR2tF8ELbi5xUsvqVhR6WvA==",
       "dependencies": [
         "@babel/runtime",
@@ -1853,7 +1853,7 @@
         "warning"
       ]
     },
-    "react-router-dom@7.18.2_react@18.3.1_react-dom@18.3.1__react@18.3.1": {
+    "react-router-dom@7.18.2_react@18.3.1_react-dom@18.3.1": {
       "integrity": "sha512-AIKJ/jgGlFb3EbfCXk5Gzshiwt+l3mqbCrNjmEWMMjqQxNJ3svBa6bgzFyCC2Sw3RA0VWF1kg3uQf2OFhxb8hw==",
       "dependencies": [
         "react",
@@ -1861,7 +1861,7 @@
         "react-router"
       ]
     },
-    "react-router@7.18.2_react@18.3.1_react-dom@18.3.1__react@18.3.1": {
+    "react-router@7.18.2_react@18.3.1_react-dom@18.3.1": {
       "integrity": "sha512-aUVMjFm3GAPTTZL7oYr5E7ETiqfQCHRLH+B+5afnICvf0r7kkK4eR6SMuwbSTJw/7t+12khT/Kahij49fqOCIg==",
       "dependencies": [
         "cookie",
@@ -2336,7 +2336,7 @@
         "npm:autoprefixer@^10.4.18",
         "npm:browserstack-local@^1.5.13",
         "npm:date-fns@^4.1.0",
-        "npm:dompurify@3.4.13",
+        "npm:dompurify@^3.5.0",
         "npm:eslint-plugin-react-hooks@^7.1.1",
         "npm:eslint-plugin-react-refresh@~0.5.3",
         "npm:eslint@^10.8.0",

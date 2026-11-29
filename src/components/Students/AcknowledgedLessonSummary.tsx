@@ -2,7 +2,7 @@ import React from 'react';
 import { format } from 'date-fns';
 import { ChevronDown } from 'lucide-react';
 import type { TrainingRecord } from '../../types';
-import { buildCompactLessonRecordSummary } from '../../utils/lessonRecordPresentation';
+import { buildCompactLessonRecordSummary, isImportedLockedRecord } from '../../utils/lessonRecordPresentation';
 
 interface AcknowledgedLessonSummaryProps {
   record: TrainingRecord;
@@ -20,13 +20,15 @@ export const AcknowledgedLessonSummary: React.FC<AcknowledgedLessonSummaryProps>
   const summary = buildCompactLessonRecordSummary({ record, instructorName, lessonName });
   const summaryContent = (
     <>
-      <SummaryField label="Lesson" value={summary.lessonName} prominent />
+      <div><SummaryField label="Lesson" value={summary.lessonName} prominent />
+        {isImportedLockedRecord(record) && <span className="text-xs text-gray-600 dark:text-gray-300">Imported - <strong>locked</strong></span>}
+      </div>
       <SummaryField label="Date" value={format(summary.date, 'dd MMM yyyy')} />
-      <SummaryField label="Aircraft" value={summary.aircraft} />
+      <SummaryField label={record.groundSessionLogId ? "Session" : "Aircraft"} value={record.groundSessionLogId ? "Ground lesson" : summary.aircraft} />
       <SummaryField label="Instructor" value={summary.instructor} />
       <div className="grid grid-cols-2 gap-3 lg:flex lg:gap-4">
-        <SummaryField label="Dual" value={summary.dualHours} />
-        <SummaryField label="Solo" value={summary.soloHours} />
+        <SummaryField label={record.groundSessionLogId ? "Ground" : "Dual"} value={record.groundSessionLogId ? `${((record.groundTimeMin || 0) / 60).toFixed(1)}h` : summary.dualHours} />
+        {!record.groundSessionLogId && <SummaryField label="Solo" value={summary.soloHours} />}
       </div>
     </>
   );

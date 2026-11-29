@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import { loadPagedQuery } from '../../utils/trainingRecordQueries';
+import React, { useState, useRef } from 'react';
 import { X, Download, AlertCircle, TrendingUp, TrendingDown } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { format, parseISO } from 'date-fns';
@@ -38,31 +39,37 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
   userEmail,
   currentBalance,
 }) => {
+  const generation = useRef(0);
   const [rows, setRows] = useState<HistoryRow[]>([]);
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
   useLatestEffect(() => {
     if (!isOpen || !userId) return;
     fetchHistory();
+    return () => { generation.current++; };
   }, [isOpen, userId]);
 
   const fetchHistory = async () => {
-    setLoading(true);
+    const request = ++generation.current;
+    setLoading(true); setRows([]); setError('');
     try {
       const [txResult, flightResult] = await Promise.all([
-        supabase
+        loadPagedQuery((from, to) => supabase
           .from('account_transactions')
           .select('id, type, amount, description, balance_after, created_at, payment_methods(name)')
           .eq('user_id', userId)
-          .order('created_at', { ascending: false }),
-        supabase
+          .order('created_at', { ascending: false }).order('id').range(from, to)),
+        loadPagedQuery((from, to) => supabase
           .from('flight_logs')
           .select('id, start_time, flight_duration, calculated_cost, payment_status, payment_type, aircraft!flight_logs_aircraft_id_fkey(registration), users!flight_logs_student_id_fkey(name, email), flight_types(name)')
           .eq('student_id', userId)
           .or('payment_status.is.null,payment_status.eq.unpaid')
-          .order('start_time', { ascending: false }),
+          .order('start_time', { ascending: false }).order('id').range(from, to)),
       ]);
 
+      if (txResult.error) throw txResult.error;
+      if (flightResult.error) throw flightResult.error;
       const txRows: HistoryRow[] = (txResult.data || []).map((t: any) => ({
         id: t.id,
         flightLogId: null,
@@ -91,17 +98,18 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
       const merged = [...txRows, ...unpaidRows].sort(
         (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
       );
-      setRows(merged);
+      if (request === generation.current) setRows(merged);
     } catch (err) {
       console.error('Error fetching account history:', err);
+      if (request === generation.current) setError('Unable to load account history. Please try again.');
     } finally {
-      setLoading(false);
+      if (request === generation.current) setLoading(false);
     }
   };
 
   const handleExport = () => {
     const csvRows = [
-      ['Date', 'Description', 'Amount', 'Payment Method', 'Balance After', 'Status'],
+      ['Date', 'Description', 'Amount', 'Payment Method', 'Portal balance after', 'Status'],
       ...rows.map(r => [
         format(parseISO(r.date), 'dd/MM/yyyy HH:mm'),
         r.description + (r.aircraftRegistration ? ` (${r.aircraftRegistration})` : ''),
@@ -147,18 +155,18 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
         {/* Summary bar */}
         <div className="grid grid-cols-3 divide-x divide-gray-100 bg-gray-50 border-b border-gray-100">
           <div className="px-6 py-4 text-center">
-            <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Balance</p>
+            <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Available prepaid credit</p>
             <p className={`text-xl font-bold mt-0.5 ${currentBalance < 0 ? 'text-red-600' : currentBalance < 100 ? 'text-amber-600' : 'text-gray-900'}`}>
               ${currentBalance.toFixed(2)}
             </p>
           </div>
           <div className="px-6 py-4 text-center">
-            <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Total Topped Up</p>
-            <p className="text-xl font-bold text-green-600 mt-0.5">${totalCredits.toFixed(2)}</p>
+            <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Portal credits recorded</p>
+            <p className="text-xl font-bold text-green-600 mt-0.5">{loading || error ? 'Unavailable' : '$' + totalCredits.toFixed(2)}</p>
           </div>
           <div className="px-6 py-4 text-center">
-            <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Total Charged</p>
-            <p className="text-xl font-bold text-gray-800 mt-0.5">${totalDebits.toFixed(2)}</p>
+            <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Portal debits recorded</p>
+            <p className="text-xl font-bold text-gray-800 mt-0.5">{loading || error ? 'Unavailable' : '$' + totalDebits.toFixed(2)}</p>
           </div>
         </div>
 
@@ -169,13 +177,15 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
           </div>
         )}
 
+        <p className="px-6 pt-3 text-xs text-gray-500">Portal history includes pending and rejected entries. These historical amounts do not represent your current Xero credit.</p>
+        {error && <p role="alert" className="px-6 py-3 text-red-700">{error} <button className="underline" onClick={() => void fetchHistory()}>Retry</button></p>}
         {/* Table */}
         <div className="flex-1 overflow-y-auto px-6 py-4">
           {loading ? (
             <div className="flex items-center justify-center h-32">
               <div className="animate-spin rounded-full h-7 w-7 border-b-2 border-blue-600" />
             </div>
-          ) : rows.length === 0 ? (
+          ) : error ? null : rows.length === 0 ? (
             <div className="text-center py-12 text-sm text-gray-400">No transactions yet</div>
           ) : (
             <table className="min-w-full divide-y divide-gray-100">
@@ -185,7 +195,7 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
                   <th className="pb-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Description</th>
                   <th className="pb-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Amount</th>
                   <th className="pb-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Method</th>
-                  <th className="pb-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Balance</th>
+                  <th className="pb-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Portal balance after</th>
                   <th className="pb-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Status</th>
                   <th className="pb-3" />
                 </tr>

@@ -1,3 +1,8 @@
+import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
+import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
+import { verifyAircraftTracking, type XeroTrackingCategory, type XeroTrackingOption, type XeroTrackingVerification } from '../../utils/xeroAircraftTracking';
+import { endorsementDisplayName } from '../../utils/pilotStatus';
+import { readXeroReference } from '../../lib/xeroReadCache';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { SearchableSuggestionInput } from '../common/SearchableSuggestionInput';
 import React, { useState, useEffect, useMemo } from 'react';
@@ -38,35 +43,6 @@ interface UploadedDocument {
   documentType: string;
 }
 
-interface XeroTrackingOption {
-  trackingOptionId: string;
-  name: string;
-  status: string;
-}
-
-interface XeroTrackingCategory {
-  trackingCategoryId: string;
-  name: string;
-  status: string;
-  options: XeroTrackingOption[];
-}
-
-type XeroTrackingVerification =
-  | {
-      status: 'not-linked' | 'saved-only' | 'not-connected';
-      message: string;
-    }
-  | {
-      status: 'verified';
-      message: string;
-      categoryName: string;
-      optionName: string;
-    }
-  | {
-      status: 'mismatch';
-      message: string;
-    };
-
 const aircraftIconOptions = [
   { key: 'tecnam', label: 'Tecnam', src: '/aircraft-icons/tecnam.png' },
   { key: 'piper', label: 'Piper', src: '/aircraft-icons/piper.png' },
@@ -103,8 +79,8 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
     iconKey: aircraft?.iconKey || 'tecnam',
     xeroTrackingCategoryId: aircraft?.xeroTrackingCategoryId || '',
     xeroTrackingCategoryName: aircraft?.xeroTrackingCategoryName || 'Aircraft',
-    xeroTrackingOptionId: aircraft?.xeroTrackingOptionId || '',
-    xeroTrackingOptionName: aircraft?.xeroTrackingOptionName || aircraft?.registration || '',
+    xeroTrackingOptionId: isEdit ? aircraft?.xeroTrackingOptionId || '' : '',
+    xeroTrackingOptionName: isEdit ? aircraft?.xeroTrackingOptionName || aircraft?.registration || '' : '',
   });
 
   const { flightTypes, paymentMethods, loading: billingLoading } = useBillingSettings();
@@ -195,87 +171,12 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
   const [xeroTrackingCategories, setXeroTrackingCategories] = useState<XeroTrackingCategory[]>([]);
   const [xeroTrackingLoading, setXeroTrackingLoading] = useState(false);
   const [xeroTrackingSyncing, setXeroTrackingSyncing] = useState(false);
+  const [xeroTrackingLinkError, setXeroTrackingLinkError] = useState<string | null>(null);
+  useEffect(() => setXeroTrackingLinkError(null), [isOpen, formData.xeroTrackingCategoryName, formData.xeroTrackingOptionName]);
   const [xeroConnected, setXeroConnected] = useState<boolean | null>(null);
 
-  const xeroTrackingVerification = useMemo<XeroTrackingVerification>(() => {
-    const categoryId = formData.xeroTrackingCategoryId.trim();
-    const optionId = formData.xeroTrackingOptionId.trim();
-    const categoryName = formData.xeroTrackingCategoryName.trim();
-    const optionName = formData.xeroTrackingOptionName.trim();
-
-    if (!categoryId && !optionId && !categoryName && !optionName) {
-      return {
-        status: 'not-linked',
-        message: 'This aircraft is not linked to any Xero tracking category yet.',
-      };
-    }
-
-    if (xeroConnected === false) {
-      return {
-        status: 'not-connected',
-        message: 'Xero is not connected right now, so this link cannot be verified against live Xero data.',
-      };
-    }
-
-    if (!categoryId || !optionId) {
-      return {
-        status: 'saved-only',
-        message: 'A category or option name has been saved locally, but it has not been verified against a live Xero ID yet.',
-      };
-    }
-
-    if (!xeroTrackingCategories.length) {
-      return {
-        status: 'saved-only',
-        message: 'A Xero link is saved on this aircraft. Refresh Xero to verify it still exists and is active.',
-      };
-    }
-
-    const matchingCategory = xeroTrackingCategories.find((category) =>
-      category.trackingCategoryId === categoryId ||
-      category.name.trim().toLowerCase() === categoryName.toLowerCase()
-    );
-
-    if (!matchingCategory) {
-      return {
-        status: 'mismatch',
-        message: `The saved Xero tracking category${categoryName ? ` "${categoryName}"` : ''} could not be found in Xero.`,
-      };
-    }
-
-    if (String(matchingCategory.status || '').toUpperCase() !== 'ACTIVE') {
-      return {
-        status: 'mismatch',
-        message: `The Xero tracking category "${matchingCategory.name}" exists but is not active.`,
-      };
-    }
-
-    const matchingOption = (matchingCategory.options || []).find((option) =>
-      option.trackingOptionId === optionId ||
-      option.name.trim().toLowerCase() === optionName.toLowerCase()
-    );
-
-    if (!matchingOption) {
-      return {
-        status: 'mismatch',
-        message: `The saved aircraft option${optionName ? ` "${optionName}"` : ''} could not be found in the Xero category "${matchingCategory.name}".`,
-      };
-    }
-
-    if (String(matchingOption.status || '').toUpperCase() !== 'ACTIVE') {
-      return {
-        status: 'mismatch',
-        message: `The Xero aircraft option "${matchingOption.name}" exists but is not active.`,
-      };
-    }
-
-    return {
-      status: 'verified',
-      message: 'This aircraft link has been verified against the current live Xero tracking category and option.',
-      categoryName: matchingCategory.name,
-      optionName: matchingOption.name,
-    };
-  }, [
+  const xeroTrackingVerification = useMemo<XeroTrackingVerification>(() =>
+    verifyAircraftTracking(formData, xeroConnected, xeroTrackingCategories), [
     formData.xeroTrackingCategoryId,
     formData.xeroTrackingCategoryName,
     formData.xeroTrackingOptionId,
@@ -287,10 +188,7 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
   const loadXeroTrackingCategories = async ({ silent = true }: { silent?: boolean } = {}) => {
     setXeroTrackingLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke<{ categories?: XeroTrackingCategory[] }>('xero-sync', {
-        body: { action: 'list-tracking-categories' }
-      });
-      if (error) throw error;
+      const data = await readXeroReference<{categories?:XeroTrackingCategory[]}>('list-tracking-categories', !silent);
       setXeroTrackingCategories(data?.categories || []);
       setXeroConnected(true);
     } catch (error: any) {
@@ -317,6 +215,7 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
     if (!categoryName || !optionName) return null;
 
     setXeroTrackingSyncing(true);
+    setXeroTrackingLinkError(null);
     try {
       const { data, error } = await supabase.functions.invoke<{
         categoryCreated?: boolean;
@@ -325,13 +224,14 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
         option?: XeroTrackingOption;
       }>('xero-sync', {
         body: {
-          action: 'ensure-aircraft-tracking',
+          action: 'link-existing-aircraft-tracking',
+          aircraftId: isEdit ? aircraft?.id : undefined,
           categoryName,
           optionName,
           categoryId: formData.xeroTrackingCategoryId || undefined,
         }
       });
-      if (error) throw error;
+      if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Unable to link the Xero aircraft tracking option.'));
 
       const category = data?.category;
       const option = data?.option;
@@ -347,15 +247,9 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
         xeroTrackingOptionName: option.name,
       }));
 
-      await loadXeroTrackingCategories();
+      await loadXeroTrackingCategories({ silent: false });
 
-      toast.success(
-        data?.categoryCreated
-          ? 'Created the Xero tracking category and linked this aircraft.'
-          : data?.optionCreated
-            ? 'Created the Xero aircraft tracking option and linked it.'
-            : 'Linked this aircraft to the existing Xero tracking option.'
-      );
+      toast.success('Linked this aircraft to the existing Xero tracking option.');
 
       return {
         xeroTrackingCategoryId: category.trackingCategoryId,
@@ -364,6 +258,7 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
         xeroTrackingOptionName: option.name,
       };
     } catch (error: any) {
+      setXeroTrackingLinkError(error?.message || 'Failed to link this aircraft to Xero tracking');
       toast.error(error?.message || 'Failed to link this aircraft to Xero tracking');
       throw error;
     } finally {
@@ -387,10 +282,7 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
       .then(({ data }) => setExistingDocumentTypes((data || []).map(document => document.document_type).filter(Boolean)));
   }, [isOpen, isEdit, aircraft?.id]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    void loadXeroTrackingCategories();
-  }, [isOpen]);
+  // Xero tracking choices are loaded on explicit request, not for unrelated aircraft edits.
 
   useEffect(() => {
     if (aircraft && (isEdit || isDuplicate)) {
@@ -414,8 +306,8 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
         iconKey: aircraft.iconKey || 'tecnam',
         xeroTrackingCategoryId: aircraft.xeroTrackingCategoryId || '',
         xeroTrackingCategoryName: aircraft.xeroTrackingCategoryName || 'Aircraft',
-        xeroTrackingOptionId: aircraft.xeroTrackingOptionId || '',
-        xeroTrackingOptionName: aircraft.xeroTrackingOptionName || aircraft.registration || '',
+        xeroTrackingOptionId: isEdit ? aircraft.xeroTrackingOptionId || '' : '',
+        xeroTrackingOptionName: isEdit ? aircraft.xeroTrackingOptionName || aircraft.registration || '' : '',
       });
       setCostStructure({
         aircraft: {
@@ -505,7 +397,7 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
     }
 
     let xeroTrackingData = {
-      xeroTrackingCategoryId: formData.xeroTrackingCategoryId || null,
+      xeroTrackingCategoryId: formData.xeroTrackingOptionId ? formData.xeroTrackingCategoryId || null : null,
       xeroTrackingCategoryName: formData.xeroTrackingCategoryName.trim() || null,
       xeroTrackingOptionId: formData.xeroTrackingOptionId || null,
       xeroTrackingOptionName: formData.xeroTrackingOptionName.trim() || null,
@@ -559,8 +451,8 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
       xeroTrackingOptionName: xeroTrackingData.xeroTrackingOptionName,
       xeroTrackingLastSyncedAt: xeroTrackingData.xeroTrackingLastSyncedAt,
       xeroTrackingSyncError: xeroTrackingData.xeroTrackingSyncError,
-      lastMaintenance: aircraft?.lastMaintenance,
-      nextMaintenance: aircraft?.nextMaintenance,
+      lastMaintenance: isEdit ? aircraft?.lastMaintenance : undefined,
+      nextMaintenance: isEdit ? aircraft?.nextMaintenance : undefined,
       // Send ALL rates (not_used included) — hook will delete+reinsert non-not_used
       rates: aircraftRates.filter(r => r.chargeType !== 'not_used'),
       aircraftRates: {
@@ -589,8 +481,12 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
       }))
     };
 
-    await onSubmit(aircraftData);
-    onClose();
+    try {
+      await onSubmit(aircraftData);
+      onClose();
+    } catch (error: any) {
+      if (error?.message?.includes('Xero tracking option')) setXeroTrackingLinkError(error.message);
+    }
   };
 
   const addMilestone = () => {
@@ -631,9 +527,9 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-slate-50 rounded-2xl shadow-2xl max-w-5xl w-full max-h-[92vh] overflow-hidden flex flex-col">
-        <div className="sticky top-0 z-10 flex justify-between items-start gap-4 p-4 sm:p-6 border-b border-gray-200 bg-white">
+    <KeyboardDialogFrame className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div className="portal-form-shell bg-slate-50 rounded-2xl shadow-2xl max-w-5xl w-full max-h-[92vh] overflow-hidden flex flex-col">
+        <div className="shrink-0 flex justify-between items-start gap-4 p-4 sm:p-6 border-b border-gray-200 bg-white">
           <div className="flex items-start gap-3">
             <div className="rounded-xl bg-blue-50 p-3 text-blue-700">
               <Plane className="h-6 w-6" />
@@ -655,7 +551,8 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="overflow-y-auto p-4 sm:p-6 space-y-5">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div data-form-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-5">
           {/* Basic Information */}
           <div className="rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm">
             <h3 className="text-lg font-medium text-gray-900 mb-4 flex items-center">
@@ -853,8 +750,8 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
                   <h4 className="text-sm font-semibold text-emerald-950">Pilot licences</h4>
                   <p className="mt-1 text-xs text-emerald-800">Every licence selected under Required all is mandatory. Under Accepted alternatives, holding any one is enough.</p>
                   <div className="mt-3 grid gap-4 lg:grid-cols-2">
-                    <div><p className="mb-2 text-xs font-semibold uppercase text-gray-600">Required all</p><div className="space-y-2">{trainingSettings.licenceTypes.map(type => { const checked = formData.requiredAllLicenceTypes.includes(type); return <label key={`licence-all-${type}`} className={`flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${checked ? 'border-emerald-300 bg-white text-emerald-900' : 'border-gray-200 bg-white text-gray-700'}`}><input type="checkbox" checked={checked} onChange={event => setFormData(prev => ({ ...prev, requiredAllLicenceTypes: event.target.checked ? Array.from(new Set([...prev.requiredAllLicenceTypes, type])) : prev.requiredAllLicenceTypes.filter(item => item !== type) }))} className="h-4 w-4 rounded border-gray-300 text-emerald-600" /><span>{type}</span></label>; })}</div></div>
-                    <div><p className="mb-2 text-xs font-semibold uppercase text-gray-600">Accepted alternatives (any one)</p><div className="space-y-2">{trainingSettings.licenceTypes.map(type => { const checked = formData.requiredLicenceTypes.includes(type); return <label key={`licence-any-${type}`} className={`flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${checked ? 'border-blue-300 bg-white text-blue-900' : 'border-gray-200 bg-white text-gray-700'}`}><input type="checkbox" checked={checked} onChange={event => setFormData(prev => ({ ...prev, requiredLicenceTypes: event.target.checked ? Array.from(new Set([...prev.requiredLicenceTypes, type])) : prev.requiredLicenceTypes.filter(item => item !== type) }))} className="h-4 w-4 rounded border-gray-300 text-blue-600" /><span>{type}</span></label>; })}</div></div>
+                    <div><p className="mb-2 text-xs font-semibold uppercase text-gray-600">Required all</p><div className="space-y-2">{trainingSettings.licenceTypes.map(type => { const checked = formData.requiredAllLicenceTypes.includes(type); return <label key={`licence-all-${type}`} className={`flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${checked ? 'border-emerald-300 bg-white text-emerald-900' : 'border-gray-200 bg-white text-gray-700'}`}><input type="checkbox" checked={checked} onChange={event => setFormData(prev => ({ ...prev, requiredAllLicenceTypes: event.target.checked ? Array.from(new Set([...prev.requiredAllLicenceTypes, type])) : prev.requiredAllLicenceTypes.filter(item => item !== type) }))} className="h-4 w-4 rounded border-gray-300 text-emerald-600" /><span>{endorsementDisplayName(type)}</span></label>; })}</div></div>
+                    <div><p className="mb-2 text-xs font-semibold uppercase text-gray-600">Accepted alternatives (any one)</p><div className="space-y-2">{trainingSettings.licenceTypes.map(type => { const checked = formData.requiredLicenceTypes.includes(type); return <label key={`licence-any-${type}`} className={`flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${checked ? 'border-blue-300 bg-white text-blue-900' : 'border-gray-200 bg-white text-gray-700'}`}><input type="checkbox" checked={checked} onChange={event => setFormData(prev => ({ ...prev, requiredLicenceTypes: event.target.checked ? Array.from(new Set([...prev.requiredLicenceTypes, type])) : prev.requiredLicenceTypes.filter(item => item !== type) }))} className="h-4 w-4 rounded border-gray-300 text-blue-600" /><span>{endorsementDisplayName(type)}</span></label>; })}</div></div>
                   </div>
                 </div>
                 <div>
@@ -890,7 +787,7 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
                               }}
                               className="h-4 w-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
                             />
-                            <span className="font-medium">{type}</span>
+                            <span className="font-medium">{endorsementDisplayName(type)}</span>
                           </label>
                         );
                       })}
@@ -951,7 +848,7 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
                               }}
                               className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                             />
-                            <span className="font-medium">{type}</span>
+                            <span className="font-medium">{endorsementDisplayName(type)}</span>
                           </label>
                         );
                       })}
@@ -1010,7 +907,7 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
                   placeholder="Aircraft"
                 />
                 <p className="mt-2 text-xs text-gray-500">
-                  If the category does not exist yet, the link button can create it in Xero.
+                  Choose an existing Xero category. Linking does not enable billing or change invoices.
                 </p>
               </div>
 
@@ -1018,33 +915,37 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   Aircraft option in that category
                 </label>
-                <input
-                  type="text"
+                <SearchableSuggestionInput
+                  options={(xeroTrackingCategories.find(category => formData.xeroTrackingCategoryId
+                    ? category.trackingCategoryId === formData.xeroTrackingCategoryId
+                    : category.name.trim().toLowerCase() === formData.xeroTrackingCategoryName.trim().toLowerCase())?.options || [])
+                    .filter(option => option.status.toUpperCase() === 'ACTIVE').map(option => option.name)}
                   value={formData.xeroTrackingOptionName}
-                  onChange={(e) => setFormData(prev => ({
+                  onValueChange={value => setFormData(prev => ({
                     ...prev,
                     xeroTrackingOptionId: '',
-                    xeroTrackingOptionName: e.target.value,
+                    xeroTrackingOptionName: value,
                   }))}
                   className="w-full px-3 py-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                   placeholder="24-4851"
                 />
                 <p className="mt-2 text-xs text-gray-500">
-                  Usually this should match the aircraft registration so invoices group cleanly in Xero.
+                  Choose the existing Xero name, which may differ from the registration (for example VLG for VH-VLG).
                 </p>
               </div>
 
               <button
                 type="button"
-                onClick={() => void ensureXeroTrackingLink()}
+                onClick={() => void ensureXeroTrackingLink().catch(() => undefined)}
                 disabled={xeroTrackingSyncing || !formData.xeroTrackingCategoryName.trim() || !formData.xeroTrackingOptionName.trim()}
                 className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
               >
                 {xeroTrackingSyncing ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
-                Create / link in Xero
+                Link existing Xero option
               </button>
             </div>
 
+            {xeroTrackingLinkError && <div role="alert" className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{xeroTrackingLinkError}</div>}
             <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm">
               <div className="flex items-start gap-3">
                 {xeroTrackingVerification.status === 'verified' ? (
@@ -1237,6 +1138,12 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
           {/* Maintenance Milestones */}
           <div className="rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm">
             <h3 className="text-lg font-medium text-gray-900 mb-4">Maintenance Milestones</h3>
+            {isDuplicate && (
+              <p className="mb-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-800">
+                Maintenance check types and intervals from {aircraft?.registration} will be copied.
+                Due hours, dates and completion history will be blank. Set the new aircraft’s deadlines in Maintenance after saving.
+              </p>
+            )}
             
             {/* Add New Milestone */}
             <div className="bg-gray-50 p-4 rounded-lg mb-4">
@@ -1363,7 +1270,8 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
             </div>
           </div>
 
-          <div className="sticky bottom-0 -mx-4 -mb-4 sm:-mx-6 sm:-mb-6 flex flex-col-reverse sm:flex-row sm:justify-end gap-3 border-t border-gray-200 bg-white/95 px-4 py-4 sm:px-6">
+          </div>
+          <div data-form-actions className="shrink-0 flex flex-col-reverse sm:flex-row sm:justify-end gap-3 border-t border-gray-200 bg-white/95 px-4 py-4 sm:px-6">
             <button
               type="button"
               onClick={onClose}
@@ -1381,6 +1289,6 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </KeyboardDialogFrame>
   );
 };

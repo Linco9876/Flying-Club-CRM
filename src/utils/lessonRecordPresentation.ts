@@ -79,8 +79,12 @@ export const lessonRecordAuditSummary = (changes: Record<string, unknown>) => {
     .map(humaniseAuditKey);
 };
 
+type ImportStatus = Partial<Pick<TrainingRecord, 'recordOrigin' | 'status'>>;
+export const isImportedLockedRecord = (record: ImportStatus) =>
+  record.recordOrigin === 'csv_import' && record.status === 'locked';
+
 export const shouldUseCompactLessonRecord = (
-  record: Pick<TrainingRecord, 'studentAck'>,
+  record: Pick<TrainingRecord, 'studentAck'> & ImportStatus,
   {
     detailsExpanded,
     requiresAcknowledgement,
@@ -91,6 +95,7 @@ export const shouldUseCompactLessonRecord = (
     viewerCanExpand: boolean;
   },
 ) => {
+  if (isImportedLockedRecord(record) && !detailsExpanded) return true;
   if (record.studentAck) return !viewerCanExpand || !detailsExpanded;
   return !requiresAcknowledgement && !viewerCanExpand;
 };

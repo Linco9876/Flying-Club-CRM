@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { useLatestEffect } from './useLatestEffect';
 
 export interface AircraftRate {
+  levies?: import('../utils/aircraftLevies').AircraftLevy[];
   id: string;
   aircraftId: string;
   flightTypeId: string;
@@ -42,9 +43,12 @@ export const useAircraftRates = (aircraftId?: string, enabled = true) => {
 
       if (error) throw error;
 
+      const { data: levies, error: levyError } = await supabase.from('aircraft_levies').select('*').eq('aircraft_id', aircraftId);
+      if (levyError) throw levyError;
       if (data) {
         setRates(data.map(r => ({
           id: r.id,
+          levies: (levies || []).filter(l => l.flight_type_ids.includes(r.flight_type_id)),
           aircraftId: r.aircraft_id,
           flightTypeId: r.flight_type_id,
           chargeType: r.charge_type,

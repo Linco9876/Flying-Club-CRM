@@ -14,6 +14,7 @@ import {
   Gift,
   GraduationCap,
   X,
+  ChevronDown,
   ChevronsLeft,
   ChevronsRight,
   Clock3,
@@ -45,18 +46,34 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onViewChange }) =>
   const userRoles = user?.roles?.length ? user.roles : (user?.role ? [user.role] : []);
   const isStaffUser = userRoles.some(role => ['admin', 'senior_instructor', 'instructor'].includes(role));
 
+  const isAdminUser = userRoles.includes('admin');
+  const [closedGroups, setClosedGroups] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('crm-navigation-closed-groups') || '[]');
+      return Array.isArray(saved) ? saved.filter(value => typeof value === 'string') : [];
+    } catch { return []; }
+  });
+  const toggleGroup = (label: string) => setClosedGroups(current => {
+    const next = current.includes(label) ? current.filter(value => value !== label) : [...current, label];
+    try { window.localStorage.setItem('crm-navigation-closed-groups', JSON.stringify(next)); } catch { /* Navigation works without storage. */ }
+    return next;
+  });
+
   const allMenuItems = [
-    { id: 'students', label: 'Members', icon: Users, roles: ['admin', 'instructor'] },
-    { id: 'membership', label: 'Club Membership', icon: BadgeCheck, roles: ['admin', 'senior_instructor', 'instructor', 'pilot', 'student'] },
+    { id: 'dashboard', label: 'Home', icon: Home, roles: [] },
+    { id: 'calendar', label: 'Calendar', icon: CalendarDays, roles: [] },
+    { id: 'students', label: 'Member Directory', icon: Users, roles: ['admin', 'instructor'] },
+    { id: 'membership', label: isAdminUser ? 'Club Membership' : 'My Membership', icon: BadgeCheck, roles: ['admin', 'senior_instructor', 'instructor', 'pilot', 'student'] },
     { id: 'aircraft', label: 'Aircraft', icon: Plane, roles: ['admin', 'senior_instructor', 'instructor', 'pilot', 'student'] },
     { id: 'duty', label: 'Duty', icon: Clock3, roles: ['admin', 'senior_instructor', 'instructor'] },
     { id: 'maintenance', label: 'Maintenance', icon: Wrench, roles: ['admin', 'senior_instructor', 'instructor'] },
     ...(isStaffUser ? [{ id: 'training', label: 'Training Courses', icon: BookOpen, roles: ['admin', 'senior_instructor', 'instructor'] }] : []),
     { id: 'learning-centre', label: 'Learning Centre', icon: GraduationCap, roles: ['admin', 'senior_instructor', 'instructor', 'pilot', 'student'] },
-    { id: 'pilot-file', label: 'Pilot File', icon: FileText, roles: ['admin', 'senior_instructor', 'instructor', 'pilot', 'student'] },
+    { id: 'pilot-file', label: 'My Pilot File', icon: FileText, roles: ['admin', 'senior_instructor', 'instructor', 'pilot', 'student'] },
     { id: 'outstanding-records', label: 'Outstanding Records', icon: AlertCircle, roles: ['admin', 'cfi', 'senior_instructor', 'instructor'] },
     { id: 'financial-dashboard', label: 'Financial Dashboard', icon: DollarSign, roles: ['admin'] },
     { id: 'gift-vouchers', label: 'Gift Vouchers', icon: Gift, roles: ['admin'] },
+    { id: 'scholarship-admin', label: 'Scholarship', icon: GraduationCap, roles: ['admin'] },
     { id: 'reports', label: 'Reports', icon: FileText, roles: ['admin', 'instructor'] },
     { id: 'safety', label: 'Safety', icon: Shield, roles: ['admin', 'instructor', 'student'] },
     { id: 'settings', label: 'Settings', icon: Settings, roles: ['admin'] }
@@ -96,24 +113,23 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onViewChange }) =>
 
   const mobilePrimaryItems = useMemo(() => {
     const firstAvailable = (...ids: string[]) => ids.find(id => filteredMenuItems.some(item => item.id === id));
-    const contextualPrimary = firstAvailable('students', 'aircraft', 'membership');
-    const contextualSecondary = firstAvailable('duty', 'pilot-file', 'training', 'learning-centre');
+    const contextualPrimary = firstAvailable('outstanding-records', 'pilot-file', 'membership');
     const mobileItem = (id?: string) => {
       const item = id ? filteredMenuItems.find(candidate => candidate.id === id) : undefined;
       if (!item) return undefined;
       const compactLabels: Record<string, string> = {
         membership: 'Membership',
-        'pilot-file': 'Pilot File',
+        'pilot-file': 'My File',
+        'outstanding-records': 'Records',
         training: 'Training',
         'learning-centre': 'Learn',
       };
       return { ...item, label: compactLabels[item.id] || item.label };
     };
     const candidates = [
-      { id: 'dashboard', label: 'Home', icon: Home },
-      { id: 'calendar', label: 'Calendar', icon: CalendarDays },
+      mobileItem('dashboard'),
+      mobileItem('calendar'),
       mobileItem(contextualPrimary),
-      mobileItem(contextualSecondary),
     ].filter(Boolean) as Array<{ id: string; label: string; icon: React.ElementType }>;
     return candidates
       .filter((item, index) => candidates.findIndex(candidate => candidate.id === item.id) === index)
@@ -131,37 +147,53 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onViewChange }) =>
     });
   };
 
+  const menuGroups = [
+    { label: 'Operations', ids: ['calendar', 'aircraft', 'duty', 'maintenance', 'safety'] },
+    { label: 'Training', ids: ['outstanding-records', 'training', 'learning-centre', 'pilot-file'] },
+    { label: 'Members', ids: ['students', 'membership'] },
+    { label: 'Administration', ids: ['financial-dashboard', 'reports', 'gift-vouchers', 'scholarship-admin', 'settings'] },
+  ].map(group => ({ ...group, items: group.ids.flatMap(id => filteredMenuItems.filter(item => item.id === id)) }))
+    .filter(group => group.items.length > 0);
+
+  const renderItem = (item: typeof filteredMenuItems[number], collapsed: boolean) => {
+    const Icon = item.icon;
+    const isActive = activeView === item.id;
+    return <li key={item.id}>
+      <button type="button" onClick={() => handleMenuItemClick(item.id)}
+        title={collapsed ? item.label : undefined} aria-label={item.label} aria-current={isActive ? 'page' : undefined}
+        className={`flex min-h-11 w-full items-center rounded-lg border-l-2 text-sm font-medium transition-colors ${
+          isActive ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/50 dark:text-blue-200'
+            : 'border-transparent text-gray-600 hover:bg-gray-50 hover:text-gray-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+        } ${collapsed ? 'justify-center px-2 py-2' : 'px-3 py-2'}`}>
+        <Icon className={`h-5 w-5 shrink-0 ${collapsed ? '' : 'mr-3'} ${isActive ? 'text-blue-600 dark:text-blue-300' : 'text-gray-400'}`} />
+        {!collapsed && <span className="truncate">{item.label}</span>}
+      </button>
+    </li>;
+  };
+
   const renderMenuItems = (collapsed = false) => (
-    <ul className="space-y-2">
-      {filteredMenuItems.map((item) => {
-        const Icon = item.icon;
-        const isActive = activeView === item.id;
-        
-        return (
-          <li key={item.id}>
-            <button
-              onClick={() => handleMenuItemClick(item.id)}
-              title={collapsed ? item.label : undefined}
-              aria-label={item.label}
-              className={`flex w-full items-center rounded-lg text-sm font-medium transition-all duration-200 ${
-                isActive
-                  ? 'bg-blue-50 text-blue-700 border-r-2 border-blue-600'
-                  : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-              } ${collapsed ? 'justify-center px-3 py-3' : 'px-4 py-3'}`}
-            >
-              <Icon className={`h-5 w-5 shrink-0 ${collapsed ? '' : 'mr-3'} ${isActive ? 'text-blue-600' : 'text-gray-400'}`} />
-              {!collapsed && <span className="truncate">{item.label}</span>}
+    <div className="space-y-4">
+      <ul>{filteredMenuItems.filter(item => item.id === 'dashboard').map(item => renderItem(item, collapsed))}</ul>
+      {menuGroups.map(group => {
+        // Keep the selected page visible when navigating from elsewhere in the portal.
+        const isOpen = !closedGroups.includes(group.label) || group.items.some(item => item.id === activeView);
+        return <section key={group.label} aria-label={group.label}>
+          {collapsed ? <div className="mx-2 mb-3 border-t border-gray-200 dark:border-slate-700" /> : (
+            <button type="button" onClick={() => toggleGroup(group.label)} aria-expanded={isOpen}
+              className="mb-1 flex min-h-9 w-full items-center justify-between rounded-md px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-800">
+              {group.label}<ChevronDown className={`h-3.5 w-3.5 transition-transform ${isOpen ? '' : '-rotate-90'}`} />
             </button>
-          </li>
-        );
+          )}
+          {(collapsed || isOpen) && <ul className="space-y-0.5">{group.items.map(item => renderItem(item, collapsed))}</ul>}
+        </section>;
       })}
-    </ul>
+    </div>
   );
 
   return (
     <>
       {/* Desktop Sidebar */}
-      <aside className={`app-sidebar sticky top-16 hidden h-[calc(100vh-4rem)] shrink-0 overflow-y-auto overscroll-contain border-r border-gray-200 bg-white shadow-md transition-[width] duration-200 lg:block ${isCollapsed ? 'w-20' : 'w-64'}`}>
+      <aside style={{ top: 'var(--portal-header-height, 65px)', height: 'calc(100dvh - var(--portal-header-height, 65px))' }} className={`app-sidebar sticky hidden shrink-0 overflow-y-auto overscroll-contain border-r border-gray-200 bg-white shadow-md transition-[width] duration-200 lg:block ${isCollapsed ? 'w-20' : 'w-64'}`}>
         <nav className={`${isCollapsed ? 'px-3' : 'px-4'} py-5`}>
           <div className={`mb-4 flex ${isCollapsed ? 'justify-center' : 'justify-end'}`}>
             <button
@@ -180,7 +212,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onViewChange }) =>
 
       {/* Mobile app navigation */}
       <nav className="app-mobile-bottom-nav fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/90 bg-white/95 shadow-[0_-10px_30px_rgba(15,23,42,0.12)] backdrop-blur-xl dark:border-slate-700 dark:bg-slate-950/95 lg:hidden" aria-label="Primary navigation">
-        <div className="mx-auto grid max-w-lg grid-cols-5 px-1 pt-1.5">
+        <div className="mx-auto grid max-w-lg px-1 pt-1.5" style={{ gridTemplateColumns: `repeat(${mobilePrimaryItems.length + 1}, minmax(0, 1fr))` }}>
           {mobilePrimaryItems.map(item => {
             const Icon = item.icon;
             const isActive = activeView === item.id || (item.id === 'dashboard' && activeView === 'profile');

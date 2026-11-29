@@ -1,4 +1,6 @@
+import { FlightBillingControls } from './FlightBillingControls';
 import React from 'react';
+import { useAuth } from '../../context/AuthContext';
 import { Plug } from 'lucide-react';
 import { StripeIntegrationCard } from './StripeIntegrationCard';
 import { XeroIntegrationCard } from './XeroIntegrationCard';
@@ -11,6 +13,8 @@ interface IntegrationsSettingsProps {
 }
 
 export const IntegrationsSettings: React.FC<IntegrationsSettingsProps> = ({ canEdit, onFormChange }) => {
+  const { user } = useAuth();
+  if (!(user?.roles?.length ? user.roles : [user?.role]).includes('admin')) return null;
   return (
     <div className="p-6 space-y-8">
       <div>
@@ -22,8 +26,9 @@ export const IntegrationsSettings: React.FC<IntegrationsSettingsProps> = ({ canE
       </div>
 
       <FinancialProviderStatus showRefresh />
-      <StripeIntegrationCard canEdit={canEdit} />
       <XeroIntegrationCard canEdit={canEdit} onFormChange={onFormChange} />
+      <FlightBillingControls canEdit={canEdit} />
+      <StripeIntegrationCard canEdit={canEdit} />
       <DeveloperIntegrationsCard canEdit={canEdit} />
     </div>
   );

@@ -3,6 +3,7 @@ export interface BookingRulesDraft {
   maxBookingAdvanceDays: number;
   maxActiveBookingsPerMember: number;
   cancellationNoticeHours: number;
+  privateCancellationNoticeHours: number;
   enforceMaxDuration: boolean;
   maxBookingDurationHours: number;
   fatigueRulesEnabled: boolean;
@@ -25,7 +26,8 @@ export const getBookingRulesValidationError = (rules: BookingRulesDraft) => {
   if (!Number.isInteger(rules.maxActiveBookingsPerMember) || !inRange(rules.maxActiveBookingsPerMember, 0, 100)) {
     return 'Maximum active bookings must be a whole number between 0 and 100.';
   }
-  if (!inRange(rules.cancellationNoticeHours, 0, 72)) return 'Cancellation notice must be between 0 and 72 hours.';
+  if (!Number.isInteger(rules.cancellationNoticeHours) || !inRange(rules.cancellationNoticeHours, 0, 72)) return 'Instructor cancellation notice must be a whole number between 0 and 72 hours.';
+  if (!Number.isInteger(rules.privateCancellationNoticeHours) || !inRange(rules.privateCancellationNoticeHours, 0, 72)) return 'Private flight cancellation notice must be a whole number between 0 and 72 hours.';
   if (rules.enforceMaxDuration && !inRange(rules.maxBookingDurationHours, 1, 24)) {
     return 'Maximum booking duration must be between 1 and 24 hours.';
   }

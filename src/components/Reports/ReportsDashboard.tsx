@@ -1,4 +1,5 @@
-import React, { Suspense, lazy, useState } from 'react';
+import { lazyWithRecovery as lazy } from '../../lib/lazyWithRecovery';
+import React, { Suspense, useState } from 'react';
 import { BarChart3, Users, User, Plane, Download, Filter, Activity, ShieldCheck } from 'lucide-react';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 

@@ -1,3 +1,4 @@
+import { assertBillingActionsEnabled } from '../_shared/billingActions.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getConnectedStripeAccountId, stripeHeaders, stripeIdempotencyKey } from "../_shared/stripeConnectAccount.ts";
@@ -149,6 +150,7 @@ Deno.serve(async (req: Request) => {
     const user = await getAuthUser(adminClient, req);
     const body = await req.json();
     const action = cleanText(body.action || "status");
+    if(action!=='status') await assertBillingActionsEnabled(adminClient);
 
     if (action === "status") {
       const connectedAccountId = await getConnectedStripeAccountId(adminClient);

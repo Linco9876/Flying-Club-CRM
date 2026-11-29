@@ -45,7 +45,6 @@ export const DEFAULT_MEDICAL_TYPES: MedicalTypeDefinition[] = [
     validUntilAge: 75,
     isActive: true,
   },
-  { id: 'driver-licence-medical', name: 'Driver Licence Medical', validityMode: 'expiry_date', isActive: true },
   { id: 'raaus-instructor-medical-med003', name: 'RAAus Instructor Medical (MED003)', validityMode: 'expiry_date', isActive: true },
   { id: 'casa-class-5', name: 'CASA Class 5', validityMode: 'expiry_date', isActive: true },
   { id: 'casa-basic-class-2', name: 'CASA Basic Class 2', validityMode: 'expiry_date', isActive: true },

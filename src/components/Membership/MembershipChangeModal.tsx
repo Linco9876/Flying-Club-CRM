@@ -1,3 +1,4 @@
+import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRightLeft, Loader2, X } from 'lucide-react';
 import type {
@@ -94,9 +95,9 @@ export const MembershipChangeModal: React.FC<MembershipChangeModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/55 p-3 sm:p-4">
-      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white shadow-2xl">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4">
+    <KeyboardDialogFrame className="fixed inset-0 z-[95] flex items-center justify-center bg-black/55 p-3 sm:p-4">
+      <div className="portal-form-shell flex flex-col max-h-[92dvh] w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div className="shrink-0 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-blue-700">
               <ArrowRightLeft className="h-5 w-5" />
@@ -111,7 +112,7 @@ export const MembershipChangeModal: React.FC<MembershipChangeModalProps> = ({
           </button>
         </div>
 
-        <div className="space-y-5 p-5">
+        <div data-form-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-5 p-5">
           {adminMode && (
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
               Changing membership for <strong>{membership.userName}</strong>.
@@ -197,7 +198,7 @@ export const MembershipChangeModal: React.FC<MembershipChangeModalProps> = ({
           )}
         </div>
 
-        <div className="sticky bottom-0 flex justify-end gap-2 border-t border-slate-200 bg-white px-5 py-4">
+        <div data-form-actions className="shrink-0 flex justify-end gap-2 border-t border-slate-200 bg-white px-5 py-4">
           <button type="button" onClick={onClose} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700">
             Cancel
           </button>
@@ -212,6 +213,6 @@ export const MembershipChangeModal: React.FC<MembershipChangeModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </KeyboardDialogFrame>
   );
 };

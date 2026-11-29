@@ -1,0 +1,29 @@
+async page=>{
+await page.unrouteAll();
+await page.route('**/src/context/financialProviderState.ts*',r=>r.fulfill({contentType:'application/javascript',body:`export const useFinancialProviders=()=>({capabilities:{billingActionsEnabled:false,xero:{accountingAvailable:!location.search.includes('offline'),postingAvailable:false}},loading:false,error:null});`}));
+await page.route('**/src/lib/xeroReadCache.ts*',r=>r.fulfill({contentType:'application/javascript',body:'export const clearXeroReadCache=()=>{window.cleared=true;};'}));
+await page.route('**/src/lib/supabase.ts*',r=>r.fulfill({contentType:'application/javascript',body:`window.calls=[];export const supabase={functions:{invoke:async(name,{body})=>{window.calls.push(body);if(body.action==='manage-member-contact'&&location.search.includes('duplicate'))return {data:{needsReview:true,reason:'Existing Xero contacts use this email.',contacts:[{contactId:'existing',name:'Existing contact',email:'saved@example.com'}]}};if(body.action==='manage-member-contact')return {data:{linked:true,contactId:body.expectedContactId||'created',contactName:'Saved Member',contactEmail:'saved@example.com',created:!body.expectedContactId}};if(body.action==='search-contacts'){if(body.search==='error')return {data:{error:'Xero is busy. Retry shortly.'}};return {data:{contacts:body.search==='none'?[]:[{contactId:'new',name:'Matching Member',email:'other@example.com'}]}};}return {data:{linked:true,contactId:body.contactId,contactName:body.contactId==='old'?'Refreshed Contact':'Matching Member',contactEmail:'other@example.com'}};}}};`}));
+await page.route('**/src/hooks/useAircraft.ts*',r=>r.fulfill({contentType:'application/javascript',body:'export const useAircraft=()=>({aircraft:[]});'}));
+await page.route('**/src/hooks/useTrainingSettings.ts*',r=>r.fulfill({contentType:'application/javascript',body:'export const useTrainingSettings=()=>({settings:{endorsementTypes:[],licenceTypes:[]}});'}));
+const url='http://127.0.0.1:5187/tests/fixtures/xero-contact-preview.html';
+await page.goto(url);await page.getByRole('button',{name:'Refresh linked contact',exact:true}).click();await page.getByText('Refreshed Contact · other@example.com',{exact:true}).waitFor();
+await page.getByRole('button',{name:'Find by saved email',exact:true}).click();await page.getByText('Matching Member',{exact:true}).waitFor();
+if((await page.evaluate(()=>window.calls))[1].email!=='saved@example.com')throw Error('Wrong email search');
+await page.getByRole('button',{name:'Link this contact',exact:true}).click();await page.getByRole('button',{name:'Cancel link',exact:true}).click();
+if((await page.evaluate(()=>window.calls)).length!==2)throw Error('Cancelled confirmation wrote');
+await page.getByRole('button',{name:'Link this contact',exact:true}).click();await page.getByRole('button',{name:'Confirm link',exact:true}).click();await page.getByText('Contact linked. Invoices and credits will now use this contact.',{exact:true}).waitFor();
+if(!await page.evaluate(()=>window.cleared&&window.changed===2&&!window.submitted))throw Error('Refresh/cache/form contract failed');
+const input=page.getByLabel('Search Xero by name or email');await input.fill('different name');await input.press('Enter');await page.getByRole('button',{name:'Currently linked',exact:true}).waitFor();
+if(await page.evaluate(()=>window.submitted))throw Error('Search submitted edit form');
+await input.fill('none');await page.getByRole('button',{name:'Search contacts',exact:true}).click();await page.getByText('No active contacts found.',{exact:false}).waitFor();
+await input.fill('error');await page.getByRole('button',{name:'Search contacts',exact:true}).click();await page.getByRole('alert').filter({hasText:'Xero is busy'}).waitFor();
+await page.getByRole('button',{name:'Update contact in Xero',exact:true}).click();await page.getByRole('button',{name:'Cancel contact changes',exact:true}).click();
+await page.getByRole('button',{name:'Update contact in Xero',exact:true}).click();await page.getByRole('button',{name:'Confirm contact changes',exact:true}).click();await page.getByText('Xero contact updated from the saved member details.',{exact:true}).waitFor();
+if((await page.evaluate(()=>window.calls)).some(c=>['sync-member-contact','pay-invoice','sync-flight-invoice'].includes(c.action)))throw Error('Financial action called');
+await page.setViewportSize({width:390,height:844});await page.screenshot({path:'reports/xero-contact-mobile.png'});
+await page.goto(url+'?unlinked');await page.getByRole('button',{name:'Create contact in Xero',exact:true}).click();await page.getByRole('button',{name:'Confirm contact changes',exact:true}).click();await page.getByText('Xero contact created and linked.',{exact:true}).waitFor();
+await page.goto(url+'?unlinked&duplicate');await page.getByRole('button',{name:'Create contact in Xero',exact:true}).click();await page.getByRole('button',{name:'Confirm contact changes',exact:true}).click();await page.getByRole('alert').filter({hasText:'Existing Xero contacts use this email.'}).waitFor();await page.getByRole('button',{name:'Link this contact',exact:true}).waitFor();
+await page.goto(url+'?offline');if(!await page.getByRole('button',{name:'Search contacts',exact:true}).isDisabled())throw Error('Disconnected search enabled');
+await page.goto(url+'?editform');const name=page.locator('input[type="text"]').first();await name.fill('Unsaved name');await page.getByRole('button',{name:'Refresh linked contact',exact:true}).click();await page.getByText('Linked contact details refreshed from Xero.',{exact:true}).waitFor();if(await name.inputValue()!=='Unsaved name')throw Error('Contact refresh discarded edits');
+await page.goto(url+'?nonadmin');if(await page.getByLabel('Xero contact settings').count())throw Error('Non-admin exposed');
+}

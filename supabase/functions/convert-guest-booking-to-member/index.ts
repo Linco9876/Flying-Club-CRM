@@ -20,6 +20,7 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type ProvisioningResult = {
+  guestMerge?: Record<string, unknown>;
   userId?: string;
   emailSent?: boolean;
   manualLink?: string;
@@ -312,16 +313,21 @@ Deno.serve(async (req: Request) => {
       .upsert({ id: targetUserId });
     if (pilotFileError) throw pilotFileError;
 
-    const { data: transfer, error: transferError } = await adminClient.rpc(
-      "promote_casual_contact_history",
-      {
-        p_booking_id: booking.id,
-        p_target_user_id: targetUserId,
-        p_link_all: linkAll,
-        p_actor_id: callerUser.id,
-      },
-    );
-    if (transferError) throw transferError;
+    // Profile provisioning may already have merged this email's complete history.
+    const { data: currentBooking, error: refreshError } = await adminClient.from("bookings")
+      .select("is_guest_booking,student_id").eq("id", booking.id).single();
+    if (refreshError) throw refreshError;
+    let transfer = provisioning?.guestMerge || null;
+    if (currentBooking.is_guest_booking) {
+      const { data, error } = await adminClient.rpc("promote_casual_contact_history", {
+        p_booking_id: booking.id, p_target_user_id: targetUserId,
+        p_link_all: linkAll, p_actor_id: callerUser.id,
+      });
+      if (error) throw error;
+      transfer = data;
+    } else if (currentBooking.student_id !== targetUserId) {
+      throw new Error("This booking has been attached to another profile. Refresh and review it.");
+    }
 
     return json({
       ok: true,

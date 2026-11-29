@@ -13,6 +13,7 @@ Deno.test("neither provider disables finance", () => {
 
 Deno.test("Stripe can operate without Xero", () => {
   const result = deriveFinancialProviderCapabilities({
+    billingActionsEnabled: true,
     stripeAccountId: "acct_test123",
     stripeConfigured: true,
     stripeMode: "test",
@@ -25,6 +26,7 @@ Deno.test("Stripe can operate without Xero", () => {
 
 Deno.test("Xero can operate without Stripe", () => {
   const result = deriveFinancialProviderCapabilities({
+    billingActionsEnabled: true,
     xeroTenantId: "tenant-1",
     xeroExpectedTenantId: "tenant-1",
     xeroHasRefreshToken: true,
@@ -40,6 +42,7 @@ Deno.test("Xero can operate without Stripe", () => {
 
 Deno.test("both providers enable combined reconciliation", () => {
   const result = deriveFinancialProviderCapabilities({
+    billingActionsEnabled: true,
     stripeAccountId: "acct_test123",
     stripeConfigured: true,
     stripeMode: "test",
@@ -56,6 +59,7 @@ Deno.test("both providers enable combined reconciliation", () => {
 
 Deno.test("stale links are not reported as connected", () => {
   const stripe = deriveFinancialProviderCapabilities({
+    billingActionsEnabled: true,
     stripeAccountId: "acct_test123",
     stripeConfigured: false,
   });
@@ -64,6 +68,7 @@ Deno.test("stale links are not reported as connected", () => {
   assertEquals(stripe.stripe.status, "configuration_required");
 
   const xero = deriveFinancialProviderCapabilities({
+    billingActionsEnabled: true,
     xeroTenantId: "tenant-1",
     xeroExpectedTenantId: "tenant-1",
     xeroHasRefreshToken: true,
@@ -77,6 +82,7 @@ Deno.test("stale links are not reported as connected", () => {
 
 Deno.test("disconnected Xero is unavailable even when a tenant remains stored", () => {
   const result = deriveFinancialProviderCapabilities({
+    billingActionsEnabled: true,
     xeroTenantId: "tenant-1",
     xeroExpectedTenantId: "tenant-1",
     xeroHasRefreshToken: true,
@@ -92,6 +98,7 @@ Deno.test("disconnected Xero is unavailable even when a tenant remains stored", 
 
 Deno.test("a mismatched pinned Xero tenant is never available", () => {
   const result = deriveFinancialProviderCapabilities({
+    billingActionsEnabled: true,
     xeroTenantId: "wrong-tenant",
     xeroExpectedTenantId: "bfc-tenant",
     xeroHasRefreshToken: true,
@@ -105,4 +112,13 @@ Deno.test("a mismatched pinned Xero tenant is never available", () => {
     result.xero.reason,
     "Xero is linked to a different organisation than the pinned organisation.",
   );
+});
+
+Deno.test("connecting providers without opt-in only enables reads", () => {
+ const result=deriveFinancialProviderCapabilities({stripeAccountId:'acct_test',stripeConfigured:true,xeroTenantId:'tenant-1',xeroExpectedTenantId:'tenant-1',xeroHasRefreshToken:true,xeroConfigured:true,xeroPostingEnabled:true,xeroConnectionMode:'posting'});
+ assertEquals(result.billingActionsEnabled,false);
+ assertEquals(result.xero.accountingAvailable,true);
+ assertEquals(result.xero.postingAvailable,false);
+ assertEquals(result.stripe.paymentsAvailable,false);
+ assertEquals(result.combined.paymentReconciliationAvailable,false);
 });

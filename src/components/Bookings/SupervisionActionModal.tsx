@@ -19,7 +19,7 @@ interface SupervisionActionModalProps {
   canReallocate: boolean;
   supervisors: ManualSupervisorOption[];
   assigning: boolean;
-  onAssign: (supervisorId: string) => Promise<void> | void;
+  onAssign: (supervisorId: string, availabilityReason?: string) => Promise<void> | void;
   onClose: () => void;
 }
 

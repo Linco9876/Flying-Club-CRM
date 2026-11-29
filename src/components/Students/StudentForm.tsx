@@ -1,7 +1,10 @@
+import { StudentInfoDialog } from './StudentInfoDialog';
+import { endorsementDisplayName } from '../../utils/pilotStatus';
+import { endorsementAuthority, relevantEndorsements } from '../../utils/endorsementVisibility';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { SearchableSuggestionInput } from '../common/SearchableSuggestionInput';
-import React, { useEffect, useState } from 'react';
-import { X, User, Phone, Save, Loader2, Shield, FileText, KeyRound, ShieldOff } from 'lucide-react';
+import React, { useEffect, useState, useRef, useId } from 'react';
+import { User, Phone, Save, Loader2, Shield, FileText, KeyRound, ShieldOff } from 'lucide-react';
 import { Student, Endorsement, Licence } from '../../types';
 import toast from 'react-hot-toast';
 import { useAircraft } from '../../hooks/useAircraft';
@@ -33,7 +36,7 @@ interface StudentFormProps {
 const buildFormData = (student?: Student) => ({
   email: student?.email || '',
   name: student?.name || '',
-  mobilePhone: student?.mobilePhone || student?.phone || '',
+  mobilePhone: student?.mobilePhone || '',
   homePhone: student?.homePhone || '',
   workPhone: student?.workPhone || '',
   address: student?.address || '',
@@ -73,12 +76,18 @@ export const StudentForm: React.FC<StudentFormProps> = ({
   onResetMfa,
   additionalSections,
 }) => {
+  const fieldPrefix = useId();
   const [formData, setFormData] = useState(buildFormData(student));
   const { aircraft } = useAircraft();
   const { settings: trainingSettings } = useTrainingSettings();
 
+  const editingId = useRef<string | null>(null);
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) { editingId.current = null; return; }
+    const nextId = student?.id || 'new';
+    // Contact linking refreshes the profile; preserve unsaved edits in this session.
+    if (editingId.current === nextId) return;
+    editingId.current = nextId;
     setFormData(buildFormData(student));
   }, [student, isOpen]);
 
@@ -95,7 +104,7 @@ export const StudentForm: React.FC<StudentFormProps> = ({
   });
 
   const availableEndorsementTypes = availableCredentialOptions(
-    trainingSettings.endorsementTypes,
+    relevantEndorsements(trainingSettings.endorsementTypes, formData.licences),
     formData.endorsements,
   );
   const availableLicenceTypes = availableCredentialOptions(
@@ -130,7 +139,6 @@ export const StudentForm: React.FC<StudentFormProps> = ({
     const studentData: Omit<Student, 'id'> = {
       ...formData,
       role: 'student' as const,
-      phone: formData.mobilePhone || undefined,
       mobilePhone: formData.mobilePhone || undefined,
       homePhone: formData.homePhone || undefined,
       workPhone: formData.workPhone || undefined,
@@ -259,34 +267,60 @@ export const StudentForm: React.FC<StudentFormProps> = ({
 
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto">
-        <div className="flex justify-between items-center p-6 border-b border-gray-200">
-          <h2 className="text-xl font-semibold text-gray-900">
-            {isEdit ? 'Edit Student Information' : 'Add New Student'}
-          </h2>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+  const sections = [
+    { id: 'personal', label: 'Personal details' },
+    { id: 'contact', label: 'Contact details' },
+    { id: 'emergency', label: 'Emergency contact' },
+    { id: 'aviation', label: 'Aviation details' },
+    { id: 'licences', label: 'Pilot licences' },
+    { id: 'endorsements', label: 'Endorsements' },
+    ...(isEdit && student && (onSendPasswordReset || onCheckMfaStatus || onResetMfa) ? [{ id: 'access', label: 'Account access' }] : []),
+    ...(additionalSections ? [{ id: 'xero', label: 'Xero contact' }] : []),
+  ];
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-8">
+  return (
+    <StudentInfoDialog title={isEdit ? 'Edit Student Information' : 'Add New Student'}
+      name={student?.name} sections={sections} onClose={onClose} onSubmit={handleSubmit} busy={isSubmitting}
+      footer={<>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isSubmitting}
+              className="px-6 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="flex items-center space-x-2 px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>{isEdit ? 'Updating...' : 'Adding...'}</span>
+                </>
+              ) : (
+                <>
+                  <Save className="h-4 w-4" />
+                  <span>{isEdit ? 'Save Details' : 'Add User'}</span>
+                </>
+              )}
+            </button>
+      </>}>
+      <fieldset disabled={isSubmitting} className="min-w-0 space-y-5 border-0 p-0">
           {/* Personal Details */}
-          <div>
+          <section data-student-section="personal">
             <h3 className="text-lg font-medium text-gray-900 mb-4 flex items-center">
               <User className="h-5 w-5 mr-2" />
               Personal Details
             </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
+                <label htmlFor={`${fieldPrefix}-field-1`} className="block text-sm font-medium text-gray-700 mb-2">
                   Full Name *
                 </label>
-                <input
+                <input id={`${fieldPrefix}-field-1`}
                   type="text"
                   value={formData.name}
                   onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value }))}
@@ -296,10 +330,10 @@ export const StudentForm: React.FC<StudentFormProps> = ({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
+                <label htmlFor={`${fieldPrefix}-field-2`} className="block text-sm font-medium text-gray-700 mb-2">
                   Email Address *
                 </label>
-                <input
+                <input id={`${fieldPrefix}-field-2`}
                   type="email"
                   value={formData.email}
                   onChange={(e) => setFormData(prev => ({ ...prev, email: e.target.value }))}
@@ -320,10 +354,10 @@ export const StudentForm: React.FC<StudentFormProps> = ({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Birthdate
+                <label htmlFor={`${fieldPrefix}-field-3`} className="block text-sm font-medium text-gray-700 mb-2">
+                  Date of birth
                 </label>
-                <input
+                <input id={`${fieldPrefix}-field-3`}
                   type="date"
                   value={formData.dateOfBirth}
                   onChange={(e) => setFormData(prev => ({ ...prev, dateOfBirth: e.target.value }))}
@@ -332,25 +366,344 @@ export const StudentForm: React.FC<StudentFormProps> = ({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
+                <label htmlFor={`${fieldPrefix}-field-4`} className="block text-sm font-medium text-gray-700 mb-2">
                   Preferred Aircraft
                 </label>
-                <SearchableSelect
+                <SearchableSelect id={`${fieldPrefix}-field-4`}
                   value={formData.preferredAircraftId}
                   onChange={(e) => setFormData(prev => ({ ...prev, preferredAircraftId: e.target.value }))}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
                   <option value="">Use first available aircraft</option>
-                  {aircraft.filter(a => !a.isArchived).map(a => (
-                    <option key={a.id} value={a.id}>{a.registration} - {a.make} {a.model}</option>
+                  {formData.preferredAircraftId && !aircraft.some(a => a.id === formData.preferredAircraftId) && <option value={formData.preferredAircraftId}>Saved aircraft (unavailable)</option>}
+                  {aircraft.filter(a => !a.isArchived || a.id === formData.preferredAircraftId).map(a => (
+                    <option key={a.id} value={a.id}>{a.registration} - {a.make} {a.model}{a.isArchived ? " (archived)" : ""}</option>
                   ))}
                 </SearchableSelect>
               </div>
             </div>
-          </div>
+          </section>
+
+          {/* Contact Details */}
+          <section data-student-section="contact">
+            <h3 className="text-lg font-medium text-gray-900 mb-4 flex items-center">
+              <Phone className="h-5 w-5 mr-2" />
+              Contact Details
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor={`${fieldPrefix}-field-5`} className="block text-sm font-medium text-gray-700 mb-2">
+                  Mobile
+                </label>
+                <input id={`${fieldPrefix}-field-5`}
+                  type="tel"
+                  value={formData.mobilePhone}
+                  onChange={(e) => setFormData(prev => ({ ...prev, mobilePhone: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="+61 400 123 456"
+                />
+              </div>
+
+              <div>
+                <label htmlFor={`${fieldPrefix}-field-6`} className="block text-sm font-medium text-gray-700 mb-2">
+                  Home Number
+                </label>
+                <input id={`${fieldPrefix}-field-6`}
+                  type="tel"
+                  value={formData.homePhone}
+                  onChange={(e) => setFormData(prev => ({ ...prev, homePhone: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label htmlFor={`${fieldPrefix}-field-7`} className="block text-sm font-medium text-gray-700 mb-2">
+                  Work Number
+                </label>
+                <input id={`${fieldPrefix}-field-7`}
+                  type="tel"
+                  value={formData.workPhone}
+                  onChange={(e) => setFormData(prev => ({ ...prev, workPhone: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+            <div className="mt-4">
+              <label htmlFor={`${fieldPrefix}-field-8`} className="block text-sm font-medium text-gray-700 mb-2">
+                Address
+              </label>
+              <textarea id={`${fieldPrefix}-field-8`}
+                value={formData.address}
+                onChange={(e) => setFormData(prev => ({ ...prev, address: e.target.value }))}
+                rows={3}
+                className="w-full resize-none px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </section>
+
+          {/* Emergency Contact */}
+          <section data-student-section="emergency">
+            <h3 className="text-lg font-medium text-gray-900 mb-4 flex items-center">
+              <Shield className="h-5 w-5 mr-2" />
+              Emergency Contact
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor={`${fieldPrefix}-field-9`} className="block text-sm font-medium text-gray-700 mb-2">
+                  Contact Name
+                </label>
+                <input id={`${fieldPrefix}-field-9`}
+                  type="text"
+                  value={formData.emergencyContact.name}
+                  onChange={(e) => setFormData(prev => ({
+                    ...prev,
+                    emergencyContact: { ...prev.emergencyContact, name: e.target.value }
+                  }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label htmlFor={`${fieldPrefix}-field-10`} className="block text-sm font-medium text-gray-700 mb-2">
+                  Contact Phone
+                </label>
+                <input id={`${fieldPrefix}-field-10`}
+                  type="tel"
+                  value={formData.emergencyContact.phone}
+                  onChange={(e) => setFormData(prev => ({
+                    ...prev,
+                    emergencyContact: { ...prev.emergencyContact, phone: e.target.value }
+                  }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label htmlFor={`${fieldPrefix}-field-11`} className="block text-sm font-medium text-gray-700 mb-2">
+                  Relationship
+                </label>
+                <SearchableSuggestionInput id={`${fieldPrefix}-field-11`}
+                  value={formData.emergencyContact.relationship}
+                  options={['Spouse', 'Partner', 'Wife', 'Husband', 'Parent', 'Child', 'Sibling', 'Friend', 'Other']}
+                  onValueChange={(relationship) => setFormData(prev => ({
+                    ...prev,
+                    emergencyContact: { ...prev.emergencyContact, relationship }
+                  }))}
+                  placeholder="Select or enter relationship"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Aviation Details */}
+          <section data-student-section="aviation">
+            <h3 className="text-lg font-medium text-gray-900 mb-4 flex items-center">
+              <FileText className="h-5 w-5 mr-2" />
+              Aviation Details
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor={`${fieldPrefix}-field-12`} className="block text-sm font-medium text-gray-700 mb-2">
+                  RAAus Membership Number
+                </label>
+                <input id={`${fieldPrefix}-field-12`}
+                  type="text"
+                  value={formData.raausId}
+                  onChange={(e) => setFormData(prev => ({ ...prev, raausId: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="RAAus membership number"
+                />
+              </div>
+
+              <div>
+                <label htmlFor={`${fieldPrefix}-field-13`} className="block text-sm font-medium text-gray-700 mb-2">
+                  RAAus Membership Expiry
+                </label>
+                <input id={`${fieldPrefix}-field-13`}
+                  type="date"
+                  value={formData.membershipExpiry}
+                  onChange={(e) => setFormData(prev => ({ ...prev, membershipExpiry: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label htmlFor={`${fieldPrefix}-field-14`} className="block text-sm font-medium text-gray-700 mb-2">
+                  CASA ARN
+                </label>
+                <input id={`${fieldPrefix}-field-14`}
+                  type="text"
+                  value={formData.casaId}
+                  onChange={(e) => setFormData(prev => ({ ...prev, casaId: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="CASA ARN"
+                />
+              </div>
+
+              <div>
+                <label htmlFor={`${fieldPrefix}-field-15`} className="block text-sm font-medium text-gray-700 mb-2">
+                  Last RAAus BFR date
+                </label>
+                <input id={`${fieldPrefix}-field-15`}
+                  type="date"
+                  max={new Date().toISOString().split('T')[0]}
+                  value={formData.lastRaausBfrDate}
+                  onChange={(e) => setFormData(prev => ({ ...prev, lastRaausBfrDate: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <p className="mt-1 text-xs text-gray-500">RAAus reviews renew this date only.</p>
+              </div>
+
+              <div>
+                <label htmlFor={`${fieldPrefix}-field-16`} className="block text-sm font-medium text-gray-700 mb-2">
+                  Last CASA AFR date
+                </label>
+                <input id={`${fieldPrefix}-field-16`}
+                  type="date"
+                  max={new Date().toISOString().split('T')[0]}
+                  value={formData.lastCasaAfrDate}
+                  onChange={(e) => setFormData(prev => ({ ...prev, lastCasaAfrDate: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <p className="mt-1 text-xs text-gray-500">CASA AFR completion also renews the RAAus BFR date.</p>
+              </div>
+
+              <p className="col-span-full text-sm text-slate-500">Manage certificates and declarations in the member file’s Medicals &amp; declarations section after saving the member.</p>
+            </div>
+          </section>
+
+          <section data-student-section="licences">
+            <h3 className="mb-2 flex items-center text-lg font-medium text-gray-900">
+              <Shield className="mr-2 h-5 w-5 text-emerald-600" />
+              Pilot Licences
+            </h3>
+            <p className="mb-4 text-sm text-gray-600">An active, current licence grants Pilot status. Only verified licences should be added here.</p>
+            <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1 block text-xs text-gray-600">Licence type</span>
+                  <SearchableSuggestionInput options={availableLicenceTypes} value={newLicence.type} onValueChange={type => setNewLicence(prev => ({ ...prev, type }))} className="w-full rounded-md border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500" placeholder="Select or enter licence" />
+                </label>
+                <label className="block"><span className="mb-1 block text-xs text-gray-600">Licence number</span><input value={newLicence.licenceNumber} onChange={event => setNewLicence(prev => ({ ...prev, licenceNumber: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" /></label>
+                <label className="block"><span className="mb-1 block text-xs text-gray-600">Issued</span><input type="date" value={newLicence.dateObtained} onChange={event => setNewLicence(prev => ({ ...prev, dateObtained: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" /></label>
+                <label className="block"><span className="mb-1 block text-xs text-gray-600">Expiry (optional)</span><input type="date" value={newLicence.expiryDate} onChange={event => setNewLicence(prev => ({ ...prev, expiryDate: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" /></label>
+                <label className="block"><span className="mb-1 block text-xs text-gray-600">Issuing authority</span><input value={newLicence.issuingAuthority} onChange={event => setNewLicence(prev => ({ ...prev, issuingAuthority: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" placeholder="RAAus or CASA" /></label>
+                <div className="flex items-end"><button type="button" onClick={addLicence} className="w-full rounded-md bg-emerald-600 px-3 py-2 font-medium text-white hover:bg-emerald-700">Add licence</button></div>
+              </div>
+            </div>
+            <div className="space-y-2">
+              {formData.licences.map(licence => {
+                const status = licence.verificationStatus || 'verified';
+                return (
+                  <div key={licence.id} className="flex flex-col gap-2 rounded-lg border border-emerald-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-gray-900">{licence.type}</p>
+                        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${status === 'verified' ? 'bg-green-100 text-green-700' : status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-700'}`}>
+                          {status === 'verified' ? 'Verified' : status === 'pending' ? 'Pending review' : 'Not approved'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-gray-600">{licence.licenceNumber ? `No. ${licence.licenceNumber} | ` : ''}{licence.dateObtained ? `Issued ${licence.dateObtained.toLocaleDateString()}` : 'Issue date not recorded'}{licence.expiryDate ? ` | Expires ${licence.expiryDate.toLocaleDateString()}` : ''}</p>
+                      {status === 'rejected' && licence.rejectionReason && <p className="mt-1 text-xs text-red-700">Review note: {licence.rejectionReason}</p>}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {status === 'pending' && <button type="button" onClick={() => approveLicence(licence.id)} className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white">Approve</button>}
+                      {status === 'pending' && <button type="button" onClick={() => rejectLicence(licence.id)} className="rounded-md border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700">Reject</button>}
+                      <button type="button" onClick={() => removeLicence(licence.id)} className="text-sm font-medium text-red-600 hover:text-red-800">Remove</button>
+                    </div>
+                  </div>
+                );
+              })}
+              {formData.licences.length === 0 && <p className="text-sm text-gray-500">No pilot licences recorded.</p>}
+            </div>
+          </section>
+
+          {/* Endorsements */}
+          <section data-student-section="endorsements">
+            <h3 className="text-lg font-medium text-gray-900 mb-4">
+              Endorsements
+            </h3>
+
+            {/* Add New Endorsement */}
+            <div className="bg-gray-50 p-4 rounded-lg mb-4">
+              <h4 className="text-sm font-medium text-gray-700 mb-3">Add Endorsement</h4>
+
+              <p className="mb-3 text-sm text-gray-600">
+                Add the endorsements this member currently holds. This list is managed in Training / Syllabus Settings.
+              </p>
+              <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor={`${fieldPrefix}-field-17`} className="block text-xs text-gray-600 mb-1">Type</label>
+                      <SearchableSelect id={`${fieldPrefix}-field-17`} value={newEndorsement.type} onChange={event => setNewEndorsement(prev => ({ ...prev, type: event.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-md">
+                        <option value="">Select endorsement</option>
+                        {(['RAAus', 'CASA'] as const).map(authority => <optgroup key={authority} label={authority}>{availableEndorsementTypes.filter(type => endorsementAuthority(type) === authority).map(type => <option key={type} value={type}>{endorsementDisplayName(type)}</option>)}</optgroup>)}
+                      </SearchableSelect>
+                    </div>
+                    <div>
+                      <label htmlFor={`${fieldPrefix}-field-18`} className="block text-xs text-gray-600 mb-1">Issue date (optional)</label>
+                      <input id={`${fieldPrefix}-field-18`}
+                        type="date"
+                        value={newEndorsement.dateObtained}
+                        onChange={(e) => setNewEndorsement(prev => ({ ...prev, dateObtained: e.target.value }))}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor={`${fieldPrefix}-field-19`} className="block text-xs text-gray-600 mb-1">Expiry (Optional)</label>
+                      <input id={`${fieldPrefix}-field-19`}
+                        type="date"
+                        value={newEndorsement.expiryDate}
+                        onChange={(e) => setNewEndorsement(prev => ({ ...prev, expiryDate: e.target.value }))}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div className="flex items-end">
+                      <button
+                        type="button"
+                        onClick={addEndorsement}
+                        className="w-full px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  </div>
+                </div>
+            </div>
+
+            {/* Current Endorsements */}
+            {formData.endorsements.length > 0 && (
+              <div className="space-y-2">
+                <h4 className="text-sm font-medium text-gray-700">Current Endorsements</h4>
+                {formData.endorsements.map(endorsement => (
+                  <div key={endorsement.id} className="flex flex-wrap items-center justify-between gap-3 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                    <div>
+                      <span className="text-sm font-medium text-blue-900">
+                        {endorsementDisplayName(endorsement.type)}
+                      </span>
+                      <span className="text-xs text-blue-700 ml-2">
+                        {endorsement.dateObtained ? `Issued: ${endorsement.dateObtained.toLocaleDateString()}` : 'Issue date not recorded'}
+                        {endorsement.expiryDate && ` | Expires: ${endorsement.expiryDate.toLocaleDateString()}`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeEndorsement(endorsement.id)}
+                      className="text-red-600 hover:text-red-800 text-sm"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
 
           {isEdit && student && (onSendPasswordReset || onCheckMfaStatus || onResetMfa) && (
-            <div>
+            <section data-student-section="access">
               <h3 className="mb-4 flex items-center text-lg font-medium text-gray-900">
                 <KeyRound className="mr-2 h-5 w-5" />
                 Account Access
@@ -420,366 +773,11 @@ export const StudentForm: React.FC<StudentFormProps> = ({
                   </div>
                 )}
               </div>
-            </div>
+            </section>
           )}
 
-          {/* Contact Details */}
-          <div>
-            <h3 className="text-lg font-medium text-gray-900 mb-4 flex items-center">
-              <Phone className="h-5 w-5 mr-2" />
-              Contact Details
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Mobile
-                </label>
-                <input
-                  type="tel"
-                  value={formData.mobilePhone}
-                  onChange={(e) => setFormData(prev => ({ ...prev, mobilePhone: e.target.value }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  placeholder="+61 400 123 456"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Home Number
-                </label>
-                <input
-                  type="tel"
-                  value={formData.homePhone}
-                  onChange={(e) => setFormData(prev => ({ ...prev, homePhone: e.target.value }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Work Number
-                </label>
-                <input
-                  type="tel"
-                  value={formData.workPhone}
-                  onChange={(e) => setFormData(prev => ({ ...prev, workPhone: e.target.value }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-            </div>
-            <div className="mt-4">
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Address
-              </label>
-              <textarea
-                value={formData.address}
-                onChange={(e) => setFormData(prev => ({ ...prev, address: e.target.value }))}
-                rows={3}
-                className="w-full resize-none px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-          </div>
-
-          {/* Aviation Details */}
-          <div>
-            <h3 className="text-lg font-medium text-gray-900 mb-4 flex items-center">
-              <FileText className="h-5 w-5 mr-2" />
-              Aviation Details
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  RAAus Membership Number
-                </label>
-                <input
-                  type="text"
-                  value={formData.raausId}
-                  onChange={(e) => setFormData(prev => ({ ...prev, raausId: e.target.value }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  placeholder="RAAus membership number"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  RAAus Membership Expiry
-                </label>
-                <input
-                  type="date"
-                  value={formData.membershipExpiry}
-                  onChange={(e) => setFormData(prev => ({ ...prev, membershipExpiry: e.target.value }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  CASA Number
-                </label>
-                <input
-                  type="text"
-                  value={formData.casaId}
-                  onChange={(e) => setFormData(prev => ({ ...prev, casaId: e.target.value }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  placeholder="CASA ARN"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Last RAAus BFR date
-                </label>
-                <input
-                  type="date"
-                  max={new Date().toISOString().split('T')[0]}
-                  value={formData.lastRaausBfrDate}
-                  onChange={(e) => setFormData(prev => ({ ...prev, lastRaausBfrDate: e.target.value }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                <p className="mt-1 text-xs text-gray-500">RAAus reviews renew this date only.</p>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Last CASA AFR date
-                </label>
-                <input
-                  type="date"
-                  max={new Date().toISOString().split('T')[0]}
-                  value={formData.lastCasaAfrDate}
-                  onChange={(e) => setFormData(prev => ({ ...prev, lastCasaAfrDate: e.target.value }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                <p className="mt-1 text-xs text-gray-500">CASA AFR completion also renews the RAAus BFR date.</p>
-              </div>
-
-              <p className="col-span-full text-sm text-slate-500">Manage certificates and declarations in the member file’s Medicals &amp; declarations section after saving the member.</p>
-            </div>
-          </div>
-
-          {/* Emergency Contact */}
-          <div>
-            <h3 className="text-lg font-medium text-gray-900 mb-4 flex items-center">
-              <Shield className="h-5 w-5 mr-2" />
-              Emergency Contact
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Contact Name
-                </label>
-                <input
-                  type="text"
-                  value={formData.emergencyContact.name}
-                  onChange={(e) => setFormData(prev => ({ 
-                    ...prev, 
-                    emergencyContact: { ...prev.emergencyContact, name: e.target.value }
-                  }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Contact Phone
-                </label>
-                <input
-                  type="tel"
-                  value={formData.emergencyContact.phone}
-                  onChange={(e) => setFormData(prev => ({ 
-                    ...prev, 
-                    emergencyContact: { ...prev.emergencyContact, phone: e.target.value }
-                  }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Relationship
-                </label>
-                <SearchableSelect
-                  value={formData.emergencyContact.relationship}
-                  onChange={(e) => setFormData(prev => ({ 
-                    ...prev, 
-                    emergencyContact: { ...prev.emergencyContact, relationship: e.target.value }
-                  }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  <option value="">Select relationship</option>
-                  <option value="Spouse">Spouse</option>
-                  <option value="Parent">Parent</option>
-                  <option value="Child">Child</option>
-                  <option value="Sibling">Sibling</option>
-                  <option value="Friend">Friend</option>
-                  <option value="Other">Other</option>
-                </SearchableSelect>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <h3 className="mb-2 flex items-center text-lg font-medium text-gray-900">
-              <Shield className="mr-2 h-5 w-5 text-emerald-600" />
-              Pilot Licences
-            </h3>
-            <p className="mb-4 text-sm text-gray-600">An active, current licence grants Pilot status. Only verified licences should be added here.</p>
-            <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4">
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <label className="block">
-                  <span className="mb-1 block text-xs text-gray-600">Licence type</span>
-                  <SearchableSuggestionInput options={availableLicenceTypes} value={newLicence.type} onValueChange={type => setNewLicence(prev => ({ ...prev, type }))} className="w-full rounded-md border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500" placeholder="Select or enter licence" />
-                </label>
-                <label className="block"><span className="mb-1 block text-xs text-gray-600">Licence number</span><input value={newLicence.licenceNumber} onChange={event => setNewLicence(prev => ({ ...prev, licenceNumber: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" /></label>
-                <label className="block"><span className="mb-1 block text-xs text-gray-600">Issued</span><input type="date" value={newLicence.dateObtained} onChange={event => setNewLicence(prev => ({ ...prev, dateObtained: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" /></label>
-                <label className="block"><span className="mb-1 block text-xs text-gray-600">Expiry (optional)</span><input type="date" value={newLicence.expiryDate} onChange={event => setNewLicence(prev => ({ ...prev, expiryDate: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" /></label>
-                <label className="block"><span className="mb-1 block text-xs text-gray-600">Issuing authority</span><input value={newLicence.issuingAuthority} onChange={event => setNewLicence(prev => ({ ...prev, issuingAuthority: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" placeholder="RAAus or CASA" /></label>
-                <div className="flex items-end"><button type="button" onClick={addLicence} className="w-full rounded-md bg-emerald-600 px-3 py-2 font-medium text-white hover:bg-emerald-700">Add licence</button></div>
-              </div>
-            </div>
-            <div className="space-y-2">
-              {formData.licences.map(licence => {
-                const status = licence.verificationStatus || 'verified';
-                return (
-                  <div key={licence.id} className="flex flex-col gap-2 rounded-lg border border-emerald-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-sm font-semibold text-gray-900">{licence.type}</p>
-                        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${status === 'verified' ? 'bg-green-100 text-green-700' : status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-700'}`}>
-                          {status === 'verified' ? 'Verified' : status === 'pending' ? 'Pending review' : 'Not approved'}
-                        </span>
-                      </div>
-                      <p className="text-xs text-gray-600">{licence.licenceNumber ? `No. ${licence.licenceNumber} | ` : ''}{licence.dateObtained ? `Issued ${licence.dateObtained.toLocaleDateString()}` : 'Issue date not recorded'}{licence.expiryDate ? ` | Expires ${licence.expiryDate.toLocaleDateString()}` : ''}</p>
-                      {status === 'rejected' && licence.rejectionReason && <p className="mt-1 text-xs text-red-700">Review note: {licence.rejectionReason}</p>}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {status === 'pending' && <button type="button" onClick={() => approveLicence(licence.id)} className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white">Approve</button>}
-                      {status === 'pending' && <button type="button" onClick={() => rejectLicence(licence.id)} className="rounded-md border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700">Reject</button>}
-                      <button type="button" onClick={() => removeLicence(licence.id)} className="text-sm font-medium text-red-600 hover:text-red-800">Remove</button>
-                    </div>
-                  </div>
-                );
-              })}
-              {formData.licences.length === 0 && <p className="text-sm text-gray-500">No pilot licences recorded.</p>}
-            </div>
-          </div>
-
-          {/* Endorsements */}
-          <div>
-            <h3 className="text-lg font-medium text-gray-900 mb-4">
-              Endorsements
-            </h3>
-            
-            {/* Add New Endorsement */}
-            <div className="bg-gray-50 p-4 rounded-lg mb-4">
-              <h4 className="text-sm font-medium text-gray-700 mb-3">Add Endorsement</h4>
-
-              <p className="mb-3 text-sm text-gray-600">
-                Add the endorsements this member currently holds. This list is managed in Training / Syllabus Settings.
-              </p>
-              <div className="space-y-3">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs text-gray-600 mb-1">Type</label>
-                      <SearchableSuggestionInput
-                        options={availableEndorsementTypes}
-                        value={newEndorsement.type}
-                        onValueChange={type => setNewEndorsement(prev => ({ ...prev, type }))}
-                        placeholder="Select or enter endorsement"
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-gray-600 mb-1">Issue date (optional)</label>
-                      <input
-                        type="date"
-                        value={newEndorsement.dateObtained}
-                        onChange={(e) => setNewEndorsement(prev => ({ ...prev, dateObtained: e.target.value }))}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs text-gray-600 mb-1">Expiry (Optional)</label>
-                      <input
-                        type="date"
-                        value={newEndorsement.expiryDate}
-                        onChange={(e) => setNewEndorsement(prev => ({ ...prev, expiryDate: e.target.value }))}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-                    <div className="flex items-end">
-                      <button
-                        type="button"
-                        onClick={addEndorsement}
-                        className="w-full px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
-                      >
-                        Add
-                      </button>
-                    </div>
-                  </div>
-                </div>
-            </div>
-
-            {/* Current Endorsements */}
-            {formData.endorsements.length > 0 && (
-              <div className="space-y-2">
-                <h4 className="text-sm font-medium text-gray-700">Current Endorsements</h4>
-                {formData.endorsements.map(endorsement => (
-                  <div key={endorsement.id} className="flex items-center justify-between p-3 bg-blue-50 border border-blue-200 rounded-lg">
-                    <div>
-                      <span className="text-sm font-medium text-blue-900">
-                        {endorsement.type}
-                      </span>
-                      <span className="text-xs text-blue-700 ml-2">
-                        {endorsement.dateObtained ? `Issued: ${endorsement.dateObtained.toLocaleDateString()}` : 'Issue date not recorded'}
-                        {endorsement.expiryDate && ` | Expires: ${endorsement.expiryDate.toLocaleDateString()}`}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => removeEndorsement(endorsement.id)}
-                      className="text-red-600 hover:text-red-800 text-sm"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {additionalSections}
-
-          <div className="flex justify-end space-x-3 pt-6 border-t border-gray-200">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-6 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="flex items-center space-x-2 px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>{isEdit ? 'Updating...' : 'Adding...'}</span>
-                </>
-              ) : (
-                <>
-                  <Save className="h-4 w-4" />
-                  <span>{isEdit ? 'Save Details' : 'Add User'}</span>
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+          {additionalSections && <section data-student-section="xero">{additionalSections}</section>}
+      </fieldset>
+    </StudentInfoDialog>
   );
 };

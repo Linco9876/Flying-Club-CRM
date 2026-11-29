@@ -45,6 +45,10 @@ export const ResetPasswordPage: React.FC = () => {
     const originalPathname = window.location.pathname;
     const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     const searchParams = new URLSearchParams(window.location.search);
+    if (searchParams.get('welcome') === '1') {
+      sessionStorage.setItem(PASSWORD_RESET_RETURN_KEY, '/welcome');
+      setPostResetReturnTo('/welcome');
+    }
     const voucherCode = searchParams.get('voucherCode') || (hashParams.has('access_token') ? searchParams.get('code') : null);
     if (originalPathname === '/trial-flight-voucher' || voucherCode) {
       const returnTo = `/trial-flight-voucher${voucherCode ? `?voucherCode=${encodeURIComponent(voucherCode)}` : ''}`;
@@ -245,6 +249,7 @@ export const ResetPasswordPage: React.FC = () => {
       };
     }
 
+    if (storedReturnTo === '/welcome') return { redirectTo: '/welcome', keepSignedIn: true };
     return { redirectTo: '/', keepSignedIn: false };
   };
 
@@ -320,7 +325,7 @@ export const ResetPasswordPage: React.FC = () => {
       await markInvitationAccepted();
       await markTrialVoucherPasswordSet();
       const redirect = await getPostResetRedirect();
-      toast.success(redirect.keepSignedIn ? 'Password updated. Opening your voucher booking page...' : 'Password updated successfully! Redirecting to login...');
+      toast.success(redirect.keepSignedIn ? 'Password updated. Continuing your account setup…' : 'Password updated successfully! Redirecting to login...');
 
       if (!redirect.keepSignedIn) {
         await supabase.auth.signOut();
@@ -343,7 +348,7 @@ export const ResetPasswordPage: React.FC = () => {
         await markInvitationAccepted();
         await markTrialVoucherPasswordSet();
         const redirect = await getPostResetRedirect();
-        toast.success(redirect.keepSignedIn ? 'That password is already current. Opening your voucher booking page...' : 'That password is already current for this account. Redirecting to login...');
+        toast.success(redirect.keepSignedIn ? 'That password is already current. Continuing your account setup…' : 'That password is already current for this account. Redirecting to login...');
         if (!redirect.keepSignedIn) {
           await supabase.auth.signOut();
         } else {

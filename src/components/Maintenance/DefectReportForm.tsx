@@ -1,3 +1,4 @@
+import { toLocalDateTimeInputValue, localDateTimeInputToIso } from '../../utils/logDateTime';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useEffect, useState } from 'react';
 import { X, AlertTriangle, Camera, Save } from 'lucide-react';
@@ -26,7 +27,7 @@ export const DefectReportForm: React.FC<DefectReportFormProps> = ({
   const { settings: maintenanceSettings } = useMaintenanceSettings();
   const [formData, setFormData] = useState({
     aircraftId: preSelectedAircraftId || '',
-    discoveredDateTime: new Date().toISOString().slice(0, 16), // YYYY-MM-DDTHH:mm format
+    discoveredDateTime: toLocalDateTimeInputValue(new Date()), // YYYY-MM-DDTHH:mm format
     reporter: user?.name || '',
     location: '',
     defectSummary: '',
@@ -70,6 +71,10 @@ export const DefectReportForm: React.FC<DefectReportFormProps> = ({
 
     if (maintenanceSettings.defectPhotoRequired && uploadedFiles.length === 0) {
       toast.error('Attach at least one photo or file before submitting this defect');
+      return;
+    }
+    if (!localDateTimeInputToIso(formData.discoveredDateTime)) {
+      toast.error('Enter a valid discovered date and time');
       return;
     }
     if (new Date(formData.discoveredDateTime).getTime() > Date.now() + 5 * 60 * 1000) {
@@ -148,7 +153,7 @@ export const DefectReportForm: React.FC<DefectReportFormProps> = ({
       // Reset form
       setFormData({
         aircraftId: preSelectedAircraftId || '',
-        discoveredDateTime: new Date().toISOString().slice(0, 16),
+        discoveredDateTime: toLocalDateTimeInputValue(new Date()),
         reporter: user?.name || '',
         location: '',
         defectSummary: '',

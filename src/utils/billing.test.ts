@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { calculateFlightCost } from './billing.ts';
+import { calculateFlightCost, isWeekend } from './billing.ts';
 
 const tachRate = {
   chargeType: 'tach' as const,
@@ -26,4 +26,11 @@ test('billing keeps the legacy whole-flight rate when no complete allocation is 
     durationHours: 1.2,
     isDual: true,
   }), 360);
+});
+
+test('incomplete dates cannot crash zoned price previews', () => {
+  for (const value of ['', 'not-a-date', new Date(NaN)]) {
+    assert.equal(isWeekend(value, 'Australia/Sydney'), false);
+    assert.equal(calculateFlightCost({ rate: tachRate, durationHours: 1, isDual: false, startTime: value, timeZone: 'Australia/Sydney' }), 200);
+  }
 });

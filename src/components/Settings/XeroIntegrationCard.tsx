@@ -1,3 +1,5 @@
+import { XeroSettingHelp, XeroSetupGuide } from './XeroSetupHelp';
+import { clearXeroReadCache, readXeroReference } from '../../lib/xeroReadCache';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, ExternalLink, FileText, Loader2, RefreshCw, Settings2, Sparkles, Unlink, X } from 'lucide-react';
@@ -102,6 +104,7 @@ interface XeroMappingVersion {
   approval_note: string | null;
   xero_mapping_entries?: Array<{
     purpose: string;
+    metadata?: {config?: {itemCode?:string};source?:string};
     xero_object_id: string;
     xero_code: string | null;
     xero_name: string | null;
@@ -114,17 +117,14 @@ interface XeroMappingVersion {
   }>;
 }
 
-const mappingPurposes = [
-  { key: 'flight_revenue', label: 'Flight and ground-session revenue' },
-  { key: 'membership_revenue', label: 'Membership revenue' },
-  { key: 'scholarship_contribution', label: 'Scholarship contributions' },
-  { key: 'account_topup_receipt', label: 'Member account top-up receipts' },
-  { key: 'voucher_liability', label: 'Gift voucher liability' },
-] as const;
+interface AccountingReviewRow {
+  key:string; label:string; source:string; required:boolean; state:string;
+  config:{accountCode:string;accountId:string;accountType:string;itemCode:string;taxType:string}; issues:string[];
+}
 
 const defaultForm: XeroSettingsForm = {
   createContacts: true,
-  syncFlightCharges: true,
+  syncFlightCharges: false,
   syncAccountTopups: false,
   syncGiftVouchers: false,
   defaultSyncMode: 'manual-review',
@@ -137,13 +137,13 @@ const defaultForm: XeroSettingsForm = {
   stripePaymentAccountCode: '',
   prepaidPaymentAccountCode: '',
   stripeFeeExpenseAccountCode: '',
-  autoQueueFlightInvoices: true,
+  autoQueueFlightInvoices: false,
   autoApplyVerifiedPayments: false,
 };
 
 const fromStatus = (status?: XeroStatus | null): XeroSettingsForm => ({
   createContacts: status?.syncSettings?.create_contacts ?? true,
-  syncFlightCharges: status?.syncSettings?.sync_flight_charges ?? true,
+  syncFlightCharges: status?.syncSettings?.sync_flight_charges ?? false,
   syncAccountTopups: status?.syncSettings?.sync_account_topups ?? false,
   syncGiftVouchers: status?.syncSettings?.sync_gift_vouchers ?? false,
   defaultSyncMode: status?.syncSettings?.default_sync_mode || 'manual-review',
@@ -156,7 +156,7 @@ const fromStatus = (status?: XeroStatus | null): XeroSettingsForm => ({
   stripePaymentAccountCode: status?.syncSettings?.stripe_payment_account_code || '',
   prepaidPaymentAccountCode: status?.syncSettings?.prepaid_payment_account_code || '',
   stripeFeeExpenseAccountCode: status?.syncSettings?.stripe_fee_expense_account_code || '',
-  autoQueueFlightInvoices: status?.syncSettings?.auto_queue_flight_invoices ?? true,
+  autoQueueFlightInvoices: status?.syncSettings?.auto_queue_flight_invoices ?? false,
   autoApplyVerifiedPayments: status?.syncSettings?.auto_apply_verified_payments ?? false,
 });
 
@@ -193,9 +193,10 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
   const [tenantConfirmation, setTenantConfirmation] = useState('');
   const [confirmingTenant, setConfirmingTenant] = useState(false);
   const [mappingVersions, setMappingVersions] = useState<XeroMappingVersion[]>([]);
-  const [mappingSelections, setMappingSelections] = useState<Record<string, string>>({});
-  const [mappingSampleAmount, setMappingSampleAmount] = useState('110');
-  const [mappingTaxType, setMappingTaxType] = useState('OUTPUT');
+  const [accountingReview, setAccountingReview] = useState<AccountingReviewRow[]>([]);
+  const [reviewError,setReviewError]=useState('');
+  const [heldApplications,setHeldApplications]=useState(0);
+  const [includeOptionalReview,setIncludeOptionalReview]=useState(false);
   const [mappingApprovalNote, setMappingApprovalNote] = useState('');
   const [mappingConfirmation, setMappingConfirmation] = useState('');
   const [mappingBusy, setMappingBusy] = useState(false);
@@ -256,14 +257,11 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
     onFormChange?.();
   };
 
-  const loadAccounts = useCallback(async () => {
+  const loadAccounts = useCallback(async (force = false) => {
     if (!connected) return;
     setAccountsLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke<{ accounts?: XeroAccountOption[] }>('xero-sync', {
-        body: { action: 'list-accounts' },
-      });
-      if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to load Xero accounts'));
+      const data = await readXeroReference<{accounts?:XeroAccountOption[]}>('list-accounts', force);
       setAccounts((data?.accounts || []).filter(account => account.status === 'ACTIVE' && account.code));
     } catch (error: any) {
       console.error('Error loading Xero accounts:', error);
@@ -283,10 +281,11 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
 
   const loadMappingVersions = useCallback(async () => {
     if (!connected) return;
-    const { data, error } = await supabase.functions.invoke<{ versions?: XeroMappingVersion[] }>('xero-sync', {
+    const { data, error } = await supabase.functions.invoke<{ versions?: XeroMappingVersion[];review?:AccountingReviewRow[];heldApplications?:number }>('xero-sync', {
       body: { action: 'list-mapping-versions' },
     });
-    if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to load Xero mappings'));
+    if (error) {setReviewError('Could not load accounting settings. Refresh to try again.');throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to load Xero mappings'));}
+    setReviewError('');setAccountingReview(data?.review||[]);setHeldApplications(data?.heldApplications||0);
     setMappingVersions(data?.versions || []);
   }, [connected]);
 
@@ -307,6 +306,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       });
       if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to create Stripe clearing account'));
 
+      clearXeroReadCache();
       const account = data?.account;
       if (account?.code) {
         setAccounts(prev => {
@@ -334,6 +334,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       });
       if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to create prepaid clearing account'));
 
+      clearXeroReadCache();
       const account = data?.account;
       if (account?.code) {
         setAccounts(prev => {
@@ -361,6 +362,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       });
       if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to create gift voucher liability account'));
 
+      clearXeroReadCache();
       const account = data?.account;
       if (account?.code) {
         setAccounts(prev => {
@@ -388,6 +390,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       });
       if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to create member prepaid liability account'));
 
+      clearXeroReadCache();
       const account = data?.account;
       if (account?.code) {
         setAccounts(prev => {
@@ -415,6 +418,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       });
       if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to create Stripe fees expense account'));
 
+      clearXeroReadCache();
       const account = data?.account;
       if (account?.code) {
         setAccounts(prev => {
@@ -511,28 +515,10 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
   };
 
   const saveMappingDraft = async () => {
-    const missing = mappingPurposes.filter(purpose => !mappingSelections[purpose.key]);
-    if (missing.length) {
-      toast.error(`Select an account for ${missing[0].label}.`);
-      return;
-    }
     setMappingBusy(true);
     try {
-      const entries = mappingPurposes.map(purpose => {
-        const account = accounts.find(item => item.accountId === mappingSelections[purpose.key])!;
-        return {
-          resourceType: 'account',
-          purpose: purpose.key,
-          xeroObjectId: account.accountId,
-          xeroCode: account.code,
-          xeroName: account.name,
-          accountType: account.type,
-          taxType: mappingTaxType,
-          sampleAmount: Number(mappingSampleAmount),
-        };
-      });
       const { error } = await supabase.functions.invoke('xero-sync', {
-        body: { action: 'save-mapping-draft', entries },
+        body: { action: 'save-mapping-draft',includeOptional:includeOptionalReview },
       });
       if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to save mapping draft'));
       await loadMappingVersions();
@@ -546,6 +532,12 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
     }
   };
 
+  const retryReviewedApplications=async()=>{
+    if(!window.confirm(`Retry ${heldApplications} membership application invoice(s) held for changed accounting settings? The server will check approval again before queueing them.`))return;
+    setMappingBusy(true);
+    try{const {data,error}=await supabase.functions.invoke('xero-sync',{body:{action:'retry-reviewed-membership-applications',confirm:true}});if(error)throw new Error(await getSupabaseFunctionErrorMessage(error,'Could not retry held applications'));toast.success(`${data.released} application invoice(s) queued for retry`);await loadMappingVersions();}
+    catch(error:any){toast.error(error.message);}finally{setMappingBusy(false);}
+  };
   const latestDraftMapping = mappingVersions.find(version => version.status === 'draft');
   const approveMapping = async () => {
     if (!latestDraftMapping) return;
@@ -563,7 +555,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       await loadMappingVersions();
       setMappingApprovalNote('');
       setMappingConfirmation('');
-      toast.success('Mapping approved and made immutable. Xero posting remains disabled.');
+      toast.success('Accounting settings approved. Billing switches are unchanged.');
     } catch (error: any) {
       toast.error(error?.message || 'Failed to approve mapping');
     } finally {
@@ -631,7 +623,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
     [accounts],
   );
   const paymentAccounts = useMemo(
-    () => accounts.filter(account => account.enablePaymentsToAccount || account.type === 'BANK' || account.code === 'STRIPECLR'),
+    () => accounts.filter(account => account.status === 'ACTIVE' && Boolean(account.code) && (account.type === 'BANK' || (account.type === 'CURRENT' && account.enablePaymentsToAccount))),
     [accounts],
   );
   const allActiveAccounts = useMemo(
@@ -655,7 +647,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       ? `The CRM could not confirm the live Xero status right now. ${statusLoadError}`
       : configured
         ? 'Connect the club Xero organisation to prepare contact and invoice syncing.'
-        : 'Add the Xero app client ID and secret to Supabase Edge Function secrets before connecting.';
+        : 'A one-time technical setup is needed. Ask your portal administrator to configure the existing Xero app, then return here to connect.';
 
   const syncModeLabel = useMemo(() => {
     if (form.defaultSyncMode === 'auto-approved') return 'Create approved invoices';
@@ -706,7 +698,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
               {connected && (
                 <div className="mt-2 space-y-1 text-xs text-gray-500">
                   {xeroStatus?.connectedAt && <p>Connected {new Date(xeroStatus.connectedAt).toLocaleDateString()}.</p>}
-                  {xeroStatus?.tenantId && <p>Xero tenant: {xeroStatus.tenantId}</p>}
+                  {xeroStatus?.tenantId && <details><summary className="cursor-pointer">Technical connection details</summary><p className="mt-1 break-all">Organisation reference: {xeroStatus.tenantId}</p></details>}
                 </div>
               )}
             </div>
@@ -751,35 +743,37 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
           </div>
         </div>
 
+        <XeroSetupGuide connected={connected} />
+
         <div className="mt-5 grid gap-3 md:grid-cols-3">
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
             <p className="flex items-center gap-2 text-sm font-semibold text-gray-900">
               <CheckCircle2 className="h-4 w-4 text-green-600" />
               Contacts
             </p>
-            <p className="mt-1 text-xs text-gray-500">Prepare pilots and students as Xero contacts.</p>
+            <p className="mt-1 text-xs text-gray-500">A contact is the customer record that holds a person’s invoices and credit in Xero.</p>
           </div>
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
             <p className="flex items-center gap-2 text-sm font-semibold text-gray-900">
               <CheckCircle2 className="h-4 w-4 text-green-600" />
               Invoices
             </p>
-            <p className="mt-1 text-xs text-gray-500">Map flight charges, top-ups and vouchers before posting.</p>
+            <p className="mt-1 text-xs text-gray-500">Flight charges become invoices. Top-ups and voucher sales follow their own receipt and credit workflows.</p>
           </div>
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
             <p className="flex items-center gap-2 text-sm font-semibold text-gray-900">
               <Settings2 className="h-4 w-4 text-blue-600" />
               {syncModeLabel}
             </p>
-            <p className="mt-1 text-xs text-gray-500">Keep sync controlled while the accounting mapping is tuned.</p>
+            <p className="mt-1 text-xs text-gray-500">Sending means creating or updating a record in Xero. Review the choices below before enabling it.</p>
           </div>
         </div>
 
         {xeroStatus && !statusLoadError && !configured && (
           <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             <p className="font-semibold">Xero is not ready yet.</p>
-            <p className="mt-1">Create a Xero app, add this callback URL, then add XERO_CLIENT_ID and XERO_CLIENT_SECRET to Supabase Edge Function secrets.</p>
-            <p className="mt-2 rounded bg-white/70 px-2 py-1 font-mono text-xs text-amber-950">{xeroStatus.callbackUrl}</p>
+            <p className="mt-1">Ask your portal administrator to check the existing Xero app first. Do not create a second app just because this message appears.</p>
+            <details className="mt-3"><summary className="cursor-pointer font-semibold">Technical setup instructions for the administrator</summary><p className="mt-2">In the existing Xero app, register the callback URL below. Store its XERO_CLIENT_ID and XERO_CLIENT_SECRET in Supabase Edge Function secrets, then refresh this status. Never paste the secret into a member profile or email.</p><p className="mt-2 break-all rounded bg-white/70 px-2 py-1 font-mono text-xs">{xeroStatus.callbackUrl}</p></details>
           </div>
         )}
 
@@ -845,10 +839,10 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
 
         {connected && xeroStatus?.contained && (
           <div className="mt-5 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-            <p className="font-semibold">Xero posting is contained</p>
+            <p className="font-semibold">Automatic sending to Xero is restricted</p>
             <p className="mt-1">
-              The connection can only be used for inventory or draft preparation. Automatic invoices,
-              payments, journals and contact changes are disabled while the integration is tested.
+              You can check existing Xero information while automatic financial posting is restricted.
+              Separately authorised admin actions, such as linking or updating a contact, may still be available. Connecting or saving account choices here does not enable automatic billing.
             </p>
           </div>
         )}
@@ -857,23 +851,23 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
           <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             <p className="font-semibold">Xero needs to be re-authorised.</p>
             <p className="mt-1">
-              Xero still reports the app as connected, but the existing token was granted before the CRM started using prepaid credit/overpayment sync.
+              The connection needs permission to access additional Xero features, such as existing member credits.
               Click <span className="font-semibold">Reconnect Xero</span>, approve the permissions, then retry any failed Xero sync item. The authorising Xero user also needs Reports access for gift voucher journals.
             </p>
-            <p className="mt-2 text-xs text-amber-800">Missing scope: {missingScopes.join(', ')}</p>
+            <details className="mt-2 text-xs"><summary className="cursor-pointer">Technical permission details</summary><p>{missingScopes.join(', ')}</p></details>
           </div>
         )}
 
         <div className="mt-6 rounded-xl border border-gray-200 bg-gray-50 p-4">
           <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h4 className="text-sm font-semibold text-gray-900">Sync defaults</h4>
-              <p className="text-xs text-gray-500">These settings prepare the invoice/contact sync. Actual posting will still be built as a reviewed queue.</p>
+              <h4 className="text-sm font-semibold text-gray-900">Transaction settings — prepare before enabling billing</h4>
+              <p className="text-xs text-gray-500">Choose what the portal should prepare for Xero. Disabled switches are locked by the connection safety mode. Account choices can be prepared now; they do not enable billing.</p>
             </div>
             <div className="mt-3 flex flex-wrap gap-2 sm:mt-0">
               <button
                 type="button"
-                onClick={loadAccounts}
+                onClick={() => void loadAccounts(true)}
                 disabled={!connected || accountsLoading}
                 className="inline-flex items-center justify-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
               >
@@ -895,7 +889,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
 
           <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50 px-3 py-3 text-xs text-blue-900">
             <p className="font-semibold">Recommended setup</p>
-            <p className="mt-1">Flight revenue should point to an income account. Gift voucher liability and member prepaid liability should point to current liability accounts. Stripe and prepaid payment clearing should point to payments-enabled clearing or bank accounts.</p>
+            <p className="mt-1">Use existing Xero accounts where possible. Income means money earned; unused credit and vouchers are money still owed in services; clearing accounts help match payments to bank deposits. Unsure which to choose? Leave it unchanged and ask your bookkeeper.</p>
           </div>
 
           <div className="mt-4 grid gap-4 md:grid-cols-2">
@@ -979,15 +973,16 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
               />
               <span>
                 <span className="block text-sm font-medium text-gray-900">Apply verified payments to Xero invoices</span>
-                <span className="block text-xs text-gray-500">Only works when payment clearing account codes are set.</span>
+                <span className="block text-xs text-gray-500">Matches confirmed payments to invoices. This can mark invoices paid when billing is enabled; it is separate from creating an invoice.</span>
               </span>
             </label>
           </div>
 
           <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Default sync mode</label>
-              <SearchableSelect
+              <label htmlFor="xero-how-transactions-are-sent" className="mb-1 block text-sm font-semibold text-gray-800">How transactions are sent</label>
+              <XeroSettingHelp label="How transactions are sent">Manual review keeps a person in control of sending prepared transactions. Automatic modes are for later, after testing. This setting does not override the portal billing or Xero posting switches.</XeroSettingHelp>
+              <SearchableSelect id="xero-how-transactions-are-sent"
                 value={form.defaultSyncMode}
                 disabled={!canEdit || xeroStatus?.contained}
                 onChange={event => updateForm('defaultSyncMode', event.target.value)}
@@ -1000,8 +995,9 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Default Xero invoice status</label>
-              <SearchableSelect
+              <label htmlFor="xero-how-new-invoices-start" className="mb-1 block text-sm font-semibold text-gray-800">How new invoices start</label>
+              <XeroSettingHelp label="How new invoices start">Draft: check and approve in Xero before payment can be applied. Awaiting approval: ready for an approver. Approved: a live amount owed by the customer. Start with Draft while testing.</XeroSettingHelp>
+              <SearchableSelect id="xero-how-new-invoices-start"
                 value={form.defaultInvoiceStatus}
                 disabled={!canEdit || xeroStatus?.contained}
                 onChange={event => updateForm('defaultInvoiceStatus', event.target.value)}
@@ -1014,20 +1010,22 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Tax type</label>
-              <input
+              <label htmlFor="xero-gst-code-bookkeeper-setting" className="mb-1 block text-sm font-semibold text-gray-800">GST code (bookkeeper setting)</label>
+              <XeroSettingHelp label="GST code (bookkeeper setting)">This is Xero’s exact tax code, not a percentage. Leave blank to use the selected account’s default tax treatment. Prices include any applicable GST; this does not add GST on top. Ask your bookkeeper before overriding it.</XeroSettingHelp>
+              <input id="xero-gst-code-bookkeeper-setting"
                 value={form.taxType}
                 disabled={!canEdit}
                 onChange={event => updateForm('taxType', event.target.value)}
-                placeholder="Example: OUTPUT"
+                placeholder="Leave blank for the account default"
                 className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
               />
               <p className="mt-1 text-xs text-gray-500">Portal prices are sent to Xero as tax inclusive. This tax type determines how Xero extracts GST; it does not add tax on top.</p>
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Flight revenue account</label>
-              <SearchableSelect
+              <label htmlFor="xero-flight-income-account" className="mb-1 block text-sm font-semibold text-gray-800">Flight income account</label>
+              <XeroSettingHelp label="Flight income account">Where flight and ground-session earnings are recorded. Choose the club’s existing income category. A payment type with its own account mapping takes priority over this default.</XeroSettingHelp>
+              <SearchableSelect id="xero-flight-income-account"
                 value={form.revenueAccountCode}
                 disabled={!canEdit}
                 onChange={event => updateForm('revenueAccountCode', event.target.value)}
@@ -1043,8 +1041,9 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Member prepaid liability account</label>
-              <SearchableSelect
+              <label htmlFor="xero-unused-member-credit" className="mb-1 block text-sm font-semibold text-gray-800">Unused member credit</label>
+              <XeroSettingHelp label="Unused member credit">A liability means money the club still owes in services or refunds. This category holds prepaid value before it is used. It is not income from a flight and is separate from the bank receiving the money. Confirm the existing credit setup with your bookkeeper.</XeroSettingHelp>
+              <SearchableSelect id="xero-unused-member-credit"
                 value={form.topupAccountCode}
                 disabled={!canEdit}
                 onChange={event => updateForm('topupAccountCode', event.target.value)}
@@ -1060,8 +1059,9 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Member top-up receipt account</label>
-              <SearchableSelect
+              <label htmlFor="xero-bank-account-receiving-top-ups" className="mb-1 block text-sm font-semibold text-gray-800">Bank account receiving top-ups</label>
+              <XeroSettingHelp label="Bank account receiving top-ups">Choose the existing Xero bank account used to record member top-up receipts. This records where the money arrived; selecting it does not transfer money. Ask your bookkeeper which account matches the payment process.</XeroSettingHelp>
+              <SearchableSelect id="xero-bank-account-receiving-top-ups"
                 value={form.topupReceiptAccountCode}
                 disabled={!canEdit}
                 onChange={event => updateForm('topupReceiptAccountCode', event.target.value)}
@@ -1085,8 +1085,9 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Gift voucher liability account</label>
-              <SearchableSelect
+              <label htmlFor="xero-unused-gift-voucher-value" className="mb-1 block text-sm font-semibold text-gray-800">Unused gift voucher value</label>
+              <XeroSettingHelp label="Unused gift voucher value">Holds the value of paid vouchers until the flight is flown. Redemption moves the value into income without a second invoice. Existing Wix vouchers need their original payments reconciled before import so sales are not counted twice.</XeroSettingHelp>
+              <SearchableSelect id="xero-unused-gift-voucher-value"
                 value={form.voucherAccountCode}
                 disabled={!canEdit}
                 onChange={event => updateForm('voucherAccountCode', event.target.value)}
@@ -1102,8 +1103,9 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Stripe payment clearing account</label>
-              <SearchableSelect
+              <label htmlFor="xero-card-payments-waiting-for-payout" className="mb-1 block text-sm font-semibold text-gray-800">Card payments waiting for payout</label>
+              <XeroSettingHelp label="Card payments waiting for payout">A clearing account temporarily tracks payments collected by Stripe before they reach the club bank account. Your bookkeeper matches Stripe payouts and fees against it. Use the dedicated Stripe account, not Tyro or Square.</XeroSettingHelp>
+              <SearchableSelect id="xero-card-payments-waiting-for-payout"
                 value={form.stripePaymentAccountCode}
                 disabled={!canEdit}
                 onChange={event => updateForm('stripePaymentAccountCode', event.target.value)}
@@ -1119,8 +1121,9 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Prepaid payment clearing account</label>
-              <SearchableSelect
+              <label htmlFor="xero-prepaid-payment-matching-account" className="mb-1 block text-sm font-semibold text-gray-800">Prepaid payment matching account</label>
+              <XeroSettingHelp label="Prepaid payment matching account">Used by payment flows that require a clearing account. Existing Xero overpayments and prepayments are applied directly to invoices; this setting does not create new member credit. Ask your bookkeeper before choosing or creating an account.</XeroSettingHelp>
+              <SearchableSelect id="xero-prepaid-payment-matching-account"
                 value={form.prepaidPaymentAccountCode}
                 disabled={!canEdit}
                 onChange={event => updateForm('prepaidPaymentAccountCode', event.target.value)}
@@ -1136,8 +1139,9 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Stripe fees expense account</label>
-              <SearchableSelect
+              <label htmlFor="xero-stripe-processing-fees" className="mb-1 block text-sm font-semibold text-gray-800">Stripe processing fees</label>
+              <XeroSettingHelp label="Stripe processing fees">Where Stripe transaction fees are recorded as a cost to the club. Keep fees separate from flight income so the full customer payment and the smaller bank payout can be matched.</XeroSettingHelp>
+              <SearchableSelect id="xero-stripe-processing-fees"
                 value={form.stripeFeeExpenseAccountCode}
                 disabled={!canEdit}
                 onChange={event => updateForm('stripeFeeExpenseAccountCode', event.target.value)}
@@ -1158,10 +1162,10 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
           <div className="mt-6 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
               <div>
-                <h4 className="text-sm font-semibold text-gray-950">Accountant-reviewed mapping</h4>
+                <h4 className="text-sm font-semibold text-gray-950">Review and approve accounting settings</h4>
                 <p className="mt-1 max-w-2xl text-xs text-gray-600">
-                  Choose accounts from the connected Xero chart. Each saved version records both the immutable
-                  Xero account ID and its code. Approval does not enable posting while the portal is in test mode.
+                  Review the saved accounts, item codes and GST used by the portal. Edit them in the source settings, then refresh here.
+                  Changed settings hold affected new transactions until approved. Approval does not enable billing or alter existing invoices.
                 </p>
               </div>
               <button
@@ -1171,80 +1175,48 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
                 className="inline-flex items-center gap-2 rounded-md border border-indigo-200 bg-white px-3 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
               >
                 <RefreshCw className={`h-4 w-4 ${mappingBusy ? 'animate-spin' : ''}`} />
-                Refresh mappings
+                Refresh review
               </button>
             </div>
 
+            {reviewError && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{reviewError}</p>}
+            <p className="mt-3 text-xs text-gray-600">Only enabled workflows are required. Optional workflows are hidden below and do not block approval.</p>
+            <label className="mt-3 flex items-center gap-2 text-xs text-gray-700"><input type="checkbox" checked={includeOptionalReview} onChange={event=>setIncludeOptionalReview(event.target.checked)} />Show and include optional workflows in this review</label>
             <div className="mt-4 grid gap-3 md:grid-cols-2">
-              {mappingPurposes.map(purpose => (
-                <label key={purpose.key} className="block rounded-lg border border-gray-200 bg-white p-3">
-                  <span className="text-xs font-semibold text-gray-800">{purpose.label}</span>
-                  <SearchableSelect
-                    value={mappingSelections[purpose.key] || ''}
-                    onChange={event => setMappingSelections(previous => ({
-                      ...previous,
-                      [purpose.key]: event.target.value,
-                    }))}
-                    disabled={!canEdit || mappingBusy}
-                    className="mt-2 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-950 disabled:bg-gray-100"
-                  >
-                    <option value="">Select Xero account</option>
-                    {(purpose.key === 'account_topup_receipt' ? bankAccounts : allActiveAccounts).map(account => (
-                      <option key={`${purpose.key}-${account.accountId}`} value={account.accountId}>
-                        {account.code} · {account.name} ({account.type})
-                      </option>
-                    ))}
-                  </SearchableSelect>
-                </label>
+              {accountingReview.filter(row=>row.required||includeOptionalReview).sort((a,b)=>Number(b.required)-Number(a.required)).map(row=>(
+                <div key={row.key} className="min-w-0 rounded-lg border border-gray-200 bg-white p-3 text-sm">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <h5 className="font-semibold text-gray-900">{row.label}</h5>
+                    <span className={`rounded-full px-2 py-1 text-xs font-medium ${row.state==='Approved'?'bg-green-50 text-green-800':'bg-amber-50 text-amber-900'}`}>{row.state}</span>
+                  </div>
+                  <p className="mt-1 text-xs text-gray-500">{row.required?'Required for an enabled workflow':'Optional / used only when this workflow runs'}</p>
+                  <dl className="mt-3 space-y-1 break-words text-xs text-gray-700">
+                    <div><dt className="inline font-semibold">Account: </dt><dd className="inline">{row.config.accountCode||'Not configured'} · {accounts.find(a=>a.accountId===row.config.accountId)?.name||row.config.accountType||'Unknown'}</dd></div>
+                    <div><dt className="inline font-semibold">Item: </dt><dd className="inline">{row.config.itemCode||'No item code used'}</dd></div>
+                    <div><dt className="inline font-semibold">GST: </dt><dd className="inline">{({OUTPUT:'GST on income (OUTPUT)',BASEXCLUDED:'BAS excluded (BASEXCLUDED)',NONE:'No GST (NONE)',EXEMPTOUTPUT:'GST-free income (EXEMPTOUTPUT)'} as Record<string,string>)[row.config.taxType]||row.config.taxType||'Not configured'}</dd></div>
+                    <div><dt className="inline font-semibold">Change in: </dt><dd className="inline">{row.source}</dd></div>
+                  </dl>
+                  {row.issues.map(issue=><p key={issue} className="mt-2 text-xs text-amber-900">{issue}</p>)}
+                </div>
               ))}
-            </div>
-
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <label className="block text-xs font-semibold text-gray-800">
-                GST tax type
-                <input
-                  value={mappingTaxType}
-                  onChange={event => setMappingTaxType(event.target.value)}
-                  disabled={!canEdit || mappingBusy}
-                  className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-normal text-gray-950"
-                />
-              </label>
-              <label className="block text-xs font-semibold text-gray-800">
-                Sample GST-inclusive amount
-                <input
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  value={mappingSampleAmount}
-                  onChange={event => setMappingSampleAmount(event.target.value)}
-                  disabled={!canEdit || mappingBusy}
-                  className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-normal text-gray-950"
-                />
-              </label>
-            </div>
-
-            <div className="mt-3 rounded-lg border border-indigo-200 bg-white p-3 text-xs text-gray-700">
-              <p className="font-semibold text-gray-900">Posting preview (GST inclusive)</p>
-              <p className="mt-1">
-                Gross ${Number(mappingSampleAmount || 0).toFixed(2)} · Net $
-                {(Number(mappingSampleAmount || 0) * 10 / 11).toFixed(2)} · GST $
-                {(Number(mappingSampleAmount || 0) / 11).toFixed(2)}.
-                Revenue entries debit Accounts Receivable and credit the selected revenue account plus GST payable.
-                Receipt entries debit the selected bank/clearing account and credit the corresponding liability.
-              </p>
             </div>
 
             {canEdit && (
               <button
                 type="button"
                 onClick={saveMappingDraft}
-                disabled={mappingBusy || accounts.length === 0}
+                disabled={mappingBusy || Boolean(reviewError) || !accountingReview.length || accountingReview.some(row=>row.required&&row.issues.length>0)}
                 className="mt-3 inline-flex items-center gap-2 rounded-md bg-indigo-700 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {mappingBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-                Save new draft version
+                Save these settings for review
               </button>
             )}
+
+            {heldApplications>0 && <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+              <p>{heldApplications} membership application invoice(s) are held for accounting review. Approve the relevant settings, then retry. Other holds are not released by this button.</p>
+              {canEdit&&<button type="button" onClick={()=>void retryReviewedApplications()} disabled={mappingBusy} className="mt-2 rounded-lg border border-amber-400 bg-white px-3 py-2 font-semibold disabled:opacity-50">Retry reviewed membership invoices</button>}
+            </div>}
 
             {mappingVersions.length > 0 && (
               <div className="mt-4 space-y-2">
@@ -1260,8 +1232,12 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
                         {version.status}
                       </span>
                     </div>
+                    <details className="mt-2"><summary className="cursor-pointer font-medium text-indigo-700">View saved settings and approval history</summary>
+                      <p className="mt-2 text-gray-600">{version.approval_note||'No approval recorded'}</p>
+                      <ul className="mt-2 space-y-2">{version.xero_mapping_entries?.map((entry,index)=><li key={index} className="break-words border-t pt-2">{entry.xero_name||entry.purpose}: account {entry.xero_code||'—'} · GST {entry.tax_type||'—'} · item {entry.metadata?.config?.itemCode||'None'}<span className="block text-gray-500">{entry.metadata?.source||'Legacy review — not verified against actual settings'}</span></li>)}</ul>
+                    </details>
                     <p className="mt-1 text-gray-600">
-                      {version.xero_mapping_entries?.length || 0} mapped transaction types
+                      {version.xero_mapping_entries?.length || 0} saved transaction types
                       {version.effective_from ? ` · effective ${new Date(version.effective_from).toLocaleDateString()}` : ''}
                     </p>
                   </div>
@@ -1273,8 +1249,9 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
               <div className="mt-4 rounded-lg border-2 border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
                 <p className="font-semibold">Approve version {latestDraftMapping.version}</p>
                 <p className="mt-1">
-                  Only do this after the treasurer or accountant checks every debit, credit and GST preview.
-                  Approval makes this version immutable.
+                  Review the saved settings above with your bookkeeper or authorised administrator.
+                  Approval locks this snapshot. The server checks that the saved settings still match before accepting approval.
+                  After approval, retry held transactions from their review queue; they are not released automatically.
                 </p>
                 <label className="mt-3 block font-semibold">
                   Written approval record
@@ -1304,7 +1281,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
                   }
                   className="mt-3 rounded-md bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Approve immutable mapping
+                  Approve and lock this version
                 </button>
               </div>
             )}
@@ -1313,7 +1290,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-4">
           <p className="text-xs text-gray-500">
-            {connected ? 'Xero is linked. Contacts and billable flights can now be synced from the reviewed queue.' : 'You will be sent to Xero to approve access to the club organisation.'}
+            {connected ? 'Xero is linked. Sending invoices and payments still depends on the separate billing and posting controls.' : 'Connect Xero opens Xero’s own sign-in page. Choose the club organisation and return here to confirm it.'}
           </p>
           <button
             type="button"

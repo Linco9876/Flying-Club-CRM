@@ -73,7 +73,7 @@ export const resolvePendingAccountRedirect = (
     if (!isConfiguredPortal) return fallback;
 
     candidate.pathname = "/reset-password";
-    candidate.search = "";
+    candidate.search = candidate.searchParams.get("welcome") === "1" ? "?welcome=1" : "";
     candidate.hash = "";
     return candidate.toString();
   } catch {

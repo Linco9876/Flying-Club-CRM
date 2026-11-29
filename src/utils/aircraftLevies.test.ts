@@ -1,0 +1,9 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {clubDate,levyCharge,levyStatus,validateLevy,type AircraftLevy} from './aircraftLevies.ts';
+import {calculateFlightCost} from './billing.ts';
+const levy:AircraftLevy={id:'a',aircraft_id:'b',name:'Fuel',reason:'Temporary fuel increase',amount:20,basis:'hour',starts_on:'2026-11-27',ends_on:'2026-12-01',flight_type_ids:['payg'],enabled:true};
+test('levy uses flight date in Bendigo, inclusive boundaries',()=>{assert.equal(clubDate('2026-11-26T13:00:00Z'),'2026-11-27');assert.equal(levyCharge([levy],'2026-11-26T13:00:00Z',1.4),28);assert.equal(levyCharge([levy],'2026-12-01T12:59:59Z',1),20);assert.equal(levyCharge([levy],'2026-12-01T13:00:00Z',1),0)});
+test('ended, future, invalid time and zero-duration flights do not accrue levy',()=>{assert.equal(levyCharge([{...levy,enabled:false}],'2026-11-27',1),0);assert.equal(levyCharge([levy],'bad',1),0);assert.equal(levyCharge([levy],'2026-11-25',1),0);assert.equal(levyCharge([levy],'2026-11-27',0),0);assert.equal(levyStatus(levy,'2026-11-26'),'Scheduled')});
+test('fixed levy and hourly levy stack once, not per dual/solo allocation',()=>{const rate={chargeType:'tach' as const,soloRate:100,dualRate:200,flatSurcharge:5,weekendSurcharge:0,levies:[levy,{...levy,id:'c',amount:10,basis:'flight' as const}]};assert.equal(calculateFlightCost({rate,startTime:'2026-11-27',durationHours:1.4,dualHours:1,soloHours:.4,isDual:true}),283);assert.equal(calculateFlightCost({rate:{...rate,chargeType:'free'},startTime:'2026-11-27',durationHours:1.4,isDual:true}),0)});
+test('requires useful description, positive amount, expiry and selected types',()=>{assert.equal(validateLevy(levy),'');assert.ok(validateLevy({...levy,amount:NaN}));assert.ok(validateLevy({...levy,ends_on:''}));assert.ok(validateLevy({...levy,flight_type_ids:[]}))});

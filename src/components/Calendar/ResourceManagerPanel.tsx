@@ -17,6 +17,7 @@ interface ResourceManagerPanelProps {
   onShowAll?: () => void;
   onReorder: (newOrder: string[]) => void;
   compact?: boolean;
+  inline?: boolean;
 }
 
 export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
@@ -28,6 +29,7 @@ export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
   onShowAll,
   onReorder,
   compact = false,
+  inline = false,
 }) => {
   const [open, setOpen] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
@@ -107,7 +109,7 @@ export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
 
   return (
     <div className="relative">
-      <button
+      {!inline && <button
         type="button"
         onClick={() => setOpen(o => !o)}
         className={`flex items-center space-x-1.5 rounded-lg border transition-colors ${compact ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-2 text-sm'} ${
@@ -127,19 +129,19 @@ export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
           </span>
         )}
         <ChevronDown className={`h-3 w-3 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
+      </button>}
 
-      {open && (
+      {(inline || open) && (
         <>
           {/* backdrop */}
-          <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+          {!inline && <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />}
 
-          <div id={panelId} className="resource-mobile-panel fixed inset-x-0 bottom-0 z-40 max-h-[75dvh] overflow-hidden rounded-t-3xl border border-gray-200 bg-white shadow-2xl sm:absolute sm:bottom-auto sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 sm:max-h-none sm:rounded-xl dark:border-[#363b45] dark:bg-[#171a21]" role="dialog" aria-modal="true" aria-label="Manage calendar resources">
+          <div id={panelId} className={inline ? 'overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700' : 'resource-mobile-panel fixed inset-x-0 bottom-0 z-40 max-h-[75dvh] overflow-hidden rounded-t-3xl border border-gray-200 bg-white shadow-2xl sm:absolute sm:bottom-auto sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 sm:max-h-none sm:rounded-xl dark:border-[#363b45] dark:bg-[#171a21]'} role={inline ? undefined : 'dialog'} aria-modal={inline ? undefined : true} aria-label="Manage calendar resources">
             <div className="px-4 py-3 border-b border-gray-100 bg-gray-50 dark:border-[#2c2f36] dark:bg-[#11141a]">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">Manage Resources</p>
-                  <p className="text-xs text-gray-500 mt-0.5 dark:text-gray-400">Use arrows on phones or drag on desktop. Tap the eye to hide.</p>
+                  <p className="text-xs text-gray-500 mt-0.5 dark:text-gray-400">{inline ? 'Use the arrows to reorder. Tap the eye to hide.' : 'Use arrows on phones or drag on desktop. Tap the eye to hide.'}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   {hiddenCount > 0 && onShowAll && (
@@ -151,32 +153,34 @@ export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
                       Show all
                     </button>
                   )}
-                  <button
+                  {!inline && <button
                     type="button"
                     onClick={() => setOpen(false)}
                     className="flex h-9 w-9 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-200 dark:text-gray-300 dark:hover:bg-[#262b33]"
                     aria-label="Close resource manager"
                   >
                     <X className="h-4 w-4" />
-                  </button>
+                  </button>}
                 </div>
               </div>
             </div>
 
             {/* Visible resources — draggable */}
-            <div className="p-2 space-y-1 max-h-64 overflow-y-auto">
+            <div className={`space-y-1 p-2 ${inline ? '' : 'max-h-64 overflow-y-auto'}`}>
               {visibleResources.length === 0 && (
-                <p className="text-xs text-gray-400 text-center py-3">All resources are hidden</p>
+                <p className="text-xs text-gray-500 text-center py-3 dark:text-gray-400">
+                  {resources.length ? 'All matching resources are hidden' : 'No resources match this filter'}
+                </p>
               )}
               {visibleResources.map((resource, index) => (
                 <div
                   key={resource.id}
-                  draggable
+                  draggable={!inline}
                   onDragStart={e => handleDragStart(e, resource.id)}
                   onDragOver={e => handleDragOver(e, resource.id)}
                   onDrop={e => handleDrop(e, resource.id)}
                   onDragEnd={handleDragEnd}
-                  className={`flex items-center gap-2 px-2 py-2 rounded-lg cursor-grab active:cursor-grabbing select-none transition-colors ${
+                  className={`flex select-none items-center gap-2 rounded-lg px-2 transition-colors ${inline ? 'py-0.5' : 'cursor-grab py-2 active:cursor-grabbing'} ${
                     draggingId === resource.id
                       ? 'opacity-40 bg-gray-100 dark:bg-[#262b33]'
                       : dragOverId === resource.id
@@ -184,14 +188,14 @@ export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
                       : 'hover:bg-gray-50 border border-transparent dark:hover:bg-[#262b33]'
                   }`}
                 >
-                  <GripVertical className="h-4 w-4 text-gray-300 flex-shrink-0" />
+                  {!inline && <GripVertical className="h-4 w-4 shrink-0 text-gray-300" />}
                   <div className={`p-1 rounded ${resource.type === 'aircraft' ? 'bg-blue-100' : 'bg-emerald-100'}`}>
                     {resource.type === 'aircraft'
                       ? <Plane className="h-3.5 w-3.5 text-blue-600" />
                       : <User className="h-3.5 w-3.5 text-emerald-600" />
                     }
                   </div>
-                  <span className="flex-1 text-sm text-gray-800 font-medium truncate dark:text-gray-100">{resource.name}</span>
+                  <span className={`min-w-0 flex-1 text-sm font-medium text-gray-800 dark:text-gray-100 ${inline ? 'break-words leading-tight' : 'truncate'}`}>{resource.name}</span>
                   {resource.status && resource.status !== 'serviceable' && (
                     <span className="text-xs text-red-500 capitalize">{resource.status}</span>
                   )}
@@ -243,7 +247,7 @@ export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
                   </button>
 
                   {showHidden && (
-                    <div className="p-2 space-y-1 max-h-40 overflow-y-auto bg-gray-50 dark:bg-[#11141a]">
+                    <div className={`space-y-1 bg-gray-50 p-2 dark:bg-[#11141a] ${inline ? '' : 'max-h-40 overflow-y-auto'}`}>
                       {hiddenResources.map(resource => (
                         <div
                           key={resource.id}

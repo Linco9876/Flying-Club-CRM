@@ -28,6 +28,7 @@ test("any needs-attention section makes the assessment unsatisfactory", () => {
   );
 });
 
-test("renewals continue to require their required evidence items", () => {
-  assert.equal(canLeaveRequiredItemNotAssessed("renewal"), false);
+test("renewals allow not-assessed criteria while initial issue remains strict", () => {
+  assert.equal(canLeaveRequiredItemNotAssessed("renewal"), true);
+  assert.equal(canLeaveRequiredItemNotAssessed("initial_issue"), false);
 });

@@ -82,8 +82,9 @@ export const OrganisationDocumentsSettings: React.FC<OrganisationDocumentsSettin
     setBusy(true);
     let storagePath = '';
     try {
-      const code = currentDraft.replacesDocumentId ? currentDraft.code : organisationDocumentCode(currentDraft.code || currentDraft.title);
-      if (code.length < 2) throw new Error('Enter a clear document title');
+      if (!currentDraft.title.trim()) throw new Error('Enter a document title');
+      const code = currentDraft.replacesDocumentId ? currentDraft.code : organisationDocumentCode(currentDraft.title);
+      if (code.length < 2) throw new Error('Use at least two letters or numbers in the document title');
       const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]+/g, '-');
       storagePath = `${code}/${crypto.randomUUID()}-${safeFileName}`;
       const { error: uploadError } = await supabase.storage
@@ -231,7 +232,7 @@ export const OrganisationDocumentsSettings: React.FC<OrganisationDocumentsSettin
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             <label className="text-xs font-semibold uppercase tracking-wide text-gray-600">
               Document title
-              <input required value={draft.title} onChange={event => setDraft(current => current && ({ ...current, title: event.target.value, ...(!current.replacesDocumentId && !current.code ? { code: organisationDocumentCode(event.target.value) } : {}) }))} className="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal" />
+              <input required value={draft.title} onChange={event => setDraft(current => current && ({ ...current, title: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal" />
             </label>
             <label className="text-xs font-semibold uppercase tracking-wide text-gray-600">
               Version

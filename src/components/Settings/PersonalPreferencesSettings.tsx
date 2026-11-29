@@ -1,3 +1,9 @@
+import { readEmergencyContact, readMemberBirthdate } from '../../utils/memberProfileReadFields';
+import { ProfileInfoSections } from './ProfileInfoSections';
+import { endorsementDisplayName } from '../../utils/pilotStatus';
+import { CredentialReminderSettings } from './CredentialReminderSettings';
+import { relevantEndorsements } from '../../utils/endorsementVisibility';
+import { EndorsementPicker } from '../common/EndorsementPicker';
 import { assessLicence } from '../../utils/licenceMedicals';
 import { useMedicalRecords } from '../../hooks/useMedicalRecords';
 import { MedicalRecordsPanel } from '../Students/MedicalRecordsPanel';
@@ -217,6 +223,13 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
   const [pendingEndorsements, setPendingEndorsements] = useState<PendingEndorsementDraft[]>([]);
   const [existingLicences, setExistingLicences] = useState<AccountLicence[]>([]);
   const [pendingLicences, setPendingLicences] = useState<PendingLicenceDraft[]>([]);
+  useEffect(() => {
+    setPendingEndorsements(current => {
+      const allowed = new Set(relevantEndorsements(current.map(item => item.type), [...existingLicences, ...pendingLicences]));
+      const next = current.filter(item => allowed.has(item.type));
+      return next.length === current.length ? current : next;
+    });
+  }, [existingLicences, pendingLicences]);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const personalDetailsSectionRef = useRef<HTMLElement | null>(null);
@@ -298,7 +311,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
         email: userData?.email || user.email || '',
         avatarUrl: userData?.avatar_url || user.avatar || '',
         coverUrl: userData?.cover_url || user.coverPhoto || '',
-        birthdate: userData?.date_of_birth || studentData?.date_of_birth || '',
+        birthdate: readMemberBirthdate(userData, studentData) || '',
         raausId: studentData?.raaus_id || '',
         raausExpiry: studentData?.licence_expiry || '',
         casaId: studentData?.casa_id || '',
@@ -306,13 +319,13 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
         lastCasaAfrDate: studentData?.last_casa_afr_date || '',
         medicalType: studentData?.medical_type || '',
         medicalExpiry: studentData?.medical_expiry || '',
-        mobile: userData?.mobile_phone || userData?.phone || user.phone || '',
+        mobile: userData?.mobile_phone || '',
         homePhone: userData?.home_phone || '',
         workPhone: userData?.work_phone || '',
         address: userData?.address || '',
-        emergencyName: userData?.emergency_contact_name || studentData?.emergency_contact_name || '',
-        emergencyPhone: userData?.emergency_contact_phone || studentData?.emergency_contact_phone || '',
-        emergencyRelationship: userData?.emergency_contact_relationship || studentData?.emergency_contact_relationship || '',
+        emergencyName: readEmergencyContact(userData, studentData)?.name || '',
+        emergencyPhone: readEmergencyContact(userData, studentData)?.phone || '',
+        emergencyRelationship: readEmergencyContact(userData, studentData)?.relationship || '',
         preferredAircraftId: userData?.preferred_aircraft_id || '',
       };
 
@@ -554,8 +567,10 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
     return { storagePath, documentId: documentRow?.id as string | undefined };
   };
 
-  const addPendingEndorsement = () => {
-    setPendingEndorsements(prev => [...prev, createPendingEndorsement()]);
+  const togglePendingEndorsement = (type: string, checked: boolean) => {
+    setPendingEndorsements(prev => checked
+      ? prev.some(item => item.type === type) ? prev : [...prev, { ...createPendingEndorsement(), type }]
+      : prev.filter(item => item.type !== type));
     onFormChange();
   };
 
@@ -735,6 +750,13 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
 
   const saveAccountSettings = async () => {
     if (!user?.id) return;
+    if (selectedTab === 'notifications') {
+      await updatePreferences({
+        booking_email_opt_in: preferenceForm.booking_email_opt_in,
+        maintenance_alerts: preferenceForm.maintenance_alerts,
+      });
+      return;
+    }
 
     const trimmedEmail = profileForm.email.trim().toLowerCase();
     const currentEmail = savedProfile.email.trim().toLowerCase();
@@ -816,10 +838,6 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
         toast.error('Choose an endorsement type before saving');
         throw new Error('Endorsement type is required');
       }
-      if (!endorsement.proofFile) {
-        toast.error(`Upload proof for ${endorsement.type.trim()} before saving`);
-        throw new Error('Endorsement proof is required');
-      }
     }
 
     if (trimmedEmail && trimmedEmail !== currentEmail) {
@@ -835,7 +853,6 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
       name: profileForm.name.trim(),
       avatar_url: avatarUrl,
       cover_url: coverUrl,
-      phone: profileForm.mobile.trim() || null,
       mobile_phone: profileForm.mobile.trim() || null,
       home_phone: profileForm.homePhone.trim() || null,
       work_phone: profileForm.workPhone.trim() || null,
@@ -938,11 +955,6 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
 
     if (pendingEndorsements.length > 0) {
       for (const endorsement of pendingEndorsements) {
-        const { storagePath, documentId } = await uploadCredentialProof(
-          endorsement.proofFile!,
-          endorsement.type,
-          'Endorsement'
-        );
         const { error: endorsementError } = await supabase
           .from('endorsements')
           .insert({
@@ -954,20 +966,15 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
             is_active: endorsement.isActive,
           });
 
-        if (endorsementError) {
-          if (documentId) {
-            await supabase.from('student_documents').delete().eq('id', documentId);
-          }
-          await supabase.storage.from(STUDENT_DOCUMENTS_BUCKET).remove([storagePath]);
-          throw endorsementError;
-        }
+        if (endorsementError) throw endorsementError;
       }
     }
 
 
 
+    const { booking_email_opt_in: _bookingEmailOptIn, ...otherPreferences } = preferenceForm;
     await updatePreferences({
-      ...preferenceForm,
+      ...otherPreferences,
       background_image_url: '',
     });
     setProfileForm(prev => ({
@@ -1025,7 +1032,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
     onFormChange();
   };
 
-  const Toggle = ({ field, label, description }: { field: PreferenceField; label: string; description: string }) => (
+  const renderToggle = ({ field, label, description }: { field: PreferenceField; label: string; description: string }) => (
     <label className="flex items-start gap-3 rounded-md border border-gray-200 bg-white p-3">
       <input
         type="checkbox"
@@ -1041,7 +1048,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
     </label>
   );
 
-  const Select = ({ field, label, children }: { field: PreferenceField; label: string; children: React.ReactNode }) => (
+  const renderSelect = ({ field, label, children }: { field: PreferenceField; label: string; children: React.ReactNode }) => (
     <div>
       <label className="block text-sm font-medium text-gray-700 mb-2">{label}</label>
       <SearchableSelect
@@ -1067,8 +1074,8 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
     placeholder?: string;
   }) => (
     <div>
-      <label className="block text-sm font-medium text-gray-700 mb-2">{label}</label>
-      <input
+      <label htmlFor={`my-info-${field}`} className="block text-sm font-medium text-gray-700 mb-2">{label}</label>
+      <input id={`my-info-${field}`}
         type={type}
         max={type === 'date' && (field === 'lastRaausBfrDate' || field === 'lastCasaAfrDate')
           ? new Date().toISOString().slice(0, 10)
@@ -1082,7 +1089,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
     </div>
   );
 
-  const ImageSetting = ({
+  const renderImageSetting = ({
     label,
     description,
     preview,
@@ -1193,7 +1200,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
   }
 
   return (
-    <div className="p-6 space-y-6">
+    <div className={selectedTab === 'info' ? 'min-w-0 space-y-5 bg-slate-50/60 p-3 dark:bg-[#11141a] sm:p-5' : 'p-6 space-y-6'}>
       <div>
         <h2 className="text-xl font-semibold text-gray-900 mb-2 flex items-center">
           <User className="h-5 w-5 mr-2" />
@@ -1222,24 +1229,29 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
       )}
 
       {selectedTab === 'info' && (
-        <div className="flex flex-col gap-6">
-          <section ref={personalDetailsSectionRef} id="account-personal-details" tabIndex={-1} className={infoSectionClass('personal-details')}>
+        <ProfileInfoSections initialSection={requestedSettings.focus} sections={[
+          { id: 'personal-details', label: 'Personal details' }, { id: 'profile-photo', label: 'Profile photo' },
+          { id: 'contact-details', label: 'Contact details' }, { id: 'emergency-contact', label: 'Emergency contact' },
+          ...(hasFlyingRole ? [{ id: 'aviation-credentials', label: 'Aviation & medicals' }, { id: 'licences', label: 'Pilot licences' }, { id: 'endorsements', label: 'Endorsements' }] : []),
+        ]}>
+          <section ref={personalDetailsSectionRef} id="account-personal-details" data-student-section="personal-details" tabIndex={-1} className={infoSectionClass('personal-details')}>
             <h3 className="text-lg font-medium text-gray-900">Personal Details</h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {renderProfileField({ label: 'Name', field: 'name' })}
               {renderProfileField({ label: 'Email', field: 'email', type: 'email' })}
-              {renderProfileField({ label: 'Birthdate', field: 'birthdate', type: 'date' })}
+              {renderProfileField({ label: 'Date of birth', field: 'birthdate', type: 'date' })}
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Preferred Aircraft</label>
-                <SearchableSelect
+                <label htmlFor="my-info-aircraft" className="block text-sm font-medium text-gray-700 mb-2">Preferred Aircraft</label>
+                <SearchableSelect id="my-info-aircraft"
                   value={profileForm.preferredAircraftId}
                   onChange={event => updateProfile('preferredAircraftId', event.target.value)}
                   disabled={!canEdit}
                   className={inputClass}
                 >
                   <option value="">Use first available aircraft</option>
-                  {aircraft.filter(a => !a.isArchived).map(a => (
-                    <option key={a.id} value={a.id}>{a.registration} - {a.make} {a.model}</option>
+                  {profileForm.preferredAircraftId && !aircraft.some(a => a.id === profileForm.preferredAircraftId) && <option value={profileForm.preferredAircraftId}>Saved aircraft (unavailable)</option>}
+                  {aircraft.filter(a => !a.isArchived || a.id === profileForm.preferredAircraftId).map(a => (
+                    <option key={a.id} value={a.id}>{a.registration} - {a.make} {a.model}{a.isArchived ? " (archived)" : ""}</option>
                   ))}
                 </SearchableSelect>
               </div>
@@ -1247,23 +1259,57 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
             <p className="text-xs text-gray-500">The new email will need to be verified and will replace your login email once verified.</p>
           </section>
 
-          <section ref={profilePhotoSectionRef} id="account-profile-photo" tabIndex={-1} className={infoSectionClass('profile-photo')}>
-            <ImageSetting
-              label="Profile photo"
-              description="Shown in the header, member directory and your profile. Choose a clear, appropriate photo; originals up to 15 MB are saved as an optimised 512px image."
-              preview={avatarPreview || profileForm.avatarUrl}
-              file={avatarFile}
-              inputRef={avatarInputRef}
-              onChoose={file => handleImageChange(file, 'avatar')}
-              onRemove={removeAvatar}
-              shape="avatar"
-            />
+          <section ref={profilePhotoSectionRef} id="account-profile-photo" data-student-section="profile-photo" tabIndex={-1} className={infoSectionClass('profile-photo')}>
+            {renderImageSetting({
+    label: "Profile photo",
+    description: "Shown in the header, member directory and your profile. Choose a clear, appropriate photo; originals up to 15 MB are saved as an optimised 512px image.",
+    preview: avatarPreview || profileForm.avatarUrl,
+    file: avatarFile,
+    inputRef: avatarInputRef,
+    onChoose: file => handleImageChange(file, 'avatar'),
+    onRemove: removeAvatar,
+    shape: "avatar"
+})}
+          </section>
+
+          <section ref={contactDetailsSectionRef} id="account-contact-details" data-student-section="contact-details" tabIndex={-1} className={infoSectionClass('contact-details')}>
+            <h3 className="text-lg font-medium text-gray-900 flex items-center">
+              <Phone className="h-5 w-5 mr-2 text-blue-600" />
+              Contact Details
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-4">
+              {renderProfileField({ label: 'Mobile', field: 'mobile', type: 'tel' })}
+              {renderProfileField({ label: 'Home Number', field: 'homePhone', type: 'tel' })}
+              {renderProfileField({ label: 'Work Number', field: 'workPhone', type: 'tel' })}
+            </div>
+            <div>
+              <label htmlFor="my-info-address" className="block text-sm font-medium text-gray-700 mb-2">Address</label>
+              <textarea id="my-info-address"
+                value={profileForm.address}
+                onChange={event => updateProfile('address', event.target.value)}
+                disabled={!canEdit}
+                rows={3}
+                className={`${inputClass} resize-none`}
+              />
+            </div>
+          </section>
+
+          <section ref={emergencyContactSectionRef} id="account-emergency-contact" data-student-section="emergency-contact" tabIndex={-1} className={infoSectionClass('emergency-contact')}>
+            <h3 className="text-lg font-medium text-gray-900 flex items-center">
+              <Shield className="h-5 w-5 mr-2 text-blue-600" />
+              Emergency Contact
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-4">
+              {renderProfileField({ label: 'Contact Name', field: 'emergencyName' })}
+              {renderProfileField({ label: 'Contact Phone', field: 'emergencyPhone', type: 'tel' })}
+              {renderProfileField({ label: 'Relationship', field: 'emergencyRelationship' })}
+            </div>
           </section>
 
           {hasFlyingRole && (
-            <section ref={aviationCredentialsSectionRef} id="account-aviation-credentials" tabIndex={-1} className={infoSectionClass('aviation-credentials')}>
+            <section ref={aviationCredentialsSectionRef} id="account-aviation-credentials" data-student-section="aviation-credentials" tabIndex={-1} className={infoSectionClass('aviation-credentials')}>
               <h3 className="text-lg font-medium text-gray-900">Aviation Credentials</h3>
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {renderProfileField({ label: 'RAAus Number', field: 'raausId' })}
                 {renderProfileField({ label: 'RAAus Expiry', field: 'raausExpiry', type: 'date' })}
                 {renderProfileField({ label: 'CASA ARN Number', field: 'casaId' })}
@@ -1275,47 +1321,13 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
                   {renderProfileField({ label: 'Last CASA AFR date', field: 'lastCasaAfrDate', type: 'date' })}
                   <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">A CASA aeroplane flight review renews both CASA AFR and RAAus BFR currency.</p>
                 </div>
-                {user?.id && <div className="md:col-span-2"><MedicalRecordsPanel userId={user.id} dateOfBirth={profileForm.birthdate ? new Date(`${profileForm.birthdate}T00:00:00`) : undefined} canEdit={canEdit}/></div>}
+                {user?.id && <div className="sm:col-span-2"><MedicalRecordsPanel userId={user.id} dateOfBirth={profileForm.birthdate ? new Date(`${profileForm.birthdate}T00:00:00`) : undefined} canEdit={canEdit}/></div>}
               </div>
             </section>
           )}
 
-          <section ref={contactDetailsSectionRef} id="account-contact-details" tabIndex={-1} className={infoSectionClass('contact-details')}>
-            <h3 className="text-lg font-medium text-gray-900 flex items-center">
-              <Phone className="h-5 w-5 mr-2 text-blue-600" />
-              Contact Details
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {renderProfileField({ label: 'Mobile', field: 'mobile', type: 'tel' })}
-              {renderProfileField({ label: 'Home Number', field: 'homePhone', type: 'tel' })}
-              {renderProfileField({ label: 'Work Number', field: 'workPhone', type: 'tel' })}
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">Address</label>
-              <textarea
-                value={profileForm.address}
-                onChange={event => updateProfile('address', event.target.value)}
-                disabled={!canEdit}
-                rows={3}
-                className={`${inputClass} resize-none`}
-              />
-            </div>
-          </section>
-
-          <section ref={emergencyContactSectionRef} id="account-emergency-contact" tabIndex={-1} className={infoSectionClass('emergency-contact')}>
-            <h3 className="text-lg font-medium text-gray-900 flex items-center">
-              <Shield className="h-5 w-5 mr-2 text-blue-600" />
-              Emergency Contact
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {renderProfileField({ label: 'Contact Name', field: 'emergencyName' })}
-              {renderProfileField({ label: 'Contact Phone', field: 'emergencyPhone', type: 'tel' })}
-              {renderProfileField({ label: 'Relationship', field: 'emergencyRelationship' })}
-            </div>
-          </section>
-
           {hasFlyingRole && (
-            <section ref={licencesSectionRef} id="account-licences" tabIndex={-1} className={infoSectionClass('licences')}>
+            <section ref={licencesSectionRef} id="account-licences" data-student-section="licences" tabIndex={-1} className={infoSectionClass('licences')}>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h3 className="text-lg font-medium text-gray-900">Pilot licences</h3>
@@ -1397,7 +1409,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                         <label className="block">
                           <span className="mb-2 block text-sm font-medium text-gray-700">Licence</span>
                           <SearchableSelect value={licence.type} onChange={event => updatePendingLicence(licence.localId, 'type', event.target.value)} disabled={!canEdit} className={inputClass}>
@@ -1444,22 +1456,13 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
           )}
 
           {hasFlyingRole && (
-            <section ref={endorsementsSectionRef} id="account-endorsements" tabIndex={-1} className={infoSectionClass('endorsements')}>
+            <section ref={endorsementsSectionRef} id="account-endorsements" data-student-section="endorsements" tabIndex={-1} className={infoSectionClass('endorsements')}>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h3 className="text-lg font-medium text-gray-900">Endorsements</h3>
-                  <p className="text-sm text-gray-500">Upload your endorsement proof here and it will also appear in your Documents tab.</p>
+                  <p className="text-sm text-gray-500">Select the endorsements you already hold. Licence and medical evidence is managed separately.</p>
                 </div>
-                {canEdit && (
-                  <button
-                    type="button"
-                    onClick={addPendingEndorsement}
-                    className="inline-flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Add endorsement
-                  </button>
-                )}
+
               </div>
 
               <div className="rounded-lg border border-gray-200 bg-white p-4">
@@ -1471,7 +1474,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
                     {existingEndorsements.map(endorsement => (
                       <div key={endorsement.id} className="rounded-md border border-gray-200 bg-gray-50 px-3 py-3">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-medium text-gray-900">{endorsement.type}</span>
+                          <span className="text-sm font-medium text-gray-900">{endorsementDisplayName(endorsement.type)}</span>
                           <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${endorsement.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-700'}`}>
                             {endorsement.isActive ? 'Active' : 'Inactive'}
                           </span>
@@ -1486,13 +1489,23 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
                 )}
               </div>
 
+              <EndorsementPicker
+                options={trainingSettings.endorsementTypes}
+                licences={[...existingLicences, ...pendingLicences]}
+                selected={pendingEndorsements.map(item => item.type)}
+                existing={existingEndorsements.filter(item => item.isActive).map(item => item.type)}
+                disabled={!canEdit}
+                onToggle={togglePendingEndorsement}
+              />
+
               {pendingEndorsements.length > 0 && (
                 <div className="space-y-4">
                   {pendingEndorsements.map(endorsement => (
-                    <div key={endorsement.localId} className="rounded-lg border border-blue-200 bg-blue-50/40 p-4">
+                    <details key={endorsement.localId} className="rounded-lg border border-blue-200 bg-blue-50/40 p-4">
+                      <summary className="cursor-pointer text-sm font-medium text-gray-900">{endorsementDisplayName(endorsement.type)} — optional dates and details</summary>
                       <div className="mb-4 flex items-center justify-between gap-3">
                         <div>
-                          <h4 className="text-sm font-semibold text-gray-900">New endorsement</h4>
+                          <h4 className="text-sm font-semibold text-gray-900">{endorsementDisplayName(endorsement.type)}</h4>
                           <p className="text-xs text-gray-500">This will be saved when you save your account settings.</p>
                         </div>
                         <button
@@ -1506,21 +1519,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                        <div>
-                          <label className="mb-2 block text-sm font-medium text-gray-700">Endorsement</label>
-                          <SearchableSelect
-                            value={endorsement.type}
-                            onChange={event => updatePendingEndorsement(endorsement.localId, 'type', event.target.value)}
-                            disabled={!canEdit}
-                            className={inputClass}
-                          >
-                            <option value="">Select endorsement</option>
-                            {trainingSettings.endorsementTypes.map(type => (
-                              <option key={type} value={type}>{type}</option>
-                            ))}
-                          </SearchableSelect>
-                        </div>
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div>
                           <label className="mb-2 block text-sm font-medium text-gray-700">Issue date (optional)</label>
                           <input
@@ -1553,26 +1552,14 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
                         </label>
                       </div>
 
-                      <div className="mt-4 rounded-md border border-dashed border-gray-300 bg-white p-4">
-                        <label className="mb-2 block text-sm font-medium text-gray-700">Proof of endorsement</label>
-                        <input
-                          type="file"
-                          onChange={event => updatePendingEndorsement(endorsement.localId, 'proofFile', event.target.files?.[0] || null)}
-                          disabled={!canEdit}
-                          className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-blue-600 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-blue-700"
-                        />
-                        <div className="mt-2 flex items-center gap-2 text-xs text-gray-500">
-                          <FileUp className="h-3.5 w-3.5" />
-                          {endorsement.proofFile ? `${endorsement.proofFile.name} will be saved into Documents` : 'Upload the certificate, logbook extract or other proof document'}
-                        </div>
-                      </div>
-                    </div>
+
+                    </details>
                   ))}
                 </div>
               )}
             </section>
           )}
-        </div>
+        </ProfileInfoSections>
       )}
 
       {selectedTab === 'security' && (
@@ -1720,15 +1707,17 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
             </div>
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            {hasStaffRole && <Toggle field="maintenance_alerts" label="Maintenance alerts" description="Receive aircraft maintenance and defect-related in-app alerts." />}
-            <div className="rounded-md border border-gray-200 bg-gray-50 p-3" aria-disabled="true">
-              <p className="text-sm font-medium text-gray-700">Email and SMS notifications</p>
-              <p className="mt-0.5 text-xs text-gray-500">General email and SMS delivery providers are not installed, so there is nothing to opt into yet.</p>
-            </div>
-            <div className="rounded-md border border-gray-200 bg-gray-50 p-3" aria-disabled="true">
-              <p className="text-sm font-medium text-gray-700">Timed booking and currency reminders</p>
-              <p className="mt-0.5 text-xs text-gray-500">Scheduled reminder jobs are not installed. Booking and safety status remain visible in their normal CRM screens.</p>
-            </div>
+            {hasStaffRole && renderToggle({
+    field: "maintenance_alerts",
+    label: "Maintenance alerts",
+    description: "Receive aircraft maintenance and defect-related in-app alerts."
+})}
+            {renderToggle({
+    field: "booking_email_opt_in",
+    label: "Email me about my bookings",
+    description: "Send booking confirmations and a day-before reminder when I’m the booked pilot or instructor."
+})}
+            <CredentialReminderSettings userId={user?.id} />
           </div>
         </section>
       )}
@@ -1737,28 +1726,32 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
         <section className="space-y-4">
           <h3 className="text-lg font-medium text-gray-900">Appearance</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <Select field="theme" label="Theme">
+            {renderSelect({
+    field: "theme",
+    label: "Theme",
+    children: <>
               {preferenceForm.theme === 'semi-dark' && <option value="semi-dark" hidden>Dark</option>}
               <option value="light">Light</option>
               <option value="dark">Dark</option>
               <option value="day-night">Day/Night</option>
               <option value="auto">Auto (System)</option>
-            </Select>
+            </>
+})}
             <div className="rounded-md border border-gray-200 bg-gray-50 p-3" aria-disabled="true">
               <p className="text-sm font-medium text-gray-700">Compact view</p>
               <p className="mt-0.5 text-xs text-gray-500">A compact layout is not available in the current responsive interface.</p>
             </div>
           </div>
           <div className="space-y-3">
-            <ImageSetting
-              label="Cover photo"
-              description="Shown across the top of your profile page. Saved as an optimized 1600 x 600 WebP."
-              preview={coverPreview || profileForm.coverUrl}
-              file={coverFile}
-              inputRef={coverInputRef}
-              onChoose={file => handleImageChange(file, 'cover')}
-              onRemove={removeCover}
-            />
+            {renderImageSetting({
+    label: "Cover photo",
+    description: "Shown across the top of your profile page. Saved as an optimized 1600 x 600 WebP.",
+    preview: coverPreview || profileForm.coverUrl,
+    file: coverFile,
+    inputRef: coverInputRef,
+    onChoose: file => handleImageChange(file, 'cover'),
+    onRemove: removeCover
+})}
           </div>
           <div className="grid gap-4 rounded-lg border border-gray-200 bg-white p-4 md:grid-cols-[1fr_220px] md:items-center">
             <div className="space-y-4">
@@ -1807,9 +1800,21 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
         <section className="space-y-4">
           <h3 className="text-lg font-medium text-gray-900">Portal Dashboard</h3>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            <Toggle field="show_progress_dashboard" label="Training progress" description="Show training progress summaries on your dashboard." />
-            <Toggle field="show_upcoming_bookings" label="Upcoming bookings" description="Show your upcoming bookings on your dashboard." />
-            <Toggle field="show_recent_activity" label="Recent activity" description="Show recent training, booking and account activity." />
+            {renderToggle({
+    field: "show_progress_dashboard",
+    label: "Training progress",
+    description: "Show training progress summaries on your dashboard."
+})}
+            {renderToggle({
+    field: "show_upcoming_bookings",
+    label: "Upcoming bookings",
+    description: "Show your upcoming bookings on your dashboard."
+})}
+            {renderToggle({
+    field: "show_recent_activity",
+    label: "Recent activity",
+    description: "Show recent training, booking and account activity."
+})}
           </div>
         </section>
       )}

@@ -1,4 +1,5 @@
-import React, { lazy, Suspense, useEffect, useMemo } from "react";
+import { lazyWithRecovery as lazy } from '../../lib/lazyWithRecovery';
+import React, { Suspense, useEffect, useMemo } from "react";
 import { BookOpenCheck, ClipboardCheck, ShieldCheck } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";

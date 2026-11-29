@@ -29,3 +29,14 @@ test('prefix matching is case and accent insensitive without becoming a contains
   assert.deepEqual(filterSelectOptionsByPrefix(accented, 'e').map(option => option.label), ['Échuca']);
   assert.deepEqual(filterSelectOptionsByPrefix(options, 'in').map(option => option.label), []);
 });
+
+test('member selectors also match email and phone without changing the selected identity', () => {
+  const members = [
+    { value: 'taran', label: 'Taran Rizk', searchTerms: ['taran@example.test', '0400123456'] },
+    { value: 'tim', label: 'Tim Pryse', searchTerms: ['tim@example.test', '0499123456'] },
+  ];
+  assert.deepEqual(filterSelectOptionsByPrefix(members, '0400').map(o => o.value), ['taran']);
+  assert.deepEqual(filterSelectOptionsByPrefix(members, 'TIM@').map(o => o.value), ['tim']);
+  assert.deepEqual(filterSelectOptionsByPrefix(members, 'Tara').map(o => o.value), ['taran']);
+  assert.deepEqual(filterSelectOptionsByPrefix(members, 'no match'), []);
+});

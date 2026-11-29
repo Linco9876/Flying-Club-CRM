@@ -1,3 +1,4 @@
+import { billingActionsEnabled } from '../_shared/billingActions.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
@@ -70,7 +71,10 @@ Deno.serve(async (req: Request) => {
         Deno.env.get("XERO_TOKEN_ENCRYPTION_KEY"),
     );
 
-    return json(deriveFinancialProviderCapabilities({
+    const { data: flightControls, error: flightControlsError } = await adminClient.from("financial_operation_controls").select("flight_invoicing_enabled,flight_prepaid_allocation_enabled").eq("id",true).single();
+    if (flightControlsError) throw flightControlsError;
+    return json({ ...deriveFinancialProviderCapabilities({
+      billingActionsEnabled: await billingActionsEnabled(adminClient),
       stripeAccountId: stripeConnection?.stripe_user_id,
       stripeConfigured: Boolean(
         activeStripeSecrets.secretKey &&
@@ -87,7 +91,7 @@ Deno.serve(async (req: Request) => {
       xeroConfigured,
       xeroPostingEnabled: Boolean(xeroConnection?.posting_enabled),
       xeroConnectionMode: xeroConnection?.connection_mode || "disconnected",
-    }));
+    }), flightInvoicingEnabled: flightControls.flight_invoicing_enabled === true, flightPrepaidAllocationEnabled: flightControls.flight_prepaid_allocation_enabled === true });
   } catch (error) {
     console.error("financial-provider-status error:", error);
     return json({

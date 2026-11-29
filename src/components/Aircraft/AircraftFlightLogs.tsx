@@ -1,4 +1,10 @@
+import { validDateTimeRange } from '../../utils/logDateTime';
+import { flightLogPerson } from '../../utils/flightLogPerson';
+import { toLogbookDateKey } from '../../utils/logbookEntries';
+import { loadPagedQuery } from '../../utils/trainingRecordQueries';
+import { loadBatchedQuery } from '../../utils/trainingRecordQueries';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { BookingHistoryButton } from '../Bookings/BookingHistoryButton';
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Plane, ArrowLeft, Calendar, Pencil, Trash2, X } from 'lucide-react';
@@ -17,6 +23,7 @@ import {
 } from '../../utils/flightTimeAllocation';
 
 interface FlightLog {
+  aircraft_levy_snapshot: import('../../utils/aircraftLevies').AircraftLevy[];
   id: string;
   booking_id: string | null;
   aircraft_id: string;
@@ -47,6 +54,7 @@ interface FlightLog {
   maintenance_notes: string | null;
   created_at: string;
   student_name: string;
+  student_profile_id: string | null;
   instructor_name: string | null;
   xero_linked: boolean;
   total_cost: number | null;
@@ -80,7 +88,7 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedMonth, setSelectedMonth] = useState<string>(
-    new Date().toISOString().slice(0, 7)
+    toLogbookDateKey(new Date().toISOString()).slice(0, 7)
   );
   const [actionLog, setActionLog] = useState<FlightLog | null>(null);
   const [editingLog, setEditingLog] = useState<FlightLog | null>(null);
@@ -96,11 +104,12 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
       setLoading(true);
       setError(null);
 
-      const { data: logsData, error: logsError } = await supabase
+      const { data: logsData, error: logsError } = await loadPagedQuery((from, to) => supabase
         .from('flight_logs')
-        .select('id,booking_id,aircraft_id,student_id,instructor_id,start_time,end_time,start_tach,end_tach,flight_duration,dual_time,solo_time,landings,observations,hobbs_start,hobbs_end,fuel_start,fuel_end,fuel_added,fuel_type,oil_start,oil_end,oil_added,aircraft_condition,maintenance_notes,created_at,passengers')
+        .select('id,booking_id,aircraft_id,student_id,instructor_id,start_time,end_time,start_tach,end_tach,flight_duration,dual_time,solo_time,landings,observations,hobbs_start,hobbs_end,fuel_start,fuel_end,fuel_added,fuel_type,oil_start,oil_end,oil_added,aircraft_condition,maintenance_notes,created_at,passengers,booking:booking_id(is_guest_booking,guest_name,casual_contact:casual_contact_id(name))')
         .eq('aircraft_id', aircraftId)
-        .order('created_at', { ascending: false });
+        .order('start_time', { ascending: false })
+        .order('id', { ascending: false }).range(from, to));
 
       if (logsError) throw logsError;
 
@@ -113,13 +122,14 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
 
       const allUserIds = [...new Set([...studentIds, ...instructorIds])];
 
-      const { data: usersData } = allUserIds.length > 0
-        ? await supabase
+      const { data: usersData, error: usersError } = allUserIds.length > 0
+        ? await loadBatchedQuery(allUserIds, (batchIds, from, to) => supabase
           .from('users')
           .select('id, name, xero_contact_id')
-          .in('id', allUserIds)
-        : { data: [] };
+          .in('id', batchIds).order('id').range(from, to))
+        : { data: [], error: null };
 
+      if (usersError) throw usersError;
       const usersMap = new Map(usersData?.map(u => [u.id, u.name]) || []);
       const xeroLinkedStudentIds = new Set(
         (usersData || [])
@@ -127,11 +137,11 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
           .map(userRow => userRow.id)
       );
       const { data: financialRows, error: financialRowsError } = xeroLinkedStudentIds.size > 0
-        ? await supabase
+        ? await loadBatchedQuery([...xeroLinkedStudentIds], (batchIds, from, to) => supabase
             .from('flight_logs')
-            .select('id,payment_type,flight_type_id,calculated_cost')
-            .in('student_id', [...xeroLinkedStudentIds])
-            .eq('aircraft_id', aircraftId)
+            .select('id,payment_type,flight_type_id,calculated_cost,aircraft_levy_snapshot')
+            .in('student_id', batchIds)
+            .eq('aircraft_id', aircraftId).order('id').range(from, to))
         : { data: [], error: null };
       if (financialRowsError) throw financialRowsError;
       const financialByLog = new Map((financialRows || []).map(row => [row.id, row]));
@@ -169,6 +179,7 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
 
         return {
           id: log.id,
+          aircraft_levy_snapshot: financial?.aircraft_levy_snapshot || [],
           booking_id: log.booking_id,
           aircraft_id: log.aircraft_id,
           student_id: log.student_id,
@@ -197,7 +208,8 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
           aircraft_condition: log.aircraft_condition,
           maintenance_notes: log.maintenance_notes,
           created_at: log.created_at,
-          student_name: usersMap.get(log.student_id) || 'Unknown',
+          student_name: flightLogPerson(log, {id:log.student_id,name:usersMap.get(log.student_id)}).name,
+          student_profile_id: flightLogPerson(log, {id:log.student_id,name:usersMap.get(log.student_id)}).id,
           instructor_name: log.instructor_id ? usersMap.get(log.instructor_id) || 'Unknown' : null,
           xero_linked: xeroLinked,
           total_cost: calculatedCost
@@ -221,7 +233,7 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
     if (flightLogs.length === 0) return;
 
     const months = Array.from(
-      new Set(flightLogs.map(log => new Date(log.start_time).toISOString().slice(0, 7)))
+      new Set(flightLogs.map(log => toLogbookDateKey(log.start_time).slice(0, 7)))
     ).sort().reverse();
 
     if (!months.includes(selectedMonth)) {
@@ -332,6 +344,10 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
   const handleSaveLog = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingLog || !editForm) return;
+    if (!validDateTimeRange(editForm.start_time, editForm.end_time)) {
+      toast.error('Enter valid start and end times, with the end after the start');
+      return;
+    }
 
     const startTach = parseFloat(editForm.start_tach);
     const endTach = parseFloat(editForm.end_tach);
@@ -406,6 +422,7 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
       : { data: null };
     const recalculatedCost = calculateFlightCost({
       rate: rate ? {
+        levies: editingLog.aircraft_levy_snapshot,
         chargeType: rate.charge_type,
         soloRate: parseFloat(rate.solo_rate || 0),
         dualRate: parseFloat(rate.dual_rate || 0),
@@ -534,8 +551,7 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
   }
 
   const filteredLogs = flightLogs.filter(log => {
-    const logDate = new Date(log.start_time);
-    const logMonth = logDate.toISOString().slice(0, 7);
+    const logMonth = toLogbookDateKey(log.start_time).slice(0, 7);
     return logMonth === selectedMonth;
   });
 
@@ -545,7 +561,7 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
 
   const availableMonths = Array.from(
     new Set(
-      flightLogs.map(log => new Date(log.start_time).toISOString().slice(0, 7))
+      flightLogs.map(log => toLogbookDateKey(log.start_time).slice(0, 7))
     )
   ).sort().reverse();
 
@@ -648,14 +664,18 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
                       </td>
                       <td className="px-3 py-2 align-top">
                         <div className="font-medium text-gray-900">
-                          <StudentFileLink studentId={log.student_id} name={log.student_name} />
+                          <StudentFileLink studentId={log.student_profile_id} name={log.student_name} />
                         </div>
                         <div className="mt-0.5 text-xs text-gray-500">
                           {log.instructor_name ? log.instructor_name : 'Solo / no instructor'}
                         </div>
                       </td>
                       <td className="px-3 py-2 align-top">
-                        <div className="font-medium text-gray-900">{log.flight_type_name || log.payment_type || 'Unknown flight'}</div>
+                        <div className="font-medium text-gray-900">{log.flight_type_name || (
+                          log.dual_time > 0 && log.solo_time > 0 ? 'Dual / solo flight'
+                            : log.dual_time > 0 ? 'Dual flight'
+                            : log.solo_time > 0 ? 'Solo flight' : 'Flight'
+                        )}</div>
                         <div className="mt-1 flex flex-wrap gap-1.5">
                           <span className="rounded bg-blue-50 px-1.5 py-0.5 text-xs font-medium text-blue-700">
                             {log.flight_duration.toFixed(1)} hr
@@ -740,7 +760,7 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
                 {new Date(actionLog.start_time).toLocaleDateString('en-GB')} flight log
               </p>
               <p className="text-xs text-gray-500">
-                <StudentFileLink studentId={actionLog.student_id} name={actionLog.student_name} />
+                <StudentFileLink studentId={actionLog.student_profile_id} name={actionLog.student_name} />
                 {actionLog.instructor_name ? ` / ${actionLog.instructor_name}` : ''}
               </p>
             </div>
@@ -773,8 +793,9 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
             <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
               <div>
                 <h2 className="text-lg font-semibold text-gray-900">Edit Flight Log</h2>
+                <BookingHistoryButton bookingId={editingLog.booking_id} flightLogId={editingLog.id} />
                 <p className="text-sm text-gray-500">
-                  {aircraft.registration} · <StudentFileLink studentId={editingLog.student_id} name={editingLog.student_name} />
+                  {aircraft.registration} · <StudentFileLink studentId={editingLog.student_profile_id} name={editingLog.student_name} />
                 </p>
               </div>
               <button

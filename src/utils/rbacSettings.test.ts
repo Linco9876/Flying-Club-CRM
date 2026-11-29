@@ -62,3 +62,11 @@ test('an admin secondary role retains full access', () => {
   assert.ok(visibleIds.includes('integrations'));
   assert.equal(canEditSettingsSection(mixedRole, 'integrations'), true);
 });
+
+test('CFI-only accounts and legacy senior flags can manage their own roster', () => {
+  for (const member of [userWithRoles('cfi'), { ...userWithRoles('pilot'), isSeniorInstructor: true } as User]) {
+    assert.ok(getAuthorizedSettingsSections(member).some(section => section.id === 'roster'));
+    assert.equal(canEditSettingsSection(member, 'roster'), true);
+    assert.equal(canEditSettingsSection(member, 'organisation'), false);
+  }
+});

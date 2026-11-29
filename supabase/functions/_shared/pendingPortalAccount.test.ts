@@ -126,3 +126,8 @@ Deno.test("silent accounts receive unique high-entropy passwords that are never 
   assert(/[^a-zA-Z0-9]/.test(first));
   assertNotEquals(first, second);
 });
+
+Deno.test("welcome continuation preserves only the fixed welcome flag", () => {
+ assertEquals(resolvePendingAccountRedirect("https://portal.example.com/reset-password?welcome=1&next=https://evil.example#token","https://portal.example.com"),"https://portal.example.com/reset-password?welcome=1");
+ assertEquals(resolvePendingAccountRedirect("https://evil.example/reset-password?welcome=1","https://portal.example.com"),"https://portal.example.com/reset-password");
+});

@@ -1,0 +1,1 @@
+import React from 'react';import{createRoot}from'react-dom/client';import{Toaster}from'react-hot-toast';import{PaymentReconciliation}from'../../src/components/Billing/PaymentReconciliation';import'../../src/index.css';createRoot(document.getElementById('root')!).render(<><Toaster/><PaymentReconciliation/></>);

@@ -1,7 +1,8 @@
+import { AircraftLeviesPanel } from './AircraftLeviesPanel';
 import { isPrivateAircraft } from '../../utils/privateAircraft';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, Calendar, Download, FileText, Loader2, Plane, Plus, Save, Settings, Trash2, Upload, Wrench } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { AircraftFlightLogs } from './AircraftFlightLogs';
@@ -13,7 +14,7 @@ import { useMaintenanceMilestones, MaintenanceCompletion } from '../../hooks/use
 import { useUsers } from '../../hooks/useUsers';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
-import { hasAnyRole } from '../../utils/rbac';
+import { can, hasAnyRole, getUserRoles } from '../../utils/rbac';
 import { getAircraftIconSrc } from '../../utils/aircraftIcons';
 import { useLatestEffect } from '../../hooks/useLatestEffect';
 
@@ -47,9 +48,15 @@ export const AircraftProfilePage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isAdmin = hasAnyRole(user, ['admin']);
-  const isStudentOrPilot = hasAnyRole(user, ['student', 'pilot']) && !hasAnyRole(user, ['admin', 'instructor', 'senior_instructor']);
+  const isStudentOrPilot = !can(user, 'view-maintenance');
   const canManageAircraft = hasAnyRole(user, ['admin', 'instructor', 'senior_instructor']);
-  const [activeTab, setActiveTab] = useState<AircraftProfileTab>('documents');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const validTabs: AircraftProfileTab[] = ['documents', 'defects', 'flight-log', 'milestones', 'bookings', 'pricing'];
+  const activeTab: AircraftProfileTab = validTabs.includes(requestedTab as AircraftProfileTab)
+    && (!isStudentOrPilot || !['flight-log', 'milestones'].includes(requestedTab || ''))
+    ? requestedTab as AircraftProfileTab : 'documents';
+  const setActiveTab = (tab: AircraftProfileTab) => setSearchParams(previous => { const next = new URLSearchParams(previous); next.set('tab', tab); return next; }, { replace: true });
   const bookingsTabActive = activeTab === 'bookings';
   const pricingTabActive = activeTab === 'pricing';
   const maintenanceTabActive = !isStudentOrPilot && activeTab === 'milestones';
@@ -57,7 +64,7 @@ export const AircraftProfilePage: React.FC = () => {
   const { bookings, loading: bookingsLoading } = useBookings(bookingsTabActive);
   const { users } = useUsers(bookingsTabActive);
   const { milestones, loading: milestonesLoading } = useMaintenanceMilestones({ enabled: maintenanceTabActive });
-  const { rates, loading: ratesLoading, upsertRate, deleteRate } = useAircraftRates(aircraftId, pricingTabActive);
+  const { rates, loading: ratesLoading, upsertRate, deleteRate, refetch: refetchRates, error: ratesError } = useAircraftRates(aircraftId, pricingTabActive);
   const { flightTypes, paymentMethods } = useBillingSettings({ enabled: pricingTabActive });
   const [documents, setDocuments] = useState<AircraftDocument[]>([]);
   const [documentsLoading, setDocumentsLoading] = useState(false);
@@ -273,7 +280,7 @@ export const AircraftProfilePage: React.FC = () => {
     { id: 'documents', label: 'Documents', icon: <FileText className="h-4 w-4" /> },
     { id: 'defects', label: 'Defects', icon: <AlertTriangle className="h-4 w-4" /> },
     { id: 'flight-log', label: 'Flight Log', icon: <Plane className="h-4 w-4" /> },
-    { id: 'milestones', label: 'Milestones', icon: <Wrench className="h-4 w-4" /> },
+    { id: 'milestones', label: 'Maintenance', icon: <Wrench className="h-4 w-4" /> },
     { id: 'bookings', label: 'Bookings', icon: <Calendar className="h-4 w-4" /> },
     { id: 'pricing', label: 'Pricing', icon: <Settings className="h-4 w-4" /> },
   ];
@@ -317,7 +324,7 @@ export const AircraftProfilePage: React.FC = () => {
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-7">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 [&>div]:min-w-0 [&>button]:min-w-0 [&_p]:break-words">
         <div className="rounded-lg border border-gray-200 bg-white p-4">
           <p className="text-xs font-semibold uppercase text-gray-500">Type</p>
           <p className="mt-1 text-lg font-semibold text-gray-900 capitalize">{selectedAircraft.type.replace('-', ' ')}</p>
@@ -339,22 +346,23 @@ export const AircraftProfilePage: React.FC = () => {
           <p className="mt-1 text-lg font-semibold text-gray-900">{selectedAircraft.defects.length}</p>
         </div>
         {!isStudentOrPilot && (
-          <div className="rounded-lg border border-gray-200 bg-white p-4">
+          <button type="button" onClick={() => setActiveTab('milestones')} className="rounded-lg border border-gray-200 bg-white p-4 text-left hover:border-blue-400">
             <p className="text-xs font-semibold uppercase text-gray-500">Milestones</p>
-            <p className="mt-1 text-lg font-semibold text-gray-900">{aircraftMilestones.length}</p>
-          </div>
+            <p className="mt-1 text-lg font-semibold text-gray-900">{maintenanceTabActive ? aircraftMilestones.length : 'Open maintenance'}</p>
+          </button>
         )}
-        <div className="rounded-lg border border-gray-200 bg-white p-4">
+        <button type="button" onClick={() => setActiveTab('bookings')} className="rounded-lg border border-gray-200 bg-white p-4 text-left hover:border-blue-400">
           <p className="text-xs font-semibold uppercase text-gray-500">Bookings</p>
-          <p className="mt-1 text-lg font-semibold text-gray-900">{aircraftBookings.length}</p>
-        </div>
+          <p className="mt-1 text-lg font-semibold text-gray-900">{bookingsTabActive ? aircraftBookings.length : 'Open bookings'}</p>
+        </button>
       </div>
 
       <div className="app-tab-scroller">
-        <nav className="app-tab-list">
+        <nav className="app-tab-list" aria-label="Aircraft sections">
           {tabs.map(tab => (
             <button
               key={tab.id}
+              aria-current={activeTab === tab.id ? 'page' : undefined}
               onClick={() => setActiveTab(tab.id)}
               className={`app-tab-button ${
                 activeTab === tab.id ? 'app-tab-button-active' : ''
@@ -679,10 +687,12 @@ export const AircraftProfilePage: React.FC = () => {
 
       {activeTab === 'pricing' && (
         <div className="space-y-4">
+          <AircraftLeviesPanel aircraftId={aircraftId!} canEdit={isAdmin} flightTypes={flightTypes} onChanged={() => void refetchRates()}/>
+          {ratesError && <p role="alert" className="rounded-lg bg-red-50 p-4 text-red-800">{ratesError}<button className="ml-2 underline" onClick={() => void refetchRates()}>Retry</button></p>}
           <div className="rounded-lg border border-gray-200 bg-white p-5">
             <h2 className="text-lg font-semibold text-gray-900">Aircraft Pricing</h2>
             <p className="text-sm text-gray-500">
-              {isAdmin ? 'Define the aircraft price per Payment Type.' : 'Current aircraft pricing by Payment Type.'} All rates and surcharges include GST.
+              {isAdmin ? 'Define the aircraft price per Payment Type.' : 'Aircraft rates by payment type; temporary levies above are additional.'} All rates and surcharges include GST.
             </p>
           </div>
           <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
@@ -690,7 +700,7 @@ export const AircraftProfilePage: React.FC = () => {
               <div className="p-6 text-sm text-gray-500">Loading pricing...</div>
             ) : (
               <div className="divide-y divide-gray-100">
-                {flightTypes.filter(flightType => flightType.active).map(flightType => {
+                {flightTypes.filter(flightType => flightType.active && (isAdmin || !flightType.allowedRoles.length || flightType.allowedRoles.some(role => getUserRoles(user).includes(role))) && (isAdmin || rates.some(r => r.flightTypeId === flightType.id && r.chargeType !== 'not_used'))).map(flightType => {
                   const rate = rates.find(item => item.flightTypeId === flightType.id);
                   return (
                     <RateRow
@@ -766,9 +776,10 @@ const RateRow: React.FC<RateRowProps> = ({ flightTypeName, rate, disabled, payme
         </div>
         {rate ? (
           <>
-            <div><p className="text-xs text-gray-500">Charge basis</p><p className="text-sm font-medium capitalize text-gray-900">{rate.chargeType.replace('_', ' ')}</p></div>
+            <div><p className="text-xs text-gray-500">Charge basis</p><p className="text-sm font-medium capitalize text-gray-900">{({tach:'Per engine hour',flat:'Per flight',per_pax:'Per passenger',free:'No charge',not_used:'Unavailable'})[rate.chargeType]}</p></div>
             <div><p className="text-xs text-gray-500">Solo</p><p className="text-sm font-medium text-gray-900">${Number(rate.soloRate || 0).toFixed(2)}</p></div>
             <div><p className="text-xs text-gray-500">Dual</p><p className="text-sm font-medium text-gray-900">${Number(rate.dualRate || 0).toFixed(2)}</p></div>
+            {rate.chargeType !== 'free' && (rate.flatSurcharge !== 0 || rate.weekendSurcharge !== 0) && <p className="text-xs text-slate-600 sm:col-span-4 dark:text-slate-300">Per-flight adjustment: ${rate.flatSurcharge.toFixed(2)} · Additional weekend adjustment: ${rate.weekendSurcharge.toFixed(2)}</p>}
           </>
         ) : (
           <p className="text-sm text-gray-500 sm:col-span-3">Contact the club for the current price.</p>
@@ -796,8 +807,8 @@ const RateRow: React.FC<RateRowProps> = ({ flightTypeName, rate, disabled, payme
       {[
         ['Solo', 'soloRate'],
         ['Dual', 'dualRate'],
-        ['Flat +', 'flatSurcharge'],
-        ['Weekend +', 'weekendSurcharge'],
+        ['Per-flight adjustment ($)', 'flatSurcharge'],
+        ['Weekend adjustment ($)', 'weekendSurcharge'],
       ].map(([label, key]) => (
         <label key={key} className="block">
           <span className="mb-1 block text-xs font-medium text-gray-500">{label}</span>

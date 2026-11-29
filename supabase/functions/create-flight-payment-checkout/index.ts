@@ -1,3 +1,7 @@
+import { reusableFlightCheckout } from "../_shared/stripeCheckoutSafety.ts";
+import { assertNoPaymentReconciliationHold } from "../_shared/paymentReconciliation.ts";
+import { assertBillingActionsEnabled } from '../_shared/billingActions.ts';
+import { splitPaymentLimit } from '../_shared/flightChargeSplit.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getConnectedStripeAccountId, stripeHeaders, stripeIdempotencyKey } from "../_shared/stripeConnectAccount.ts";
@@ -169,6 +173,7 @@ Deno.serve(async (req: Request) => {
     const adminClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+    await assertBillingActionsEnabled(adminClient);
     const stripeMode = await getActiveStripeMode(adminClient);
     const stripeSecretKey = stripeMode.secretKey;
 
@@ -235,6 +240,7 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
     if (flightError) throw flightError;
     if (!flightLog) return json({ error: "Flight log not found." }, 404);
+    await assertNoPaymentReconciliationHold(adminClient, { flightId: flightLog.id });
     if (flightLog.payment_status === "paid") return json({ error: "This flight is already marked as paid." }, 409);
 
     const fullAmountCents = dollarsToCents(flightLog.calculated_cost);
@@ -257,9 +263,19 @@ Deno.serve(async (req: Request) => {
     const remainingCents = Math.max(0, fullAmountCents - paidCents);
     if (remainingCents <= 0) return json({ error: "This flight is already fully paid." }, 409);
 
+    const splitLimit = await splitPaymentLimit(adminClient, flightLog.id, stripeMethod.id);
+    const methodRemainingCents = splitLimit === null ? remainingCents : Math.min(remainingCents, splitLimit);
+    if (splitLimit !== null && requestedAmountCents && requestedAmountCents !== methodRemainingCents) return json({ error: 'Collect the full approved Stripe allocation in one payment link.' }, 409);
+    if (flightLog.stripe_checkout_session_id) {
+      const existingResponse = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(flightLog.stripe_checkout_session_id)}`, { headers: stripeHeaders(stripeSecretKey, connectedAccountId) });
+      const existing = await existingResponse.json();
+      if (!existingResponse.ok) throw new Error('Could not verify the existing payment link. Retry before creating another.');
+      const reusable = reusableFlightCheckout(existing, { flightId: flightLog.id, mode: stripeMode.mode, maximumCents: methodRemainingCents });
+      if (reusable) return json(reusable);
+    }
     const amountCents = requestedAmountCents && requestedAmountCents > 0
-      ? Math.min(requestedAmountCents, remainingCents)
-      : remainingCents;
+      ? Math.min(requestedAmountCents, methodRemainingCents)
+      : methodRemainingCents;
     if (amountCents <= 0) return json({ error: "Enter an amount greater than $0." }, 400);
 
     const student = firstJoinRow(flightLog.users) as { name?: unknown; email?: unknown } | undefined;
@@ -290,6 +306,7 @@ Deno.serve(async (req: Request) => {
     form.set("metadata[crm_payment_type]", "flight_log");
     addStripeModeMetadata(form, stripeMode.mode);
     form.set("metadata[flight_log_id]", flightLog.id);
+    form.set("payment_intent_data[metadata][flight_log_id]", flightLog.id);
     form.set("metadata[student_id]", flightLog.student_id || "");
     form.set("metadata[booking_id]", flightLog.booking_id || "");
     form.set("metadata[payment_method_id]", stripeMethod.id);
@@ -306,7 +323,7 @@ Deno.serve(async (req: Request) => {
           flightLog.id,
           flightLog.student_id,
           amountCents,
-          remainingCents,
+          `${remainingCents}-${flightLog.stripe_checkout_session_id || 'first'}`,
         ),
       }),
       body: form,
@@ -362,6 +379,7 @@ Deno.serve(async (req: Request) => {
     });
   } catch (error) {
     console.error("create-flight-payment-checkout error:", error);
-    return json({ error: error instanceof Error ? error.message : "Unexpected error" }, 500);
+    const status = Number((error as { status?: number })?.status);
+    return json({ error: error instanceof Error ? error.message : "Unexpected error" }, [400, 401, 403, 409, 503].includes(status) ? status : 500);
   }
 });

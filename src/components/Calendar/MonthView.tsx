@@ -205,7 +205,7 @@ export const MonthView: React.FC<MonthViewProps> = ({
                   tabIndex={0}
                   aria-label={`${format(day, 'EEEE, d MMMM yyyy')}: ${bookingCount} booking${bookingCount === 1 ? '' : 's'}, ${availabilityStatus}`}
                   className={`
-                    min-h-[74px] p-1 border-r border-b border-gray-200 cursor-pointer transition-colors sm:min-h-[100px] sm:p-2
+                    min-h-[74px] p-1 border-r border-b border-gray-200 cursor-pointer transition-colors sm:min-h-[80px] sm:p-2
                     ${getStatusColor(availabilityStatus)}
                     ${!isCurrentMonth ? 'opacity-40' : ''}
                     ${isTodayDate ? 'ring-2 ring-blue-500 ring-inset' : ''}

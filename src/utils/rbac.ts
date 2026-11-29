@@ -223,6 +223,7 @@ export const getAuthorizedMenuItems = (user: User | null) => {
     { id: 'billing', label: 'Billing', action: 'view-billing', resource: 'own' },
     { id: 'financial-dashboard', label: 'Financial Dashboard', action: 'view-billing', resource: 'all', roles: ['admin'] },
     { id: 'gift-vouchers', label: 'Gift Vouchers', action: 'view-billing', resource: 'all', roles: ['admin'] },
+    { id: 'scholarship-admin', label: 'Scholarship', action: 'view-settings', resource: 'all', roles: ['admin'] },
     { id: 'reports', label: 'Reports', action: 'view-reports' },
     { id: 'safety', label: 'Safety', action: 'view-safety', resource: hasAnyRole(user, ['student', 'pilot']) ? 'own' : 'all' },
     { id: 'settings', label: 'Settings', action: 'view-settings', resource: hasRole(user, 'admin') ? 'all' : 'own' }
@@ -266,7 +267,7 @@ export const getAuthorizedSettingsSections = (user: User | null) => {
     { id: 'calendar', label: 'Calendar', roles: ['admin'] as UserRole[] },
     { id: 'booking-rules', label: 'Bookings & Rules', roles: ['admin'] as UserRole[] },
     { id: 'duty-supervision', label: 'Duty & Supervision', roles: ['admin'] as UserRole[] },
-    { id: 'roster', label: 'Roster & Availability', roles: ['admin', 'instructor'] as UserRole[] },
+    { id: 'roster', label: 'Roster & Availability', roles: ['admin', 'cfi', 'senior_instructor', 'instructor'] as UserRole[] },
     { id: 'training', label: 'Training / Syllabus', roles: ['admin', 'instructor'] as UserRole[] },
     { id: 'billing', label: 'Billing & Rates', roles: ['admin'] as UserRole[] },
     { id: 'flight-log', label: 'Flight Log Form', roles: ['admin'] as UserRole[] },
@@ -289,7 +290,8 @@ export const getAuthorizedSettingsSections = (user: User | null) => {
 
   const effectiveRoles = getEffectiveVisibilityRoles(user);
   return allSections.filter(section =>
-    section.roles.some(role => effectiveRoles.includes(role))
+    (section.id === 'roster' && (hasRole(user, 'cfi') || Boolean(user.isSeniorInstructor)))
+    || section.roles.some(role => effectiveRoles.includes(role))
   );
 };
 
@@ -303,7 +305,7 @@ export const canEditSettingsSection = (user: User | null, sectionId: string): bo
   if (roles.includes('admin')) return true;
   if (sectionId.startsWith('account-')) return can(user, 'edit-personal-settings', 'own');
   if (sectionId === 'roster') {
-    return roles.includes('senior_instructor') || roles.includes('instructor');
+    return roles.includes('cfi') || roles.includes('senior_instructor') || roles.includes('instructor') || Boolean(user?.isSeniorInstructor);
   }
 
   return false;

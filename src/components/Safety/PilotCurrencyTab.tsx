@@ -1,4 +1,6 @@
 import { SearchableSelect } from '../common/SearchableSelect';
+import { useCredentialReminders } from '../../hooks/useCredentialReminders';
+import { concernReminderKey, medicalReminderKey } from '../../utils/credentialReminders';
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useStudents } from '../../hooks/useStudents';
@@ -11,7 +13,7 @@ import { Download, Search, AlertTriangle, CheckCircle, Clock, CalendarDays, Shie
 import { hasAnyRole } from '../../utils/rbac';
 import { supabase } from '../../lib/supabase';
 import { StudentFileLink } from '../Students/StudentFileLink';
-import { filterActiveSafetyMembers } from '../../utils/safetyMemberVisibility';
+import { filterActiveSafetyMembers, matchesSafetyMembership, type SafetyMembershipFilterProps } from '../../utils/safetyMemberVisibility';
 
 interface PilotCurrency {
   id: string;
@@ -29,10 +31,12 @@ interface PilotCurrency {
   daysSinceLastFlight: number;
   urgencyLevel: 'overdue' | 'urgent' | 'warning' | 'current';
   isStudentOnly: boolean;
+  hiddenReminders: string[];
 }
 
-export const PilotCurrencyTab: React.FC = () => {
+export const PilotCurrencyTab: React.FC<SafetyMembershipFilterProps> = ({ membershipFilter = 'all', currentMemberIds }) => {
   const { user } = useAuth();
+  const reminders = useCredentialReminders(user?.id);
   const { students, loading: studentsLoading } = useStudents();
   const [flightLogs, setFlightLogs] = useState<Array<Pick<FlightLog, 'student_id' | 'instructor_id' | 'start_time' | 'solo_time' | 'dual_time' | 'flight_duration'>>>([]);
   const [flightLogsLoading, setFlightLogsLoading] = useState(true);
@@ -82,7 +86,7 @@ export const PilotCurrencyTab: React.FC = () => {
   }, []);
 
   const calculatePilotCurrency = (): PilotCurrency[] => {
-    const activeStudents = filterActiveSafetyMembers(students);
+    const activeStudents = filterActiveSafetyMembers(students).filter(person => isMemberSelfView || matchesSafetyMembership(person.id, membershipFilter, currentMemberIds));
     const pilots = isMemberSelfView
       ? activeStudents.filter(candidate => candidate.id === user?.id)
       : activeStudents.filter(candidate =>
@@ -101,15 +105,18 @@ export const PilotCurrencyTab: React.FC = () => {
         timeZone: organisationSettings?.timezone,
       });
       const bfrDue = getBfrDueDate(pilot);
+      const medicalName = (summary.medicalStatus as { record?: { medical_type: string } }).record?.medical_type || pilot.medicalType;
+      const hiddenReminders = isMemberSelfView ? ['raaus-membership', 'bfr:raaus', medicalReminderKey(medicalName)].filter(key => reminders.isHidden(key)) : [];
+      const visibleConcerns = summary.concerns.filter(concern => !hiddenReminders.includes(concernReminderKey(concern, medicalName) || ''));
 
       // Calculate days until expiry
       const medicalExpiry = summary.medicalStatus.effectiveExpiry;
-      const daysUntilMedicalExpiry = summary.medicalStatus.daysRemaining ?? 999;
+      const daysUntilMedicalExpiry = hiddenReminders.includes(medicalReminderKey(medicalName)) ? 999 : summary.medicalStatus.daysRemaining ?? 999;
       
-      const daysUntilBfrDue = bfrDue 
+      const daysUntilBfrDue = hiddenReminders.includes('bfr:raaus') ? 999 : bfrDue 
         ? Math.ceil((bfrDue.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
         : 999;
-      const daysUntilLicenceExpiry = pilot.licenceExpiry
+      const daysUntilLicenceExpiry = hiddenReminders.includes('raaus-membership') ? 999 : pilot.licenceExpiry
         ? Math.ceil((pilot.licenceExpiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
         : 999;
       const daysSinceLastFlight = summary.daysSinceLastFlight ?? 999;
@@ -118,7 +125,7 @@ export const PilotCurrencyTab: React.FC = () => {
       const minDays = Math.min(daysUntilMedicalExpiry, daysUntilLicenceExpiry, daysUntilBfrDue);
       let urgencyLevel: 'overdue' | 'urgent' | 'warning' | 'current';
       
-      if (summary.blockingConcerns.length > 0 || summary.warningConcerns.some(concern => concern.severity === 'lapsed')) urgencyLevel = 'overdue';
+      if (visibleConcerns.some(concern => ['blocked','lapsed'].includes(concern.severity))) urgencyLevel = 'overdue';
       else if (!summary.isStudentOnly && daysSinceLastFlight > settings.recencyDays) urgencyLevel = 'overdue';
       else if (minDays <= Math.min(settings.medicalWarningDays, settings.bfrWarningDays, 30)) urgencyLevel = 'urgent';
       else if (daysUntilMedicalExpiry <= settings.medicalWarningDays || daysUntilLicenceExpiry <= settings.licenceWarningDays || daysUntilBfrDue <= settings.bfrWarningDays) urgencyLevel = 'warning';
@@ -131,10 +138,11 @@ export const PilotCurrencyTab: React.FC = () => {
 
       return {
         id: pilot.id,
+        hiddenReminders,
         name: pilot.name,
         lastFlightDate: summary.lastFlightDate,
         medicalExpiry,
-        medicalType: pilot.medicalType || 'Not selected',
+        medicalType: medicalName || 'Not selected',
         medicalStatusLabel: summary.medicalStatus.label,
         licenceExpiry: pilot.licenceExpiry || null,
         bfrDue,
@@ -240,7 +248,7 @@ export const PilotCurrencyTab: React.FC = () => {
     return `${days} days`;
   };
 
-  if (studentsLoading || flightLogsLoading || externalLogbookLoading) {
+  if (studentsLoading || flightLogsLoading || externalLogbookLoading || (isMemberSelfView && reminders.loading)) {
     return (
       <div className="flex min-h-[18rem] items-center justify-center rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
         <div className="text-center">
@@ -280,7 +288,7 @@ export const PilotCurrencyTab: React.FC = () => {
     }
 
     const statusText = pilot.urgencyLevel === 'current'
-      ? 'Current'
+      ? pilot.hiddenReminders.length ? 'No active reminders' : 'Current'
       : pilot.urgencyLevel.charAt(0).toUpperCase() + pilot.urgencyLevel.slice(1);
 
     const currencyCards = [
@@ -308,7 +316,7 @@ export const PilotCurrencyTab: React.FC = () => {
         detail: pilot.isStudentOnly ? 'Students fly with an instructor' : formatDaysUntil(pilot.daysUntilBfrDue),
         icon: <Clock className="h-5 w-5" />
       }
-    ];
+    ].filter(card => !pilot.hiddenReminders.includes(card.label === 'Medical' ? medicalReminderKey(pilot.medicalType) : card.label === 'RAAus membership' ? 'raaus-membership' : card.label === 'Flight review' ? 'bfr:raaus' : ''));
 
     return (
       <div className="space-y-5">

@@ -1,3 +1,6 @@
+import { confirmedMoney } from '../utils/balancePresentation';
+import { showInvoicePdfLoading } from './invoicePdfLoading';
+import { cachedXeroRead, clearXeroReadCache } from './xeroReadCache';
 import { publicSupabaseKey, publicSupabaseUrl, supabase } from './supabase';
 import { getSupabaseFunctionErrorMessage } from './supabaseFunctionErrors';
 
@@ -9,6 +12,8 @@ export interface XeroMemberBalance {
   xeroContactId?: string | null;
   linked?: boolean;
   availableCredit?: number;
+  creditNoteCredit?: number;
+  totalCredit?: number;
   overpaymentCredit?: number;
   prepaymentCredit?: number;
   outstandingInvoiceTotal?: number;
@@ -40,6 +45,7 @@ export interface XeroPortalInvoice {
 
 export interface XeroPortalInvoicesResponse extends XeroMemberBalance {
   invoices: XeroPortalInvoice[];
+  checkedAt?: string;
 }
 
 export interface XeroInvoicePaymentResponse {
@@ -64,80 +70,28 @@ export const publishXeroMemberBalance = (balance: XeroMemberBalance | null) => {
   }));
 };
 
-type CachedValue<T> = {
-  expiresAt: number;
-  promise: Promise<T>;
-};
-
-const CLIENT_XERO_READ_CACHE_MS = 60_000;
-const xeroReadCache = new Map<string, CachedValue<any>>();
-
-const clearOwnXeroReadCache = () => {
-  xeroReadCache.delete('self');
-  xeroReadCache.delete('invoices');
-};
-
-const cachedXeroRead = async <T>(key: string, loader: () => Promise<T>, forceRefresh = false) => {
-  const now = Date.now();
-  const cached = xeroReadCache.get(key);
-  if (!forceRefresh && cached && cached.expiresAt > now) {
-    return cached.promise;
-  }
-
-  const promise = loader().catch((error) => {
-    xeroReadCache.delete(key);
-    throw error;
-  });
-  xeroReadCache.set(key, {
-    expiresAt: now + CLIENT_XERO_READ_CACHE_MS,
-    promise,
-  });
-  return promise;
-};
-
-export const fetchOwnXeroBalance = async () => {
-  return cachedXeroRead<XeroMemberBalance>('self', async () => {
-    const { data, error } = await supabase.functions.invoke<XeroMemberBalance>('member-xero-balance', {
-      body: { action: 'self' },
-    });
-
-    if (error) {
-      throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to load Xero balance'));
+const clearOwnXeroReadCache = clearXeroReadCache;
+export const fetchUserXeroInvoices = async (userId: string, options: { forceRefresh?: boolean } = {}) => {
+  return cachedXeroRead<XeroPortalInvoicesResponse>(`member:${userId}`, async () => {
+    const { data, error } = await supabase.functions.invoke<XeroPortalInvoicesResponse>('member-xero-balance', {body:{action:'invoices',userId,forceRefresh:options.forceRefresh===true}});
+    if(error)throw new Error(await getSupabaseFunctionErrorMessage(error,'Failed to load Xero invoices and credits'));
+    if ((data as any)?.error) throw new Error((data as any).error);
+    if (!data || typeof data.connected !== 'boolean' || (data.connected && typeof data.linked !== 'boolean') || (data.userId && data.userId !== userId)) throw new Error('Xero returned incomplete account information. Please refresh.');
+    if (data?.connected && data.linked) {
+      if (confirmedMoney(data.availableCredit) === null || confirmedMoney(data.outstandingInvoiceTotal) === null || confirmedMoney(data.netBalance) === null) {
+        throw new Error('Xero returned incomplete balance information. Please refresh or contact the club.');
+      }
     }
-
-    return data ?? { connected: false };
-  });
+    return {...(data ?? {connected:false,invoices:[]}), checkedAt:new Date().toISOString()};
+  },options.forceRefresh===true);
 };
-
-export const fetchUserXeroBalance = async (userId: string) => {
-  const { data, error } = await supabase.functions.invoke<XeroMemberBalance>('member-xero-balance', {
-    body: { action: 'user', userId },
-  });
-
-  if (error) {
-    throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to load Xero balance'));
-  }
-
-  return data ?? { connected: false };
+export const fetchUserXeroBalance = (userId: string, options: {forceRefresh?: boolean} = {}) => fetchUserXeroInvoices(userId, options);
+export const fetchOwnXeroInvoices = async (options: {forceRefresh?:boolean;priorityRefresh?:boolean} = {}) => {
+  const {data}=await supabase.auth.getSession();
+  if(!data.session?.user.id)throw new Error('Sign in to view Xero information.');
+  return fetchUserXeroInvoices(data.session.user.id, options);
 };
-
-export const fetchOwnXeroInvoices = async (options: { forceRefresh?: boolean; priorityRefresh?: boolean } = {}) => {
-  return cachedXeroRead<XeroPortalInvoicesResponse>('invoices', async () => {
-    const { data, error } = await supabase.functions.invoke<XeroPortalInvoicesResponse>('member-xero-balance', {
-      body: {
-        action: 'invoices',
-        forceRefresh: options.forceRefresh === true,
-        priorityRefresh: options.priorityRefresh === true,
-      },
-    });
-
-    if (error) {
-      throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to load Xero invoices'));
-    }
-
-    return data ?? { connected: false, invoices: [] };
-  }, options.forceRefresh === true);
-};
+export const fetchOwnXeroBalance = () => fetchOwnXeroInvoices();
 
 export const payOwnXeroInvoice = async ({
   invoiceId,
@@ -148,7 +102,7 @@ export const payOwnXeroInvoice = async ({
 }: {
   invoiceId: string;
   useCredit?: boolean;
-  paymentMode?: 'checkout' | 'saved_card';
+  paymentMode?: 'checkout' | 'saved_card' | 'credit_only';
   successUrl?: string;
   cancelUrl?: string;
 }) => {
@@ -172,12 +126,13 @@ export const payOwnXeroInvoice = async ({
   return data ?? {};
 };
 
-const safePdfFilename = (value: string) => {
-  const clean = value.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
-  return `${clean || 'BFC-Invoice'}.pdf`;
-};
-
-export const openOwnXeroInvoicePdf = async (invoiceId: string, invoiceNumber?: string | null) => {
+export const openXeroInvoicePdf = async (invoiceId: string, userId?: string, showDiagnostics = false) => {
+  // Reserve the tab during the click so async authentication/fetch does not trigger popup blocking.
+  const tab = window.open('about:blank', '_blank');
+  if (!tab) throw new Error('Allow pop-ups for the portal to open invoice PDFs.');
+  tab.opener = null;
+  const { showError, showReady } = showInvoicePdfLoading(tab);
+  try {
   const { data: sessionData } = await supabase.auth.getSession();
   const accessToken = sessionData.session?.access_token;
   if (!accessToken) {
@@ -194,6 +149,7 @@ export const openOwnXeroInvoicePdf = async (invoiceId: string, invoiceNumber?: s
     body: JSON.stringify({
       action: 'invoice-pdf',
       invoiceId,
+      userId,
     }),
   });
 
@@ -210,19 +166,26 @@ export const openOwnXeroInvoicePdf = async (invoiceId: string, invoiceNumber?: s
   }
 
   const blob = await response.blob();
+  if (tab.closed) return;
+  showReady();
+  await new Promise(resolve => setTimeout(resolve, 900));
+  if (tab.closed) return;
   const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.target = '_blank';
-  anchor.rel = 'noopener noreferrer';
-  anchor.download = safePdfFilename(invoiceNumber ? `BFC-Invoice-${invoiceNumber}` : `BFC-Invoice-${invoiceId}`);
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
+  if (!tab.closed) tab.location.replace(url);
   setTimeout(() => URL.revokeObjectURL(url), 300_000);
+  } catch (error) {
+    const message = showDiagnostics && error instanceof Error
+      ? error.message
+      : 'Could not open the invoice. Please try again.';
+    if (!tab.closed) showError(message);
+    throw new Error(message, { cause: error });
+  }
 };
 
-export const fetchAllMemberXeroBalances = async () => {
+export const openOwnXeroInvoicePdf = (invoiceId: string, _invoiceNumber?: string | null, showDiagnostics = false) =>
+  openXeroInvoicePdf(invoiceId, undefined, showDiagnostics);
+
+export const fetchAllMemberXeroBalances = async () => cachedXeroRead('all-balances', async () => {
   const { data, error } = await supabase.functions.invoke<XeroMemberBalanceListResponse>('member-xero-balance', {
     body: { action: 'all' },
   });
@@ -231,5 +194,6 @@ export const fetchAllMemberXeroBalances = async () => {
     throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to load member Xero balances'));
   }
 
+  if ((data as any)?.error) throw new Error((data as any).error);
   return data ?? { connected: false, balances: [] };
-};
+});

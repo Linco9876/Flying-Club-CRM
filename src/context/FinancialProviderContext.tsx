@@ -2,9 +2,11 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
-import { supabase } from '../lib/supabase';
+import { publicSupabaseKey, publicSupabaseUrl } from '../lib/supabase';
+import { fetchFinancialProviderStatus } from '../lib/financialProviderStatus';
 import {
   disabledFinancialProviderCapabilities,
   type FinancialProviderCapabilities,
@@ -22,17 +24,14 @@ export const FinancialProviderProvider: React.FC<{ children: React.ReactNode }> 
   );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef<Promise<void> | null>(null);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback((): Promise<void> => {
+    if (inFlight.current) return inFlight.current;
     setLoading(true);
+    const pending = (async () => {
     try {
-      const { data, error: functionError } =
-        await supabase.functions.invoke<FinancialProviderCapabilities>(
-          'financial-provider-status',
-          { body: {} },
-        );
-      if (functionError) throw functionError;
-      if (!data) throw new Error('Financial provider status was empty.');
+      const data = await fetchFinancialProviderStatus(publicSupabaseUrl, publicSupabaseKey);
       setCapabilities(data);
       setError(null);
     } catch (nextError) {
@@ -42,6 +41,10 @@ export const FinancialProviderProvider: React.FC<{ children: React.ReactNode }> 
     } finally {
       setLoading(false);
     }
+    })();
+    inFlight.current = pending;
+    void pending.finally(() => { inFlight.current = null; });
+    return pending;
   }, []);
 
   useEffect(() => {
@@ -52,6 +55,20 @@ export const FinancialProviderProvider: React.FC<{ children: React.ReactNode }> 
       window.removeEventListener(FINANCIAL_PROVIDER_REFRESH_EVENT, handleRefresh);
     };
   }, [refresh]);
+
+  useEffect(() => {
+    if (!error) return;
+    // Recover an open form after a temporary outage without discarding its data.
+    const retry = () => { void refresh(); };
+    const timer = window.setTimeout(retry, 30_000);
+    window.addEventListener('online', retry);
+    window.addEventListener('focus', retry);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('online', retry);
+      window.removeEventListener('focus', retry);
+    };
+  }, [error, loading, refresh]);
 
   const value = useMemo(
     () => ({ capabilities, loading, error, refresh }),

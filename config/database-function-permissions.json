@@ -23,6 +23,121 @@
   },
   "functions": [
     {
+      "signature": "public.save_my_welcome_setup(p_profile jsonb, p_answers jsonb, p_complete boolean)",
+      "function_name": "save_my_welcome_setup",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Only auth.uid contact fields and welcome answers; qualifications, roles and billing are unchanged."
+    },
+    {
+      "signature": "public.merge_my_preferences(p_preferences jsonb)",
+      "function_name": "merge_my_preferences",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": false,
+      "fixed_search_path": true,
+      "rationale": "Atomically merges only the signed-in user preferences under existing row-level security."
+    },
+    {
+      "signature": "public.safety_report_upload_delivery(p_report_id uuid, p_pending boolean)",
+      "function_name": "safety_report_upload_delivery",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Changes attachment delivery readiness for a report the caller can access."
+    },
+    {
+      "signature": "public.can_access_safety_report_files(p_report_id uuid)",
+      "function_name": "can_access_safety_report_files",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Checks the caller's access to the selected safety report before returning file access."
+    },
+    {
+      "signature": "public.list_visible_safety_reports()",
+      "function_name": "list_visible_safety_reports",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Lists safety reports visible to the caller with reporter identity protections."
+    },
+    {
+      "signature": "public.storage_backup_inventory()",
+      "function_name": "storage_backup_inventory",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Read-only Storage metadata inventory for private independent file backups; no browser access."
+    },
+    {
+      "signature": "public.scholarship_action(p_action text, p_payload jsonb)",
+      "function_name": "scholarship_action",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Edge-only atomic scholarship operations; admin actions require verified AAL2 administrator access."
+    },
+    {
+      "signature": "public.invoke_scholarship_email_worker()",
+      "function_name": "invoke_scholarship_email_worker",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Signed scholarship email dispatcher."
+    },
+    {
+      "signature": "public.claim_scholarship_emails()",
+      "function_name": "claim_scholarship_emails",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Atomic scholarship email outbox claim."
+    },
+    {
+      "signature": "public.scholarship_rate_limit(p_key text)",
+      "function_name": "scholarship_rate_limit",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Atomic public booking throttle using edge-computed IP hashes."
+    },
+    {
       "signature": "public.account_is_linked_to_xero(target_user_id uuid)",
       "name": "account_is_linked_to_xero",
       "classification": "authenticated_self_service",
@@ -57,6 +172,18 @@
       "security_definer": true,
       "fixed_search_path": true,
       "rationale": "CFI/DCFI-only booking action. The function locks the booking and enforces target authorisation, scope, qualification, duty and capacity while deliberately bypassing roster availability."
+    },
+    {
+      "signature": "public.assign_booking_supervisor(p_booking_id uuid, p_supervisor_id uuid, p_duty_override_reason text)",
+      "name": "assign_booking_supervisor",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "CFI/DCFI-only allocation with explicit, audited duty override limited to the exact supervision commitment. Authorisation and concurrent capacity remain mandatory."
     },
     {
       "signature": "public.acknowledge_booking_supervision(p_booking_id uuid)",
@@ -2163,6 +2290,453 @@
       "function_name": "rpc_review_context",
       "classification": "authenticated_self_service",
       "rationale": "Authorised RPC review workflow; preserves historical evidence and candidate scope."
+    },
+    {
+      "signature": "public.prepare_review_acknowledgement(p_review_id uuid, p_token_hash text)",
+      "function_name": "prepare_review_acknowledgement",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Review acknowledgement uses an expiring hashed token bound to unchanged submitted assessment evidence."
+    },
+    {
+      "signature": "public.get_review_acknowledgement(p_token text)",
+      "function_name": "get_review_acknowledgement",
+      "classification": "anonymous_token_public",
+      "allowed_roles": [
+        "anon",
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Review acknowledgement uses an expiring hashed token bound to unchanged submitted assessment evidence."
+    },
+    {
+      "signature": "public.acknowledge_review_with_token(p_token text, p_user_agent text)",
+      "function_name": "acknowledge_review_with_token",
+      "classification": "anonymous_token_public",
+      "allowed_roles": [
+        "anon",
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Review acknowledgement uses an expiring hashed token bound to unchanged submitted assessment evidence."
+    },
+    {
+      "signature": "public.claim_membership_renewal_worker()",
+      "function_name": "claim_membership_renewal_worker",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Membership renewal worker only; authenticated member requests are verified by the payment Edge Function."
+    },
+    {
+      "signature": "public.cease_unpaid_renewal(p_period_id uuid)",
+      "function_name": "cease_unpaid_renewal",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Membership renewal worker only; authenticated member requests are verified by the payment Edge Function."
+    },
+    {
+      "signature": "public.invoke_membership_renewal_worker()",
+      "function_name": "invoke_membership_renewal_worker",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Membership renewal worker only; authenticated member requests are verified by the payment Edge Function."
+    },
+    {
+      "signature": "public.claim_membership_invoice(p_invoice_id uuid, p_token uuid)",
+      "function_name": "claim_membership_invoice",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Membership renewal worker only; authenticated member requests are verified by the payment Edge Function."
+    },
+    {
+      "signature": "public.assign_booking_supervisor(p_booking_id uuid, p_supervisor_id uuid, p_duty_override_reason text, p_availability_override_reason text)",
+      "name": "assign_booking_supervisor",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "CFI/DCFI-only allocation; past unlogged sessions require an audited actual-supervision reason. Availability consent does not override duty limits."
+    },
+    {
+      "signature": "public.preview_guest_email_merge(p_email text)",
+      "function_name": "preview_guest_email_merge",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Staff with required assurance can preview an exact email match."
+    },
+    {
+      "signature": "public.merge_guest_history_for_new_profile(p_user_id uuid, p_actor_id uuid)",
+      "function_name": "merge_guest_history_for_new_profile",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Service-only transfer of matching guest histories after authorised profile creation."
+    },
+    {
+      "signature": "public.scholarship_journey(action text, p jsonb, verified_email text, actor uuid)",
+      "function_name": "scholarship_journey",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Edge-only scholarship workflow with verified candidate email, admin MFA and named committee assignments."
+    },
+    {
+      "signature": "public.scholarship_stage_email_worker(action text, delivery_id uuid, attempt integer)",
+      "function_name": "scholarship_stage_email_worker",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Service-only scholarship stage notifications with completion checks, leases and deduplication."
+    },
+    {
+      "signature": "public.scholarship_email_resend(action text, p jsonb, actor uuid)",
+      "function_name": "scholarship_email_resend",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "MFA-admin resend requests and service-only email worker with immutable attempt history."
+    },
+    {
+      "signature": "public.approve_flight_charge_split(p_flight_log_id uuid)",
+      "function_name": "approve_flight_charge_split",
+      "classification": "staff_aal2",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Administrator MFA approval of an immutable flight charge split."
+    },
+    {
+      "signature": "public.record_payment_reversal(p_event jsonb)",
+      "function_name": "record_payment_reversal",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Verified provider event ingestion without wallet mutations."
+    },
+    {
+      "signature": "public.resolve_payment_reconciliation(p_case_id uuid, p_note text, p_accounting_reference text, p_expected_updated_at timestamp with time zone)",
+      "function_name": "resolve_payment_reconciliation",
+      "classification": "staff_aal2",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Admin MFA audited manual reconciliation."
+    },
+    {
+      "signature": "public.recover_verified_credit_allocation(p_transaction_id uuid, p_tenant_id text, p_allocation_id text, p_credit_id text, p_actor_id uuid, p_evidence jsonb)",
+      "function_name": "recover_verified_credit_allocation",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Server verified existing allocation recovery, no new collection."
+    },
+    {
+      "signature": "public.set_billing_actions_enabled(p_enabled boolean, p_confirmation text)",
+      "function_name": "set_billing_actions_enabled",
+      "classification": "staff_aal2",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Admin MFA and explicit confirmation required to enable billing.",
+      "reviewed_at": "2026-11-12"
+    },
+    {
+      "signature": "public.link_verified_xero_contact(p_user_id uuid, p_tenant_id text, p_contact_id text, p_name text, p_email text, p_actor_id uuid)",
+      "function_name": "link_verified_xero_contact",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Links an existing verified Xero contact with audit history.",
+      "reviewed_at": "2026-11-12"
+    },
+    {
+      "signature": "public.lease_scoped_flight_billing(p_worker_id text)",
+      "function_name": "lease_scoped_flight_billing",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Serial lease for explicitly opted-in new-flight invoice jobs only."
+    },
+    {
+      "signature": "public.invoke_flight_billing_worker()",
+      "function_name": "invoke_flight_billing_worker",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Secret-authenticated scheduled flight-only worker; no client execution."
+    },
+    {
+      "signature": "public.set_flight_billing_enabled(p_enabled boolean)",
+      "function_name": "set_flight_billing_enabled",
+      "classification": "staff_aal2",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Active MFA admin opt-in for flight invoices and verified credit only; all other automatic billing stays off."
+    },
+    {
+      "signature": "public.retry_accounting_held_membership(p_application_id uuid, p_actor_id uuid, p_review_version_id uuid)",
+      "function_name": "retry_accounting_held_membership",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "MFA-admin Edge handler verifies actual settings before atomic retry and audit; no direct client access."
+    },
+    {
+      "signature": "public.attach_membership_application_invoice(p_application_id uuid)",
+      "function_name": "attach_membership_application_invoice",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Service worker links an application invoice to the approved membership."
+    },
+    {
+      "signature": "public.audit_instructor_setup()",
+      "function_name": "audit_instructor_setup",
+      "classification": "trigger_internal",
+      "allowed_roles": [],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Database trigger records instructor setup changes."
+    },
+    {
+      "signature": "public.claim_training_acknowledgement_email(p_record_id uuid, p_actor_id uuid, p_token_hash text, p_metadata jsonb, p_resend boolean)",
+      "function_name": "claim_training_acknowledgement_email",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Service worker serialises initial acknowledgements and resends."
+    },
+    {
+      "signature": "public.copy_duplicated_aircraft_check_types()",
+      "function_name": "copy_duplicated_aircraft_check_types",
+      "classification": "trigger_internal",
+      "allowed_roles": [],
+      "security_definer": false,
+      "fixed_search_path": true,
+      "rationale": "Database trigger copies maintenance check types without their due values."
+    },
+    {
+      "signature": "public.invoke_membership_application_worker()",
+      "function_name": "invoke_membership_application_worker",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Service worker dispatches the membership application invoice queue."
+    },
+    {
+      "signature": "public.kick_membership_application_worker()",
+      "function_name": "kick_membership_application_worker",
+      "classification": "trigger_internal",
+      "allowed_roles": [],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Database trigger prompts the application invoice queue."
+    },
+    {
+      "signature": "public.membership_application_quote(p_class_code text, p_donation numeric)",
+      "function_name": "membership_application_quote",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Quotes the selected membership and any scholarship donation."
+    },
+    {
+      "signature": "public.merge_verified_portal_guest_history(p_user_id uuid)",
+      "function_name": "merge_verified_portal_guest_history",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Service worker merges verified visitor history for the account."
+    },
+    {
+      "signature": "public.prepare_new_instructor_setup()",
+      "function_name": "prepare_new_instructor_setup",
+      "classification": "trigger_internal",
+      "allowed_roles": [],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Database trigger initialises instructor setup for new roles."
+    },
+    {
+      "signature": "public.prevent_shared_aircraft_tracking_option()",
+      "function_name": "prevent_shared_aircraft_tracking_option",
+      "classification": "trigger_internal",
+      "allowed_roles": [],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Database trigger prevents duplicate aircraft income tracking options."
+    },
+    {
+      "signature": "public.queue_submitted_membership_invoice()",
+      "function_name": "queue_submitted_membership_invoice",
+      "classification": "trigger_internal",
+      "allowed_roles": [],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Database trigger records a pending invoice for a submitted application."
+    },
+    {
+      "signature": "public.quote_booking_cancellation_fee(p_booking_id uuid, p_reason_id uuid)",
+      "function_name": "quote_booking_cancellation_fee",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Quotes the fee for a booking the caller can cancel."
+    },
+    {
+      "signature": "public.save_instructor_setup(p_user_id uuid, p_details jsonb)",
+      "function_name": "save_instructor_setup",
+      "classification": "staff_aal2",
+      "allowed_roles": [
+        "authenticated"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Admin-authorised compatibility RPC for instructor setup."
+    },
+    {
+      "signature": "public.submit_membership_application_with_invoice(p_application jsonb)",
+      "function_name": "submit_membership_application_with_invoice",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Submits the caller's application and records its invoice request."
+    },
+    {
+      "signature": "public.supervisor_roster_available_for_slot(p_instructor_id uuid, p_start_time timestamp with time zone, p_end_time timestamp with time zone)",
+      "function_name": "supervisor_roster_available_for_slot",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Checks instructor roster availability for a proposed supervision slot."
+    },
+    {
+      "signature": "public.get_instructor_acknowledgement(p_token text)",
+      "function_name": "get_instructor_acknowledgement",
+      "classification": "anonymous_token_public",
+      "allowed_roles": [
+        "anon",
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Expiring hashed token exposes only its unchanged submitted review."
+    },
+    {
+      "signature": "public.acknowledge_instructor_with_token(p_token text, p_user_agent text)",
+      "function_name": "acknowledge_instructor_with_token",
+      "classification": "anonymous_token_public",
+      "allowed_roles": [
+        "anon",
+        "authenticated",
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "One-time token acknowledges only its unchanged submitted review."
     }
   ]
 }

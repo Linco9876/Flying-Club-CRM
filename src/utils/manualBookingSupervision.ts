@@ -100,7 +100,7 @@ export const canOfferManualBookingSupervision = (
 export const canOfferCfiSupervisorAllocation = (
   booking: Booking,
   isCfi: boolean,
-  now = new Date(),
+  _now = new Date(),
 ) => Boolean(
   isCfi
   && booking.instructorId
@@ -112,7 +112,6 @@ export const canOfferCfiSupervisorAllocation = (
   && !booking.flightLog
   && !booking.ground_session_logged
   && !booking.groundSessionLog
-  && new Date(booking.endTime).getTime() > now.getTime()
 );
 
 export const getAuthorisedSupervisorsForBooking = (

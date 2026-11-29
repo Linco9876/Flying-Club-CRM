@@ -1,3 +1,4 @@
+import { endorsementDisplayName } from '../../utils/pilotStatus';
 import React from 'react';
 import { X, User, FileText, AlertTriangle, Award, Clock } from 'lucide-react';
 import { Student } from '../../types';
@@ -28,7 +29,7 @@ export const StudentDetails: React.FC<StudentDetailsProps> = ({ isOpen, onClose,
   ];
 
   const getEndorsementLabel = (type: string) => {
-    return endorsementTypes.find(e => e.value === type)?.label || type;
+    return endorsementDisplayName(endorsementTypes.find(e => e.value === type)?.label || type);
   };
 
   return (

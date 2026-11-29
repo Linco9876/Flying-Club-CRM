@@ -1,3 +1,11 @@
+import { readEmergencyContact } from '../../utils/memberProfileReadFields';
+import { ProfileBillingCard } from './ProfileBillingCard';
+import { useCredentialReminders } from '../../hooks/useCredentialReminders';
+import { medicalReminderKey } from '../../utils/credentialReminders';
+import { useFlightLogs } from '../../hooks/useFlightLogs';
+import { useExternalLogbook } from '../../hooks/useExternalLogbook';
+import { summariseLoggedFlying } from '../../utils/logbookEntries';
+import { isLessonRecord } from "../../utils/lessonRecordVisibility";
 import { assessMemberMedicals, medicalRecordCurrency } from '../../utils/medicalRecords';
 import { useMedicalRecords } from '../../hooks/useMedicalRecords';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -51,6 +59,7 @@ import { profilePictureSettingsDestination } from '../../utils/profilePicture';
 import { safeImageSource } from '../../utils/imageSource';
 import {
   getCourseFlightTestCompletion,
+  getCourseCompletionStatus,
   getCourseLessonCompletionPercentage,
 } from '../../utils/courseFlightTestCompletion';
 import { AddToCalendarModal } from '../Bookings/AddToCalendarModal';
@@ -94,7 +103,7 @@ const formatCurrency = (amount: number, decimals: number) =>
     maximumFractionDigits: decimals,
   }).format(amount);
 
-const formatHoursFromMinutes = (minutes: number) => (minutes / 60).toFixed(1);
+
 
 const formatStoredDate = (value: string | null, pattern: string) => {
   if (!value) return 'Not recorded';
@@ -136,9 +145,18 @@ const humaniseStatus = (value?: string | null) =>
 export const ProfileDashboard: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [isPhone, setIsPhone] = useState(() => window.matchMedia('(max-width: 767px)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 767px)');
+    const update = () => setIsPhone(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const roles = user?.roles?.length ? user.roles : user?.role ? [user.role] : [];
   const isInstructor = roles.includes('instructor') || roles.includes('senior_instructor');
+  const isAdmin = roles.includes('admin');
   const isStaffUser = roles.some(role => ['admin', 'cfi', 'instructor', 'senior_instructor'].includes(role));
+  const showHeaderShortcuts = !isPhone || isStaffUser || !roles.includes('pilot');
   const isStudentOnly = roles.includes('student') && !roles.some(role =>
     ['pilot', 'instructor', 'senior_instructor'].includes(role)
   );
@@ -154,7 +172,12 @@ export const ProfileDashboard: React.FC = () => {
   const { stats, loading } = useDashboardStats(user?.id, operationalRole, 'user');
   const { settings: portalSettings } = usePortalUxSettings();
   const { preferences: userPreferences, loading: preferencesLoading } = useUserPreferences(user?.id || '');
+  const credentialReminders = useCredentialReminders(user?.id);
   const { trainingRecords, loading: trainingRecordsLoading } = useTrainingRecords(user?.id);
+  const { flightLogs, loading: flyingLoading, error: flyingError, refetch: refreshFlying } = useFlightLogs(user?.id, { participateInPageLoad: false });
+  const { entries: externalFlights, loading: externalFlyingLoading, error: externalFlyingError, refresh: refreshExternalFlying } = useExternalLogbook(user?.id);
+  const flyingSummary = useMemo(() => summariseLoggedFlying(flightLogs, externalFlights, user?.id || ''), [flightLogs, externalFlights, user?.id]);
+
   const { modules: trainingCourses, loading: trainingCoursesLoading } = useTrainingModules();
   const { settings: trainingSettings, loading: trainingSettingsLoading } = useTrainingSettings();
   const { enrolments: courseEnrolments, loading: courseEnrolmentsLoading } = useStudentCourseEnrolments(user?.id);
@@ -169,7 +192,7 @@ export const ProfileDashboard: React.FC = () => {
   const timePattern = portalSettings.time_format === '12h' ? 'h:mm a' : 'HH:mm';
   const datePattern = portalSettings.date_format || 'dd/MM/yyyy';
   const studentTrainingRecords = useMemo(
-    () => trainingRecords.filter(record => record.studentId === user?.id),
+    () => trainingRecords.filter(record => record.studentId === user?.id && isLessonRecord(record)),
     [trainingRecords, user?.id]
   );
   const activeCourseEnrolments = useMemo(
@@ -182,7 +205,7 @@ export const ProfileDashboard: React.FC = () => {
       const course = trainingCourses.find(item => item.id === enrolment.courseId);
       if (!course) return null;
 
-      const courseRecords = studentTrainingRecords.filter(record => record.courseId === course.id);
+      const courseRecords = studentTrainingRecords.filter(record => record.courseId === course.id && record.status !== 'draft');
       const completedLessonIds = new Set(courseRecords.map(record => record.lessonId).filter(Boolean));
       const flightTestCompletion = getCourseFlightTestCompletion(
         course.lessons,
@@ -191,11 +214,12 @@ export const ProfileDashboard: React.FC = () => {
       );
       flightTestCompletion.inferredPassedLessonIds.forEach(lessonId => completedLessonIds.add(lessonId));
       const totalLessons = course.lessons.length;
-      const percent = getCourseLessonCompletionPercentage(
+      const lessonPercent = getCourseLessonCompletionPercentage(
         completedLessonIds.size,
         totalLessons,
         flightTestCompletion.completedByFlightTest,
       );
+      const completion = getCourseCompletionStatus(course.lessons, flightTestCompletion.completedByFlightTest, totalLessons > 0 && completedLessonIds.size >= totalLessons, lessonPercent);
       const latestRecord = [...courseRecords].sort((a, b) =>
         (b.bookingStartTime || b.date).getTime() - (a.bookingStartTime || a.date).getTime()
       )[0];
@@ -208,13 +232,13 @@ export const ProfileDashboard: React.FC = () => {
         course,
         completedLessons: completedLessonIds.size,
         totalLessons,
-        percent,
+        percent: completion.percentage,
         latestRecord,
         competentSequences,
         recentRecords: [...courseRecords]
           .sort((a, b) => (b.bookingStartTime || b.date).getTime() - (a.bookingStartTime || a.date).getTime())
           .slice(0, 3),
-        isComplete: flightTestCompletion.completedByFlightTest || (totalLessons > 0 && completedLessonIds.size >= totalLessons),
+        isComplete: completion.isComplete,
       };
     })
     .filter((summary): summary is NonNullable<typeof summary> => Boolean(summary))
@@ -240,19 +264,6 @@ export const ProfileDashboard: React.FC = () => {
     return nextLesson?.name || nextLesson?.sequenceTitle || null;
   }, [currentCourseSummary]);
 
-  const totalDualMinutes = studentTrainingRecords.reduce(
-    (sum, record) => sum + Number(record.dualTimeMin || 0),
-    0
-  );
-  const totalSoloMinutes = studentTrainingRecords.reduce(
-    (sum, record) => sum + Number(record.soloTimeMin || 0),
-    0
-  );
-  const totalFlightMinutes = totalDualMinutes + totalSoloMinutes;
-  const lastFlightDate = useMemo(() => [...studentTrainingRecords]
-    .map(record => record.bookingStartTime || record.date)
-    .filter((date): date is Date => date instanceof Date && !Number.isNaN(date.getTime()))
-    .sort((a, b) => b.getTime() - a.getTime())[0], [studentTrainingRecords]);
 
   useEffect(() => {
     let mounted = true;
@@ -317,11 +328,7 @@ export const ProfileDashboard: React.FC = () => {
               ? new Date(latestRenewal.next_renewal_due)
               : undefined,
           } : undefined,
-          emergencyContact: data.emergency_contact_name ? {
-            name: data.emergency_contact_name,
-            phone: data.emergency_contact_phone || '',
-            relationship: data.emergency_contact_relationship || '',
-          } : user.emergencyContact,
+          emergencyContact: user.emergencyContactUpdatedAt ? user.emergencyContact : user.emergencyContact || readEmergencyContact(data),
         } : {
           licences: (licenceRows || []).map(licence => ({
             type: licence.type,
@@ -345,9 +352,10 @@ export const ProfileDashboard: React.FC = () => {
     return () => {
       mounted = false;
     };
-  }, [isInstructor, user?.emergencyContact, user?.id]);
+  }, [isInstructor, user?.emergencyContact, user?.emergencyContactUpdatedAt, user?.id]);
 
   const pageLoading = loading ||
+    credentialReminders.loading ||
     preferencesLoading ||
     trainingRecordsLoading ||
     trainingCoursesLoading ||
@@ -365,7 +373,7 @@ export const ProfileDashboard: React.FC = () => {
   const missingProfileFields = useMemo(() => {
     if (!user) return [];
     const missing: string[] = [];
-    if (!(user.mobilePhone || user.phone || user.homePhone)) missing.push('phone');
+    if (!(user.mobilePhone || user.homePhone || user.workPhone || user.phone)) missing.push('phone');
     if (!user.dateOfBirth) missing.push('date of birth');
     if (!user.address?.trim()) missing.push('address');
     if (!studentDetails?.emergencyContact?.name?.trim()) missing.push('emergency contact');
@@ -422,6 +430,12 @@ export const ProfileDashboard: React.FC = () => {
     () => getDatedReadinessStatus(flightReviewDue),
     [flightReviewDue]
   );
+  const usesCasa = Boolean(studentDetails?.casaId || studentDetails?.licences.some(item => /casa/i.test(`${item.type || ''} ${item.issuingAuthority || ''}`)));
+  const casaReviewDue = useMemo(() => {
+    if (!studentDetails?.lastCasaAfrDate) return undefined;
+    const due = new Date(studentDetails.lastCasaAfrDate); due.setFullYear(due.getFullYear() + 2); return due;
+  }, [studentDetails?.lastCasaAfrDate]);
+  const casaReviewStatus = getDatedReadinessStatus(casaReviewDue);
   const instructorSpStatus = useMemo(
     () => getDatedReadinessStatus(studentDetails?.instructorCurrency?.nextSpCheckDue, new Date(), 30),
     [studentDetails?.instructorCurrency?.nextSpCheckDue]
@@ -453,7 +467,7 @@ export const ProfileDashboard: React.FC = () => {
     ? !membership.financeEnabled
       ? 'ready'
       : membershipNeedsXeroSetup
-        ? 'warning'
+        ? isAdmin ? 'warning' : 'ready'
         : membership.financiallyCleared ? 'ready' : 'action'
     : membership.applicationStatus === 'pending' ? 'warning' : 'action';
   const profileLevel: ProfileReadinessLevel = missingProfileFields.length > 0 ? 'warning' : 'ready';
@@ -500,15 +514,16 @@ export const ProfileDashboard: React.FC = () => {
         level: medicalLevel,
         to: getProfileReadinessDestination('medical'),
       }] : []),
-      ...(needsFlightReview ? [{
+      ...(needsFlightReview && usesRaaus ? [{
         id: 'flight-review',
-        label: 'Flight review',
+        label: 'RAAus flight review',
         value: flightReviewStatus.label,
         level: flightReviewStatus.level,
         to: getProfileReadinessDestination('flight-review'),
       }] : []),
+      ...(needsFlightReview && usesCasa ? [{ id: 'casa-review', label: 'CASA flight review', value: casaReviewStatus.label, level: casaReviewStatus.level, to: getProfileReadinessDestination('flight-review') }] : []),
     ] : []),
-    ...(membership.financeEnabled ? [{
+    ...(isAdmin && membership.financeEnabled ? [{
       id: 'billing',
       label: 'Billing setup',
       value: membershipBillingProblem
@@ -528,8 +543,13 @@ export const ProfileDashboard: React.FC = () => {
       level: profileLevel,
       to: getProfileReadinessDestination('profile', missingProfileFields),
     },
-  ], [
+  ].filter(item => !credentialReminders.isHidden(item.id === 'raaus' ? 'raaus-membership' : item.id === 'flight-review' ? 'bfr:raaus' : item.id === 'casa-review' ? 'bfr:casa' : item.id === 'medical' ? medicalReminderKey(medicalCurrency.record?.medical_type || studentDetails?.medicalType) : null)), [
+    usesCasa, casaReviewStatus.label, casaReviewStatus.level,
+    credentialReminders.isHidden,
+    medicalCurrency.record?.medical_type,
+    studentDetails?.medicalType,
     billingLevel,
+    isAdmin,
     flightReviewStatus.label,
     flightReviewStatus.level,
     medicalRequirement.required,
@@ -553,8 +573,13 @@ export const ProfileDashboard: React.FC = () => {
   ]);
 
   const overallReadiness = useMemo(
-    () => getOverallReadiness(readinessItems.map(item => item.level)),
-    [readinessItems]
+    () => {
+      const status = getOverallReadiness(readinessItems.map(item => item.level));
+      return status.level === 'ready' && credentialReminders.preferences.some(item => credentialReminders.isHidden(item.notice_key))
+        ? { ...status, title: 'No outstanding reminders', description: 'Paused reminders are hidden. Booking eligibility is checked for the aircraft and flight you select.' }
+        : status;
+    },
+    [readinessItems, credentialReminders.preferences, credentialReminders.isHidden]
   );
 
   const actionItems = useMemo(() => {
@@ -634,7 +659,7 @@ export const ProfileDashboard: React.FC = () => {
         });
       });
     }
-    if (isFlyingMember && needsFlightReview && flightReviewStatus.level !== 'ready') {
+    if (isFlyingMember && usesRaaus && needsFlightReview && flightReviewStatus.level !== 'ready') {
       actions.push({
         id: 'flight-review-status',
         title: flightReviewStatus.level === 'action' ? 'Flight review has expired' : 'Flight review due soon',
@@ -645,7 +670,7 @@ export const ProfileDashboard: React.FC = () => {
         level: flightReviewStatus.level === 'action' ? 'action' : 'warning',
       });
     }
-    if (membershipNeedsXeroSetup) {
+    if (isAdmin && membershipNeedsXeroSetup) {
       actions.push({
         id: 'xero-link',
         title: 'Billing account needs administrator setup',
@@ -654,14 +679,25 @@ export const ProfileDashboard: React.FC = () => {
         level: 'warning',
       });
     }
-    return actions;
+    if (isFlyingMember && usesCasa && needsFlightReview && casaReviewStatus.level !== 'ready') actions.push({ id: 'casa-review-status', title: casaReviewStatus.level === 'action' ? 'CASA flight review has expired' : 'Check your CASA flight review', detail: casaReviewDue ? `Due: ${format(casaReviewDue, datePattern)}.` : 'No completed CASA flight review is recorded.', to: getProfileReadinessDestination('flight-review'), level: casaReviewStatus.level === 'action' ? 'action' : 'warning' });
+    return actions.filter(item => !credentialReminders.isHidden(
+      item.id === 'raaus-status' ? 'raaus-membership'
+      : item.id === 'flight-review-status' ? 'bfr:raaus'
+      : item.id === 'casa-review-status' ? 'bfr:casa'
+      : item.id === 'medical-status' ? medicalReminderKey(medicalCurrency.record?.medical_type || studentDetails?.medicalType)
+      : item.id.startsWith('medical-renewal-') ? medicalReminderKey(medicalRecords.find(record => `medical-renewal-${record.id}` === item.id)?.medical_type)
+      : null));
   }, [
+    credentialReminders.isHidden,
+    usesCasa, casaReviewDue, casaReviewStatus.level,
+    studentDetails?.medicalType,
     medicalRecords,
     medicalCurrency.record,
     user?.dateOfBirth,
     datePattern,
     flightReviewDue,
     flightReviewStatus.level,
+    isAdmin,
     isFlyingMember,
     medicalCurrency.definition?.validityMode,
     medicalCurrency.effectiveExpiry,
@@ -727,7 +763,7 @@ export const ProfileDashboard: React.FC = () => {
   const profileAvatarSource = safeImageSource(user?.avatar);
 
   return (
-    <div className="min-h-full bg-transparent p-3 sm:p-6">
+    <div className="profile-page min-h-full min-w-0 bg-transparent p-3 sm:p-6">
       <div className="mx-auto max-w-6xl space-y-5">
         <section className="relative overflow-hidden rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 p-5 text-white shadow-lg sm:p-6">
           {user?.coverPhoto && (
@@ -736,7 +772,7 @@ export const ProfileDashboard: React.FC = () => {
           <div className="absolute inset-0 bg-gradient-to-r from-slate-950/95 via-slate-900/85 to-blue-950/70" />
           <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex min-w-0 items-center gap-4">
-              <div className="relative h-20 w-20 shrink-0 sm:h-24 sm:w-24">
+              <div className="relative h-16 w-16 shrink-0 sm:h-24 sm:w-24">
                 <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-2xl border border-white/20 bg-blue-700 shadow-md">
                   {profileAvatarSource ? (
                     <img src={profileAvatarSource} alt={`${user?.name || 'User'} profile`} className="h-full w-full object-cover object-top" />
@@ -756,7 +792,7 @@ export const ProfileDashboard: React.FC = () => {
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="truncate text-2xl font-bold sm:text-3xl">{user?.name}</h1>
+                  <h1 className="break-words text-xl font-bold sm:text-3xl">{user?.name}</h1>
                   <span className="rounded-full border border-blue-300/25 bg-blue-300/10 px-2.5 py-1 text-xs font-semibold text-blue-100">
                     {roleLabel}
                   </span>
@@ -772,14 +808,16 @@ export const ProfileDashboard: React.FC = () => {
               </div>
             </div>
             <div className="flex flex-wrap gap-2 lg:justify-end">
-              <button
-                type="button"
-                onClick={() => navigate('/calendar')}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-white/70"
-              >
-                <Calendar className="h-4 w-4" />
-                Booking calendar
-              </button>
+              {showHeaderShortcuts && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/calendar')}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-white/70"
+                >
+                  <Calendar className="h-4 w-4" />
+                  Booking calendar
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => navigate('/settings?tab=account-info')}
@@ -790,36 +828,32 @@ export const ProfileDashboard: React.FC = () => {
               </button>
             </div>
           </div>
-          <div className="relative mt-5 grid gap-2 sm:grid-cols-2 lg:max-w-xl">
-            <button
-              type="button"
-              onClick={() => navigate('/pilot-file?tab=logbook')}
-              className="rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-left backdrop-blur-sm hover:bg-black/30"
-            >
-              <span className="text-xs font-medium uppercase tracking-wide text-slate-300">Logged flying</span>
-              <span className="mt-1 block text-xl font-bold">{stats.myFlightHours.toFixed(portalSettings.flight_time_decimals)} hours</span>
-            </button>
-            {stats.myCreditVisible ? (
+          {showHeaderShortcuts && (
+            <div className="relative mt-5 grid gap-2 sm:grid-cols-2 lg:max-w-xl">
               <button
                 type="button"
-                onClick={() => navigate('/billing')}
+                onClick={() => navigate('/pilot-file?tab=logbook')}
                 className="rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-left backdrop-blur-sm hover:bg-black/30"
               >
-                <span className="text-xs font-medium uppercase tracking-wide text-slate-300">Xero account position</span>
-                <span className="mt-1 block text-xl font-bold">{formatCurrency(stats.myPrepaidBalance, portalSettings.currency_decimals)}</span>
+                <span className="text-xs font-medium uppercase tracking-wide text-slate-300">Logged flying</span>
+                <span className="mt-1 block text-xl font-bold">{flyingLoading || externalFlyingLoading ? 'Loading…' : flyingError || externalFlyingError ? 'Unavailable' : `${flyingSummary.totalHours.toFixed(portalSettings.flight_time_decimals)} hours`}</span>
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => navigate('/billing')}
-                className="rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-left backdrop-blur-sm hover:bg-black/30"
-              >
-                <span className="text-xs font-medium uppercase tracking-wide text-slate-300">Billing</span>
-                <span className="mt-1 block text-sm font-semibold">Account setup required</span>
-              </button>
-            )}
-          </div>
+              {user && (isStaffUser || portalSettings.show_invoices_in_portal) && <ProfileBillingCard userId={user.id} decimals={portalSettings.currency_decimals} />}
+            </div>
+          )}
         </section>
+
+        <nav aria-label="My profile shortcuts" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {[
+            { label: 'Pilot file', detail: 'Lessons & reviews', path: '/pilot-file', Icon: BookOpen },
+            { label: 'Documents', detail: 'Your documents', path: '/pilot-file?tab=documents', Icon: Contact },
+            { label: 'Logbook', detail: 'Flight history', path: '/pilot-file?tab=logbook', Icon: Calendar },
+            { label: 'My details', detail: 'Contact & credentials', path: '/settings?tab=account-info', Icon: Settings },
+          ].map(({ label, detail, path, Icon }) => <button key={path} type="button" onClick={() => navigate(path)} className="flex min-h-20 items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm transition hover:border-blue-300 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800">
+            <Icon aria-hidden="true" className="h-5 w-5 shrink-0 text-blue-600 dark:text-blue-300" />
+            <span className="min-w-0"><span className="block text-sm font-semibold text-slate-900 dark:text-white">{label}</span><span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">{detail}</span></span>
+          </button>)}
+        </nav>
 
         {actionItems.length > 0 && (
         <section className={`rounded-2xl border p-5 shadow-sm ${readinessStyle.panel}`} aria-labelledby="readiness-title">
@@ -1051,19 +1085,20 @@ export const ProfileDashboard: React.FC = () => {
                   </span>
                   <div>
                     <h2 className="font-bold text-slate-950 dark:text-white">Recent flying</h2>
-                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Your recorded experience at a glance.</p>
+                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Logged flights, including instruction and external entries.</p>
                   </div>
                 </div>
                 <button type="button" onClick={() => navigate('/pilot-file?tab=logbook')} className="text-sm font-semibold text-blue-700 dark:text-blue-300">
                   Logbook
                 </button>
               </div>
+              {flyingLoading || externalFlyingLoading ? <p role="status" className="mt-5 text-sm text-slate-500">Loading your logged flights…</p> : flyingError || externalFlyingError ? <div role="alert" className="mt-5 text-sm text-red-700"><p>Unable to load your recent flying.</p><button type="button" className="mt-2 min-h-11 font-semibold underline" onClick={() => { void refreshFlying(); refreshExternalFlying(); }}>Retry flight history</button></div> : <>
               <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {[
-                  ['Total', formatHoursFromMinutes(totalFlightMinutes)],
-                  ['Dual', formatHoursFromMinutes(totalDualMinutes)],
-                  ['Solo', formatHoursFromMinutes(totalSoloMinutes)],
-                  ['Records', String(studentTrainingRecords.length)],
+                  ['Total', flyingSummary.totalHours.toFixed(portalSettings.flight_time_decimals)],
+                  ['Dual', flyingSummary.dualHours.toFixed(portalSettings.flight_time_decimals)],
+                  ['PIC', flyingSummary.picHours.toFixed(portalSettings.flight_time_decimals)],
+                  ['Flights', String(flyingSummary.flightCount)],
                 ].map(([label, value]) => (
                   <div key={label} className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/50">
                     <p className="text-xs text-slate-500 dark:text-slate-400">{label}</p>
@@ -1072,8 +1107,9 @@ export const ProfileDashboard: React.FC = () => {
                 ))}
               </div>
               <p className="mt-4 text-sm text-slate-500 dark:text-slate-400">
-                Last flight: <span className="font-semibold text-slate-800 dark:text-slate-100">{lastFlightDate ? format(lastFlightDate, datePattern) : 'No flight recorded'}</span>
+                Last flight: <span className="font-semibold text-slate-800 dark:text-slate-100">{flyingSummary.lastFlightDate ? format(flyingSummary.lastFlightDate, datePattern) : 'No flight recorded'}</span>
               </p>
+              </>}
             </section>
             )}
           </div>
@@ -1122,7 +1158,7 @@ export const ProfileDashboard: React.FC = () => {
                       {membership.autoRenew ? 'Automatic' : membership.paymentMethod ? 'Manual' : 'Not selected'}
                     </dd>
                   </div>
-                </> : membershipNeedsXeroSetup ? (
+                </> : isAdmin && (membershipNeedsXeroSetup ? (
                   <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-100">
                     Financial information is hidden until an administrator links this account to Xero.
                   </div>
@@ -1130,7 +1166,7 @@ export const ProfileDashboard: React.FC = () => {
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-slate-700 dark:border-slate-700 dark:bg-slate-950/50 dark:text-slate-200">
                     Financial features are disabled because Stripe and Xero are disconnected.
                   </div>
-                )}
+                ))}
                 <div className="flex justify-between gap-3">
                   <dt className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400"><Vote className="h-3.5 w-3.5" />Voting</dt>
                   <dd className="text-right font-semibold text-slate-900 dark:text-white">
@@ -1163,7 +1199,7 @@ export const ProfileDashboard: React.FC = () => {
               </summary>
               <div className="space-y-3 border-t border-slate-100 px-5 py-4 text-sm dark:border-slate-800">
                 <p className="flex gap-2 text-slate-600 dark:text-slate-300"><Mail className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" /><span className="break-all">{user?.email || 'Not recorded'}</span></p>
-                <p className="flex gap-2 text-slate-600 dark:text-slate-300"><Phone className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />{user?.mobilePhone || user?.phone || user?.homePhone || 'Not recorded'}</p>
+                <p className="flex gap-2 text-slate-600 dark:text-slate-300"><Phone className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />{user?.mobilePhone || user?.homePhone || user?.workPhone || user?.phone || 'Not recorded'}</p>
                 {user?.address && <p className="rounded-xl bg-slate-50 p-3 text-slate-600 dark:bg-slate-950/50 dark:text-slate-300">{user.address}</p>}
                 <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/50">
                   <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Emergency contact</p>
@@ -1242,7 +1278,9 @@ export const ProfileDashboard: React.FC = () => {
                   ['Calendar subscriptions', '/settings?tab=account-calendar', Calendar],
                   ['Notifications', '/settings?tab=account-notifications', AlertTriangle],
                   ['Appearance and PWA', '/settings?tab=account-appearance', Settings],
-                  ['Balance and payment card', '/billing', CreditCard],
+                  ...(isAdmin || (membership.financeEnabled && (isStaffUser || portalSettings.show_invoices_in_portal))
+                    ? [['Balance and billing', '/billing', CreditCard]]
+                    : []),
                 ].map(([label, to, Icon]) => {
                   const ItemIcon = Icon as typeof Calendar;
                   return (

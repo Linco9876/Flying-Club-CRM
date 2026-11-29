@@ -2,6 +2,9 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { TrainingRecord, TrainingSequenceResult } from '../types';
 import toast from 'react-hot-toast';
+import { loadRecordPages, loadRelatedRecordRows } from '../utils/trainingRecordQueries';
+import { cancelledReviewDraftIds } from '../utils/cancelledReviewDrafts';
+import { useAuth } from '../context/AuthContext';
 
 const toLocalDateOnly = (date: Date) => {
   const year = date.getFullYear();
@@ -20,6 +23,7 @@ interface UseTrainingRecordsOptions {
 }
 
 export const useTrainingRecords = (studentId?: string, options: UseTrainingRecordsOptions = {}) => {
+  const { user } = useAuth();
   const [trainingRecords, setTrainingRecords] = useState<TrainingRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -45,52 +49,53 @@ export const useTrainingRecords = (studentId?: string, options: UseTrainingRecor
 
     try {
       setLoading(true);
-      let recordsQuery = supabase
-        .from('training_records')
-        .select('*')
-        .order('date', { ascending: false });
+      const fetchedRecords = await loadRecordPages((from, to) => {
+        let query = supabase.from('training_records').select('*')
+          .order('date', { ascending: false }).order('id');
+        if (studentId) query = query.eq('student_id', studentId);
+        return query.range(from, to);
+      });
 
-      if (studentId) {
-        recordsQuery = recordsQuery.eq('student_id', studentId);
-      }
-
-      const { data: recordsData, error: recordsError } = await recordsQuery;
-
-      if (recordsError) throw recordsError;
       if (fetchId !== latestFetchIdRef.current) return;
 
+      // Review cancellation is stored on the assessment, not its draft training wrapper.
+      // Keep audit rows intact, but exclude cancelled-only wrappers from active records.
+      const reviewDraftIds = (fetchedRecords || []).filter(record => record.status === 'draft' && record.is_flight_review).map(record => record.id);
+      const linkedReviews = await loadRelatedRecordRows(reviewDraftIds, (ids, from, to) =>
+        supabase.from('flight_review_records').select('source_training_record_id,status')
+          .in('source_training_record_id', ids).order('id').range(from, to));
+      if (fetchId !== latestFetchIdRef.current) return;
+      const cancelledIds = cancelledReviewDraftIds(linkedReviews);
+      const recordsData = (fetchedRecords || []).filter(record => !cancelledIds.has(record.id));
+
+      const reviewIds = [...new Set(recordsData.map(record => record.flight_review_record_id).filter(Boolean))];
       const recordIds = (recordsData || []).map(record => record.id);
       const flightLogIds = [...new Set((recordsData || []).map(record => record.flight_log_id).filter(Boolean))];
+      const groundLogIds = [...new Set((recordsData || []).map(record => record.ground_session_log_id).filter(Boolean))];
       const bookingIds = [...new Set((recordsData || []).map(record => record.booking_id).filter(Boolean))];
 
-      const { data: sequenceResultsData, error: sequenceResultsError } = recordIds.length > 0
-        ? await supabase
-            .from('training_sequence_results')
-            .select('*')
-            .in('training_record_id', recordIds)
-        : { data: [], error: null };
-
-      if (sequenceResultsError) throw sequenceResultsError;
-      if (fetchId !== latestFetchIdRef.current) return;
-
-      const [
-        { data: flightLogRows, error: flightLogError },
-        { data: bookingRows, error: bookingError },
-      ] = await Promise.all([
-        flightLogIds.length > 0
-          ? supabase.from('flight_logs').select('id, start_time').in('id', flightLogIds)
-          : Promise.resolve({ data: [], error: null }),
-        bookingIds.length > 0
-          ? supabase.from('bookings').select('id, start_time').in('id', bookingIds)
-          : Promise.resolve({ data: [], error: null }),
+      const [sequenceResultsData, flightLogRows, bookingRows, groundLogRows, reviewRows, reviewItemRows] = await Promise.all([
+        loadRelatedRecordRows(recordIds, (ids, from, to) =>
+          supabase.from('training_sequence_results').select('*')
+            .in('training_record_id', ids).order('id').range(from, to)),
+        loadRelatedRecordRows(flightLogIds, (ids, from, to) =>
+          supabase.from('flight_logs').select('id, start_time').in('id', ids).order('id').range(from, to)),
+        loadRelatedRecordRows(bookingIds, (ids, from, to) =>
+          supabase.from('bookings').select('id, start_time, instructor_id, supervising_instructor_id').in('id', ids).order('id').range(from, to)),
+        loadRelatedRecordRows(groundLogIds, (ids, from, to) =>
+          supabase.from('ground_session_logs').select('id, start_time').in('id', ids).order('id').range(from, to)),
+        loadRelatedRecordRows(reviewIds, (ids, from, to) =>
+          supabase.from('flight_review_records').select('id,status,retest_of_id,flight_comments,reviewer_summary,remedial_plan').in('id', ids).order('id').range(from, to)),
+        loadRelatedRecordRows(reviewIds, (ids, from, to) =>
+          supabase.from('flight_review_record_items').select('id,review_record_id,code,title,result,notes,carried_from_item_id,sort_order')
+            .in('review_record_id', ids).order('sort_order').order('id').range(from, to)),
       ]);
-
-      if (flightLogError) throw flightLogError;
-      if (bookingError) throw bookingError;
       if (fetchId !== latestFetchIdRef.current) return;
 
+      const groundLogStartMap = new Map((groundLogRows || []).map(row => [row.id, row.start_time]));
       const flightLogStartMap = new Map((flightLogRows || []).map(row => [row.id, row.start_time]));
       const bookingStartMap = new Map((bookingRows || []).map(row => [row.id, row.start_time]));
+      const bookingInstructorMap = new Map((bookingRows || []).map(row => [row.id, row.instructor_id || row.supervising_instructor_id || null]));
 
       const sequenceResultsMap = new Map<string, TrainingSequenceResult[]>();
       sequenceResultsData?.forEach(sr => {
@@ -106,16 +111,27 @@ export const useTrainingRecords = (studentId?: string, options: UseTrainingRecor
         sequenceResultsMap.set(sr.training_record_id, results);
       });
 
+      const reviewDetailsMap = new Map(reviewRows.map(review => [review.id, { status: review.status, continued: Boolean(review.retest_of_id), flightComments: review.flight_comments || '', findings: review.reviewer_summary || '', followUp: review.remedial_plan || '' }]));
+      const reviewChecklistMap = new Map<string, NonNullable<TrainingRecord['reviewChecklist']>>();
+      for (const item of reviewItemRows) {
+        const entries = reviewChecklistMap.get(item.review_record_id) || [];
+        entries.push({ id: item.id, code: item.code, title: item.title, result: item.result, notes: item.notes || '', carriedFromItemId: item.carried_from_item_id || undefined });
+        reviewChecklistMap.set(item.review_record_id, entries);
+      }
       const combinedRecords: TrainingRecord[] = (recordsData || []).map(r => {
-        const bookingStart = (r.flight_log_id ? flightLogStartMap.get(r.flight_log_id) : null)
+        const bookingStart = (r.ground_session_log_id ? groundLogStartMap.get(r.ground_session_log_id) : null) || (r.flight_log_id ? flightLogStartMap.get(r.flight_log_id) : null)
           || (r.booking_id ? bookingStartMap.get(r.booking_id) : null);
 
         return {
           id: r.id,
           flightReviewRecordId: r.flight_review_record_id || undefined,
+          reviewChecklist: reviewChecklistMap.get(r.flight_review_record_id),
+          reviewDetails: reviewDetailsMap.get(r.flight_review_record_id),
           studentId: r.student_id,
           bookingId: r.booking_id,
           flightLogId: r.flight_log_id,
+          groundSessionLogId: r.ground_session_log_id,
+          groundTimeMin: r.ground_time_min ?? 0,
           courseId: r.course_id,
           lessonId: r.lesson_id,
           date: fromDateOnly(r.date),
@@ -124,6 +140,7 @@ export const useTrainingRecords = (studentId?: string, options: UseTrainingRecor
           aircraftType: r.aircraft_type,
           registration: r.registration,
           instructorId: r.instructor_id,
+          bookingInstructorId: bookingInstructorMap.get(r.booking_id),
           dualTimeMin: r.dual_time_min,
           soloTimeMin: r.solo_time_min,
           comments: r.comments,
@@ -299,6 +316,8 @@ export const useTrainingRecords = (studentId?: string, options: UseTrainingRecor
           student_id: recordData.studentId,
           booking_id: recordData.bookingId,
           flight_log_id: recordData.flightLogId,
+          ground_session_log_id: recordData.groundSessionLogId,
+          ground_time_min: recordData.groundTimeMin ?? 0,
           course_id: recordData.courseId,
           lesson_id: recordData.lessonId,
           date: toLocalDateOnly(recordData.date),
@@ -316,6 +335,10 @@ export const useTrainingRecords = (studentId?: string, options: UseTrainingRecor
           next_lesson: recordData.nextLesson,
           instructor_progression_approved: recordData.instructorProgressionApproved === true,
           status: recordData.status,
+          audit_log: recordData.status !== 'draft' && user ? [{
+            id: crypto.randomUUID(), timestamp: new Date().toISOString(),
+            userId: user.id, userName: user.name, action: 'submitted', changes: {},
+          }] : [],
           instructor_signature_url: recordData.instructorSignatureUrl,
           student_ack: recordData.studentAck,
           student_ack_name: recordData.studentAckName,
@@ -396,6 +419,8 @@ export const useTrainingRecords = (studentId?: string, options: UseTrainingRecor
       if (recordData.instructorSignTimestamp !== undefined) updateData.instructor_sign_timestamp = recordData.instructorSignTimestamp?.toISOString();
       if (recordData.studentAckTimestamp !== undefined) updateData.student_ack_timestamp = recordData.studentAckTimestamp ? recordData.studentAckTimestamp.toISOString() : null;
       if (recordData.attachments !== undefined) updateData.attachments = recordData.attachments;
+      if (recordData.groundSessionLogId !== undefined) updateData.ground_session_log_id = recordData.groundSessionLogId;
+      if (recordData.groundTimeMin !== undefined) updateData.ground_time_min = recordData.groundTimeMin;
       if (recordData.isFlightReview !== undefined) updateData.is_flight_review = recordData.isFlightReview;
       if (recordData.flightReviewType !== undefined) updateData.flight_review_type = recordData.flightReviewType || null;
       if (recordData.flightReviewResult !== undefined) updateData.flight_review_result = recordData.flightReviewResult || null;
@@ -410,6 +435,18 @@ export const useTrainingRecords = (studentId?: string, options: UseTrainingRecor
           action: entry.action,
           changes: entry.changes,
         }));
+      }
+
+      if (recordData.status && recordData.status !== 'draft' && user) {
+        const { data: previous, error: previousError } = await supabase.from('training_records')
+          .select('status,audit_log').eq('id', id).single();
+        if (previousError) throw previousError;
+        if (previous.status === 'draft') {
+          updateData.audit_log = [...(updateData.audit_log || previous.audit_log || []), {
+            id: crypto.randomUUID(), timestamp: new Date().toISOString(),
+            userId: user.id, userName: user.name, action: 'submitted', changes: {},
+          }];
+        }
       }
 
       const { error } = await supabase
@@ -490,6 +527,11 @@ export const useTrainingRecords = (studentId?: string, options: UseTrainingRecor
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'training_sequence_results' },
+        queueRealtimeRefetch
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'flight_review_records' },
         queueRealtimeRefetch
       )
       .subscribe();

@@ -2,14 +2,14 @@ export type GuestBookingEmailKind = "confirmation" | "booking_update" | "day_pri
 
 export interface GuestBookingEmailDetails {
   kind: GuestBookingEmailKind;
-  guestName: string;
+  guestName?: string;
   startTime: string;
   endTime: string;
-  status: string;
+  status?: string;
   aircraftLabel: string;
   instructorName: string;
   location: string;
-  calendarUrl: string;
+  calendarUrl?: string;
   contactEmail?: string;
   contactPhone?: string;
   previousStartTime?: string | null;
@@ -100,8 +100,6 @@ export const buildBookingScheduleChangeRows = ({
   ];
 };
 
-const isPending = (status: string) => status.startsWith("pending_");
-
 export const guestBookingEmailRetryDelaySeconds = (attempt: number) => {
   const delays = [60, 5 * 60, 15 * 60, 60 * 60, 4 * 60 * 60];
   return delays[Math.max(0, Math.min(delays.length - 1, attempt - 1))];
@@ -121,7 +119,6 @@ export const buildGuestBookingEmail = (details: GuestBookingEmailDetails) => {
   const businessName = String(details.businessName || "").trim() || "Bendigo Flying Club";
   const reminder = details.kind === "day_prior_reminder";
   const bookingUpdate = details.kind === "booking_update";
-  const pending = isPending(details.status);
   const date = dateLabel(details.startTime);
   const start = timeLabel(details.startTime);
   const end = timeLabel(details.endTime);
@@ -130,26 +127,13 @@ export const buildGuestBookingEmail = (details: GuestBookingEmailDetails) => {
     ? "Your flight is tomorrow"
     : bookingUpdate
     ? "Your booking has been updated"
-    : pending
-    ? "We received your booking request"
-    : "Your flight is booked";
-  const intro = reminder
-    ? `This is a reminder of your ${businessName} booking tomorrow.`
-    : bookingUpdate
-    ? `The date or time of your ${businessName} booking has changed. The updated details are below.`
-    : pending
-    ? "Your booking is in the system and is waiting for final approval or supervision coverage."
-    : `Your booking with ${businessName} is confirmed.`;
+    : "Your booking details";
+  const intro = `The date or time of your ${businessName} booking has changed. The updated details are below.`;
   const subject = reminder
     ? `Reminder: your ${businessName} flight is tomorrow at ${start}`
     : bookingUpdate
     ? `Updated: your ${businessName} flight is now ${date} at ${start}`
-    : pending
-    ? `We received your ${businessName} booking request`
-    : `Your ${businessName} flight is booked`;
-  const statusLabel = pending
-    ? details.status === "pending_supervision" ? "Pending supervision" : "Pending approval"
-    : "Confirmed";
+    : `${businessName} booking details for ${date}`;
   const requestedContactEmail = String(details.contactEmail || "").trim();
   const safeContactEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(requestedContactEmail)
     ? requestedContactEmail
@@ -170,7 +154,6 @@ export const buildGuestBookingEmail = (details: GuestBookingEmailDetails) => {
     ["Aircraft", details.aircraftLabel || "To be advised"],
     ["Instructor", details.instructorName || "To be advised"],
     ["Location", details.location || businessName],
-    ["Status", statusLabel],
   ];
 
   const textChangeSummary = scheduleChanges.length > 0
@@ -187,18 +170,19 @@ export const buildGuestBookingEmail = (details: GuestBookingEmailDetails) => {
     ]
     : [];
 
-  const text = [
+  const detailLines = rows.map(([label, value]) => `${label}: ${value}`);
+  const text = bookingUpdate ? [
     `Hi ${details.guestName || "there"},`,
     "",
     intro,
     "",
     ...textChangeSummary,
-    ...rows.map(([label, value]) => `${label}: ${value}`),
+    ...detailLines,
     "",
     `View or add the booking to your calendar: ${details.calendarUrl}`,
     "",
     contactSentence,
-  ].join("\n");
+  ].join("\n") : detailLines.join("\n");
 
   const htmlRows = rows.map(([label, value]) => `
     <tr>
@@ -231,16 +215,16 @@ export const buildGuestBookingEmail = (details: GuestBookingEmailDetails) => {
             <h1 style="margin:0;font-size:28px;line-height:1.2;color:#ffffff;">${escapeHtml(headline)}</h1>
           </td></tr>
           <tr><td style="padding:28px;">
-            <p style="margin:0 0 14px;font-size:16px;line-height:1.6;">Hi ${escapeHtml(details.guestName || "there")},</p>
-            <p style="margin:0 0 20px;color:#334155;font-size:15px;line-height:1.65;">${escapeHtml(intro)}</p>
+            ${bookingUpdate ? `<p style="margin:0 0 14px;font-size:16px;line-height:1.6;">Hi ${escapeHtml(details.guestName || "there")},</p>
+            <p style="margin:0 0 20px;color:#334155;font-size:15px;line-height:1.65;">${escapeHtml(intro)}</p>` : ""}
             ${htmlChangeSummary}
             <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;">${htmlRows}</table>
-            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:24px;">
+            ${bookingUpdate ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:24px;">
               <tr><td align="center" style="border-radius:13px;background:#2563eb;">
                 <a href="${escapeHtml(details.calendarUrl)}" style="display:block;padding:14px 18px;color:#ffffff;text-decoration:none;font-size:15px;font-weight:800;">View booking and add to calendar</a>
               </td></tr>
             </table>
-            <p style="margin:20px 0 0;color:#64748b;font-size:13px;line-height:1.6;">${contactHtml}</p>
+            <p style="margin:20px 0 0;color:#64748b;font-size:13px;line-height:1.6;">${contactHtml}</p>` : ""}
           </td></tr>
         </table>
       </td></tr>

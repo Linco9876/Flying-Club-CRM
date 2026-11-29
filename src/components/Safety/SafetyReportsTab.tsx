@@ -1,10 +1,11 @@
+import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState } from 'react';
 import { AlertTriangle, Download, Eye, Plane, Plus, Search, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useAircraft } from '../../hooks/useAircraft';
 import { useStudents } from '../../hooks/useStudents';
-import { SafetyReport, SafetyReportStatus, useSafetyReports } from '../../hooks/useSafetyReports';
+import { SafetyReport, SafetyReportStatus, CreateSafetyReportData, useSafetyReports } from '../../hooks/useSafetyReports';
 import { useSafetySettings } from '../../hooks/useSafetySettings';
 import { hasAnyRole } from '../../utils/rbac';
 import toast from 'react-hot-toast';
@@ -14,7 +15,12 @@ import {
   DEFAULT_SAFETY_REPORT_TIME_ZONE,
   formatSafetyOccurrenceDate,
   formatSafetyOccurrenceDateTime,
+  safetyOccurrenceInputValue,
 } from '../../utils/safetyReportDateTime';
+
+import { SafetyAttachmentPicker } from './SafetyAttachmentPicker';
+import { SafetyReportHistory } from './SafetyReportHistory';
+import { SafetyReportAttachments, safetyUploadType, uploadSafetyReportFile, setSafetyUploadsPending, type SafetyUpload } from './SafetyReportAttachments';
 
 const labels = {
   incident: 'Incident',
@@ -50,20 +56,31 @@ export const SafetyReportsTab: React.FC = () => {
   const { aircraft } = useAircraft();
   const { categories } = useSafetySettings();
   const { settings: organisationSettings } = useOrganisationSettings();
-  const { reports, loading, createReport, updateStatus } = useSafetyReports();
+  const { reports, loading, createReport, updateReport, updateStatus } = useSafetyReports();
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [severityFilter, setSeverityFilter] = useState('');
   const [showReportForm, setShowReportForm] = useState(false);
   const [selectedReport, setSelectedReport] = useState<SafetyReport | null>(null);
-  const isStaff = hasAnyRole(user, ['admin', 'instructor']);
+  const [editingReport, setEditingReport] = useState<SafetyReport | null>(null);
+  const [savingReport, setSavingReport] = useState(false);
+  const [uploads, setUploads] = useState<SafetyUpload[]>([]);
+  const [uploadReportId, setUploadReportId] = useState<string>();
+  const addFiles = (files: FileList | null, kind: SafetyUpload['kind']) => {
+    try {
+      const items = Array.from(files || []).map(file => { safetyUploadType(file, kind); return { id: crypto.randomUUID(), file, kind }; });
+      setUploads(current => [...current, ...items]);
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Invalid attachment'); }
+  };
+  const isStaff = hasAnyRole(user, ['admin', 'instructor', 'senior_instructor']);
+  const closeForm = async () => { if (!savingReport) { if (uploads.length && !window.confirm('Close without uploading the remaining files? Any saved report and uploaded files will be kept.')) return; if (uploadReportId) { try { await setSafetyUploadsPending(uploadReportId, false); } catch { toast.error('Unable to finish the report. Please retry.'); return; } } setShowReportForm(false); setEditingReport(null); setUploads([]); setUploadReportId(undefined); } };
   const activeStudents = filterActiveSafetyMembers(students);
   const safetyTimeZone = organisationSettings?.timezone || DEFAULT_SAFETY_REPORT_TIME_ZONE;
 
   const filteredReports = reports.filter(report => {
     const search = searchTerm.toLowerCase();
-    return (!search || [report.title, report.description, report.reporterName, report.location]
+    return (!search || [report.title, report.description, isStaff ? report.reporterName : '', report.location]
       .some(value => value?.toLowerCase().includes(search)))
       && (!statusFilter || report.status === statusFilter)
       && (!typeFilter || report.reportType === typeFilter)
@@ -94,7 +111,7 @@ export const SafetyReportsTab: React.FC = () => {
   };
 
   const exportCsv = () => {
-    const header = ['Report ID', 'Reported Date', 'Occurrence Date', 'Type', 'Severity', 'Aircraft', 'Phase', 'Title', 'Location', 'Reporter', 'Injury', 'Damage', 'Reportable', 'Status', 'Assigned To', 'Corrective Action'];
+    const header = ['Report ID', 'Reported Date', 'Occurrence Date', 'Type', 'Severity', 'Aircraft', 'Phase', 'Title', 'Location', ...(isStaff ? ['Reporter'] : []), 'Injury', 'Damage', 'Reportable', 'Status', 'Assigned To', 'Corrective Action'];
     const rows = filteredReports.map(report => [
       `SR-${report.id.slice(0, 8).toUpperCase()}`,
       report.createdAt.toLocaleDateString(),
@@ -105,7 +122,7 @@ export const SafetyReportsTab: React.FC = () => {
       report.phaseOfFlight ?? '',
       report.title,
       report.location ?? '',
-      report.reporterName,
+      ...(isStaff ? [report.reporterName] : []),
       report.injuryReported ? 'Yes' : 'No',
       report.damageReported ? 'Yes' : 'No',
       report.reportableToAuthority ? 'Yes' : 'No',
@@ -125,8 +142,10 @@ export const SafetyReportsTab: React.FC = () => {
   const submitReport = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    if (savingReport) return;
+    setSavingReport(true);
     try {
-      await createReport({
+      const input: CreateSafetyReportData = {
         categoryId: String(form.get('categoryId') || '') || undefined,
         reportType: form.get('reportType') as any,
         severity: form.get('severity') as any,
@@ -144,12 +163,30 @@ export const SafetyReportsTab: React.FC = () => {
         damageReported: form.get('damageReported') === 'on',
         reportableToAuthority: form.get('reportableToAuthority') === 'on',
         involvedUserIds: form.getAll('involvedUserIds').map(String)
-      });
+      };
+      let reportId = uploadReportId;
+      if (!reportId && editingReport) {
+        if (input.occurrenceAt === safetyOccurrenceInputValue(editingReport.occurrenceAt, safetyTimeZone)) {
+          input.occurrenceAt = editingReport.occurrenceAt?.toISOString();
+        }
+        await updateReport(editingReport, input, String(form.get('assignedTo') || ''));
+        reportId = editingReport.id;
+        setSelectedReport(null);
+      } else if (!reportId) reportId = await createReport(input, uploads.length > 0);
+      setUploadReportId(reportId);
+      if (uploads.length) await setSafetyUploadsPending(reportId!, true);
+      for (const item of uploads) {
+        await uploadSafetyReportFile(reportId!, item);
+        setUploads(current => current.filter(upload => upload.id !== item.id));
+      }
+      await setSafetyUploadsPending(reportId!, false);
       setShowReportForm(false);
+      setEditingReport(null);
+      setUploadReportId(undefined);
     } catch (error) {
       console.error('Error creating safety report:', error);
-      toast.error(error instanceof Error ? error.message : 'Failed to submit safety report');
-    }
+      toast.error(error instanceof Error ? error.message : 'Failed to save safety report');
+    } finally { setSavingReport(false); }
   };
 
   return (
@@ -161,7 +198,7 @@ export const SafetyReportsTab: React.FC = () => {
             {isStaff ? 'Manage club hazards, incidents and risk assessments' : 'Reports submitted by you or involving you'}
           </p>
         </div>
-        <button onClick={() => setShowReportForm(true)} className="flex w-full items-center justify-center space-x-2 rounded-lg bg-blue-600 px-4 py-2.5 text-white hover:bg-blue-700 sm:w-auto sm:py-2">
+        <button onClick={() => { setEditingReport(null); setShowReportForm(true); }} className="flex w-full items-center justify-center space-x-2 rounded-lg bg-blue-600 px-4 py-2.5 text-white hover:bg-blue-700 sm:w-auto sm:py-2">
           <Plus className="h-4 w-4" />
           <span>Add Report</span>
         </button>
@@ -201,7 +238,7 @@ export const SafetyReportsTab: React.FC = () => {
             <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500">Search</span>
             <span className="relative block">
               <Search className="h-4 w-4 absolute left-3 top-2.5 text-gray-400" />
-              <input value={searchTerm} onChange={event => setSearchTerm(event.target.value)} className="w-full rounded-lg border border-gray-300 py-2.5 pl-10 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Title, reporter or location" />
+              <input value={searchTerm} onChange={event => setSearchTerm(event.target.value)} className="w-full rounded-lg border border-gray-300 py-2.5 pl-10 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder={isStaff ? 'Title, reporter or location' : 'Title or location'} />
             </span>
           </label>
           <label className="block">
@@ -253,7 +290,7 @@ export const SafetyReportsTab: React.FC = () => {
                   <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">SR-{report.id.slice(0, 8).toUpperCase()}</p>
                   <h3 className="mt-1 line-clamp-2 text-base font-semibold text-gray-900">{report.title}</h3>
                   <p className="mt-1 text-xs text-gray-500">
-                    {formatSafetyOccurrenceDate(report.occurrenceAt ?? report.createdAt, safetyTimeZone)} - {report.reporterName}
+                    {formatSafetyOccurrenceDate(report.occurrenceAt ?? report.createdAt, safetyTimeZone)}{isStaff && ` - ${report.reporterName}`}
                   </p>
                 </div>
                 <button onClick={() => setSelectedReport(report)} className="shrink-0 rounded-lg bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700">
@@ -280,7 +317,7 @@ export const SafetyReportsTab: React.FC = () => {
         <div className="hidden overflow-x-auto md:block">
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50"><tr>
-              {['Report ID', 'Occurrence', 'Type', 'Aircraft', 'Title', 'Reporter', 'Severity', 'Status', 'Actions'].map(label => <th key={label} className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{label}</th>)}
+              {['Report ID', 'Occurrence', 'Type', 'Aircraft', 'Title', ...(isStaff ? ['Reporter'] : []), 'Severity', 'Status', 'Actions'].map(label => <th key={label} className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{label}</th>)}
             </tr></thead>
             <tbody className="divide-y divide-gray-200">
               {filteredReports.map(report => (
@@ -290,7 +327,7 @@ export const SafetyReportsTab: React.FC = () => {
                   <td className="px-6 py-4 text-sm">{labels[report.reportType]}</td>
                   <td className="px-6 py-4 text-sm">{report.aircraftRegistration ?? '-'}</td>
                   <td className="px-6 py-4 text-sm">{report.title}</td>
-                  <td className="px-6 py-4 text-sm">{report.reporterName}</td>
+                  {isStaff && <td className="px-6 py-4 text-sm">{report.reporterName}</td>}
                   <td className="px-6 py-4 text-sm"><span className={`rounded-full border px-2 py-1 text-xs font-medium ${severityClass(report.severity)}`}>{report.severity}</span></td>
                   <td className="px-6 py-4 text-sm"><span className={`rounded-full border px-2 py-1 text-xs font-medium ${statusClass(report.status)}`}>{labels[report.status]}</span></td>
                   <td className="px-6 py-4"><button onClick={() => setSelectedReport(report)} className="text-blue-600 flex items-center space-x-1"><Eye className="h-4 w-4" /><span>View</span></button></td>
@@ -304,20 +341,22 @@ export const SafetyReportsTab: React.FC = () => {
       </div>
 
       {showReportForm && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+        <KeyboardDialogFrame className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-lg shadow-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center p-6 border-b">
               <div>
-                <h2 className="text-xl font-semibold">Add Safety Report</h2>
+                <h2 className="text-xl font-semibold">{editingReport ? 'Edit Safety Report' : 'Add Safety Report'}</h2>
                 <p className="mt-1 text-sm text-gray-500">Capture hazards, incidents, accidents, near misses and risk assessments.</p>
               </div>
-              <button onClick={() => setShowReportForm(false)}><X className="h-5 w-5" /></button>
+              <button onClick={closeForm}><X className="h-5 w-5" /></button>
             </div>
-            <form onSubmit={submitReport} className="p-6 space-y-4">
+            <form key={editingReport?.id || 'new'} onSubmit={submitReport} className="p-6 space-y-4">
+              <fieldset disabled={savingReport} className="space-y-4">
+              {editingReport && <p className="text-sm text-blue-800">Every saved change is recorded in staff audit history. The original reporter and submission date are retained.</p>}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <label className="block">
                   <span className="mb-1 block text-sm font-medium text-gray-700">Report type</span>
-                  <SearchableSelect name="reportType" required className="w-full px-3 py-2 border rounded-md">
+                  <SearchableSelect name="reportType" defaultValue={editingReport?.reportType} required className="w-full px-3 py-2 border rounded-md">
                     <option value="">Select type</option>
                     <option value="hazard">Hazard</option>
                     <option value="incident">Incident</option>
@@ -328,7 +367,7 @@ export const SafetyReportsTab: React.FC = () => {
                 </label>
                 <label className="block">
                   <span className="mb-1 block text-sm font-medium text-gray-700">Severity</span>
-                  <SearchableSelect name="severity" required className="w-full px-3 py-2 border rounded-md">
+                  <SearchableSelect name="severity" defaultValue={editingReport?.severity} required className="w-full px-3 py-2 border rounded-md">
                     <option value="low">Low severity</option>
                     <option value="medium">Medium severity</option>
                     <option value="high">High severity</option>
@@ -337,8 +376,9 @@ export const SafetyReportsTab: React.FC = () => {
                 </label>
                 <label className="block">
                   <span className="mb-1 block text-sm font-medium text-gray-700">Category</span>
-                  <SearchableSelect name="categoryId" className="w-full px-3 py-2 border rounded-md">
+                  <SearchableSelect name="categoryId" defaultValue={editingReport?.categoryId} className="w-full px-3 py-2 border rounded-md">
                     <option value="">No category</option>
+                    {editingReport?.categoryId && !categories.some(item => item.id === editingReport.categoryId) && <option value={editingReport.categoryId}>{editingReport.categoryName || 'Previously selected category'}</option>}
                     {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
                   </SearchableSelect>
                 </label>
@@ -347,13 +387,14 @@ export const SafetyReportsTab: React.FC = () => {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <label className="block">
                   <span className="mb-1 block text-sm font-medium text-gray-700">Occurrence date/time</span>
-                  <input name="occurrenceAt" type="datetime-local" className="w-full px-3 py-2 border rounded-md" />
+                  <input name="occurrenceAt" type="datetime-local" step="1" defaultValue={safetyOccurrenceInputValue(editingReport?.occurrenceAt, safetyTimeZone)} className="w-full px-3 py-2 border rounded-md" />
                   <span className="mt-1 block text-xs text-gray-500">Club local time ({safetyTimeZone})</span>
                 </label>
                 <label className="block">
                   <span className="mb-1 block text-sm font-medium text-gray-700">Aircraft involved</span>
-                  <SearchableSelect name="aircraftId" className="w-full px-3 py-2 border rounded-md">
+                  <SearchableSelect name="aircraftId" defaultValue={editingReport?.aircraftId} className="w-full px-3 py-2 border rounded-md">
                     <option value="">No aircraft / ground only</option>
+                    {editingReport?.aircraftId && !aircraft.some(item => item.id === editingReport.aircraftId) && <option value={editingReport.aircraftId}>{editingReport.aircraftRegistration || 'Previously selected aircraft'}</option>}
                     {aircraft.map(item => (
                       <option key={item.id} value={item.id}>{item.registration} {item.make} {item.model}</option>
                     ))}
@@ -361,38 +402,43 @@ export const SafetyReportsTab: React.FC = () => {
                 </label>
                 <label className="block">
                   <span className="mb-1 block text-sm font-medium text-gray-700">Phase / area</span>
-                  <SearchableSelect name="phaseOfFlight" className="w-full px-3 py-2 border rounded-md">
+                  <SearchableSelect name="phaseOfFlight" defaultValue={editingReport?.phaseOfFlight} className="w-full px-3 py-2 border rounded-md">
                     <option value="">Select phase</option>
+                    {editingReport?.phaseOfFlight && !phaseOptions.includes(editingReport.phaseOfFlight) && <option value={editingReport.phaseOfFlight}>{editingReport.phaseOfFlight}</option>}
                     {phaseOptions.map(phase => <option key={phase} value={phase}>{phase}</option>)}
                   </SearchableSelect>
                 </label>
               </div>
-              <input name="title" required className="w-full px-3 py-2 border rounded-md" placeholder="Brief occurrence title" />
-              <input name="location" className="w-full px-3 py-2 border rounded-md" placeholder="Location" />
-              <textarea name="description" required rows={5} className="w-full px-3 py-2 border rounded-md" placeholder="Describe what happened and any contributing factors" />
+              <input name="title" defaultValue={editingReport?.title} required className="w-full px-3 py-2 border rounded-md" placeholder="Brief occurrence title" />
+              <input name="location" defaultValue={editingReport?.location} className="w-full px-3 py-2 border rounded-md" placeholder="Location" />
+              <textarea name="description" defaultValue={editingReport?.description} required rows={5} className="w-full px-3 py-2 border rounded-md" placeholder="Describe what happened and any contributing factors" />
+              <SafetyAttachmentPicker uploads={uploads} disabled={savingReport} addFiles={addFiles} remove={id => setUploads(current => current.filter(item => item.id !== id))} />
+              {uploadReportId && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Report saved. Submit again to retry the remaining files.</p>}
+              {editingReport && <SafetyReportAttachments reportId={editingReport.id} />}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <textarea name="immediateActions" rows={3} className="w-full px-3 py-2 border rounded-md" placeholder="Immediate actions taken" />
-                <textarea name="correctiveAction" rows={3} className="w-full px-3 py-2 border rounded-md" placeholder="Recommended corrective action / follow-up" />
+                <textarea name="immediateActions" defaultValue={editingReport?.immediateActions} rows={3} className="w-full px-3 py-2 border rounded-md" placeholder="Immediate actions taken" />
+                <textarea name="correctiveAction" defaultValue={editingReport?.correctiveAction} rows={3} className="w-full px-3 py-2 border rounded-md" placeholder="Recommended corrective action / follow-up" />
               </div>
-              <textarea name="witnesses" rows={2} className="w-full px-3 py-2 border rounded-md" placeholder="Witnesses or people who can provide more information" />
+              <textarea name="witnesses" defaultValue={editingReport?.witnesses} rows={2} className="w-full px-3 py-2 border rounded-md" placeholder="Witnesses or people who can provide more information" />
               <div>
                 <label className="block text-sm font-medium mb-2">People involved</label>
-                <SearchableSelect name="involvedUserIds" multiple className="w-full min-h-11 px-3 py-2 border rounded-md">
+                <SearchableSelect name="involvedUserIds" defaultValue={editingReport?.involvedUserIds} multiple className="w-full min-h-11 px-3 py-2 border rounded-md">
+                  {editingReport?.involvedUserIds.filter(id => !activeStudents.some(student => student.id === id)).map(id => <option key={id} value={id}>{students.find(student => student.id === id)?.name || 'Previously included member'}</option>)}
                   {activeStudents.map(student => <option key={student.id} value={student.id}>{student.name}</option>)}
                 </SearchableSelect>
                 <p className="mt-1 text-xs text-gray-500">Hold Ctrl/Cmd to select multiple people. Students only see reports they submitted or are involved in.</p>
               </div>
               <div className="grid grid-cols-1 gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4 sm:grid-cols-3">
                 <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
-                  <input name="injuryReported" type="checkbox" className="h-4 w-4 rounded border-gray-300 text-blue-600" />
+                  <input name="injuryReported" defaultChecked={editingReport?.injuryReported} type="checkbox" className="h-4 w-4 rounded border-gray-300 text-blue-600" />
                   Injury or medical issue
                 </label>
                 <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
-                  <input name="damageReported" type="checkbox" className="h-4 w-4 rounded border-gray-300 text-blue-600" />
+                  <input name="damageReported" defaultChecked={editingReport?.damageReported} type="checkbox" className="h-4 w-4 rounded border-gray-300 text-blue-600" />
                   Aircraft/property damage
                 </label>
                 <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
-                  <input name="reportableToAuthority" type="checkbox" className="h-4 w-4 rounded border-gray-300 text-blue-600" />
+                  <input name="reportableToAuthority" defaultChecked={editingReport?.reportableToAuthority} type="checkbox" className="h-4 w-4 rounded border-gray-300 text-blue-600" />
                   May be reportable
                 </label>
               </div>
@@ -402,17 +448,20 @@ export const SafetyReportsTab: React.FC = () => {
                   <p>For serious injuries, aircraft damage, accidents or immediately unsafe conditions, notify the appropriate club/school officer straight away as well as recording the report here.</p>
                 </div>
               </div>
-              <div className="flex justify-end space-x-3 pt-4 border-t"><button type="button" onClick={() => setShowReportForm(false)} className="px-4 py-2 bg-gray-100 rounded-lg">Cancel</button><button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-lg">Submit Report</button></div>
+              {editingReport && <label className="block text-sm font-medium">Assigned to<input name="assignedTo" defaultValue={editingReport.assignedTo || ''} className="mt-1 w-full px-3 py-2 border rounded-md" /></label>}
+              <div className="flex justify-end space-x-3 pt-4 border-t"><button type="button" onClick={closeForm} className="px-4 py-2 bg-gray-100 rounded-lg">Cancel</button><button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-lg">{savingReport ? 'Saving…' : editingReport ? 'Save changes' : 'Submit Report'}</button></div>
+              </fieldset>
             </form>
           </div>
-        </div>
+        </KeyboardDialogFrame>
       )}
 
-      {selectedReport && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      {selectedReport && !showReportForm && (
+        <KeyboardDialogFrame className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-lg shadow-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5">
             <div className="flex justify-between"><div><p className="text-xs text-gray-500">SR-{selectedReport.id.slice(0, 8).toUpperCase()}</p><h2 className="text-xl font-semibold">{selectedReport.title}</h2></div><button onClick={() => setSelectedReport(null)}><X className="h-5 w-5" /></button></div>
-            <p className="text-sm text-gray-600">{labels[selectedReport.reportType]} · {selectedReport.severity} severity · reported by {selectedReport.reporterName}</p>
+            <div className="flex gap-3">{isStaff && <button type="button" onClick={() => { setEditingReport(selectedReport); setShowReportForm(true); }} className="rounded-lg bg-blue-600 px-4 py-2 text-white">Edit report</button>}</div>
+            <p className="text-sm text-gray-600">{labels[selectedReport.reportType]} · {selectedReport.severity} severity{isStaff && ` · reported by ${selectedReport.reporterName}`}</p>
             <p className="text-sm whitespace-pre-wrap">{selectedReport.description}</p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-lg bg-gray-50 p-3">
@@ -442,6 +491,7 @@ export const SafetyReportsTab: React.FC = () => {
             {selectedReport.witnesses && <p className="text-sm"><strong>Witnesses:</strong> {selectedReport.witnesses}</p>}
             {selectedReport.immediateActions && <p className="text-sm whitespace-pre-wrap"><strong>Immediate actions:</strong> {selectedReport.immediateActions}</p>}
             {selectedReport.correctiveAction && <p className="text-sm whitespace-pre-wrap"><strong>Corrective / follow-up action:</strong> {selectedReport.correctiveAction}</p>}
+            {(isStaff || selectedReport.reporterId === user?.id) && <SafetyReportAttachments reportId={selectedReport.id} />}
             {selectedReport.assignedTo && <p className="text-sm"><strong>Assigned to:</strong> {selectedReport.assignedTo}</p>}
             {selectedReport.closedAt && <p className="text-sm"><strong>Closed:</strong> {selectedReport.closedAt.toLocaleString()}</p>}
             {selectedReport.aircraftRegistration && (
@@ -452,9 +502,10 @@ export const SafetyReportsTab: React.FC = () => {
                 </div>
               </div>
             )}
-            {isStaff && <SearchableSelect value={selectedReport.status} onChange={async event => { const status = event.target.value as SafetyReportStatus; await updateStatus(selectedReport.id, status); setSelectedReport({ ...selectedReport, status, closedAt: status === 'closed' ? new Date() : undefined }); }} className="px-3 py-2 border rounded-md"><option value="open">Open</option><option value="under_review">Under Review</option><option value="closed">Closed</option></SearchableSelect>}
+            {isStaff && <SafetyReportHistory reportId={selectedReport.id} aircraft={aircraft} />}
+            {isStaff && <SearchableSelect value={selectedReport.status} onChange={async event => { const status = event.target.value as SafetyReportStatus; try { await updateStatus(selectedReport.id, status); setSelectedReport(null); } catch (error) { toast.error(error instanceof Error ? error.message : 'Unable to update report'); } }} className="px-3 py-2 border rounded-md"><option value="open">Open</option><option value="under_review">Under Review</option><option value="closed">Closed</option></SearchableSelect>}
           </div>
-        </div>
+        </KeyboardDialogFrame>
       )}
     </div>
   );

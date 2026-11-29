@@ -1,0 +1,1 @@
+import React from 'react';import{createRoot}from'react-dom/client';import{BrowserRouter}from'react-router-dom';import{MemberWelcomePage}from'../../src/components/Auth/MemberWelcomePage';import'../../src/index.css';createRoot(document.getElementById('root')!).render(<BrowserRouter><MemberWelcomePage/></BrowserRouter>);

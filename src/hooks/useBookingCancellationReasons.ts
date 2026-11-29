@@ -10,6 +10,8 @@ export interface BookingCancellationReason {
   description?: string;
   feeType: CancellationFeeType;
   feeAmount: number;
+  feeCalculation: 'fixed' | 'percentage';
+  feePercentage: number;
   isActive: boolean;
   displayOrder: number;
 }
@@ -22,6 +24,8 @@ const mapReason = (row: any): BookingCancellationReason => ({
   description: row.description || undefined,
   feeType: row.fee_type,
   feeAmount: Number(row.fee_amount || 0),
+  feeCalculation: row.fee_calculation || 'fixed',
+  feePercentage: Number(row.fee_percentage || 0),
   isActive: row.is_active,
   displayOrder: row.display_order || 0,
 });
@@ -63,6 +67,8 @@ export const useBookingCancellationReasons = () => {
       description: input.description?.trim() || null,
       fee_type: input.feeType,
       fee_amount: input.feeType === 'none' ? 0 : input.feeAmount,
+      fee_calculation: input.feeCalculation,
+      fee_percentage: input.feePercentage,
       is_active: input.isActive,
       display_order: input.displayOrder,
       updated_at: new Date().toISOString(),
@@ -81,6 +87,8 @@ export const useBookingCancellationReasons = () => {
         description: input.description?.trim() || null,
         fee_type: input.feeType,
         fee_amount: input.feeType === 'none' ? 0 : input.feeAmount,
+      fee_calculation: input.feeCalculation,
+      fee_percentage: input.feePercentage,
         is_active: input.isActive,
         display_order: input.displayOrder,
         updated_at: new Date().toISOString(),

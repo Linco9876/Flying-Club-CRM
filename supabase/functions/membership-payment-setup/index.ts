@@ -1,3 +1,4 @@
+import { assertBillingActionsEnabled } from '../_shared/billingActions.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
@@ -126,6 +127,8 @@ const preferenceResponse = (preference: any) =>
       userId: preference.user_id,
       paymentMethod: preference.payment_method,
       autoRenew: Boolean(preference.auto_renew),
+      useCreditFirst: Boolean(preference.use_credit_first),
+      scholarshipRecurring: Boolean(preference.scholarship_recurring),
       scholarshipContributionEnabled: Boolean(
         preference.scholarship_contribution_enabled,
       ),
@@ -482,6 +485,7 @@ Deno.serve(async (req: Request) => {
     const user = await getAuthUser(adminClient, req);
     const body = await req.json().catch(() => ({}));
     const action = clean(body.action || "status");
+    if(!['status','stop-auto-renew'].includes(action)) await assertBillingActionsEnabled(adminClient);
 
     if (action === "status") {
       return json({
@@ -489,6 +493,24 @@ Deno.serve(async (req: Request) => {
           await currentPreference(adminClient, user.id),
         ),
       });
+    }
+
+    if (action === "stop-auto-renew") {
+      const existing = await currentPreference(adminClient,user.id);
+      if (!existing?.auto_renew && !existing?.use_credit_first) return json({stopped:true});
+      const { error } = await adminClient.from("membership_payment_preferences").update({auto_renew:false,use_credit_first:false,updated_at:new Date().toISOString()}).eq("user_id",user.id);
+      if (error) throw error;
+      const text="Future automatic membership payments have been stopped. Your current paid membership remains valid. Any payment already processing will still be reconciled. You can pay future renewal invoices manually in the portal.";
+      const { error: messageError } = await adminClient.from("membership_renewal_deliveries").insert({dedup_key:`stop-renewal:${user.id}:${existing.updated_at}`,user_id:user.id,stage:"auto-renew-stopped",channel:"email",payload:{subject:"BFC automatic renewal stopped",text,html:`<p>${text}</p>`}});
+      if (messageError && messageError.code!=="23505") throw messageError;
+      return json({stopped:true});
+    }
+
+    if (action === "pay-membership-invoice") {
+      const secret=clean(Deno.env.get("INTEGRATION_WORKER_SECRET"));
+      if(!secret)return json({error:"Membership billing is not configured."},503);
+      const response=await fetch(`${supabaseUrl}/functions/v1/xero-sync`,{method:"POST",headers:{"Content-Type":"application/json","X-Integration-Worker-Secret":secret},body:JSON.stringify({action:"pay-member-renewal",userId:user.id,periodId:clean(body.periodId),expectedAmount:body.expectedAmount})});
+      return json(await response.json(),response.status);
     }
 
     if (action === "collect-approved-membership") {
@@ -607,6 +629,8 @@ Deno.serve(async (req: Request) => {
         user_id: user.id,
         payment_method: "invoice",
         auto_renew: false,
+        use_credit_first: body.useCreditFirst === true && autoRenew,
+        scholarship_recurring: scholarshipEnabled && body.scholarshipRecurring === true,
         scholarship_contribution_enabled: scholarshipEnabled,
         scholarship_contribution_amount: contributionAmount,
         authority_status: "not_required",
@@ -640,12 +664,14 @@ Deno.serve(async (req: Request) => {
     }
 
     const method = paymentMethod as "card" | "becs";
-    const consentText = membershipAuthorityText({
+    let consentText = membershipAuthorityText({
       method,
       autoRenew,
       scholarshipEnabled,
       scholarshipAmount: contributionAmount,
     });
+    consentText += body.useCreditFirst === true && autoRenew ? " I authorise available Xero credit to be applied before future annual charges." : " I have not authorised automatic use of Xero credit.";
+    consentText += scholarshipEnabled && body.scholarshipRecurring === true ? " My scholarship donation will repeat annually." : " No recurring scholarship donation is authorised.";
     const stripeMode = await getActiveStripeMode(adminClient);
     if (!getStripeWebhookSecretForMode(stripeMode.mode)) {
       return json({
@@ -676,6 +702,8 @@ Deno.serve(async (req: Request) => {
         "membership_payment_preferences",
       ).update({
         auto_renew: autoRenew,
+        use_credit_first: body.useCreditFirst === true && autoRenew,
+        scholarship_recurring: scholarshipEnabled && body.scholarshipRecurring === true,
         scholarship_contribution_enabled: scholarshipEnabled,
         scholarship_contribution_amount: contributionAmount,
         consent_text: consentText,
@@ -769,7 +797,9 @@ Deno.serve(async (req: Request) => {
       user_id: user.id,
       payment_method: method,
       auto_renew: autoRenew,
-      scholarship_contribution_enabled: scholarshipEnabled,
+      use_credit_first: body.useCreditFirst === true && autoRenew,
+        scholarship_recurring: scholarshipEnabled && body.scholarshipRecurring === true,
+        scholarship_contribution_enabled: scholarshipEnabled,
       scholarship_contribution_amount: contributionAmount,
       authority_status: "pending",
       stripe_customer_id: stripeCustomerId,

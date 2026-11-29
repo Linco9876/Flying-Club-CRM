@@ -321,7 +321,7 @@ export const MaintenanceCompleteModal: React.FC<MaintenanceCompleteModalProps> =
                     type="number"
                     step="0.1"
                     min="0"
-                    value={correctData.nextDueHours}
+                    value={milestone.schedulingPending && correctData.nextDueHours === 0 ? '' : correctData.nextDueHours}
                     onChange={(e) => setCorrectData(prev => ({ ...prev, nextDueHours: Number(e.target.value) }))}
                     className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />

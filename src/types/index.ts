@@ -15,6 +15,7 @@ export interface User {
   workPhone?: string;
   address?: string;
   dateOfBirth?: Date;
+  emergencyContactUpdatedAt?: string;
   emergencyContact?: {
     name: string;
     phone: string;
@@ -58,6 +59,7 @@ export interface Student extends User {
 }
 
 export interface AircraftRate {
+  levies?: import('../utils/aircraftLevies').AircraftLevy[];
   id: string;
   aircraftId: string;
   flightTypeId: string;
@@ -329,6 +331,8 @@ export interface MembershipPaymentPreference {
   userId: string;
   paymentMethod: MembershipPaymentMethod;
   autoRenew: boolean;
+  useCreditFirst?: boolean;
+  scholarshipRecurring?: boolean;
   scholarshipContributionEnabled: boolean;
   scholarshipContributionAmount: number;
   authorityStatus: MembershipPaymentAuthorityStatus;
@@ -549,11 +553,17 @@ export interface Endorsement {
 }
 
 export interface TrainingRecord {
+  // Display attribution only; instructorId remains the record author for permissions/audit.
+  bookingInstructorId?: string | null;
   flightReviewRecordId?: string;
+  reviewDetails?: { status: string; continued: boolean; flightComments: string; findings: string; followUp: string };
+  reviewChecklist?: Array<{ id: string; code: string; title: string; result: string; notes: string; carriedFromItemId?: string }>;
   id: string;
   studentId: string;
   bookingId?: string;
   flightLogId?: string;
+  groundSessionLogId?: string;
+  groundTimeMin?: number;
   courseId?: string;
   lessonId?: string;
   date: Date;
@@ -684,6 +694,7 @@ export interface LessonStudyAsset {
 }
 
 export interface GroundSessionDescriptionOption {
+  requiresTrainingRecord?: boolean;
   id: string;
   name: string;
   description?: string;

@@ -1,3 +1,4 @@
+import { loadPagedQuery } from '../utils/trainingRecordQueries';
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 
@@ -73,7 +74,18 @@ export interface InstructorComplianceRecord {
   updatedAt: string;
 }
 
+export interface InstructorManualDueDate {
+  id: string;
+  instructor_id: string;
+  check_type: 'sp_check' | 'renewal';
+  due_date: string;
+  notes: string;
+  recorded_by: string;
+  recorded_at: string;
+}
+
 export interface SaveInstructorComplianceRecord {
+  id?: string;
   courseId: string;
   candidateInstructorId: string;
   examinerCfiId: string;
@@ -205,6 +217,7 @@ export function useInstructorCompliance(
   const [courses, setCourses] = useState<InstructorComplianceCourse[]>([]);
   const [items, setItems] = useState<InstructorComplianceCourseItem[]>([]);
   const [records, setRecords] = useState<InstructorComplianceRecord[]>([]);
+  const [manualDueDates, setManualDueDates] = useState<InstructorManualDueDate[]>([]);
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<string | null>(null);
 
@@ -233,9 +246,9 @@ export function useInstructorCompliance(
         .select("*")
         .is("voided_at", null)
         .order("check_date", { ascending: false });
-      const [courseResult, itemResult, recordResult] = includeRecords
-        ? await Promise.all([...baseQueries, recordQuery])
-        : [...(await Promise.all(baseQueries)), null];
+      const [courseResult, itemResult, recordResult, manualResult] = includeRecords
+        ? await Promise.all([...baseQueries, loadPagedQuery((from, to) => recordQuery.order('id').range(from, to)), loadPagedQuery((from, to) => supabase.from('instructor_manual_due_dates').select('*').order('recorded_at', {ascending:false}).order('id').range(from,to))])
+        : [...(await Promise.all(baseQueries)), null, null];
 
       if (courseResult.error) throw courseResult.error;
       if (itemResult.error) throw itemResult.error;
@@ -246,6 +259,8 @@ export function useInstructorCompliance(
         if (!recordResult) throw new Error("Instructor records did not load");
         if (recordResult.error) throw recordResult.error;
         setRecords((recordResult.data || []).map(mapRecord));
+        if (manualResult?.error) throw manualResult.error;
+        setManualDueDates((manualResult?.data || []) as InstructorManualDueDate[]);
       } else {
         setRecords([]);
       }
@@ -295,15 +310,20 @@ export function useInstructorCompliance(
         raaus_form_name: input.raausFormName || null,
       };
 
-      const { data, error: saveError } = await supabase
-        .from("instructor_compliance_records")
-        .insert(row)
-        .select("*")
-        .single();
-
+      const table = supabase.from("instructor_compliance_records");
+      const request = input.id
+        ? table.update(row).eq('id', input.id).eq('status', 'draft').eq('examiner_cfi_id', input.examinerCfiId)
+        : table.insert(row);
+      const { data, error: saveError } = await request.select('*').single();
       if (saveError) throw saveError;
       const saved = mapRecord(data);
-      setRecords((current) => [saved, ...current]);
+      setRecords((current) => [saved, ...current.filter(record => record.id !== saved.id)]);
+      if (saved.status === 'completed' || saved.status === 'remedial_required') {
+        // The transactional outbox retries independently if this request fails.
+        void supabase.functions.invoke('send-instructor-acknowledgement', { body: { reviewRecordId: saved.id } })
+          .then(({ error }) => { if (error) console.warn('Instructor acknowledgement queued for retry'); })
+          .catch(() => console.warn('Instructor acknowledgement queued for retry'));
+      }
       return saved;
     },
     [],
@@ -374,6 +394,7 @@ export function useInstructorCompliance(
     courses,
     items,
     records,
+    manualDueDates,
     loading,
     error,
     refetch: fetchCompliance,

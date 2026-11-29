@@ -63,7 +63,7 @@ const verifyFactor = async (factorId: string, code: string) => {
 };
 
 export const MfaSetup: React.FC<{ onVerified?: () => void; compact?: boolean }> = ({ onVerified, compact = false }) => {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [enrollment, setEnrollment] = React.useState<TotpEnrollment>();
   const [code, setCode] = React.useState('');
   const [busy, setBusy] = React.useState(false);
@@ -137,6 +137,9 @@ export const MfaSetup: React.FC<{ onVerified?: () => void; compact?: boolean }> 
     setBusy(true);
     try {
       await verifyFactor(enrollment.id, code);
+      // Staff role rows are only readable after MFA. Reload them before
+      // opening the portal so additional roles (such as CFI) are available.
+      await refreshUser();
       toast.success('Authenticator protection is now active');
       setEnrollment(undefined);
       setCode('');
@@ -300,7 +303,7 @@ export const MfaSetup: React.FC<{ onVerified?: () => void; compact?: boolean }> 
 };
 
 export const MfaGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, logout } = useAuth();
+  const { user, logout, refreshUser } = useAuth();
   const [state, setState] = React.useState<'checking' | 'enrol' | 'challenge' | 'ready'>('checking');
   const [factorId, setFactorId] = React.useState('');
   const [code, setCode] = React.useState('');
@@ -350,6 +353,7 @@ export const MfaGate: React.FC<{ children: React.ReactNode }> = ({ children }) =
     setBusy(true);
     try {
       await verifyFactor(factorId, code);
+      await refreshUser();
       setState('ready');
     } catch {
       toast.error('That code was not accepted. Wait for a new code and try again.');

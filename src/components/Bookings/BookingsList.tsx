@@ -13,6 +13,7 @@ import { useStudents } from '../../hooks/useStudents';
 import { useUsers } from '../../hooks/useUsers';
 import { usePortalUxSettings } from '../../hooks/useSettings';
 import { useManualBookingSupervision } from '../../hooks/useManualBookingSupervision';
+import { SupervisionDutyOverrideModal } from './SupervisionDutyOverrideModal';
 
 interface BookingsListProps {
   bookings: Booking[];
@@ -39,6 +40,7 @@ export const BookingsList: React.FC<BookingsListProps> = ({
   const {
     acceptBooking: acceptManualSupervision,
     assignBooking: assignManualSupervision,
+    dutyOverrideRequest,
     acknowledgeBooking: acknowledgeManualSupervision,
     acceptingBookingId,
     assigningBookingId,
@@ -246,6 +248,7 @@ export const BookingsList: React.FC<BookingsListProps> = ({
         isGuestBooking: bookingData.isGuestBooking || false,
         guestName: bookingData.guestName || undefined,
         guestEmail: bookingData.guestEmail || undefined,
+        guestReviewConsent: Boolean(bookingData.isGuestBooking && bookingData.guestReviewConsent),
         guestPhone: bookingData.guestPhone || undefined,
         casualContactId: bookingData.casualContactId || undefined,
         bookingPurpose: bookingData.bookingPurpose || undefined,
@@ -304,6 +307,7 @@ export const BookingsList: React.FC<BookingsListProps> = ({
 
   return (
     <div className="p-6">
+      {dutyOverrideRequest && <SupervisionDutyOverrideModal request={dutyOverrideRequest} />}
       <div className="flex flex-col gap-4 mb-6 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">
@@ -560,9 +564,9 @@ export const BookingsList: React.FC<BookingsListProps> = ({
                       : undefined}
                     acknowledgingSupervision={acknowledgingBookingId === booking.id}
                     onAssignSupervisor={canAssignManualSupervision(booking)
-                      ? async (supervisorId) => {
+                      ? async (supervisorId, availabilityReason) => {
                           try {
-                            const result = await assignManualSupervision(booking, supervisorId);
+                            const result = await assignManualSupervision(booking, supervisorId, availabilityReason);
                             toast.success(`${result.supervisingInstructorName} has been allocated and notified`);
                           } catch (error) {
                             toast.error(error instanceof Error
@@ -575,7 +579,9 @@ export const BookingsList: React.FC<BookingsListProps> = ({
                     supervisorOptions={getAssignableSupervisors(booking)}
                     assigningSupervisor={assigningBookingId === booking.id}
                     currentSupervisorName={getPersonName(booking.supervisingInstructorId)}
-                    hasTrainingRecord={!!booking.flightLog}
+                    isFlightLogged={Boolean(booking.flightLog || booking.flight_logged)}
+                    allowAddToCalendar={false}
+                    hasTrainingRecord={Boolean(booking.flightLog && onOpenTrainingRecord)}
                     canDelete={canCancelOwnBookings}
                     canApprove={user?.role === 'admin' || user?.role === 'instructor'}
                   />
@@ -634,11 +640,7 @@ export const BookingsList: React.FC<BookingsListProps> = ({
                     </>
                     )
                   )}
-                  {booking.status === 'completed' && !booking.flightLog && (
-                    <button className="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded transition-colors">
-                      Log Flight
-                    </button>
-                  )}
+
                 </div>
               </div>
               {isStaffUser && booking.supervisingInstructorId && (

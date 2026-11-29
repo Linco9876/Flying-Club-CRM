@@ -1,5 +1,6 @@
 import React from 'react';
-import { CreditCard as Edit, FileText, Trash2, MoreVertical, Check, X as XIcon, User, Copy, RotateCcw, CalendarPlus, Loader2, ShieldCheck } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Pencil as Edit, FileText, Trash2, MoreVertical, Check, X as XIcon, User, Copy, RotateCcw, CalendarPlus, ShieldCheck } from 'lucide-react';
 import { Booking } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { usePortalUxSettings } from '../../hooks/useSettings';
@@ -27,7 +28,7 @@ interface BookingActionMenuProps {
   acceptingSupervision?: boolean;
   onAcknowledgeSupervision?: () => Promise<void> | void;
   acknowledgingSupervision?: boolean;
-  onAssignSupervisor?: (supervisorId: string) => Promise<void> | void;
+  onAssignSupervisor?: (supervisorId: string, availabilityReason?: string) => Promise<void> | void;
   supervisorOptions?: ManualSupervisorOption[];
   assigningSupervisor?: boolean;
   currentSupervisorName?: string;
@@ -81,6 +82,7 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
   const canSeeSupervision = userRoles.some(role => ['admin', 'cfi', 'senior_instructor', 'instructor'].includes(role));
   const { settings: portalSettings } = usePortalUxSettings();
   const isGroundSession = booking.bookingKind === 'ground';
+  const hasFlightCommenced = !isGroundSession && new Date(booking.startTime).getTime() <= Date.now();
   const isCancelledBooking = booking.status === 'cancelled' || Boolean(booking.deletedAt);
   const supervisionCovered = !booking.supervisionRequired || (Boolean(booking.supervisingInstructorId) && booking.supervisionStatus !== 'pending');
   const flightLogBlockReason = getCalendarFlightLogBlockReason(booking);
@@ -88,11 +90,7 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
   const logLabel = isGroundSession ? 'Log Ground Session' : 'Log Flight';
   const editLogLabel = isGroundSession ? 'Edit Ground Session Log' : 'Edit Flight Log';
   const deleteLogLabel = isGroundSession ? 'Delete Ground Session Log' : 'Delete Flight Log';
-  const canCurrentUserDelete = canDelete && (
-    user?.role !== 'student' && user?.role !== 'pilot'
-      ? true
-      : portalSettings.allow_booking_cancellation && booking.studentId === user.id
-  );
+  const canCurrentUserDelete = canDelete && Boolean(user) && (canSeeSupervision || (portalSettings.allow_booking_cancellation && (booking.studentId === user?.id || booking.pilotId === user?.id))); 
   const [isOpen, setIsOpen] = React.useState(position ? true : false);
   const [showCalendarModal, setShowCalendarModal] = React.useState(false);
   const [showSupervisorModal, setShowSupervisorModal] = React.useState(false);
@@ -102,46 +100,42 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
   }));
   const menuRef = React.useRef<HTMLDivElement>(null);
 
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const menuVisible = isOpen && !showCalendarModal && !showSupervisorModal;
+  const closeMenu = React.useCallback(() => {
+    setIsOpen(false);
+    if (position) onClose?.();
+  }, [position, onClose]);
+  const closeRef = React.useRef(closeMenu);
+  closeRef.current = closeMenu;
   React.useEffect(() => {
-    const originalOverflow = document.body.style.overflow;
-    const lockMobileScroll = window.matchMedia('(max-width: 767px)').matches && (isOpen || Boolean(position));
-    if (lockMobileScroll) document.body.style.overflow = 'hidden';
-    const handleClickOutside = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
+    if (!menuVisible) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const overflow = document.body.style.overflow;
+    if (window.matchMedia('(max-width: 767px)').matches) document.body.style.overflow = 'hidden';
+    const focusTimer = requestAnimationFrame(() => menuRef.current?.focus());
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeRef.current(); return; }
+      const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || []).filter(button => button.getClientRects().length > 0);
+      if (!buttons.length) return;
+      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab'].includes(event.key)) {
+        event.preventDefault();
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : event.key === 'ArrowUp' || (event.key === 'Tab' && event.shiftKey) ? (index <= 0 ? buttons.length - 1 : index - 1) : (index + 1) % buttons.length;
+        buttons[next].focus();
       }
     };
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (position && onClose) {
-          onClose();
-        } else {
-          setIsOpen(false);
-        }
-      }
-    };
-
-    if (isOpen && !position) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    if (isOpen || position) {
-      document.addEventListener('keydown', handleEscape);
-    }
-
+    document.addEventListener('keydown', handleKey);
     return () => {
-      if (lockMobileScroll) document.body.style.overflow = originalOverflow;
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleEscape);
+      cancelAnimationFrame(focusTimer);
+      document.body.style.overflow = overflow;
+      document.removeEventListener('keydown', handleKey);
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
     };
-  }, [isOpen, position, onClose]);
+  }, [menuVisible]);
 
   const handleAction = (action: () => void) => {
-    if (position && onClose) {
-      onClose();
-    } else {
-      setIsOpen(false);
-    }
+    closeMenu();
     window.setTimeout(action, 0);
   };
 
@@ -167,22 +161,31 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
   };
 
   React.useLayoutEffect(() => {
-    if (!position || !menuRef.current) return;
-
-    const menu = menuRef.current;
-    const margin = 8;
-    const { width, height } = menu.getBoundingClientRect();
-    const maxLeft = Math.max(margin, window.innerWidth - width - margin);
-    const maxTop = Math.max(margin, window.innerHeight - height - margin);
-
-    setFixedMenuStyle({
-      left: Math.min(Math.max(position.x, margin), maxLeft),
-      top: Math.min(Math.max(position.y, margin), maxTop),
-    });
-  }, [position, isOpen, canCurrentUserDelete, canApprove, hasTrainingRecord, booking.status]);
+    if (!menuVisible) return;
+    const place = () => {
+      if (!menuRef.current) return;
+      const { width, height } = menuRef.current.getBoundingClientRect();
+      const anchor = triggerRef.current?.getBoundingClientRect();
+      const x = position?.x ?? ((anchor?.right ?? width + 8) - width);
+      const y = position?.y ?? anchor?.bottom ?? 8;
+      setFixedMenuStyle({ left: Math.min(Math.max(x, 8), Math.max(8, window.innerWidth - width - 8)), top: Math.min(Math.max(y, 8), Math.max(8, window.innerHeight - height - 8)) });
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [position, menuVisible, booking.status, isFlightLogged, assigningSupervisor]);
 
   const menuContent = (
     <>
+      {canSeeSupervision && booking.isGuestBooking && onConvertGuestToMember && (
+        <button
+          onClick={() => handleAction(onConvertGuestToMember)}
+          className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center space-x-2 transition-colors"
+        >
+          <User className="h-4 w-4" />
+          <span>Create / attach portal profile</span>
+        </button>
+      )}
       {isCancelledBooking ? (
         onRestore ? (
           <button
@@ -205,96 +208,20 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
           className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center space-x-2 transition-colors"
         >
           <User className="h-4 w-4" />
-          <span>View Hirer Profile</span>
+          <span>View pilot / student profile</span>
         </button>
       )}
 
-      {booking.isGuestBooking && onConvertGuestToMember && (
-        <button
-          onClick={() => handleAction(onConvertGuestToMember)}
-          className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center space-x-2 transition-colors"
-        >
-          <User className="h-4 w-4" />
-          <span>Create / attach official profile</span>
-        </button>
-      )}
 
-      {canSeeSupervision && booking.supervisionRequired
-        && booking.supervisionStatus === 'pending'
-        && onAcceptSupervision && (
-        <div className="mx-2 my-2 hidden rounded-xl border border-amber-200 bg-amber-50 p-3 dark:border-amber-800/70 dark:bg-amber-950/30 md:block">
-          <div className="flex items-start gap-2">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-amber-950 dark:text-amber-100">No rostered supervisor</p>
-              <p className="mt-1 text-[11px] leading-4 text-amber-800 dark:text-amber-200">
-                Accept only if you will be present and responsible for supervising this booking.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            disabled={acceptingSupervision}
-            onClick={() => void onAcceptSupervision()}
-            className="mt-3 flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-amber-800 disabled:cursor-wait disabled:opacity-70"
-          >
-            {acceptingSupervision
-              ? <Loader2 className="h-4 w-4 animate-spin" />
-              : <ShieldCheck className="h-4 w-4" />}
-            <span>{acceptingSupervision ? 'Authorising…' : 'I will supervise this booking'}</span>
-          </button>
-        </div>
-      )}
 
-      {canSeeSupervision && booking.supervisionRequired
-        && onAssignSupervisor && (
-        <div className="mx-2 my-2 hidden rounded-xl border border-cyan-200 bg-cyan-50 p-3 dark:border-cyan-800/70 dark:bg-cyan-950/30 md:block">
-          <div className="flex items-start gap-2">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-cyan-700 dark:text-cyan-300" />
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-cyan-950 dark:text-cyan-100">
-                {booking.supervisionStatus === 'pending' ? 'CFI supervisor allocation' : 'Supervisor allocation'}
-              </p>
-              <p className="mt-1 text-[11px] leading-4 text-cyan-800 dark:text-cyan-200">
-                {booking.supervisionStatus === 'pending'
-                  ? 'Select an authorised supervisor even when they are not marked rostered available.'
-                  : `Currently allocated to ${currentSupervisorName || 'a senior instructor'}. Change the allocation without changing the booking.`}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            disabled={assigningSupervisor}
-            onClick={openSupervisorModal}
-            className="mt-3 flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-cyan-700 px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-cyan-800 disabled:cursor-wait disabled:opacity-70"
-          >
-            {assigningSupervisor ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-            <span>{assigningSupervisor ? 'Saving…' : booking.supervisionStatus === 'pending' ? 'Assign supervisor' : 'Change supervisor'}</span>
-          </button>
-        </div>
-      )}
-
-      {canSeeSupervision && booking.supervisionRequired
-        && booking.supervisionStatus === 'assigned'
-        && onAcknowledgeSupervision && (
-        <div className="mx-2 my-2 hidden rounded-xl border border-amber-200 bg-amber-50 p-3 dark:border-amber-800/70 dark:bg-amber-950/30 md:block">
-          <div className="flex items-start gap-2">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-amber-950 dark:text-amber-100">Acknowledge supervision</p>
-              <p className="mt-1 text-[11px] leading-4 text-amber-800 dark:text-amber-200">Confirm that you have seen and accepted this allocation.</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            disabled={acknowledgingSupervision}
-            onClick={() => void onAcknowledgeSupervision()}
-            className="mt-3 flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-amber-800 disabled:cursor-wait disabled:opacity-70"
-          >
-            {acknowledgingSupervision ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-            <span>{acknowledgingSupervision ? 'Acknowledging…' : 'Acknowledge allocation'}</span>
-          </button>
-        </div>
+      {canSeeSupervision && booking.supervisionRequired && (onAcceptSupervision || onAssignSupervisor || onAcknowledgeSupervision) && (
+        <section aria-label="Supervision actions" className="mx-2 my-2 rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800">
+          <p className="px-2 py-1 text-xs font-semibold text-slate-500 dark:text-slate-300">Supervision{currentSupervisorName ? ` · ${currentSupervisorName}` : ''}</p>
+          {booking.supervisionStatus === 'pending' && onAcceptSupervision && <button type="button" disabled={acceptingSupervision} onClick={() => void onAcceptSupervision()} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-50 dark:text-amber-200"><ShieldCheck className="h-4 w-4" />{acceptingSupervision ? 'Authorising…' : 'I will supervise this booking'}</button>}
+          {booking.supervisionStatus === 'pending' && onAcceptSupervision && <p className="px-2 pb-2 text-xs text-slate-500 dark:text-slate-300">By accepting, you confirm you will be present and responsible.</p>}
+          {onAssignSupervisor && <button type="button" disabled={assigningSupervisor} onClick={openSupervisorModal} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-200"><ShieldCheck className="h-4 w-4" />{assigningSupervisor ? 'Saving…' : booking.supervisionStatus === 'pending' ? 'Assign supervisor' : 'Change supervisor'}</button>}
+          {booking.supervisionStatus === 'assigned' && onAcknowledgeSupervision && <button type="button" disabled={acknowledgingSupervision} onClick={() => void onAcknowledgeSupervision()} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-200"><Check className="h-4 w-4" />{acknowledgingSupervision ? 'Acknowledging…' : 'Acknowledge allocation'}</button>}
+        </section>
       )}
 
       {canEdit && !isFlightLogged && (
@@ -307,7 +234,7 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
         </button>
       )}
 
-      {allowAddToCalendar && (
+      {allowAddToCalendar && !isGroundSession && !hasFlightCommenced && (
         <button
           onClick={openCalendarModal}
           className="flex w-full items-center space-x-2 px-4 py-2 text-left text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-slate-800"
@@ -317,7 +244,7 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
         </button>
       )}
 
-      {onCopy && (
+      {onCopy && !isGroundSession && !hasFlightCommenced && (
         <button
           onClick={() => handleAction(onCopy)}
           className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center space-x-2 transition-colors"
@@ -327,7 +254,7 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
         </button>
       )}
 
-      {effectiveCanLogFlight && isFlightLogged ? (
+      {canLogFlight && isFlightLogged ? (
         <>
           {onEditFlightLog && (
             <button
@@ -348,7 +275,7 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
             </button>
           )}
         </>
-      ) : effectiveCanLogFlight ? (
+      ) : effectiveCanLogFlight && !isFlightLogged ? (
         <button
           onClick={() => handleAction(onLogFlight)}
           className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center space-x-2 transition-colors"
@@ -356,9 +283,9 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
           <FileText className="h-4 w-4" />
           <span>{logLabel}</span>
         </button>
-      ) : flightLogBlockReason ? (
+      ) : canLogFlight && !isFlightLogged && flightLogBlockReason ? (
         <div className="px-4 py-2 text-xs font-semibold text-orange-700">{flightLogBlockReason}</div>
-      ) : canSeeSupervision && booking.supervisionRequired && !supervisionCovered ? (
+      ) : canLogFlight && !isFlightLogged && canSeeSupervision && booking.supervisionRequired && !supervisionCovered ? (
         <div className="px-4 py-2 text-xs font-semibold text-orange-700">Flight logging is unavailable while supervision is pending.</div>
       ) : null}
 
@@ -413,160 +340,19 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
     </>
   );
 
-  const mobileMenuHeader = (
-    <div className="sticky top-0 z-10 border-b border-gray-200 bg-white px-4 py-3 md:hidden dark:border-slate-700 dark:bg-slate-900">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-sm font-bold text-gray-900 dark:text-white">
-            {canSeeSupervision && booking.supervisionRequired && booking.supervisionStatus === 'pending'
-              ? 'Supervision required'
-              : 'Booking actions'}
-          </p>
-          <p className="text-xs text-gray-500 dark:text-slate-300">
-            {onAssignSupervisor
-              ? 'Choose who will supervise this instructor booking.'
-              : onAcceptSupervision
-                ? 'You can take responsibility for this booking.'
-                : 'Choose what you want to do'}
-          </p>
+  return <>
+    {!position && <button ref={triggerRef} type="button" aria-label="Booking actions" aria-haspopup="dialog" aria-expanded={menuVisible} onClick={event => { event.stopPropagation(); setIsOpen(open => !open); }} className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-gray-600 hover:bg-gray-100"><MoreVertical className="h-5 w-5" /></button>}
+    {menuVisible && createPortal(<>
+      <button type="button" className="booking-action-backdrop fixed inset-0 z-[49] bg-black/35 md:bg-transparent" onClick={closeMenu} aria-label="Dismiss booking actions" />
+      <div ref={menuRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Booking actions" className="booking-action-menu fixed z-50 w-80 max-w-[calc(100vw-16px)] overflow-y-auto rounded-2xl border border-gray-200 bg-white shadow-xl outline-none dark:border-slate-700 dark:bg-slate-900" style={{ ...fixedMenuStyle, maxHeight: 'calc(100dvh - 16px)' }}>
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2 dark:border-slate-700 dark:bg-slate-900">
+          <div><h2 className="text-sm font-semibold text-slate-900 dark:text-white">{isGroundSession ? 'Ground session' : 'Booking actions'}</h2><p className="text-xs text-slate-500 dark:text-slate-300">{isCancelledBooking ? 'Cancelled booking' : isFlightLogged ? 'Logged booking' : 'Choose an action'}</p></div>
+          <button type="button" aria-label="Close booking actions" onClick={closeMenu} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"><XIcon className="h-5 w-5" /></button>
         </div>
-        <button
-          type="button"
-          onClick={() => position && onClose ? onClose() : setIsOpen(false)}
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-gray-500 hover:bg-gray-100 dark:text-slate-300 dark:hover:bg-slate-800"
-          aria-label="Close booking actions"
-        >
-          <XIcon className="h-5 w-5" />
-        </button>
+        <div className="booking-action-items py-2">{menuContent}</div>
       </div>
-
-      {canSeeSupervision && booking.supervisionRequired
-        && (onAssignSupervisor || onAcceptSupervision || onAcknowledgeSupervision) && (
-        <div className="mt-3 grid gap-2" data-mobile-supervision-actions>
-          {onAssignSupervisor && (
-            <button
-              type="button"
-              disabled={assigningSupervisor}
-              onClick={openSupervisorModal}
-              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-cyan-800 disabled:cursor-wait disabled:opacity-70"
-            >
-              {assigningSupervisor ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-              {assigningSupervisor ? 'Saving…' : booking.supervisionStatus === 'pending' ? 'Assign a supervisor' : 'Change supervisor'}
-            </button>
-          )}
-          {onAcceptSupervision && (
-            <button
-              type="button"
-              disabled={acceptingSupervision}
-              onClick={() => void onAcceptSupervision()}
-              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-bold text-amber-900 hover:bg-amber-100 disabled:cursor-wait disabled:opacity-70 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100"
-            >
-              {acceptingSupervision ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-              {acceptingSupervision ? 'Authorising…' : 'I will supervise this booking'}
-            </button>
-          )}
-          {onAcknowledgeSupervision && booking.supervisionStatus === 'assigned' && (
-            <button
-              type="button"
-              disabled={acknowledgingSupervision}
-              onClick={() => void onAcknowledgeSupervision()}
-              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-bold text-amber-900 hover:bg-amber-100 disabled:cursor-wait disabled:opacity-70 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100"
-            >
-              {acknowledgingSupervision ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-              {acknowledgingSupervision ? 'Acknowledging…' : 'Acknowledge supervision'}
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-
-
-  if (position) {
-    return (
-      <>
-        <button
-          type="button"
-          className="booking-action-backdrop fixed inset-0 z-[49] bg-black/35 md:bg-transparent"
-          onClick={() => onClose?.()}
-          aria-label="Close booking actions"
-        />
-        <div
-          ref={menuRef}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Booking actions"
-          className="booking-action-menu fixed z-50 min-w-[200px] rounded-lg border border-gray-200 bg-white py-2 shadow-lg"
-          style={fixedMenuStyle}
-        >
-          {mobileMenuHeader}
-          {menuContent}
-        </div>
-        {showCalendarModal && (
-          <AddToCalendarModal
-            event={bookingToCalendarEvent(booking, { aircraftLabel: calendarAircraftLabel, viewerId: user?.id, portalUrl: `${window.location.origin}/calendar`, showSupervision: canSeeSupervision })}
-            onClose={closeCalendarModal}
-          />
-        )}
-        {showSupervisorModal && onAssignSupervisor && (
-          <SupervisorAssignmentModal
-            booking={booking}
-            supervisors={supervisorOptions}
-            assigning={assigningSupervisor}
-            currentSupervisorName={currentSupervisorName}
-            onAssign={onAssignSupervisor}
-            onClose={closeSupervisorModal}
-          />
-        )}
-      </>
-    );
-  }
-
-  return (
-    <>
-    <div className="relative" ref={menuRef}>
-      <button
-        onClick={(e) => {
-          e.stopPropagation();
-          setIsOpen(!isOpen);
-        }}
-        className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-        title="More actions"
-      >
-        <MoreVertical className="h-5 w-5 text-gray-600" />
-      </button>
-
-      {isOpen && (
-        <>
-          <button
-            type="button"
-            className="booking-action-backdrop fixed inset-0 z-[49] bg-black/35 md:hidden"
-            onClick={() => setIsOpen(false)}
-            aria-label="Close booking actions"
-          />
-          <div className="booking-action-menu absolute right-0 z-50 mt-2 w-56 rounded-lg border border-gray-200 bg-white py-2 shadow-lg" role="dialog" aria-modal="true" aria-label="Booking actions">
-            {mobileMenuHeader}
-            {menuContent}
-          </div>
-        </>
-      )}
-    </div>
-    {showCalendarModal && (
-      <AddToCalendarModal
-        event={bookingToCalendarEvent(booking, { aircraftLabel: calendarAircraftLabel, viewerId: user?.id, portalUrl: `${window.location.origin}/calendar`, showSupervision: canSeeSupervision })}
-        onClose={closeCalendarModal}
-      />
-    )}
-    {showSupervisorModal && onAssignSupervisor && (
-      <SupervisorAssignmentModal
-        booking={booking}
-        supervisors={supervisorOptions}
-        assigning={assigningSupervisor}
-        currentSupervisorName={currentSupervisorName}
-        onAssign={onAssignSupervisor}
-        onClose={closeSupervisorModal}
-      />
-    )}
-    </>
-  );
+    </>, document.body)}
+    {showCalendarModal && <AddToCalendarModal event={bookingToCalendarEvent(booking, { aircraftLabel: calendarAircraftLabel, viewerId: user?.id, portalUrl: `${window.location.origin}/calendar`, showSupervision: canSeeSupervision })} onClose={closeCalendarModal} />}
+    {showSupervisorModal && onAssignSupervisor && <SupervisorAssignmentModal booking={booking} supervisors={supervisorOptions} assigning={assigningSupervisor} currentSupervisorName={currentSupervisorName} onAssign={onAssignSupervisor} onClose={closeSupervisorModal} />}
+  </>;
 };

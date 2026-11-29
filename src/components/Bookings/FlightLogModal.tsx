@@ -1,5 +1,11 @@
+import { levyCharge, type AircraftLevy } from '../../utils/aircraftLevies';
+import { useKeyboardDialog } from '../../hooks/useKeyboardDialog';
+import { createStripeTopupCheckout } from '../../lib/stripeTopupCheckout';
+import { toLocalDateTimeInputValue, localDateTimeInputToIso, validDateTimeRange } from '../../utils/logDateTime';
 import { isPrivateAircraft, normaliseAircraftRegistration, privateAircraftValidationError } from '../../utils/privateAircraft';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { BookingHistoryButton } from './BookingHistoryButton';
+import { FinancialStatusRetry } from '../common/FinancialStatusRetry';
 import React, { useState, useEffect } from 'react';
 import { AlertTriangle, X, Lock, Copy, ExternalLink, Mail, QrCode, Loader2 } from 'lucide-react';
 import { CreateFlightLogData, FlightPaymentLinkResult, useFlightLogs } from '../../hooks/useFlightLogs';
@@ -12,13 +18,15 @@ import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import toast from 'react-hot-toast';
 import { calculateFlightCost, isPrepaidPaymentMethod, isVoucherPaymentMethod } from '../../utils/billing';
+import { FlightChargeSplitEditor } from './FlightChargeSplitEditor';
+import { priceFlightChargeSplit, type FlightChargeSplit } from '../../utils/flightChargeSplit';
 import { TachOverlapWarningModal } from './TachOverlapWarningModal';
 import { fetchUserPrepaidLedgerBalance } from '../../lib/prepaidLedger';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
 import { useLatestEffect } from '../../hooks/useLatestEffect';
 import { StripeTestModeBanner } from '../Billing/StripeTestModeBanner';
 import { useFinancialProviders } from '../../context/financialProviderState';
-import { shouldCaptureFinancialDetails } from '../../utils/financialProviderPresentation';
+import { shouldCaptureFlightFinancialDetails } from '../../utils/financialProviderPresentation';
 import { isPaymentMethodAvailable, isPaymentTypeAvailable } from '../../utils/paymentMethodAvailability';
 import { FLIGHT_LOG_ALREADY_EXISTS_MESSAGE } from '../../utils/flightLogBookingRules';
 import {
@@ -65,21 +73,6 @@ interface FlightLogModalProps {
   flightLogId?: string;
 }
 
-const padDatePart = (value: number) => String(value).padStart(2, '0');
-
-const toLocalDateTimeInputValue = (value: Date | string) => {
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-
-  return [
-    date.getFullYear(),
-    padDatePart(date.getMonth() + 1),
-    padDatePart(date.getDate())
-  ].join('-') + `T${padDatePart(date.getHours())}:${padDatePart(date.getMinutes())}`;
-};
-
-const localDateTimeInputToIso = (value: string) => new Date(value).toISOString();
-
 const generateQrDataUrl = async (checkoutUrl: string) => {
   const qrCodeModule = await import('qrcode');
   const qrCode = qrCodeModule.default ?? qrCodeModule;
@@ -103,8 +96,10 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   mode = 'create',
   flightLogId,
 }) => {
+  const keyboardDialog = useKeyboardDialog();
   const { createFlightLog, updateFlightLog, checkTachOverlap } = useFlightLogs();
   const { user: currentUser } = useAuth();
+  const [chargeSplit, setChargeSplit] = useState<FlightChargeSplit | null>(null);
   const {
     effectiveSettings: settings,
     error: flightLogSettingsError,
@@ -117,13 +112,19 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     loading: billingSettingsLoading,
     error: billingSettingsError,
   } = useBillingSettings();
-  const { rates: aircraftRates } = useAircraftRates(booking.aircraftId);
+  const { rates: aircraftRates, error: aircraftRatesError, loading: aircraftRatesLoading } = useAircraftRates(booking.aircraftId);
   const {
     capabilities: financialProviders,
     loading: financialProvidersLoading,
     error: financialProvidersError,
   } = useFinancialProviders();
-  const financialCaptureEnabled = shouldCaptureFinancialDetails(financialProviders);
+  const financialCaptureEnabled = shouldCaptureFlightFinancialDetails(financialProviders);
+  // This copy only controls choices in the flight form, never payment API permissions.
+  const flightPaymentCapabilities = { ...financialProviders, billingActionsEnabled: financialProviders.billingActionsEnabled === true || financialProviders.flightInvoicingEnabled === true };
+  const [usePaygCredit, setUsePaygCredit] = useState(false);
+  const [savedBilling, setSavedBilling] = useState<{ flight_billing_choice?: CreateFlightLogData["flight_billing_choice"]; declared_topup?: CreateFlightLogData["declared_topup"] }>({});
+  const [topupDeclaration, setTopupDeclaration] = useState({ amount: '', method: 'Tyro EFTPOS', reference: '', paidOn: new Date().toLocaleDateString('en-CA') });
+
 
   const aircraft = aircraftList.find((a) => a.id === booking.aircraftId);
   const isPrivateFlight = isPrivateAircraft(booking.aircraftId);
@@ -147,6 +148,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [tachAutoFilled, setTachAutoFilled] = useState(false);
   const [hobbsAutoFilled, setHobbsAutoFilled] = useState(false);
+  const [savedLevies, setSavedLevies] = useState<AircraftLevy[]>([]);
   const [savedPrivateRate, setSavedPrivateRate] = useState<typeof aircraftRates[number] | null>(null);
   const [loadedFlightLogId, setLoadedFlightLogId] = useState<string>(flightLogId || '');
   const [showOverlapWarning, setShowOverlapWarning] = useState(false);
@@ -235,6 +237,9 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     ? savedPrivateRate
     : aircraftRates.find(r => r.flightTypeId === formData.flight_type_id) ?? null;
   const isFree = selectedRate?.chargeType === 'free' || selectedRate?.chargeType === 'not_used';
+  useEffect(() => {
+    if (!financialCaptureEnabled || isVoucherBooking || isFree) setChargeSplit(null);
+  }, [financialCaptureEnabled, isVoucherBooking, isFree]);
   const isPrepaidSelectedFlightType = isPrepaidFlightType(selectedFlightType?.name);
   const isPaymentForced = isVoucherBooking || isPrepaidSelectedFlightType || (!isFree && !!selectedFlightType?.forcedPaymentMethodId);
   const isAdmin = currentUser?.role === 'admin' || currentUser?.roles?.includes('admin');
@@ -242,8 +247,10 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     dualTime: formData.dual_time,
     soloTime: formData.solo_time,
   });
+  const quotedLevies = isVoucherBooking || isFree ? [] : mode === 'edit' ? savedLevies : selectedRate?.levies || [];
+  const quotedLevyAmount = levyCharge(quotedLevies, formData.start_time, Number(formData.flight_duration));
   const estimatedCost = calculateFlightCost({
-    rate: selectedRate,
+    rate: selectedRate ? {...selectedRate, levies: quotedLevies} : null,
     durationHours: formData.flight_duration === '' ? 0 : formData.flight_duration,
     isDual: isDualFlight,
     dualHours: formData.dual_time,
@@ -252,13 +259,14 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     startTime: formData.start_time,
     timeZone: isPrivateFlight ? 'Australia/Sydney' : undefined,
   });
-  const showAdminChargeOverride = !isPrivateFlight && financialCaptureEnabled && mode === 'create' && isAdmin && !!formData.flight_type_id && formData.flight_duration !== '' && !isVoucherBooking;
+  const showAdminChargeOverride = !financialProviders.flightInvoicingEnabled && !isPrivateFlight && financialCaptureEnabled && mode === 'create' && isAdmin && !!formData.flight_type_id && formData.flight_duration !== '' && !isVoucherBooking;
   const finalCharge = showAdminChargeOverride && adminChargeOverride !== ''
     ? Number(adminChargeOverride)
     : estimatedCost;
 
   useLatestEffect(() => {
     setIsSubmitting(false);
+    setChargeSplit(null);
     setTachAutoFilled(false);
     setHobbsAutoFilled(false);
     setLoadedFlightLogId(flightLogId || '');
@@ -337,7 +345,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
 
   // Re-derive the Payment Method when billing data loads or the Payment Type changes.
   useLatestEffect(() => {
-    if (financialProvidersLoading) return;
+    if (financialProvidersLoading || financialProvidersError) return;
     if (!financialCaptureEnabled) {
       if (mode === 'create') {
         setFormData(prev => prev.flight_type_id === '' && prev.payment_type === ''
@@ -360,7 +368,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     if (!formData.flight_type_id) return;
     const derived = derivePaymentType(formData.flight_type_id);
     setFormData(prev => ({ ...prev, payment_type: derived }));
-  }, [formData.flight_type_id, flightTypes.length, aircraftRates.length, paymentMethods.length, isVoucherBooking, financialCaptureEnabled, financialProvidersLoading, mode]);
+  }, [formData.flight_type_id, flightTypes.length, aircraftRates.length, paymentMethods.length, isVoucherBooking, financialCaptureEnabled, financialProvidersLoading, financialProvidersError, mode]);
 
   useEffect(() => {
     if (!showAdminChargeOverride || adminChargeTouched) return;
@@ -392,6 +400,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
 
       const defaults = buildDefaultFormData();
       setLoadedFlightLogId(data.id);
+      setSavedLevies(data.aircraft_levy_snapshot || []);
       const savedRate = data.private_aircraft_rate_snapshot;
       setSavedPrivateRate(savedRate ? {
         id: savedRate.id, aircraftId: data.aircraft_id, flightTypeId: data.flight_type_id,
@@ -400,6 +409,8 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
         defaultPaymentMethodId: savedRate.default_payment_method_id, includedTaxes: Number(savedRate.included_taxes || 0),
       } : null);
       setTachAutoFilled(false);
+      setSavedBilling({ flight_billing_choice: data.flight_billing_choice || undefined, declared_topup: data.declared_topup || undefined });
+      setUsePaygCredit(data.flight_billing_choice === "payg_credit");
       setFormData({
         ...defaults,
         start_time: data.start_time ?? defaults.start_time,
@@ -590,6 +601,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     if (isPrivateFlight && formData.solo_time > 0) return 'Private aircraft instruction must be logged as dual time.';
     if (!isPrivateFlight && formData.end_tach === '') return 'Please enter end tach';
     if (formData.flight_duration === '') return 'Please enter flight duration';
+    if (!validDateTimeRange(formData.start_time, formData.end_time)) return 'Enter valid start and end times, with the end after the start';
     if (!isPrivateFlight && formData.start_tach >= Number(formData.end_tach)) return 'End tach must be greater than start tach';
     if (formData.flight_duration <= 0) return 'Flight duration must be positive';
     const allocationError = validateFlightTimeAllocation({
@@ -608,19 +620,24 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       && !isPaymentTypeAvailable(
         flightTypes.find(type => type.id === formData.flight_type_id) || {},
         paymentMethods,
-        financialProviders,
+        flightPaymentCapabilities,
       )
-    ) return 'The selected Payment Type needs a financial provider that is not connected';
+    ) return isAdmin ? 'The selected Payment Type needs a financial provider that is not connected' : 'Select another payment type';
     if (showAdminChargeOverride && adminChargeOverride !== '' && (!Number.isFinite(adminChargeOverride) || adminChargeOverride < 0)) return 'Flight charge cannot be negative';
-    if (financialCaptureEnabled && !isFree && isPaymentSelectorEnabled && isFieldMandatory('payment_type') && !formData.payment_type) return 'Please select a Payment Method';
+    if (chargeSplit) {
+      try { priceFlightChargeSplit(chargeSplit, Number(formData.flight_duration), finalCharge); }
+      catch (error) { return (error as Error).message; }
+    }
+    if (!chargeSplit && financialCaptureEnabled && !isFree && isPaymentSelectorEnabled && isFieldMandatory('payment_type') && !formData.payment_type) return 'Please select a Payment Method';
     if (
       financialCaptureEnabled
       && formData.payment_type
+      && !chargeSplit
       && !isVoucherBooking
       && !paymentMethods.some(method =>
-        method.name === formData.payment_type && isPaymentMethodAvailable(method, financialProviders)
+        method.name === formData.payment_type && isPaymentMethodAvailable(method, flightPaymentCapabilities)
       )
-    ) return 'The selected Payment Method is not currently available';
+    ) return 'Select another payment method';
     if (isTakeoffsLandingsMandatory && (formData.takeoffs === undefined || formData.landings === undefined)) return 'Please enter takeoffs and landings';
     if (isFieldMandatory('comments') && !formData.comments.trim()) return 'Please enter debrief comments';
     if (isFieldMandatory('observations') && !formData.observations.trim()) return 'Please enter observations';
@@ -691,7 +708,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       : null;
     const paymentLink = createdData?.paymentLink;
     if (mode === 'create' && paymentLink?.checkoutUrl) {
-      toast.success('Flight logged successfully');
+      toast.success(financialProviders.flightInvoicingEnabled ? 'Flight logged. Xero invoicing is queued; payment remains pending until confirmed.' : 'Flight logged successfully');
       setPaymentLinkResult(paymentLink);
       if (paymentLink.emailSent) {
         toast.success(`Payment link emailed${paymentLink.emailTo ? ` to ${paymentLink.emailTo}` : ''}`);
@@ -703,7 +720,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       return;
     }
 
-    toast.success(mode === 'edit' ? 'Flight log updated successfully' : 'Flight logged successfully');
+    toast.success(chargeSplit ? 'Flight logged. Split charges are awaiting admin approval; nothing has been charged.' : mode === 'edit' ? 'Flight log updated successfully' : financialProviders.flightInvoicingEnabled ? 'Flight logged. Xero invoicing is queued; payment remains pending until confirmed.' : 'Flight logged successfully');
     onSuccess();
     onClose();
   };
@@ -711,7 +728,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   const ensurePrepaidCanCoverFlight = async (logData: any) => {
     if (!financialCaptureEnabled || isVoucherBooking) return true;
     const selectedType = flightTypes.find(type => type.id === logData.flight_type_id);
-    const usesPrepaid = isPrepaidFlightType(selectedType?.name) || isPrepaidPaymentMethod(logData.payment_type);
+    const usesPrepaid = isPrepaidFlightType(selectedType?.name) || (selectedType?.name?.toLowerCase() !== 'payg' && isPrepaidPaymentMethod(logData.payment_type));
     if (!usesPrepaid || !logData.student_id) return true;
 
     setSubmissionMessage('Checking Xero credit before prepaid is used...');
@@ -721,12 +738,11 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     const chargeAmount = Number(finalCharge || estimatedCost || 0);
     const requiredTopUp = Math.max(topUpIncrement, Math.ceil(Math.max(0, chargeAmount - availableCredit) / topUpIncrement) * topUpIncrement);
 
-    if (!balance.xeroConnected) {
-      toast.error('Prepaid cannot be used until Xero credit can be confirmed. The old CRM prepaid balance is no longer used.');
-      return false;
+    if (isAdmin && !balance.xeroConnected) {
+      toast('Xero credit could not be confirmed. You can declare an offline top-up or choose PAYG.', { icon: '!' });
     }
 
-    if (availableCredit > 0.005 && availableCredit + 0.005 >= chargeAmount) return true;
+    if (balance.xeroConnected && availableCredit > 0.005 && availableCredit + 0.005 >= chargeAmount) return true;
 
     setTopUpLinkResult({
       checkoutUrl: '',
@@ -744,7 +760,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     if (!booking.studentId || topUpLoading) return;
     setTopUpLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke('create-member-topup-checkout', {
+      const { data, error } = await createStripeTopupCheckout({
         body: {
           userId: booking.studentId,
           amount: topUpLinkResult?.amount || 1000,
@@ -806,13 +822,19 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
 
   const handlePrepaidPaymentMade = async () => {
     if (!pendingPrepaidLogData || isSubmitting) return;
+    if (!(Number(topupDeclaration.amount) > 0) || topupDeclaration.reference.trim().length < 3 || !topupDeclaration.paidOn) {
+      toast.error('Enter the amount, payment date and receipt/reference for the top-up.'); return;
+    }
     try {
       setIsSubmitting(true);
       setTopUpLinkResult(null);
       setTopUpQrDataUrl('');
       const logData = {
+        ...(chargeSplit && { charge_split: chargeSplit }),
         ...pendingPrepaidLogData,
         prepaid_payment_acknowledged: true,
+        flight_billing_choice: 'pending_topup' as const,
+        declared_topup: { ...topupDeclaration, amount: Number(topupDeclaration.amount) },
       };
       setPendingPrepaidLogData(null);
       await continueWithTachCheckAndSave(logData);
@@ -827,9 +849,10 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (financialCaptureEnabled && (aircraftRatesLoading || aircraftRatesError)) { toast.error('Wait for aircraft pricing to load, or reload the form before saving.'); return; }
     try {
       if (financialProvidersError) {
-        toast.error('Financial service status could not be confirmed. Try again before saving the flight log.');
+        toast.error(isAdmin ? 'Financial service status could not be confirmed. Try again before saving the flight log.' : 'Try again before saving the flight log.');
         return;
       }
       if (flightLogSettingsError || billingSettingsError) {
@@ -845,6 +868,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       setSubmissionMessage('Preparing the flight log...');
 
       const logData = {
+        ...(chargeSplit && { charge_split: chargeSplit }),
         booking_id: booking.id,
         aircraft_id: booking.aircraftId,
         private_aircraft_type: isPrivateFlight ? formData.private_aircraft_type.trim() : undefined,
@@ -866,8 +890,13 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
         ...(financialCaptureEnabled && {
           flight_type_id: isVoucherBooking ? undefined : formData.flight_type_id || undefined,
           payment_type: isVoucherBooking ? voucherPaymentType : formData.payment_type || undefined,
+          ...(mode === 'create' && { aircraft_levy_amount: quotedLevyAmount }),
+          ...(financialProviders.flightInvoicingEnabled && !isVoucherBooking && { flight_billing_choice: selectedFlightType?.name?.toLowerCase() === 'payg'
+            ? (usePaygCredit ? 'payg_credit' as const : 'payg_no_credit' as const)
+            : isPrepaidFlightType(selectedFlightType?.name) ? 'prepaid' as const : 'other' as const }),
           ...(showAdminChargeOverride && { calculated_cost: Number(finalCharge.toFixed(2)) }),
         }),
+        ...(mode === "edit" && savedBilling.flight_billing_choice && savedBilling),
         ...(isTakeoffsLandingsEnabled && { landings: formData.landings }),
         ...(isFieldEnabled('observations') && { observations: formData.observations }),
         ...(isFieldEnabled('hobbs_start') && { hobbs_start: formData.hobbs_start }),
@@ -884,7 +913,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
         ...(isFieldEnabled('passengers') && { passengers: formData.passengers }),
       };
 
-      const prepaidReady = await ensurePrepaidCanCoverFlight(logData);
+      const prepaidReady = chargeSplit ? true : await ensurePrepaidCanCoverFlight(logData);
       if (!prepaidReady) {
         setIsSubmitting(false);
         return;
@@ -936,22 +965,22 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     : studentLabel;
   const otherPilot = instructor ? studentLabel : (isDualFlight ? studentLabel : 'Self');
   const availablePaymentMethods = paymentMethods.filter((pm) => {
-    if (!isPaymentMethodAvailable(pm, financialProviders)) return false;
+    if (!isPaymentMethodAvailable(pm, flightPaymentCapabilities)) return false;
     if (!booking.isGuestBooking) return true;
     const name = String(pm.name || '').toLowerCase();
     return !name.includes('pilot account') && !name.includes('prepaid') && !name.includes('pre-paid');
   });
   const availableFlightTypes = flightTypes.filter(ft =>
     (!isPrivateFlight || ft.id === savedPrivateRate?.flightTypeId || aircraftRates.some(rate => rate.flightTypeId === ft.id && rate.chargeType !== 'not_used')) &&
-    ft.active && isPaymentTypeAvailable(ft, paymentMethods, financialProviders)
+    ft.active && isPaymentTypeAvailable(ft, paymentMethods, flightPaymentCapabilities)
   );
 
   return (
     <>
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-lg shadow-xl max-w-3xl w-full max-h-[94vh] overflow-y-auto">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 sticky top-0 bg-white z-10">
-          <h2 className="text-lg font-semibold text-gray-900">{mode === 'edit' ? 'Edit Flight Log' : 'Log Flight'}</h2>
+    <div {...keyboardDialog} className="keyboard-dialog-overlay fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div role="dialog" aria-modal="true" aria-labelledby="flight-log-title" className="keyboard-aware-dialog flex flex-col bg-white rounded-lg shadow-xl max-w-3xl w-full max-h-[94vh] overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 shrink-0 bg-white z-10">
+          <h2 id="flight-log-title" className="text-lg font-semibold text-gray-900">{mode === 'edit' ? 'Edit Flight Log' : 'Log Flight'}</h2>
           <button
             onClick={onClose}
             disabled={isSubmitting}
@@ -961,19 +990,19 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 space-y-3">
+        <form onSubmit={handleSubmit} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 space-y-3">
           {(financialProvidersError || flightLogSettingsError || billingSettingsError) && (
             <div className="flex gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               {financialProvidersError
-                ? 'Financial service status could not be confirmed. This flight log cannot be saved until the status is available.'
+                ? <FinancialStatusRetry />
                 : 'Flight log settings could not be loaded. This record cannot be saved until they are available.'}
             </div>
           )}
           {financialCaptureEnabled && <StripeTestModeBanner compact />}
-          {!financialProvidersLoading && !financialProvidersError && !financialCaptureEnabled && (
+          {isAdmin && !financialProvidersLoading && !financialProvidersError && !financialCaptureEnabled && (
             <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
-              Payment details are off while Stripe and Xero are disconnected. This flight will be saved without financial information.
+              This flight will be saved without payment details.
             </div>
           )}
           {/* Flight Summary */}
@@ -1189,7 +1218,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
               )}
             </div>
 
-            {!isFree && isPaymentSelectorEnabled && (
+            {!chargeSplit && !isFree && isPaymentSelectorEnabled && (
               <div>
                 <label className={labelClass}>
                   Payment Method {isFieldMandatory('payment_type') && <span className="text-red-500">*</span>}
@@ -1228,12 +1257,22 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
           </div>
           )}
 
+          {financialCaptureEnabled && !chargeSplit && selectedFlightType?.name?.toLowerCase() === 'payg' && (
+            <label className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
+              <input type="checkbox" checked={usePaygCredit} onChange={e=>setUsePaygCredit(e.target.checked)} className="mt-1" />
+              <span><strong>Use my available prepaid credit</strong><span className="block text-gray-600">The whole flight is charged at PAYG rates. Verified credit reduces the invoice balance; the remainder stays payable. Untick to keep your credit.</span></span>
+            </label>
+          )}
+          {mode === 'create' && financialCaptureEnabled && !isVoucherBooking && !isFree && (
+            <FlightChargeSplitEditor value={chargeSplit} onChange={setChargeSplit} hours={Number(formData.flight_duration)} gross={finalCharge} methods={paymentMethods.filter(method => isPaymentMethodAvailable(method, flightPaymentCapabilities))} />
+          )}
           {financialCaptureEnabled && !isVoucherBooking && formData.flight_type_id && formData.flight_duration !== '' && (
             <div className="rounded-lg border border-gray-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
               <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
                 <div>
                   {isVoucherBooking ? 'Voucher value used for this flight: ' : 'Estimated charge (incl. GST): '}
                   <span className="font-semibold">${estimatedCost.toFixed(2)}</span>
+                  {quotedLevyAmount > 0 && <span className="mt-1 block text-xs">Includes temporary aircraft levies: ${quotedLevyAmount.toFixed(2)}. These are added to the base aircraft rate.</span>}
                   {selectedRate && (
                     <span className="ml-2 text-xs text-blue-700">
                       {isPrivateFlight && selectedRate.chargeType === 'tach'
@@ -1517,7 +1556,10 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             </div>
           )}
 
-          <div className="flex justify-end space-x-3 pt-4 border-t border-gray-200">
+          <div className="flex items-center gap-3 pt-4 border-t border-gray-200">
+            <div className="mr-auto">
+              {mode === 'edit' && <BookingHistoryButton bookingId={booking.id} flightLogId={loadedFlightLogId || flightLogId} iconOnly />}
+            </div>
             <button
               type="button"
               onClick={onClose}
@@ -1673,7 +1715,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             <div>
               <h3 className="text-base font-semibold text-amber-950">Not enough prepaid funds</h3>
               <p className="mt-0.5 text-xs text-amber-800">
-                Prepaid clients need a positive verified prepaid balance and enough funds to cover the flight.
+                Choose PAYG for the whole flight, or declare a top-up already paid that is awaiting verification.
               </p>
             </div>
             <button
@@ -1690,11 +1732,20 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
 
           <div className="space-y-4 px-4 py-4">
             <div className="rounded-xl border border-amber-200 bg-white px-3 py-3 text-sm text-gray-800">
-              <p>
-                The member needs to add{' '}
-                <span className="font-semibold">${Number(topUpLinkResult.amount || 1000).toFixed(2)}</span>{' '}
-                to their account first. Top-ups can only be made in $1,000 increments.
-              </p>
+              <p>A declared top-up allows prepaid pricing, but does not mark the invoice paid or create credit. Cash, Tyro and bank transfers remain pending until verified in Xero.</p>
+              <div className="mt-3 grid grid-cols-2 gap-3">
+                <label className="text-xs">Amount paid ($)<input aria-label="Top-up amount paid" type="number" min="0.01" step="0.01" value={topupDeclaration.amount} onChange={e => setTopupDeclaration(v => ({...v, amount:e.target.value}))} className={fieldClass} /></label>
+                <label className="text-xs">Payment date<input aria-label="Top-up payment date" type="date" value={topupDeclaration.paidOn} onChange={e => setTopupDeclaration(v => ({...v, paidOn:e.target.value}))} className={fieldClass} /></label>
+                <label className="col-span-2 text-xs">Method<select aria-label="Top-up payment method" value={topupDeclaration.method} onChange={e => setTopupDeclaration(v => ({...v, method:e.target.value}))} className={fieldClass}>{['Tyro EFTPOS','Square EFTPOS','Cash','Bank transfer','Other'].map(method => <option key={method}>{method}</option>)}</select></label>
+                <label className="col-span-2 text-xs">Receipt / reference / who received payment<input aria-label="Top-up receipt or reference" value={topupDeclaration.reference} onChange={e => setTopupDeclaration(v => ({...v, reference:e.target.value}))} className={fieldClass} /></label>
+              </div>
+              <button type="button" className="mt-3 w-full rounded-lg bg-blue-600 px-3 py-2 font-medium text-white" onClick={() => {
+                const payg=flightTypes.find(ft => ft.active && ft.name.toLowerCase()==='payg');
+                if(!payg || !aircraftRates.some(r=>r.flightTypeId===payg.id)) {toast.error('A PAYG rate needs to be configured for this aircraft.');return;}
+                setFormData(v=>({...v,flight_type_id:payg.id,payment_type:derivePaymentType(payg.id)}));
+                setUsePaygCredit(true);setTopUpLinkResult(null);setPendingPrepaidLogData(null);
+                toast('Whole flight changed to PAYG. Review the price and credit option before logging.');
+              }}>Change whole flight to PAYG</button>
               {topUpLinkResult.checkoutUrl ? (
                 <div className="mt-2 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-green-900">
                   <p className="font-medium">
@@ -1706,11 +1757,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                     <p className="mt-1 text-xs text-green-800">{topUpLinkResult.emailError}</p>
                   )}
                 </div>
-              ) : (
-                <p className="mt-2 text-xs text-gray-500">
-                  Send them a secure Stripe link by email, or show the QR code after the link is created.
-                </p>
-              )}
+              ) : null}
             </div>
 
             {topUpLinkResult.checkoutUrl && (
@@ -1765,9 +1812,9 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                     disabled={isSubmitting}
                     className="flex items-center justify-center gap-2 rounded-xl border border-amber-300 bg-white px-3 py-2.5 text-sm font-semibold text-amber-800 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    <span>{isSubmitting ? 'Logging flight...' : 'I have made a payment'}</span>
+                    <span>{isSubmitting ? 'Logging flight...' : 'I have topped up — awaiting verification'}</span>
                   </button>
-                  <button
+                  {financialProviders.stripe.paymentsAvailable && <button
                     type="button"
                     onClick={createTopUpPaymentLink}
                     disabled={topUpLoading}
@@ -1775,7 +1822,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                   >
                     <Mail className="h-4 w-4" />
                     <span>{topUpLoading ? 'Creating link...' : `Email $${Number(topUpLinkResult.amount || 1000).toFixed(0)} top-up link`}</span>
-                  </button>
+                  </button>}
                 </>
               )}
             </div>

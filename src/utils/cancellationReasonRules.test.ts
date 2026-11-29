@@ -8,6 +8,8 @@ const valid: BookingCancellationReasonInput = {
   description: '',
   feeType: 'none',
   feeAmount: 0,
+  feeCalculation: 'fixed',
+  feePercentage: 0,
   isActive: true,
   displayOrder: 100,
 };
@@ -27,4 +29,13 @@ test('allows an existing reason to keep its own name', () => {
 test('rejects invalid fee values', () => {
   assert.match(getCancellationReasonValidationError({ ...valid, feeType: 'late_cancel', feeAmount: Number.NaN }, []) || '', /valid fee/);
   assert.match(getCancellationReasonValidationError({ ...valid, feeType: 'no_show', feeAmount: -1 }, []) || '', /valid fee/);
+});
+
+test('percentage fees accept zero to 100 and reject invalid percentages', () => {
+  for (const feePercentage of [0, 50, 100]) {
+    assert.equal(getCancellationReasonValidationError({ ...valid, feeType: 'late_cancel', feeCalculation: 'percentage', feePercentage }, []), null);
+  }
+  for (const feePercentage of [-1, 101, Number.NaN]) {
+    assert.match(getCancellationReasonValidationError({ ...valid, feeType: 'late_cancel', feeCalculation: 'percentage', feePercentage }, []) || '', /percentage/);
+  }
 });

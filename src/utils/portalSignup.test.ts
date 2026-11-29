@@ -11,6 +11,8 @@ test('portal-only signup creates an account without silently applying for member
   });
 
   assert.equal(metadata.name, 'Portal User');
+  assert.equal(metadata.mobile_phone, '0400 000 000');
+  assert(!Object.hasOwn(metadata, 'phone'));
   assert.equal(metadata.membership_application, false);
   assert.equal(metadata.portal_signup_intent, 'portal');
   assert.equal('membership_class' in metadata, false);
@@ -51,5 +53,5 @@ test('membership signup retains the application, agreements and payment preferen
 
 test('account-only signup is shorter than account plus membership', () => {
   assert.deepEqual(getPortalSignupSteps('portal'), ['Your details']);
-  assert.deepEqual(getPortalSignupSteps('membership'), ['Start', 'Your details', 'Agreements', 'Payment']);
+  assert.deepEqual(getPortalSignupSteps('membership'), ['Membership', 'Your details', 'Agreements', 'Review']);
 });

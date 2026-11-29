@@ -10,6 +10,15 @@ const input = {
   acknowledgementUrl: "https://portal.bendigoflyingclub.com.au/lesson-acknowledgement?token=private-token",
 };
 
+Deno.test("review and test email requests acknowledgement without implying a pass", () => {
+  const message = renderTrainingRecordAcknowledgementEmail({ ...input, recordKind: 'review', lessonTitle: 'RPC flight test' });
+  assertStringIncludes(message.html, 'Review and acknowledge review or test');
+  assertStringIncludes(message.text, 'No portal login is required');
+  assertStringIncludes(message.text, 'expires in 14 days');
+  assertFalse(message.html.includes('approve lesson'));
+  assertFalse(message.text.includes('passed'));
+});
+
 Deno.test("lesson acknowledgement email provides a clear login-free action", () => {
   const message = renderTrainingRecordAcknowledgementEmail(input);
   assertEquals(message.subject, "Your Climbing and descending record is ready to review");

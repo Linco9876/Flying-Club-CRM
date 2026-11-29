@@ -36,23 +36,25 @@ export const InstructorComplianceProfilePanel: React.FC<InstructorComplianceProf
   const instructorRoles = instructor.roles || [instructor.role];
   const isInstructor = instructorRoles.includes('instructor') || instructorRoles.includes('senior_instructor') || Boolean(instructor.isSeniorInstructor);
   const isCfi = hasRole(user, 'cfi');
-  const canView = Boolean(isInstructor && user && (isCfi || user.id === instructor.id));
-  const { courses, items, records, loading, error, createFormUrl } = useInstructorCompliance(canView);
+  const canView = Boolean(user && (isCfi || user.id === instructor.id));
+  const { courses, items, records, manualDueDates, loading, error, createFormUrl } = useInstructorCompliance(canView);
 
   const instructorRecords = useMemo(
     () => records
-      .filter(record => record.candidateInstructorId === instructor.id && record.status !== 'voided')
+      .filter(record => record.candidateInstructorId === instructor.id && record.status !== 'voided' && record.status !== 'draft')
       .sort((a, b) => b.checkDate.localeCompare(a.checkDate)),
     [instructor.id, records]
   );
   const latestRecord = instructorRecords[0];
   const latestRenewal = instructorRecords.find(record => record.nextRenewalDue);
-  const spStatus = dateStatus(latestRecord?.nextSpCheckDue);
-  const renewalStatus = dateStatus(latestRenewal?.nextRenewalDue);
+  const manualSp = manualDueDates.find(item => item.instructor_id === instructor.id && item.check_type === 'sp_check');
+  const manualRenewal = manualDueDates.find(item => item.instructor_id === instructor.id && item.check_type === 'renewal');
+  const spStatus = dateStatus(latestRecord?.nextSpCheckDue || manualSp?.due_date);
+  const renewalStatus = dateStatus(latestRenewal?.nextRenewalDue || manualRenewal?.due_date);
   const course = courses.find(item => item.id === latestRecord?.courseId) || courses[0];
   const itemsById = useMemo(() => new Map(items.map(item => [item.id, item])), [items]);
 
-  if (!canView) return null;
+  if (!canView || (!isInstructor && instructorRecords.length === 0)) return null;
 
   const openRenewalForm = async (record: InstructorComplianceRecord) => {
     if (!record.raausFormPath) return;
@@ -76,7 +78,7 @@ export const InstructorComplianceProfilePanel: React.FC<InstructorComplianceProf
             <div className="flex items-center gap-2 text-xs font-bold uppercase text-cyan-200">
               <ShieldCheck className="h-4 w-4" /> Protected instructor record
             </div>
-            <h2 className="mt-2 text-lg font-bold">Instructor Standards &amp; Proficiency</h2>
+            <h2 className="mt-2 text-lg font-bold">Instructor reviews &amp; checks</h2>
             <p className="mt-1 max-w-2xl text-sm leading-5 text-cyan-100">
               {course?.description || 'Initial issue, recurring Standards & Proficiency checks and instructor rating renewals.'}
             </p>
@@ -105,12 +107,12 @@ export const InstructorComplianceProfilePanel: React.FC<InstructorComplianceProf
             </div>
             <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-[#303641] dark:bg-[#11141a]">
               <p className="text-xs font-semibold uppercase text-gray-500 dark:text-gray-400">Next S&amp;P due</p>
-              <p className={`mt-1 font-bold ${spStatus.className}`}>{spStatus.label}</p>
+              <p className={`mt-1 font-bold ${spStatus.className}`}>{spStatus.label}</p>{!latestRecord?.nextSpCheckDue && manualSp && <p className="mt-1 text-xs text-gray-500">Manually recorded</p>}
               <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">90 days for Instructors; 12 months for Senior Instructors.</p>
             </div>
             <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-[#303641] dark:bg-[#11141a]">
               <p className="text-xs font-semibold uppercase text-gray-500 dark:text-gray-400">Rating renewal due</p>
-              <p className={`mt-1 font-bold ${renewalStatus.className}`}>{renewalStatus.label}</p>
+              <p className={`mt-1 font-bold ${renewalStatus.className}`}>{renewalStatus.label}</p>{!latestRenewal?.nextRenewalDue && manualRenewal && <p className="mt-1 text-xs text-gray-500">Manually recorded</p>}
               <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Instructor ratings renew every two years.</p>
             </div>
           </div>

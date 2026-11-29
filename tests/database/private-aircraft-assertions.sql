@@ -49,11 +49,23 @@ begin
     insert into public.bookings(aircraft_id,private_aircraft_type,private_aircraft_registration) values(v_private,'C172','VH-XYZ');
   exception when others then v_rejected := sqlerrm like '%requires%'; end;
   assert v_rejected, 'Instructor was not required';
+  -- Booking identity may be omitted or partially supplied, but logs must be complete.
+  insert into public.bookings(aircraft_id,instructor_id,private_aircraft_type,private_aircraft_registration)
+  values(v_private,gen_random_uuid(),' ','VH-XYZ'),(v_private,gen_random_uuid(),null,null),(v_private,gen_random_uuid(),'C172',null);
   v_rejected := false;
   begin
-    insert into public.bookings(aircraft_id,instructor_id,private_aircraft_type,private_aircraft_registration) values(v_private,gen_random_uuid(),' ','VH-XYZ');
-  exception when others then v_rejected := sqlerrm like '%requires%'; end;
-  assert v_rejected, 'Aircraft type was not required';
+    insert into public.flight_logs(aircraft_id,instructor_id,private_aircraft_type,private_aircraft_registration,financial_capture_suppressed,flight_duration,dual_time,solo_time)
+    values(v_private,gen_random_uuid(),null,'VH-XYZ',true,1,1,0);
+  exception when others then v_rejected := sqlerrm like '%logs require%'; end;
+  assert v_rejected, 'Log without aircraft type accepted';
+  v_rejected := false;
+  begin
+    insert into public.flight_logs(aircraft_id,instructor_id,private_aircraft_type,private_aircraft_registration,financial_capture_suppressed,flight_duration,dual_time,solo_time)
+    values(v_private,gen_random_uuid(),'C172',null,true,1,1,0);
+  exception when others then v_rejected := sqlerrm like '%logs require%'; end;
+  assert v_rejected, 'Log without registration accepted';
+  insert into public.flight_logs(aircraft_id,instructor_id,private_aircraft_type,private_aircraft_registration,financial_capture_suppressed,flight_duration,dual_time,solo_time)
+  values(v_private,gen_random_uuid(),'C172','VH-XYZ',true,1,1,0);
 
   -- Existing bookings remain editable and loggable after disabling.
   perform public.save_private_aircraft_configuration(false,'[]');

@@ -36,7 +36,7 @@ const isUuid = (value: string | undefined): value is string =>
 
 const encodeQuery = (value: string) => encodeURIComponent(value);
 
-const getBookingCalendarRoute = (bookingId: string) =>
+export const getBookingCalendarRoute = (bookingId: string) =>
   `/calendar?view=day&bookingId=${encodeQuery(bookingId)}`;
 
 export const getSafeNotificationRoute = (route: string | undefined): string | null => {
