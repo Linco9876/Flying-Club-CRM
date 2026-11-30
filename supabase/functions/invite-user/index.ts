@@ -246,6 +246,20 @@ const findAuthUserByEmail = async (
   adminClient: SupabaseClient,
   email: string,
 ) => {
+  // Most password setup requests are for existing profiles. Fetch one Auth
+  // user by ID and verify its email before falling back for legacy accounts.
+  const { data: profile } = await adminClient
+    .from("users")
+    .select("id")
+    .eq("email", email)
+    .maybeSingle();
+  if (profile) {
+    const { data, error } = await adminClient.auth.admin.getUserById(profile.id);
+    if (!error && data.user && normaliseEmail(data.user.email) === email) {
+      return data.user;
+    }
+  }
+
   const perPage = 1000;
   for (let page = 1; page <= 20; page += 1) {
     const { data, error } = await adminClient.auth.admin.listUsers({
