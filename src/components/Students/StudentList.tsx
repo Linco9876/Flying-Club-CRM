@@ -30,6 +30,8 @@ import {
   History,
 } from 'lucide-react';
 import { useStudents } from '../../hooks/useStudents';
+import { hasAnyRole } from '../../utils/rbac';
+import type { MemberCredentials } from '../../utils/memberCredentialChanges';
 import { InviteUserResult, useInvitations } from '../../hooks/useInvitations';
 import { useTrainingRecords } from '../../hooks/useTrainingRecords';
 import { useFlightLogs } from '../../hooks/useFlightLogs';
@@ -73,6 +75,7 @@ export const StudentList: React.FC = () => {
   const [viewMode, setViewMode] = useState<'detailed' | 'slim'>('detailed');
   const [openActionsId, setOpenActionsId] = useState<string | null>(null);
   const canManageMembers = user?.role === 'admin' || user?.roles?.includes('admin');
+  const canManageCredentials = hasAnyRole(user, ['admin', 'instructor', 'senior_instructor']);
   const currentUserRoles = user?.roles && user.roles.length > 0
     ? user.roles
     : user?.role ? [user.role] : [];
@@ -438,9 +441,9 @@ export const StudentList: React.FC = () => {
     setShowStudentForm(false);
   };
 
-  const handleEditStudent = async (studentData: Omit<Student, 'id'>) => {
+  const handleEditStudent = async (studentData: Omit<Student, 'id'>, original: MemberCredentials) => {
     if (editingStudent) {
-      await updateStudent(editingStudent.id, studentData);
+      await updateStudent(editingStudent.id, studentData, original, canManageCredentials);
       setEditingStudent(null);
       setShowStudentForm(false);
     }
@@ -898,6 +901,7 @@ export const StudentList: React.FC = () => {
           student={editingStudent || undefined}
           isEdit={!!editingStudent}
           canEditEmail={!editingStudent || canManageMembers}
+          canManageCredentials={canManageCredentials}
           onSendPasswordReset={editingStudent && canManageMembers ? sendPasswordReset : undefined}
           passwordResetting={Boolean(editingStudent && resettingUserId === editingStudent.id)}
           mfaStatus={editingStudent ? mfaStatusByUserId[editingStudent.id] : undefined}

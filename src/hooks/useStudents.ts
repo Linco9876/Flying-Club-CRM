@@ -18,6 +18,8 @@ import {
   resolveMedicalRequirement,
 } from '../utils/medicalRequirements';
 import { buildMemberProfileWritePayloads } from '../utils/memberProfileWritePayload';
+import { saveMemberCredentials } from '../lib/saveMemberCredentials';
+import type { MemberCredentials } from '../utils/memberCredentialChanges';
 
 const getErrorMessage = (error: unknown, fallback: string) => {
   if (error instanceof Error) return error.message;
@@ -459,7 +461,12 @@ export const useStudents = (options?: UseStudentsOptions) => {
     }
   };
 
-  const updateStudent = async (id: string, studentData: Omit<Student, 'id'>) => {
+  const updateStudent = async (
+    id: string,
+    studentData: Omit<Student, 'id'>,
+    originalCredentials: MemberCredentials,
+    canManageCredentials: boolean,
+  ) => {
     try {
       const profilePayloads = buildMemberProfileWritePayloads(studentData);
       const { data: existingUser, error: existingUserError } = await supabase
@@ -539,61 +546,9 @@ export const useStudents = (options?: UseStudentsOptions) => {
 
       if (studentError) throw studentError;
 
-      const { error: deleteEndorsementsError } = await supabase
-        .from('endorsements')
-        .delete()
-        .eq('student_id', id);
-
-      if (deleteEndorsementsError) throw deleteEndorsementsError;
-
       const { data: { user: currentAuthUser } } = await supabase.auth.getUser();
-
-      if (studentData.endorsements && studentData.endorsements.length > 0) {
-        const endorsementsToInsert = studentData.endorsements.map(e => ({
-          student_id: id,
-          type: e.type,
-          date_obtained: e.dateObtained || null,
-          expiry_date: e.expiryDate,
-          instructor_id: e.instructorId || currentAuthUser?.id || null,
-          is_active: e.isActive
-        }));
-
-        const { error: endorsementsError } = await supabase
-          .from('endorsements')
-          .insert(endorsementsToInsert);
-
-        if (endorsementsError) throw endorsementsError;
-      }
-
-      const { error: deleteLicencesError } = await supabase.from('licences').delete().eq('student_id', id);
-      if (deleteLicencesError) throw deleteLicencesError;
-
-      if (studentData.licences?.length) {
-        const { error: licencesError } = await supabase.from('licences').insert(studentData.licences.map(licence => ({
-          student_id: id,
-          type: licence.type,
-          licence_number: licence.licenceNumber || null,
-          date_obtained: licence.dateObtained || null,
-          expiry_date: licence.expiryDate || null,
-          issuing_authority: licence.issuingAuthority || null,
-          instructor_id: (licence.verificationStatus || 'verified') === 'verified'
-            ? licence.instructorId || currentAuthUser?.id || null
-            : licence.instructorId || null,
-          source_course_id: licence.sourceCourseId || null,
-          is_active: (licence.verificationStatus || 'verified') === 'verified' && licence.isActive,
-          verification_status: licence.verificationStatus || 'verified',
-          proof_document_id: licence.proofDocumentId || null,
-          submitted_by: licence.submittedBy || null,
-          verified_by: (licence.verificationStatus || 'verified') !== 'pending'
-            ? licence.verifiedBy || currentAuthUser?.id || null
-            : null,
-          verified_at: (licence.verificationStatus || 'verified') !== 'pending'
-            ? licence.verifiedAt?.toISOString() || new Date().toISOString()
-            : null,
-          rejection_reason: licence.rejectionReason || null,
-        })));
-        if (licencesError) throw licencesError;
-      }
+      if (!currentAuthUser) throw new Error('Not authenticated');
+      await saveMemberCredentials(id, originalCredentials, studentData, currentAuthUser.id, canManageCredentials);
 
       await fetchStudents();
       if (reconciledOrphanAuth) {

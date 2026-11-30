@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { Endorsement, Licence } from '../types/index.ts';
+import { credentialChanges, credentialDraftId, endorsementInsert, licenceInsert } from './memberCredentialChanges.ts';
+
+test('editing member details saves only newly added endorsements', () => {
+  const awarded: Endorsement = { id: 'awarded', type: 'RAAus Passenger', instructorId: 'instructor', isActive: true };
+  const declared: Endorsement = { id: credentialDraftId(), type: 'CASA Tailwheel', isActive: true };
+  assert.deepEqual(credentialChanges([awarded], [awarded, declared]), {
+    added: [declared], changed: [], removed: [],
+  });
+  assert.deepEqual(endorsementInsert('member', declared, null), {
+    id: declared.id, student_id: 'member', type: 'CASA Tailwheel',
+    date_obtained: null, expiry_date: null, instructor_id: null, is_active: true,
+  });
+});
+
+test('approving a pending licence preserves its record and proof document IDs', () => {
+  const pending: Licence = {
+    id: 'existing', type: 'RAAus RPC', proofDocumentId: 'proof', submittedBy: 'member',
+    isActive: false, verificationStatus: 'pending',
+  };
+  const approved: Licence = {
+    ...pending, isActive: true, verificationStatus: 'verified', verifiedAt: new Date('2026-11-30T00:00:00Z'),
+  };
+  assert.deepEqual(credentialChanges([pending], [approved]), { added: [], changed: [approved], removed: [] });
+  const record = licenceInsert('member', approved, 'staff');
+  assert.equal(record.id, 'existing');
+  assert.equal(record.proof_document_id, 'proof');
+  assert.equal(record.submitted_by, 'member');
+  assert.equal(record.verified_by, 'staff');
+});
+
+test('removal is scoped to the items visible when the editor opened', () => {
+  const first = { id: 'saved-endorsement' };
+  const second = { id: 'retained-endorsement' };
+  assert.deepEqual(credentialChanges([first, second], [second]).removed, [first.id]);
+});

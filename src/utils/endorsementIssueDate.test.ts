@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { endorsementInsert } from './memberCredentialChanges.ts';
 
 const readSource = (relativePath: string) => readFileSync(new URL(relativePath, import.meta.url), 'utf8');
 
@@ -22,7 +23,7 @@ test('endorsement issue date is optional in every profile entry path', () => {
 });
 
 test('missing endorsement issue dates are stored as null and supported by the schema', () => {
-  assert.match(pilotFileSource, /date_obtained:\s*toDateInputValue\(endorsement\.dateObtained\) \|\| null/);
+  assert.equal(endorsementInsert('member', { id: 'new', type: 'RAAus Cross Country', isActive: true }, null).date_obtained, null);
   assert.match(accountSettingsSource, /date_obtained:\s*endorsement\.dateObtained \|\| null/);
   assert.match(signupSource, /date_obtained:\s*endorsement\.dateObtained \|\| null/);
   assert.match(migrationSource, /ALTER COLUMN date_obtained DROP NOT NULL/i);
