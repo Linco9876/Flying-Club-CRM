@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Endorsement, Licence } from '../types/index.ts';
-import { credentialChanges, credentialDraftId, endorsementInsert, licenceInsert } from './memberCredentialChanges.ts';
+import { credentialChanges, credentialDraftId, endorsementInsert, licenceInsert, retainCorrectedLicenceIds } from './memberCredentialChanges.ts';
 
 test('editing member details saves only newly added endorsements', () => {
   const awarded: Endorsement = { id: 'awarded', type: 'RAAus Passenger', instructorId: 'instructor', isActive: true };
@@ -35,4 +35,21 @@ test('removal is scoped to the items visible when the editor opened', () => {
   const first = { id: 'saved-endorsement' };
   const second = { id: 'retained-endorsement' };
   assert.deepEqual(credentialChanges([first, second], [second]).removed, [first.id]);
+});
+
+test('correcting an active licence preserves its evidence and avoids a duplicate active row', () => {
+  const existing: Licence = {
+    id: 'original', type: 'RAAus Pilot Certificate', licenceNumber: 'old-number',
+    proofDocumentId: 'proof', sourceCourseId: 'course', verifiedBy: 'staff', isActive: true,
+    verificationStatus: 'verified',
+  };
+  const replacement: Licence = {
+    id: 'draft', type: 'RAAus Pilot Certificate', licenceNumber: 'corrected-number', isActive: true,
+  };
+  const corrected = retainCorrectedLicenceIds([existing], [replacement]);
+  assert.deepEqual(corrected, [{
+    ...existing, licenceNumber: 'corrected-number', dateObtained: undefined,
+    expiryDate: undefined, issuingAuthority: undefined,
+  }]);
+  assert.deepEqual(credentialChanges([existing], corrected), { added: [], changed: corrected, removed: [] });
 });

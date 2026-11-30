@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { credentialChanges, endorsementInsert, licenceInsert, type MemberCredentials } from '../utils/memberCredentialChanges';
+import { credentialChanges, endorsementInsert, licenceInsert, retainCorrectedLicenceIds, type MemberCredentials } from '../utils/memberCredentialChanges';
 
 export async function saveMemberCredentials(
   studentId: string,
@@ -9,7 +9,8 @@ export async function saveMemberCredentials(
   canManageCredentials: boolean,
 ) {
   const endorsements = credentialChanges(original.endorsements, submitted.endorsements);
-  const licences = credentialChanges(original.licences ?? [], submitted.licences ?? []);
+  const originalLicences = original.licences ?? [];
+  const licences = credentialChanges(originalLicences, retainCorrectedLicenceIds(originalLicences, submitted.licences ?? []));
   if (!canManageCredentials && (
     studentId !== actorId ||
     endorsements.removed.length ||
@@ -36,11 +37,14 @@ export async function saveMemberCredentials(
 
   if (canManageCredentials) {
     for (const licence of licences.changed) {
-      const { verification_status, is_active, verified_by, verified_at, instructor_id, rejection_reason } =
+      const { type, licence_number, date_obtained, expiry_date, issuing_authority, verification_status, is_active, verified_by, verified_at, instructor_id, rejection_reason } =
         licenceInsert(studentId, licence, actorId);
       const { error } = await supabase.from('licences')
-        .update({ verification_status, is_active, verified_by, verified_at, instructor_id, rejection_reason })
-        .eq('student_id', studentId).eq('id', licence.id);
+        .update({
+          type, licence_number, date_obtained, expiry_date, issuing_authority,
+          verification_status, is_active, verified_by, verified_at, instructor_id, rejection_reason,
+        })
+        .eq('student_id', studentId).eq('id', licence.id).select('id').single();
       if (error) throw error;
     }
     if (endorsements.removed.length) {

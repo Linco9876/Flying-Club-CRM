@@ -28,6 +28,32 @@ export function credentialChanges<T extends { id: string }>(
   };
 }
 
+export function retainCorrectedLicenceIds(original: readonly Licence[], submitted: readonly Licence[]) {
+  const originalIds = new Set(original.map(licence => licence.id));
+  const submittedIds = new Set(submitted.map(licence => licence.id));
+  const activeRemovals = new Map(
+    original.filter(licence => licence.isActive && !submittedIds.has(licence.id))
+      .map(licence => [licence.type.trim().toLowerCase(), licence]),
+  );
+
+  return submitted.map(licence => {
+    if (originalIds.has(licence.id) || !licence.isActive || (licence.verificationStatus ?? 'verified') !== 'verified') return licence;
+    const type = licence.type.trim().toLowerCase();
+    const existing = activeRemovals.get(type);
+    if (!existing) return licence;
+    activeRemovals.delete(type);
+    // Correct the active row in place to preserve evidence and avoid a duplicate active type.
+    return {
+      ...existing,
+      type: licence.type,
+      licenceNumber: licence.licenceNumber,
+      dateObtained: licence.dateObtained,
+      expiryDate: licence.expiryDate,
+      issuingAuthority: licence.issuingAuthority,
+    };
+  });
+}
+
 const dateOnly = (date?: Date) => date?.toISOString().slice(0, 10) ?? null;
 
 export function endorsementInsert(studentId: string, endorsement: Endorsement, instructorId: string | null) {
