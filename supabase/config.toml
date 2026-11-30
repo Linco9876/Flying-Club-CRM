@@ -123,3 +123,7 @@ verify_jwt = false
 [functions.flight-billing-worker]
 # Internal worker secret or authenticated MFA administrator.
 verify_jwt = false
+
+[functions.send-overdue-training-record-alerts]
+# Verifies GitHub's signed identity for the main-branch reminder workflow.
+verify_jwt = false
