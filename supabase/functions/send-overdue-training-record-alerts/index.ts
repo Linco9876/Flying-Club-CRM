@@ -1,17 +1,43 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createRemoteJWKSet, jwtVerify } from "npm:jose@6.2.18";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { brandPortalEmailHtml } from "../_shared/emailBranding.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
+const githubIssuer = "https://token.actions.githubusercontent.com";
+const githubKeys = createRemoteJWKSet(new URL(`${githubIssuer}/.well-known/jwks`));
+const reminderAudience = "https://kcfjnpngnouyvcuvfleu.supabase.co/functions/v1/send-overdue-training-record-alerts";
+const reminderWorkflow = "Linco9876/Flying-Club-CRM/.github/workflows/send-overdue-training-record-alerts.yml@refs/heads/main";
+
+const authorizedMode = async (token: string | null) => {
+  if (!token) return null;
+
+  try {
+    const { payload } = await jwtVerify(token, githubKeys, {
+      issuer: githubIssuer,
+      audience: reminderAudience,
+      algorithms: ["RS256"],
+      requiredClaims: ["exp", "iat"],
+      maxTokenAge: "10 minutes",
+    });
+    if (
+      payload.repository_id !== "1053195365" ||
+      payload.repository_owner_id !== "51369230" ||
+      payload.workflow_ref !== reminderWorkflow ||
+      payload.ref !== "refs/heads/main"
+    ) return null;
+
+    if (payload.event_name === "schedule") return "send";
+    if (payload.event_name === "workflow_dispatch") return "check";
+  } catch {
+    return null;
+  }
+  return null;
 };
 
 const json = (body: Record<string, unknown>, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 
 const escapeHtml = (value: unknown) =>
@@ -23,19 +49,18 @@ const escapeHtml = (value: unknown) =>
     .replace(/'/g, "&#039;");
 
 const sendBrevoEmail = async ({
+  apiKey,
   to,
   toName,
   subject,
   html,
 }: {
+  apiKey: string;
   to: string;
   toName?: string;
   subject: string;
   html: string;
 }) => {
-  const apiKey = Deno.env.get("BREVO_API_KEY");
-  if (!apiKey) return { sent: false, error: "BREVO_API_KEY is not configured" };
-
   const senderEmail = Deno.env.get("BREVO_SENDER_EMAIL") || "no-reply@bendigoflyingclub.com.au";
   const senderName = Deno.env.get("BREVO_SENDER_NAME") || "Bendigo Flying Club";
 
@@ -53,11 +78,7 @@ const sendBrevoEmail = async ({
     }),
   });
 
-  if (!response.ok) {
-    return { sent: false, error: await response.text() };
-  }
-
-  return { sent: true, error: null };
+  return response.status;
 };
 
 const formatSydneyDate = (value: string) =>
@@ -68,27 +89,21 @@ const formatSydneyDate = (value: string) =>
   }).format(new Date(value));
 
 Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
-  const authHeader = req.headers.get("Authorization") || "";
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-  const cronSecret = Deno.env.get("CRON_SECRET") || "";
-  const suppliedBearer = authHeader.replace(/^Bearer\s+/i, "");
-  const suppliedCronSecret = req.headers.get("x-cron-secret") || "";
+  const mode = await authorizedMode(req.headers.get("x-reminder-job-token"));
+  if (!mode) return json({ error: "Unauthorized" }, 401);
 
-  if (
-    serviceRoleKey &&
-    suppliedBearer !== serviceRoleKey &&
-    (!cronSecret || suppliedCronSecret !== cronSecret)
-  ) {
-    return json({ error: "Unauthorized" }, 401);
-  }
+  const body = await req.json().catch(() => null);
+  if (body?.mode !== mode) return json({ error: "Unexpected mode for this run" }, 400);
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const apiKey = Deno.env.get("BREVO_API_KEY");
   if (!supabaseUrl || !serviceRoleKey) {
     return json({ error: "Missing Supabase service configuration" }, 500);
   }
+  if (!apiKey) return json({ error: "Reminder email is not configured" }, 503);
 
   const admin = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -108,18 +123,31 @@ Deno.serve(async (req) => {
     .limit(1000);
 
   if (logsError) return json({ error: logsError.message }, 500);
-  if (!logs?.length) return json({ sent: 0, logs: 0 });
+  if (!logs?.length) {
+    return json({ mode, sent: 0, failed: 0, logs: 0, recipients: 0, missingEmail: 0 });
+  }
 
-  const instructorIds = [...new Set(logs.map((log: any) => log.instructor_id).filter(Boolean))];
+  const instructorIds = [...new Set(logs.map((log) => log.instructor_id))];
+  const { data: instructors, error: instructorsError } = await admin
+    .from("users")
+    .select("id, name, email")
+    .in("id", instructorIds);
+  if (instructorsError) return json({ error: instructorsError.message }, 500);
+
+  const instructorsById = new Map(instructors.map((instructor) => [instructor.id, instructor]));
+  const recipients = instructorIds.filter((id) => instructorsById.get(id)?.email?.trim()).length;
+  const missingEmail = instructorIds.length - recipients;
+  if (mode === "check") {
+    return json({ mode, sent: 0, failed: 0, logs: logs.length, recipients, missingEmail });
+  }
+
   const studentIds = [...new Set(logs.map((log: any) => log.student_id).filter(Boolean))];
   const aircraftIds = [...new Set(logs.map((log: any) => log.aircraft_id).filter(Boolean))];
 
   const [
-    { data: instructors, error: instructorsError },
     { data: students, error: studentsError },
     { data: aircraft, error: aircraftError },
   ] = await Promise.all([
-    admin.from("users").select("id, name, email").in("id", instructorIds),
     studentIds.length
       ? admin.from("users").select("id, name").in("id", studentIds)
       : Promise.resolve({ data: [], error: null }),
@@ -128,11 +156,9 @@ Deno.serve(async (req) => {
       : Promise.resolve({ data: [], error: null }),
   ]);
 
-  if (instructorsError) return json({ error: instructorsError.message }, 500);
   if (studentsError) return json({ error: studentsError.message }, 500);
   if (aircraftError) return json({ error: aircraftError.message }, 500);
 
-  const instructorsById = new Map((instructors || []).map((instructor: any) => [instructor.id, instructor]));
   const studentsById = new Map((students || []).map((student: any) => [student.id, student]));
   const aircraftById = new Map((aircraft || []).map((item: any) => [item.id, item]));
   const portalUrl = (Deno.env.get("PUBLIC_SITE_URL") || "https://portal.bendigoflyingclub.com.au").replace(/\/$/, "");
@@ -175,7 +201,7 @@ Deno.serve(async (req) => {
       }
     }
 
-    if (!instructor?.email) continue;
+    if (!instructor?.email?.trim()) continue;
     const rows = instructorLogs.slice(0, 12).map((log: any) => `
       <tr>
         <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;">${escapeHtml(formatSydneyDate(log.start_time))}</td>
@@ -216,24 +242,36 @@ Deno.serve(async (req) => {
   </body>
 </html>`;
 
-    const result = await sendBrevoEmail({
-      to: instructor.email,
-      toName: instructor.name,
-      subject: "Outstanding Bendigo Flying Club training records",
-      html,
-    });
-
-    if (result.sent) {
-      sent += 1;
-      await admin
-        .from("flight_logs")
-        .update({ training_record_overdue_email_sent_at: new Date().toISOString() })
-        .in("id", instructorLogs.map((log: any) => log.id));
-    } else {
+    let emailStatus: number;
+    try {
+      emailStatus = await sendBrevoEmail({
+        apiKey,
+        to: instructor.email.trim(),
+        toName: instructor.name,
+        subject: "Outstanding Bendigo Flying Club training records",
+        html,
+      });
+    } catch {
       failed += 1;
-      console.error("Failed to send overdue training record alert", instructor.email, result.error);
+      console.error("Overdue training record email request failed");
+      continue;
+    }
+    if (emailStatus < 200 || emailStatus >= 300) {
+      failed += 1;
+      console.error("Overdue training record email rejected", { status: emailStatus });
+      continue;
+    }
+
+    sent += 1;
+    const { error: stampError } = await admin
+      .from("flight_logs")
+      .update({ training_record_overdue_email_sent_at: new Date().toISOString() })
+      .in("id", instructorLogs.map((log) => log.id));
+    if (stampError) {
+      failed += 1;
+      console.error("Could not save overdue training record reminder timestamps", { code: stampError.code });
     }
   }
 
-  return json({ sent, failed, logs: logs.length });
+  return json({ mode, sent, failed, logs: logs.length, recipients, missingEmail });
 });

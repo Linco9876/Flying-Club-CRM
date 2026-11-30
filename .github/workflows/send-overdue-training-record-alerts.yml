@@ -6,77 +6,74 @@ on:
     - cron: "0 8 * * *"
   workflow_dispatch:
 
+permissions: {}
+
+concurrency:
+  group: overdue-training-record-alerts
+  cancel-in-progress: false
+
 jobs:
   send-overdue-training-record-alerts:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      id-token: write
 
     steps:
-      - name: Trigger overdue training record reminders
-        env:
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_AU_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_AU_SERVICE_ROLE_KEY }}
+      - name: Check or send overdue training record reminders
         run: |
           set -euo pipefail
 
-          fail_or_warn() {
-            message="$1"
-            if [ "${GITHUB_EVENT_NAME:-}" = "schedule" ]; then
-              echo "::warning::${message}"
-              exit 0
-            fi
-            echo "${message}" >&2
-            exit 1
-          }
-
-          if [ -z "${SUPABASE_URL:-}" ]; then
-            fail_or_warn "Missing SUPABASE_URL GitHub secret."
+          mode=check
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            mode=send
           fi
 
-          if [ -z "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then
-            fail_or_warn "Missing SUPABASE_SERVICE_ROLE_KEY GitHub secret."
-          fi
+          endpoint="https://kcfjnpngnouyvcuvfleu.supabase.co/functions/v1/send-overdue-training-record-alerts"
+          job_token="$(
+            curl --silent --show-error --fail --max-time 15 --get \
+              --header "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              --data-urlencode "audience=${endpoint}" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er '.value'
+          )"
+          echo "::add-mask::${job_token}"
 
           response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
           status_code="$(
-            curl --silent --show-error \
+            curl --silent --show-error --connect-timeout 10 --max-time 240 \
               --request POST \
               --header "Content-Type: application/json" \
-              --header "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+              --header "x-reminder-job-token: ${job_token}" \
+              --data "{\"mode\":\"${mode}\"}" \
               --output "$response_file" \
               --write-out "%{http_code}" \
-              "${SUPABASE_URL%/}/functions/v1/send-overdue-training-record-alerts"
+              "$endpoint"
           )"
 
-          echo "overdue-training-record-alerts status: ${status_code}"
-          cat "$response_file"
-          echo
-
-          if [ "$status_code" -lt 200 ] || [ "$status_code" -ge 300 ]; then
-            fail_or_warn "Overdue training record alerts endpoint returned HTTP ${status_code}."
+          if [[ "$status_code" != 200 ]]; then
+            echo "::error::Overdue training reminder endpoint returned HTTP ${status_code}."
+            exit 1
           fi
 
-          python3 - "$response_file" "${GITHUB_EVENT_NAME:-}" <<'PY'
+          python3 - "$response_file" "$mode" <<'PY'
           import json
           import sys
 
-          path = sys.argv[1]
-          event_name = sys.argv[2] if len(sys.argv) > 2 else ""
-          with open(path, "r", encoding="utf-8") as handle:
-              payload = json.load(handle)
+          with open(sys.argv[1], encoding="utf-8") as response:
+              result = json.load(response)
 
-          failed = int(payload.get("failed") or 0)
-          sent = int(payload.get("sent") or 0)
-          logs = int(payload.get("logs") or 0)
+          mode = sys.argv[2]
+          if result.get("mode") != mode:
+              sys.exit("Overdue training reminder endpoint returned the wrong mode.")
 
-          print(f"Overdue training record alert summary: logs={logs} sent={sent} failed={failed}")
+          logs, recipients, sent, failed, missing = (
+              int(result[field])
+              for field in ("logs", "recipients", "sent", "failed", "missingEmail")
+          )
+          print(f"Overdue training reminders ({mode}): {logs} eligible records, "
+                f"{recipients} recipients, {sent} sent, {failed} failures, {missing} missing email.")
 
-          if failed > 0:
-              message = "One or more overdue training record alert emails failed to send."
-              if event_name == "schedule":
-                  print(f"::warning::{message}")
-                  sys.exit(0)
-              print(message, file=sys.stderr)
-              sys.exit(1)
+          if failed or (mode == "check" and sent) or (mode == "send" and sent != recipients):
+              sys.exit("The overdue training reminder run did not complete as expected.")
           PY
