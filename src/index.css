@@ -5,7 +5,7 @@
 @layer base {
   html {
     --portal-scale: 1;
-    --portal-viewport-height: 100dvh;
+    --portal-viewport-height: calc(100dvh / var(--portal-scale));
   }
 
   @supports (zoom: 0.8) {
