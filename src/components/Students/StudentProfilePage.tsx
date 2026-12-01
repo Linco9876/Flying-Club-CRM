@@ -18,13 +18,15 @@ import { assessLicence } from '../../utils/licenceMedicals';
 import { MedicalRecordsPanel } from './MedicalRecordsPanel';
 import { assessMemberMedicals } from '../../utils/medicalRecords';
 import { SearchableSelect } from '../common/SearchableSelect';
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { LessonStudyAsset, Student, StudentExamResult, TrainingRecord, TrainingModule, LessonGradingSystem, User as AppUser } from '../../types';
 import { ArrowLeft, User, Phone, Mail, Calendar, Award, Clock, FileText, Plus, CreditCard as Edit, CheckCircle, AlertTriangle, BookOpen, GraduationCap, Shield, Wallet, History, Save, X, Loader2, Upload, Download, ChevronDown, Sparkles, RotateCcw, RefreshCw, ChevronRight, Image, KeyRound, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useStudents } from '../../hooks/useStudents';
+import { saveMemberCredentials } from '../../lib/saveMemberCredentials';
+import { credentialDraftId, type MemberCredentials } from '../../utils/memberCredentialChanges';
 import { useTrainingRecords } from '../../hooks/useTrainingRecords';
 import { useUsers } from '../../hooks/useUsers';
 import { LogbookTab } from './LogbookTab';
@@ -836,6 +838,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     }
   };
 
+  const originalInfoCredentials = useRef<MemberCredentials>({ endorsements: [] });
+
   const openInfoEditor = () => {
     if (!student) return;
     setInfoForm(buildStudentInfoForm(student));
@@ -910,7 +914,9 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
   useEffect(() => {
     if (!requestedLicenceId || !student || !canManageLicences || showInfoEditor) return;
 
-    setInfoForm(buildStudentInfoForm(student));
+    const initial = buildStudentInfoForm(student);
+    originalInfoCredentials.current = { endorsements: initial.endorsements, licences: initial.licences };
+    setInfoForm(initial);
     setInfoEndorsementDraft({
       type: '',
       dateObtained: '',
@@ -958,7 +964,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
       endorsements: [
         ...prev.endorsements,
         {
-          id: `info-endorsement-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          id: credentialDraftId(),
           type: nextType,
           dateObtained: infoEndorsementDraft.dateObtained ? new Date(infoEndorsementDraft.dateObtained) : undefined,
           expiryDate: infoEndorsementDraft.expiryDate ? new Date(infoEndorsementDraft.expiryDate) : undefined,
@@ -1001,7 +1007,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     setInfoForm(prev => ({
       ...prev,
       licences: [...prev.licences, {
-        id: `info-licence-${Date.now()}`,
+        id: credentialDraftId(),
         type,
         licenceNumber: infoLicenceDraft.licenceNumber.trim() || undefined,
         dateObtained: infoLicenceDraft.dateObtained ? new Date(infoLicenceDraft.dateObtained) : undefined,
@@ -1053,7 +1059,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
   };
 
   const saveStudentInfo = async () => {
-    if (!student || !canEditStudentInfo) return;
+    if (!student || !user || !canEditStudentInfo) return;
     setSavingInfo(true);
 
     try {
@@ -1101,63 +1107,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
         if (studentInsertError) throw studentInsertError;
       }
 
-      const { error: deleteEndorsementsError } = await supabase
-        .from('endorsements')
-        .delete()
-        .eq('student_id', student.id);
-
-      if (deleteEndorsementsError) throw deleteEndorsementsError;
-
-      if (infoForm.endorsements.length > 0) {
-        const endorsementsToInsert = infoForm.endorsements.map((endorsement) => ({
-          student_id: student.id,
-          type: endorsement.type,
-          date_obtained: toDateInputValue(endorsement.dateObtained) || null,
-          expiry_date: toDateInputValue(endorsement.expiryDate) || null,
-          instructor_id: endorsement.instructorId || user?.id || null,
-          is_active: endorsement.isActive,
-        }));
-
-        const { error: endorsementsError } = await supabase
-          .from('endorsements')
-          .insert(endorsementsToInsert);
-
-        if (endorsementsError) throw endorsementsError;
-      }
-
-      if (canManageLicences) {
-        const { error: deleteLicencesError } = await supabase.from('licences').delete().eq('student_id', student.id);
-        if (deleteLicencesError) throw deleteLicencesError;
-
-        if (infoForm.licences.length > 0) {
-          const { error: licencesError } = await supabase.from('licences').insert(infoForm.licences.map(licence => ({
-            student_id: student.id,
-            type: licence.type,
-            licence_number: licence.licenceNumber || null,
-            date_obtained: toDateInputValue(licence.dateObtained) || null,
-            expiry_date: toDateInputValue(licence.expiryDate) || null,
-            issuing_authority: licence.issuingAuthority || null,
-            instructor_id: (licence.verificationStatus || 'verified') === 'verified'
-              ? licence.instructorId || user?.id || null
-              : licence.instructorId || null,
-            source_course_id: licence.sourceCourseId || null,
-            is_active: (licence.verificationStatus || 'verified') === 'verified' && licence.isActive,
-            verification_status: licence.verificationStatus || 'verified',
-            proof_document_id: licence.proofDocumentId || null,
-            submitted_by: licence.submittedBy || null,
-            verified_by: (licence.verificationStatus || 'verified') === 'verified'
-              ? licence.verifiedBy || user?.id || null
-              : licence.verificationStatus === 'rejected'
-                ? licence.verifiedBy || user?.id || null
-                : null,
-            verified_at: (licence.verificationStatus || 'verified') === 'verified' || licence.verificationStatus === 'rejected'
-              ? licence.verifiedAt?.toISOString() || new Date().toISOString()
-              : null,
-            rejection_reason: licence.rejectionReason || null,
-          })));
-          if (licencesError) throw licencesError;
-        }
-      }
+      await saveMemberCredentials(student.id, originalInfoCredentials.current, infoForm, user.id, canManageLicences);
 
       await refetchStudents();
       closeInfoEditor();
@@ -3995,10 +3945,11 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
         <StudentForm
           isOpen
           onClose={closeInfoEditor}
-          onSubmit={(studentData) => updateStudent(student.id, studentData)}
+          onSubmit={(studentData, original) => updateStudent(student.id, studentData, original, canManageLicences)}
           student={student}
           isEdit
           canEditEmail={isAdmin}
+          canManageCredentials={canManageLicences}
           onSendPasswordReset={isAdmin ? sendPasswordReset : undefined}
           passwordResetting={resettingUserId === student.id}
           mfaStatus={mfaStatusByUserId[student.id]}

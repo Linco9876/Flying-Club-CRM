@@ -10,14 +10,16 @@ import toast from 'react-hot-toast';
 import { useAircraft } from '../../hooks/useAircraft';
 import { useTrainingSettings } from '../../hooks/useTrainingSettings';
 import { availableCredentialOptions, hasCredentialType } from '../../utils/credentialDropdowns';
+import { credentialDraftId, type MemberCredentials } from '../../utils/memberCredentialChanges';
 
 interface StudentFormProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (student: Omit<Student, 'id'>) => Promise<void>;
+  onSubmit: (student: Omit<Student, 'id'>, original: MemberCredentials) => Promise<void>;
   student?: Student;
   isEdit?: boolean;
   canEditEmail?: boolean;
+  canManageCredentials: boolean;
   onSendPasswordReset?: (student: Student) => Promise<boolean>;
   passwordResetting?: boolean;
   mfaStatus?: {
@@ -67,6 +69,7 @@ export const StudentForm: React.FC<StudentFormProps> = ({
   student,
   isEdit = false,
   canEditEmail = true,
+  canManageCredentials,
   onSendPasswordReset,
   passwordResetting = false,
   mfaStatus,
@@ -82,13 +85,19 @@ export const StudentForm: React.FC<StudentFormProps> = ({
   const { settings: trainingSettings } = useTrainingSettings();
 
   const editingId = useRef<string | null>(null);
+  const originalCredentials = useRef<MemberCredentials>({
+    endorsements: student?.endorsements ?? [],
+    licences: student?.licences ?? [],
+  });
   useEffect(() => {
     if (!isOpen) { editingId.current = null; return; }
     const nextId = student?.id || 'new';
     // Contact linking refreshes the profile; preserve unsaved edits in this session.
     if (editingId.current === nextId) return;
     editingId.current = nextId;
-    setFormData(buildFormData(student));
+    const initial = buildFormData(student);
+    originalCredentials.current = { endorsements: initial.endorsements, licences: initial.licences };
+    setFormData(initial);
   }, [student, isOpen]);
 
   useEffect(() => {
@@ -159,7 +168,7 @@ export const StudentForm: React.FC<StudentFormProps> = ({
 
     try {
       setIsSubmitting(true);
-      await onSubmit(studentData);
+      await onSubmit(studentData, originalCredentials.current);
       onClose();
     } catch (error) {
       console.error('Error saving student:', error);
@@ -180,7 +189,7 @@ export const StudentForm: React.FC<StudentFormProps> = ({
     }
 
     const endorsement: Endorsement = {
-      id: Date.now().toString(),
+      id: credentialDraftId(),
       type: newEndorsement.type,
       dateObtained: newEndorsement.dateObtained ? new Date(newEndorsement.dateObtained) : undefined,
       expiryDate: newEndorsement.expiryDate ? new Date(newEndorsement.expiryDate) : undefined,
@@ -221,7 +230,7 @@ export const StudentForm: React.FC<StudentFormProps> = ({
       return;
     }
     const licence: Licence = {
-      id: `licence-${Date.now()}`,
+      id: credentialDraftId(),
       type: newLicence.type.trim(),
       licenceNumber: newLicence.licenceNumber.trim() || undefined,
       dateObtained: newLicence.dateObtained ? new Date(newLicence.dateObtained) : undefined,
@@ -578,8 +587,10 @@ export const StudentForm: React.FC<StudentFormProps> = ({
               <Shield className="mr-2 h-5 w-5 text-emerald-600" />
               Pilot Licences
             </h3>
-            <p className="mb-4 text-sm text-gray-600">An active, current licence grants Pilot status. Only verified licences should be added here.</p>
-            <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4">
+            <p className="mb-4 text-sm text-gray-600">{canManageCredentials
+              ? 'An active, current licence grants Pilot status. Only verified licences should be added here.'
+              : <>Submit new licence evidence in <a className="text-blue-700 underline" href="/settings?tab=account-info&accountTab=info&focus=licences">My Profile</a>.</>}</p>
+            {canManageCredentials && <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4">
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <label className="block">
                   <span className="mb-1 block text-xs text-gray-600">Licence type</span>
@@ -591,7 +602,7 @@ export const StudentForm: React.FC<StudentFormProps> = ({
                 <label className="block"><span className="mb-1 block text-xs text-gray-600">Issuing authority</span><input value={newLicence.issuingAuthority} onChange={event => setNewLicence(prev => ({ ...prev, issuingAuthority: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" placeholder="RAAus or CASA" /></label>
                 <div className="flex items-end"><button type="button" onClick={addLicence} className="w-full rounded-md bg-emerald-600 px-3 py-2 font-medium text-white hover:bg-emerald-700">Add licence</button></div>
               </div>
-            </div>
+            </div>}
             <div className="space-y-2">
               {formData.licences.map(licence => {
                 const status = licence.verificationStatus || 'verified';
@@ -607,11 +618,11 @@ export const StudentForm: React.FC<StudentFormProps> = ({
                       <p className="text-xs text-gray-600">{licence.licenceNumber ? `No. ${licence.licenceNumber} | ` : ''}{licence.dateObtained ? `Issued ${licence.dateObtained.toLocaleDateString()}` : 'Issue date not recorded'}{licence.expiryDate ? ` | Expires ${licence.expiryDate.toLocaleDateString()}` : ''}</p>
                       {status === 'rejected' && licence.rejectionReason && <p className="mt-1 text-xs text-red-700">Review note: {licence.rejectionReason}</p>}
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    {canManageCredentials && <div className="flex flex-wrap items-center gap-2">
                       {status === 'pending' && <button type="button" onClick={() => approveLicence(licence.id)} className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white">Approve</button>}
                       {status === 'pending' && <button type="button" onClick={() => rejectLicence(licence.id)} className="rounded-md border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700">Reject</button>}
                       <button type="button" onClick={() => removeLicence(licence.id)} className="text-sm font-medium text-red-600 hover:text-red-800">Remove</button>
-                    </div>
+                    </div>}
                   </div>
                 );
               })}
@@ -689,13 +700,13 @@ export const StudentForm: React.FC<StudentFormProps> = ({
                         {endorsement.expiryDate && ` | Expires: ${endorsement.expiryDate.toLocaleDateString()}`}
                       </span>
                     </div>
-                    <button
+                    {(canManageCredentials || !originalCredentials.current.endorsements.some(item => item.id === endorsement.id)) && <button
                       type="button"
                       onClick={() => removeEndorsement(endorsement.id)}
                       className="text-red-600 hover:text-red-800 text-sm"
                     >
                       Remove
-                    </button>
+                    </button>}
                   </div>
                 ))}
               </div>
