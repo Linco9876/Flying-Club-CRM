@@ -8,9 +8,10 @@ import { getAuthErrorMessage } from '../../utils/authErrorMessage';
 interface ForgotPasswordFormProps {
   onBackToLogin: () => void;
   initialEmail?: string;
+  existingAccountOnly?: boolean;
 }
 
-export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({ onBackToLogin, initialEmail = '' }) => {
+export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({ onBackToLogin, initialEmail = '', existingAccountOnly = false }) => {
   const [email, setEmail] = useState(initialEmail);
   const [isLoading, setIsLoading] = useState(false);
   const [emailSent, setEmailSent] = useState(false);
@@ -106,14 +107,34 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({ onBackTo
                 </svg>
               </div>
               <div>
-                <h3 className="text-lg font-medium text-gray-900 mb-2">Check Your Email</h3>
-                <p className="text-sm text-gray-600 mb-6">
-                  If <span className="font-medium">{email}</span> matches a portal account, a secure password reset link will arrive shortly.
-                  Open that link to choose a new password.
+                <h3 className="mb-2 text-lg font-medium text-gray-900">Check your email</h3>
+                <p className="text-sm text-gray-600">
+                  If <span className="break-all font-medium">{email}</span> matches a portal account, we’ll send a secure password reset link.
                 </p>
-                <p className="text-xs text-gray-500 mb-4">
-                  Check your spam folder if it does not appear. To protect member accounts, this page gives the same response for every email address.
+              </div>
+              <div className="space-y-3 rounded-xl bg-slate-50 p-4 text-left text-sm text-gray-600">
+                <p>
+                  If the link hasn’t arrived after <strong>10 minutes</strong>, check your junk or spam folder and{' '}
+                  <button type="button" onClick={() => setEmailSent(false)} className="font-semibold text-blue-600 underline hover:text-blue-500">
+                    try another email address
+                  </button>{' '}
+                  you may have used.
                 </p>
+                <p>
+                  Already a club member?{' '}
+                  <a href="mailto:bfc@bendigoflyingclub.com.au" className="font-semibold text-blue-600 underline hover:text-blue-500">
+                    Contact the club
+                  </a>{' '}
+                  to confirm the email address on file before creating a new account.
+                </p>
+                {!existingAccountOnly && (
+                  <p>
+                    New to the club and never had a portal account?{' '}
+                    <a href="/join" className="font-semibold text-blue-600 underline hover:text-blue-500">
+                      Create an account
+                    </a>.
+                  </p>
+                )}
               </div>
               <button
                 onClick={onBackToLogin}
