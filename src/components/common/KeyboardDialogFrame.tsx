@@ -6,6 +6,6 @@ export function KeyboardDialogFrame({ className = '', style, ...props }: HTMLAtt
   const viewport = useKeyboardDialog();
   return <div {...props} ref={viewport.ref} className={`keyboard-dialog-frame ${className}`} style={{
     ...style, ...viewport.style,
-    '--keyboard-dialog-height': typeof viewport.style?.height === 'number' ? `${viewport.style.height}px` : '100dvh',
+    '--keyboard-dialog-height': typeof viewport.style?.height === 'number' ? `${viewport.style.height}px` : 'var(--portal-viewport-height)',
   } as CSSProperties} />;
 }

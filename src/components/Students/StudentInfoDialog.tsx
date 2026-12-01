@@ -1,6 +1,7 @@
 import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { X, UserRound, ChevronRight } from 'lucide-react';
+import { getPortalLayoutRect, getPortalScale } from '../../utils/portalViewport';
 
 export interface StudentInfoSection { id: string; label: string }
 interface Props {
@@ -38,7 +39,8 @@ export function StudentInfoDialog({ title, name, sections, children, footer, onC
     const target = scroller.current?.querySelector<HTMLElement>(`[data-student-section="${id}"]`);
     if (!target || !scroller.current) return;
     setActive(id);
-    scroller.current.scrollTop += target.getBoundingClientRect().top - scroller.current.getBoundingClientRect().top - 20;
+    const scale = getPortalScale();
+    scroller.current.scrollTop += getPortalLayoutRect(target, scale).top - getPortalLayoutRect(scroller.current, scale).top - 20;
     const heading = target.querySelector<HTMLElement>('h3');
     heading?.setAttribute('tabindex', '-1');
     heading?.focus({ preventScroll: true });

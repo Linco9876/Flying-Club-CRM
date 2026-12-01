@@ -6,6 +6,7 @@ import { useCalendarFilterPreferences } from '../../hooks/useCalendarFilterPrefe
 import { CalendarFilterBar } from './CalendarFilterBar';
 import { clampCalendarSelection } from '../../utils/calendarSelection';
 import { isPrivateAircraft } from '../../utils/privateAircraft';
+import { getPortalLayoutRect, getPortalScale } from '../../utils/portalViewport';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState, useEffect, useCallback, useRef, useLayoutEffect, useMemo } from 'react';
 import {
@@ -23,7 +24,31 @@ import {
   subMonths,
   differenceInCalendarDays,
 } from 'date-fns';
-import { Maximize, Minimize, ChevronLeft, ChevronRight, Plus, Plane, Trash2, User, CalendarDays, CalendarOff, CalendarX, ClipboardList, Clock, EyeOff, Hourglass, ListOrdered, Loader2, Search, Sun, Repeat2, ShieldCheck, X } from 'lucide-react';
+import {
+  Maximize,
+  Minimize,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+  Plane,
+  Trash2,
+  User,
+  CalendarDays,
+  CalendarOff,
+  CalendarX,
+  ClipboardList,
+  Clock,
+  EyeOff,
+  Hourglass,
+  ListOrdered,
+  Loader2,
+  Pencil,
+  Search,
+  Sun,
+  Repeat2,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAircraft } from '../../hooks/useAircraft';
 import { useUsers } from '../../hooks/useUsers';
@@ -65,6 +90,7 @@ import {
   isCalendarSlotOutsideDaylight,
 } from '../../utils/calendarDaylight';
 import {
+  BusyBookingCancelled,
   buildDefaultDowntimeRecurrence,
   buildRecurringDowntimeOccurrences,
   canManageCalendarDowntime,
@@ -151,6 +177,23 @@ interface UnavailabilityPeriod {
   source?: 'absence' | 'schedule';
   availableForSupervision?: boolean;
 }
+
+const isBusyPeriod = (period: UnavailabilityPeriod) =>
+  period.source === 'absence' && period.availableForSupervision === true;
+
+const getDowntimeDescription = (period: UnavailabilityPeriod) => {
+  const label = isBusyPeriod(period) ? 'Busy' : 'Off duty';
+  return period.reason ? `${label} — ${period.reason}` : label;
+};
+
+const getDowntimeDetails = (period: Absence) => ({
+  startDate: period.startDate,
+  endDate: period.endDate,
+  startTime: period.startTime || undefined,
+  endTime: period.endTime || undefined,
+  availableForSupervision: period.availableForSupervision ?? false,
+  reason: period.reason?.trim(),
+});
 
 type ViewMode = 'day' | 'week' | 'month' | 'list';
 type BookingCardDensity = 'full' | 'compact' | 'name-only';
@@ -465,7 +508,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     scheduleChanges,
     loading: availabilityLoading,
     addAbsence,
-    updateAbsenceWithCopies,
+    saveDowntimeSeries,
     updateAbsence,
     deleteAbsence,
     refetch: refetchAvailability,
@@ -602,6 +645,8 @@ export const Calendar: React.FC<CalendarProps> = ({
   const [downtimeReason, setDowntimeReason] = useState('Temporary off period');
   const [creatingDowntime, setCreatingDowntime] = useState(false);
   const [downtimeEditor, setDowntimeEditor] = useState<Absence | null>(null);
+  const downtimeOriginalRef = useRef<Absence | null>(null);
+  const [downtimeEditScope, setDowntimeEditScope] = useState<'occurrence' | 'series'>('occurrence');
   const [downtimeEditorBusy, setDowntimeEditorBusy] = useState<'save' | 'series' | 'delete' | null>(null);
   const [confirmingDowntimeDelete, setConfirmingDowntimeDelete] = useState(false);
   const [downtimeRecurrence, setDowntimeRecurrence] = useState(buildDefaultDowntimeRecurrence);
@@ -673,6 +718,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   } | null>(null);
   const [actionMenuPosition, setActionMenuPosition] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [bookingMenuLoading, setBookingMenuLoading] = useState<{ bookingId: string; x: number; y: number } | null>(null);
+  const bookingMenuScale = bookingMenuLoading ? getPortalScale() : 1;
   const bookingMenuOpenTokenRef = useRef(0);
   const [showFlightLogModal, setShowFlightLogModal] = useState(false);
   const [showGroundSessionLogModal, setShowGroundSessionLogModal] = useState(false);
@@ -688,15 +734,17 @@ export const Calendar: React.FC<CalendarProps> = ({
       return;
     }
 
-    const gridBounds = grid.getBoundingClientRect();
-    const headerBounds = originalHeader.getBoundingClientRect();
+    const scale = getPortalScale();
+    const gridBounds = getPortalLayoutRect(grid, scale);
+    const headerBounds = getPortalLayoutRect(originalHeader, scale);
+    const viewportWidth = window.innerWidth / scale;
     const portalHeader = document.querySelector<HTMLElement>('.app-sticky-header');
-    const stickyTop = Math.max(0, Math.round(portalHeader?.getBoundingClientRect().bottom || 0));
+    const stickyTop = portalHeader ? Math.max(0, Math.round(getPortalLayoutRect(portalHeader, scale).bottom)) : 0;
     const left = Math.max(0, Math.round(gridBounds.left));
-    const right = Math.min(window.innerWidth, Math.round(gridBounds.right));
+    const right = Math.min(viewportWidth, Math.round(gridBounds.right));
     const phoneDay = isPhone && viewMode === 'day';
     const transition = getCalendarStickyHeaderTransition({
-      viewportWidth: window.innerWidth,
+      viewportWidth,
       stickyTop,
       originalHeaderTop: headerBounds.top,
       originalHeaderHeight: headerBounds.height,
@@ -1102,13 +1150,15 @@ export const Calendar: React.FC<CalendarProps> = ({
         setSlotHeight(PHONE_DAY_HOUR_HEIGHT * (calendarSettings?.snap_duration || 15) / 60);
         return;
       }
+      const scale = getPortalScale();
+      const viewportHeight = window.innerHeight / scale;
       if (!isFullscreen) {
         const snapDuration = calendarSettings?.snap_duration || 15;
         const numSlots = availableCalendarHours * 60 / snapDuration;
         if (!Number.isFinite(numSlots) || numSlots < MIN_CALENDAR_VISIBLE_SLOTS) return;
         const multiplier = calendarSettings?.double_height_slots ? 2 : 1;
         const regularHeight = Math.min(MAX_CALENDAR_SLOT_HEIGHT * multiplier,
-          Math.max(MIN_CALENDAR_SLOT_HEIGHT, Math.max(420, window.innerHeight - 200) / numSlots * multiplier));
+          Math.max(MIN_CALENDAR_SLOT_HEIGHT, Math.max(420, viewportHeight - 200) / numSlots * multiplier));
         const nextHeight = isPhone && viewMode === 'week' ? regularHeight / 2 : regularHeight;
         setSlotHeight(current => Math.abs(current - nextHeight) < 0.05 ? current : nextHeight);
         return;
@@ -1117,11 +1167,10 @@ export const Calendar: React.FC<CalendarProps> = ({
       const header = resourceCalendarHeaderRef.current;
       const calendar = grid.closest('[data-calendar-layout]');
       const legend = calendar?.querySelector('[aria-label="Calendar colour legend"]');
-      const footerHeight = (legend?.getBoundingClientRect().height || 48) + 28;
-      const gridTop = isFullscreen
-        ? grid.getBoundingClientRect().top - (calendar?.getBoundingClientRect().top || 0) + (calendar?.scrollTop || 0)
-        : grid.getBoundingClientRect().top + window.scrollY;
-      const availableHeight = Math.max(240, window.innerHeight - gridTop - footerHeight);
+      const footerHeight = (legend ? getPortalLayoutRect(legend, scale).height : 48) + 28;
+      const gridTop = getPortalLayoutRect(grid, scale).top
+        - (calendar ? getPortalLayoutRect(calendar, scale).top - calendar.scrollTop : 0);
+      const availableHeight = Math.max(240, viewportHeight - gridTop - footerHeight);
       const snapDuration = calendarSettings?.snap_duration || 15;
       const numSlots = availableCalendarHours * 60 / snapDuration;
       if (!Number.isFinite(numSlots) || numSlots < MIN_CALENDAR_VISIBLE_SLOTS) return;
@@ -1650,14 +1699,8 @@ export const Calendar: React.FC<CalendarProps> = ({
     );
   };
 
-  
-
   const getDaylightTimesForDate = (date: Date) =>
     daylightTimesByDate.get(format(date, 'yyyy-MM-dd')) || null;
-
-  
-
-  
 
   const handleHideResource = useCallback((id: string) => {
     setHiddenIds(prev => {
@@ -1870,6 +1913,8 @@ export const Calendar: React.FC<CalendarProps> = ({
     }
 
     setDowntimeEditor({ ...absence });
+    downtimeOriginalRef.current = absence;
+    setDowntimeEditScope('occurrence');
     setConfirmingDowntimeDelete(false);
     setDowntimeRecurrence(buildDefaultDowntimeRecurrence());
     setShowDowntimeRecurrenceModal(false);
@@ -1877,6 +1922,7 @@ export const Calendar: React.FC<CalendarProps> = ({
 
   const closeInstructorDowntimeEditor = () => {
     setDowntimeEditor(null);
+    downtimeOriginalRef.current = null;
     setConfirmingDowntimeDelete(false);
     setDowntimeRecurrence(buildDefaultDowntimeRecurrence());
     setShowDowntimeRecurrenceModal(false);
@@ -1901,7 +1947,8 @@ export const Calendar: React.FC<CalendarProps> = ({
   };
 
   const handleUpdateInstructorDowntime = async () => {
-    if (!downtimeEditor || downtimeEditorBusy) return;
+    const original = downtimeOriginalRef.current;
+    if (!downtimeEditor || !original || downtimeEditorBusy) return;
     const validationError = getTemporaryDowntimeValidationError(downtimeEditor);
     if (validationError) {
       toast.error(validationError);
@@ -1910,14 +1957,16 @@ export const Calendar: React.FC<CalendarProps> = ({
 
     setDowntimeEditorBusy('save');
     try {
-      await updateAbsence(downtimeEditor.id, {
-        startDate: downtimeEditor.startDate,
-        endDate: downtimeEditor.endDate,
-        startTime: downtimeEditor.startTime || '',
-        endTime: downtimeEditor.endTime || '',
-        availableForSupervision: downtimeEditor.availableForSupervision ?? false,
-        reason: downtimeEditor.reason?.trim() || 'Temporary off period',
-      });
+      const details = getDowntimeDetails(downtimeEditor);
+      if (original.recurrenceSeriesId && downtimeEditScope === 'series') {
+        await saveDowntimeSeries(original, details);
+      } else {
+        await updateAbsence(original.id, {
+          ...details,
+          startTime: details.startTime ?? '',
+          endTime: details.endTime ?? '',
+        }, original.updatedAt);
+      }
       closeInstructorDowntimeEditor();
     } catch {
       // The availability hook displays the actionable database or permission error.
@@ -1927,7 +1976,8 @@ export const Calendar: React.FC<CalendarProps> = ({
   };
 
   const handleUpdateRecurringInstructorDowntime = async () => {
-    if (!downtimeEditor || downtimeEditorBusy) return;
+    const original = downtimeOriginalRef.current;
+    if (!downtimeEditor || !original || original.recurrenceSeriesId || downtimeEditorBusy) return;
     const downtimeValidationError = getTemporaryDowntimeValidationError(downtimeEditor);
     if (downtimeValidationError) {
       toast.error(downtimeValidationError);
@@ -1953,77 +2003,41 @@ export const Calendar: React.FC<CalendarProps> = ({
       return;
     }
 
-    const reason = downtimeEditor.reason?.trim() || 'Temporary off period';
-    const existingSignatures = new Set(
-      displayAbsences
-        .filter(absence => absence.id !== downtimeEditor.id)
-        .map(absence => [
-          absence.userId,
-          absence.startDate,
-          absence.endDate,
-          absence.startTime || '',
-          absence.endTime || '',
-          absence.reason?.trim() || 'Temporary off period',
-          String(absence.availableForSupervision ?? false),
-        ].join('|')),
+    const details = getDowntimeDetails(downtimeEditor);
+    const possibleMatches = displayAbsences.filter(absence =>
+      absence.id !== original.id && absence.userId === original.userId
+      && absence.startTime === details.startTime && absence.endTime === details.endTime
+      && (absence.reason?.trim() || 'Temporary off period') === details.reason
+      && absence.availableForSupervision === details.availableForSupervision,
     );
-    const copies = requestedCopies
-      .map(occurrence => ({
-        userId: downtimeEditor.userId,
-        startDate: occurrence.startDate,
-        endDate: occurrence.endDate,
-        startTime: downtimeEditor.startTime,
-        endTime: downtimeEditor.endTime,
-        availableForSupervision: downtimeEditor.availableForSupervision ?? false,
-        reason,
-      }))
-      .filter(copy => !existingSignatures.has([
-        copy.userId,
-        copy.startDate,
-        copy.endDate,
-        copy.startTime || '',
-        copy.endTime || '',
-        copy.reason,
-        String(copy.availableForSupervision ?? false),
-      ].join('|')));
-
-    if (copies.length === 0) {
-      setDowntimeEditorBusy('save');
-      try {
-        await updateAbsence(downtimeEditor.id, {
-          startDate: downtimeEditor.startDate,
-          endDate: downtimeEditor.endDate,
-          startTime: downtimeEditor.startTime || '',
-          endTime: downtimeEditor.endTime || '',
-          availableForSupervision: downtimeEditor.availableForSupervision ?? false,
-          reason,
-        });
-        toast('Matching recurring downtime already exists, so no duplicate copies were added.');
-        closeInstructorDowntimeEditor();
-      } catch {
-        // The availability hook displays the actionable database or permission error.
-      } finally {
-        setDowntimeEditorBusy(null);
+    const existingMatches: Absence[] = [];
+    const newPeriods: ReturnType<typeof getDowntimeDetails>[] = [];
+    for (const dates of requestedCopies) {
+      const matches = possibleMatches.filter(period => period.startDate === dates.startDate && period.endDate === dates.endDate);
+      if (matches.length > 1 || matches[0]?.recurrenceSeriesId) {
+        toast.error('A matching period already belongs to another series or has duplicate entries. Open the existing series or choose different repeat dates.');
+        return;
       }
-      return;
+      if (matches[0]) existingMatches.push(matches[0]);
+      else newPeriods.push({
+        ...dates,
+        startTime: details.startTime,
+        endTime: details.endTime,
+        reason: details.reason,
+        availableForSupervision: details.availableForSupervision,
+      });
+    }
+    if (existingMatches.length) {
+      const dates = existingMatches.map(period => format(new Date(`${period.startDate}T12:00:00`), 'd MMM yyyy'));
+      if (!window.confirm(`Link these matching downtime entries to this series?\n\n${dates.join('\n')}\n\nThey will be included when you choose All events in this series.`)) return;
     }
 
     setDowntimeEditorBusy('series');
     try {
-      await updateAbsenceWithCopies(downtimeEditor.id, {
-        startDate: downtimeEditor.startDate,
-        endDate: downtimeEditor.endDate,
-        startTime: downtimeEditor.startTime || '',
-        endTime: downtimeEditor.endTime || '',
-        availableForSupervision: downtimeEditor.availableForSupervision ?? false,
-        reason,
-      }, copies);
-      if (copies.length < requestedCopies.length) {
-        toast(`${requestedCopies.length - copies.length} matching ${requestedCopies.length - copies.length === 1 ? 'copy was' : 'copies were'} skipped.`);
-      }
+      await saveDowntimeSeries(original, details, newPeriods, existingMatches);
       closeInstructorDowntimeEditor();
     } catch {
-      // The availability hook rolls back newly inserted copies when possible and displays the error.
+      // The availability hook displays the actionable database or permission error.
     } finally {
       setDowntimeEditorBusy(null);
     }
@@ -2085,7 +2099,7 @@ export const Calendar: React.FC<CalendarProps> = ({
             resourceType: 'instructor',
             startTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), startHour, startMinute),
             endTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), endHour, endMinute),
-            reason: `${absence.availableForSupervision ? 'Busy · available to supervise' : 'Off duty'}${absence.reason ? ` — ${absence.reason}` : ''}`,
+            reason: absence.reason?.trim() || '',
             pattern: 'diagonal',
             source: 'absence',
             availableForSupervision: absence.availableForSupervision,
@@ -2269,7 +2283,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     const dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarStartHour, 0);
     const dayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarEndHour, 0);
     const periods = getUnavailabilityPeriods(date)
-      .filter(period => period.resourceType === 'instructor' && period.resourceId === resource.id)
+      .filter(period => period.resourceType === 'instructor' && period.resourceId === resource.id && !isBusyPeriod(period))
       .map(period => ({
         start: period.startTime < dayStart ? dayStart : period.startTime,
         end: period.endTime > dayEnd ? dayEnd : period.endTime,
@@ -2453,8 +2467,6 @@ export const Calendar: React.FC<CalendarProps> = ({
     );
   };
 
-  
-
   const getBookingPosition = (booking: Booking) => {
     const snapDuration = calendarSettings?.snap_duration || 15;
     const slotsPerHour = 60 / snapDuration;
@@ -2519,7 +2531,7 @@ export const Calendar: React.FC<CalendarProps> = ({
 
   const getUnavailabilityBlockStyle = (
     position: ReturnType<typeof getPeriodPosition>
-  ): React.CSSProperties => {
+  ): React.CSSProperties & { height: number } => {
     const rowSpan = Math.max(1, position.gridRowEnd - position.gridRowStart);
     const blockHeight = Math.max(slotHeight, rowSpan * slotHeight - position.marginTop);
 
@@ -2548,6 +2560,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       (period) =>
         period.resourceId === resourceId &&
         period.resourceType === resourceType &&
+        !isBusyPeriod(period) &&
         !(period.source === 'schedule' && isStaffCalendarUser) &&
         slotEnd > period.startTime &&
         slotTime < period.endTime
@@ -2571,6 +2584,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       (period) =>
         period.resourceId === resourceId &&
         period.resourceType === resourceType &&
+        !isBusyPeriod(period) &&
         slotTime >= period.startTime &&
         slotTime < period.endTime
     );
@@ -2579,6 +2593,10 @@ export const Calendar: React.FC<CalendarProps> = ({
   const getUnavailabilityBlockProps = (
     period: UnavailabilityPeriod,
   ): React.HTMLAttributes<HTMLDivElement> => {
+    if (isBusyPeriod(period)) {
+      return { className: 'pointer-events-none relative z-[2] overflow-hidden border-r border-cyan-400' };
+    }
+
     const canEditDowntime =
       period.source === 'absence'
       && Boolean(period.id)
@@ -2586,7 +2604,7 @@ export const Calendar: React.FC<CalendarProps> = ({
 
     if (!canEditDowntime) {
       return {
-        className: 'pointer-events-none relative z-[1] overflow-hidden border-r border-gray-200',
+        className: `pointer-events-none relative overflow-hidden border-r ${period.source === 'absence' ? 'z-[3] border-orange-300' : 'z-[1] border-gray-200'}`,
       };
     }
 
@@ -2596,11 +2614,11 @@ export const Calendar: React.FC<CalendarProps> = ({
     };
 
     return {
-      className: `relative z-[3] cursor-pointer overflow-hidden border-r outline-none transition-shadow hover:ring-2 hover:ring-inset focus-visible:ring-2 focus-visible:ring-inset ${period.availableForSupervision ? 'border-cyan-400 hover:ring-cyan-500 focus-visible:ring-cyan-600' : 'border-orange-300 hover:ring-orange-400 focus-visible:ring-orange-500'}`,
+      className: 'relative z-[3] cursor-pointer overflow-hidden border-r border-orange-300 outline-none transition-shadow hover:ring-2 hover:ring-inset hover:ring-orange-400 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-500',
       role: 'button',
       tabIndex: 0,
-      title: `Edit temporary off period: ${period.reason}`,
-      'aria-label': `Edit temporary off period: ${period.reason}`,
+      title: `Edit temporary off period: ${getDowntimeDescription(period)}`,
+      'aria-label': `Edit temporary off period: ${getDowntimeDescription(period)}`,
       onDragOver: (event) => {
         if (draggedSupervisionBooking && period.resourceType === 'instructor') {
           event.preventDefault();
@@ -2622,26 +2640,40 @@ export const Calendar: React.FC<CalendarProps> = ({
     };
   };
 
-  const renderUnavailabilityLabel = (unavailability: UnavailabilityPeriod) => {
+  const renderUnavailabilityLabel = (unavailability: UnavailabilityPeriod, height: number) => {
+    if (unavailability.source === 'schedule') return null;
+
+    const busy = isBusyPeriod(unavailability);
     const canEditDowntime =
       canManageInstructorDowntime(unavailability.resourceId) &&
       unavailability.source === 'absence' &&
       Boolean(unavailability.id);
-
-    if (unavailability.source === 'schedule') {
-      return null;
-    }
+    const description = getDowntimeDescription(unavailability);
+    const availableLines = Math.floor((height - 6) / 14);
 
     return (
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-1">
-        <span className={`inline-flex max-w-full items-center gap-1 rounded border bg-white bg-opacity-90 px-1.5 py-0.5 text-xs font-medium text-gray-700 shadow-sm ${unavailability.availableForSupervision ? 'border-cyan-300' : 'border-orange-200'}`}>
-          <span className="truncate">{unavailability.reason}</span>
-          {canEditDowntime && (
-            <span className={`rounded px-1 py-0.5 text-[10px] font-bold uppercase tracking-wide ${unavailability.availableForSupervision ? 'bg-cyan-100 text-cyan-800' : 'bg-orange-100 text-orange-700'}`}>
-              Edit
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-0.5 px-0.5">
+        {availableLines > 0 ? (
+          <span className={`min-w-0 max-w-full rounded border bg-white px-1 py-px text-[11px] leading-[14px] text-gray-900 dark:bg-slate-900 dark:text-slate-100 ${busy ? 'border-cyan-400 dark:border-cyan-600' : 'border-orange-300 dark:border-orange-600'}`}>
+            <span className="overflow-hidden whitespace-normal [display:-webkit-box] [overflow-wrap:anywhere] [-webkit-box-orient:vertical]" style={{ WebkitLineClamp: availableLines }}>
+              <strong>{busy ? 'Busy' : 'Off duty'}</strong>{unavailability.reason && ` — ${unavailability.reason}`}
             </span>
-          )}
-        </span>
+          </span>
+        ) : <span className="sr-only">{description}</span>}
+        {busy && canEditDowntime && (
+          <button
+            type="button"
+            aria-label={`Edit ${description}`}
+            title={`Edit ${description}`}
+            className="pointer-events-auto flex h-full max-h-7 min-w-5 shrink-0 items-center justify-center rounded text-cyan-950 hover:bg-cyan-100 focus-visible:bg-cyan-100 dark:text-cyan-100 dark:hover:bg-cyan-900 dark:focus-visible:bg-cyan-900"
+            onClick={event => {
+              event.stopPropagation();
+              openInstructorDowntimeEditor(unavailability);
+            }}
+          >
+            <Pencil className="h-3 w-3 max-h-full" aria-hidden="true" />
+          </button>
+        )}
       </div>
     );
   };
@@ -2915,7 +2947,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       if (point.x < bounds.left - TOUCH_BOOKING_EDGE_PX || point.x > bounds.right + TOUCH_BOOKING_EDGE_PX) return;
 
       // The sticky time gutter isn't a drop target. Start the left edge just past it.
-      const left = Math.max(0, bounds.left + timeColumnWidth + 2);
+      const left = Math.max(0, bounds.left + timeColumnWidth * getPortalScale() + 2);
       const right = Math.min(window.innerWidth, bounds.right) - 2;
       const edgeWidth = Math.min(TOUCH_BOOKING_EDGE_PX, (right - left) / 4);
       if (edgeWidth <= 0) return;
@@ -2988,6 +3020,7 @@ export const Calendar: React.FC<CalendarProps> = ({
 
     void Promise.resolve(onUpdateBooking(booking.id, updates, true, recurringScope))
       .catch((error) => {
+        if (error instanceof BusyBookingCancelled) return;
         console.error('Error updating booking:', error);
         setOptimisticBookingUpdates((current) => {
           const next = { ...current };
@@ -4292,6 +4325,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                 )
                 .map((period) => {
                   const position = getPeriodPosition(period.startTime, period.endTime);
+                  const blockStyle = getUnavailabilityBlockStyle(position);
                   return (
                     <div
                       key={`unavailable-${resource.id}-${period.id || period.reason}-${period.startTime.getTime()}-${period.endTime.getTime()}`}
@@ -4301,10 +4335,10 @@ export const Calendar: React.FC<CalendarProps> = ({
                         gridRow: `${position.gridRowStart} / ${position.gridRowEnd}`,
                         marginTop: position.marginTop,
                         background: getCalendarUnavailabilityBackground(period.source, period.availableForSupervision),
-                        ...getUnavailabilityBlockStyle(position),
+                        ...blockStyle,
                       }}
                     >
-                      {renderUnavailabilityLabel(period)}
+                      {renderUnavailabilityLabel(period, blockStyle.height)}
                     </div>
                   );
                 })
@@ -4936,6 +4970,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                   )
                   .forEach((period) => {
                     const position = getPeriodPosition(period.startTime, period.endTime);
+                    const blockStyle = getUnavailabilityBlockStyle(position);
                     overlays.push(
                       <div
                         key={`week-unavailable-aircraft-${dayIndex}-${period.id || period.reason}-${period.startTime.getTime()}-${period.endTime.getTime()}`}
@@ -4945,10 +4980,10 @@ export const Calendar: React.FC<CalendarProps> = ({
                           gridRow: `${position.gridRowStart} / ${position.gridRowEnd}`,
                           marginTop: position.marginTop,
                           background: getCalendarUnavailabilityBackground(period.source, period.availableForSupervision),
-                          ...getUnavailabilityBlockStyle(position),
+                          ...blockStyle,
                         }}
                       >
-                        {renderUnavailabilityLabel(period)}
+                        {renderUnavailabilityLabel(period, blockStyle.height)}
                       </div>
                     );
                   });
@@ -4965,6 +5000,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                   )
                   .forEach((period) => {
                     const position = getPeriodPosition(period.startTime, period.endTime);
+                    const blockStyle = getUnavailabilityBlockStyle(position);
                     overlays.push(
                       <div
                         key={`week-unavailable-instructor-${dayIndex}-${period.id || period.reason}-${period.startTime.getTime()}-${period.endTime.getTime()}`}
@@ -4974,10 +5010,10 @@ export const Calendar: React.FC<CalendarProps> = ({
                           gridRow: `${position.gridRowStart} / ${position.gridRowEnd}`,
                           marginTop: position.marginTop,
                           background: getCalendarUnavailabilityBackground(period.source, period.availableForSupervision),
-                          ...getUnavailabilityBlockStyle(position),
+                          ...blockStyle,
                         }}
                       >
-                        {renderUnavailabilityLabel(period)}
+                        {renderUnavailabilityLabel(period, blockStyle.height)}
                       </div>
                     );
                   });
@@ -6001,7 +6037,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           <span className="calendar-downtime-legend-swatch h-3.5 w-3.5 shrink-0 rounded border border-orange-500" aria-hidden="true" />
           Off duty
         </span>
-        <span className="inline-flex items-center gap-1.5" title="Busy instructors cannot take lessons but remain available for supervision within their normal limits.">
+        <span className="inline-flex items-center gap-1.5" title="Booking with a Busy instructor requires confirmation. They can still supervise within their normal limits.">
           <span className="h-3.5 w-3.5 shrink-0 rounded border border-cyan-600" style={{ background: getCalendarUnavailabilityBackground('absence', true) }} aria-hidden="true" />
           Busy · can supervise
         </span>
@@ -6067,8 +6103,8 @@ export const Calendar: React.FC<CalendarProps> = ({
         <div
           className="booking-menu-loading fixed z-50 min-w-[210px] rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm font-semibold text-gray-700 shadow-xl dark:border-[#363b45] dark:bg-[#171a21] dark:text-gray-100"
           style={{
-            left: Math.min(Math.max(bookingMenuLoading.x, 8), Math.max(8, window.innerWidth - 230)),
-            top: Math.min(Math.max(bookingMenuLoading.y, 8), Math.max(8, window.innerHeight - 72)),
+            left: Math.min(Math.max(bookingMenuLoading.x / bookingMenuScale, 8), Math.max(8, window.innerWidth / bookingMenuScale - 230)),
+            top: Math.min(Math.max(bookingMenuLoading.y / bookingMenuScale, 8), Math.max(8, window.innerHeight / bookingMenuScale - 72)),
           }}
           role="status"
           aria-live="polite"
@@ -6208,7 +6244,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                       setActionMenuBooking(null);
                     })
                     .catch((error) => {
-                      console.error('Error reinstating booking from action menu:', error);
+                      if (!(error instanceof BusyBookingCancelled)) console.error('Error reinstating booking from action menu:', error);
                     });
                 }
               : undefined
@@ -6230,7 +6266,9 @@ export const Calendar: React.FC<CalendarProps> = ({
             : undefined}
           onApprove={
             onApproveBooking && canApproveCalendarBooking(actionMenuBooking)
-              ? () => void Promise.resolve(onApproveBooking(actionMenuBooking.id))
+              ? () => void Promise.resolve(onApproveBooking(actionMenuBooking.id)).catch(error => {
+                  if (!(error instanceof BusyBookingCancelled)) console.error('Error approving booking from action menu:', error);
+                })
               : undefined
           }
           isFlightLogged={isBookingFlightLogged(actionMenuBooking)}
@@ -6416,7 +6454,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           }}
         >
           <div
-            className="w-full max-w-md overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#363b45] dark:bg-[#171a21]"
+            className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#363b45] dark:bg-[#171a21]"
             role="dialog"
             aria-modal="true"
             aria-labelledby="downtime-editor-title"
@@ -6434,7 +6472,7 @@ export const Calendar: React.FC<CalendarProps> = ({
             {confirmingDowntimeDelete ? (
               <div className="space-y-4 p-5">
                 <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200">
-                  <p className="font-bold">This removes the downtime entirely.</p>
+                  <p className="font-bold">{downtimeEditor.recurrenceSeriesId ? 'This removes only the selected event.' : 'This removes the downtime entirely.'}</p>
                   <p className="mt-1">
                     {downtimeEditor.startDate === downtimeEditor.endDate
                       ? downtimeEditor.startDate
@@ -6554,7 +6592,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                         className={`min-h-11 min-w-0 rounded-lg border px-3 py-2 text-sm font-semibold ${!downtimeEditor.availableForSupervision ? 'bg-gray-900 text-white' : 'bg-white text-gray-800'}`}>Off duty</button>
                       <button type="button" aria-pressed={!!downtimeEditor.availableForSupervision}
                         disabled={!canKeepSupervising(downtimeEditor.userId, downtimeEditor.startDate, downtimeEditor.endDate)}
-                        title="Busy: blocks lessons but allows supervision within your roster, authorisation and duty limits. Does not change duty-clock hours."
+                        title="Bookings during Busy periods require confirmation. You can still supervise within your roster, authorisation and duty limits."
                         onClick={() => setDowntimeEditor(current => current ? { ...current, availableForSupervision: true } : current)}
                         className={`min-h-11 min-w-0 rounded-lg border px-3 py-2 text-sm font-semibold disabled:opacity-50 ${downtimeEditor.availableForSupervision ? 'bg-blue-700 text-white' : 'bg-white text-gray-800'}`}>Busy</button>
                     </div>
@@ -6571,6 +6609,24 @@ export const Calendar: React.FC<CalendarProps> = ({
                       required
                     />
                   </label>
+                  {downtimeEditor.recurrenceSeriesId && (
+                    <fieldset className="rounded-xl border border-gray-200 px-3 pb-1 dark:border-[#363b45]">
+                      <legend className="px-1 text-sm font-semibold text-gray-900 dark:text-gray-100">Apply changes to</legend>
+                      <label className="flex min-h-10 items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+                        <input type="radio" name="downtime-edit-scope" checked={downtimeEditScope === 'occurrence'}
+                          onChange={() => setDowntimeEditScope('occurrence')} disabled={Boolean(downtimeEditorBusy)} />
+                        This event
+                      </label>
+                      <label className="flex min-h-10 items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+                        <input type="radio" name="downtime-edit-scope" checked={downtimeEditScope === 'series'}
+                          onChange={() => setDowntimeEditScope('series')} disabled={Boolean(downtimeEditorBusy)} />
+                        All events in this series
+                      </label>
+                      {downtimeEditScope === 'series' && (
+                        <p className="pb-2 text-xs text-gray-600 dark:text-gray-300">Changes apply to past and future events, keeping their dates relative to the selected event.</p>
+                      )}
+                    </fieldset>
+                  )}
                 </div>
 
                 <div className="flex flex-col gap-2 border-t border-gray-200 bg-gray-50 px-5 py-4 dark:border-[#363b45] dark:bg-[#11141a] sm:flex-row sm:items-center">
@@ -6584,7 +6640,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                       <Trash2 className="h-4 w-4" />
                       Delete
                     </button>
-                    <button
+                    {!downtimeEditor.recurrenceSeriesId && <button
                       type="button"
                       onClick={openDowntimeRecurrenceOptions}
                       disabled={Boolean(downtimeEditorBusy)}
@@ -6597,7 +6653,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                       }`}
                     >
                       <Repeat2 className="h-4 w-4" />
-                    </button>
+                    </button>}
                   </div>
                   <div className="flex flex-1 flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                     <button
@@ -6614,7 +6670,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                       className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-orange-700 disabled:opacity-60"
                     >
                       {(downtimeEditorBusy === 'save' || downtimeEditorBusy === 'series') && <Loader2 className="h-4 w-4 animate-spin" />}
-                      {downtimeRecurrence.enabled ? 'Save & create series' : 'Save changes'}
+                      {downtimeRecurrence.enabled ? 'Save & create series' : downtimeEditScope === 'series' ? 'Save series' : 'Save changes'}
                     </button>
                   </div>
                 </div>
@@ -6657,7 +6713,7 @@ export const Calendar: React.FC<CalendarProps> = ({
 
                 <div className="space-y-5 px-5 py-4">
                   <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-950 dark:border-orange-900 dark:bg-orange-950/30 dark:text-orange-100">
-                    The current downtime stays as the first occurrence. Each new copy uses the same duration, times and reason.
+                    The selected downtime is the first event. New events use the same duration, times and reason. You can confirm any matching older entries to include them in the series.
                   </div>
 
                   <section>
@@ -6884,7 +6940,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                 </button>
                 {canKeepSupervising(downtimeChoice.instructorId, format(downtimeChoice.date, 'yyyy-MM-dd')) && (
                   <button type="button" disabled={creatingDowntime} onClick={() => void handleCreateInstructorDowntime(true)}
-                    title="Busy: blocks lesson bookings while keeping you available to supervise within your normal roster, authorisation and duty limits. This does not change your duty clock."
+                    title="Bookings during Busy periods require confirmation. You can still supervise within your roster, authorisation and duty limits."
                     className="min-h-11 min-w-0 rounded-lg bg-cyan-700 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-800 disabled:opacity-50">
                     Busy
                   </button>

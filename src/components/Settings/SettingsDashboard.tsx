@@ -5,6 +5,7 @@ import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { canEditSettingsSection, getAuthorizedSettingsSections } from '../../utils/rbac';
 import { parseSettingsDeepLink } from '../../utils/settingsDeepLink';
+import { getPortalLayoutRect, getPortalScale } from '../../utils/portalViewport';
 import { 
   ChevronDown,
   Search, 
@@ -213,8 +214,9 @@ export const SettingsDashboard: React.FC = () => {
     if (!header) return;
     const bottomNav = document.querySelector('.app-mobile-bottom-nav');
     const measure = () => {
-      setHeaderHeight(header.getBoundingClientRect().height);
-      setBottomNavHeight(bottomNav?.getBoundingClientRect().height || 0);
+      const scale = getPortalScale();
+      setHeaderHeight(getPortalLayoutRect(header, scale).height);
+      setBottomNavHeight(bottomNav ? getPortalLayoutRect(bottomNav, scale).height : 0);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -230,7 +232,7 @@ export const SettingsDashboard: React.FC = () => {
   useEffect(() => {
     const bar = saveBar.current;
     if (!bar) { setSaveBarHeight(0); return; }
-    const measure = () => setSaveBarHeight(bar.getBoundingClientRect().height);
+    const measure = () => setSaveBarHeight(getPortalLayoutRect(bar).height);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(bar);
@@ -251,12 +253,13 @@ export const SettingsDashboard: React.FC = () => {
         if (target.matches('[data-student-section]') || target.closest('nav')) return;
         const rect = target.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
+        const scale = getPortalScale();
         const viewport = window.visualViewport;
         const viewportBottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
         const barTop = saveBar.current?.getBoundingClientRect().top ?? window.innerHeight;
-        const bottom = Math.min(viewportBottom - bottomNavHeight, barTop) - 16;
+        const bottom = Math.min(viewportBottom - bottomNavHeight * scale, barTop) - 16 * scale;
         const switcher = settingsTop.current?.querySelector('.settings-section-switcher');
-        const top = Math.max(headerHeight, switcher?.getBoundingClientRect().bottom || 0) + 16;
+        const top = Math.max(headerHeight * scale, switcher?.getBoundingClientRect().bottom || 0) + 16 * scale;
         if (rect.bottom > bottom) window.scrollBy({ top: rect.bottom - bottom, behavior: 'instant' });
         else if (rect.top < top) window.scrollBy({ top: rect.top - top, behavior: 'instant' });
       });

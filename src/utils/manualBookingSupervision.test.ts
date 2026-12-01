@@ -286,7 +286,7 @@ test('database and booking actions preserve the safety contract', () => {
   assert.match(deduplicatedWorkloadMigration, /private\.supervisor_duty_available_for_slot/i);
   assert.match(deduplicatedWorkloadMigration, /private\.supervision_capacity_available_for_slot/i);
   assert.match(deduplicatedWorkloadMigration, /select private\.assert_function_permission_manifest\(\)/i);
-  assert.match(calendar, /label:'Supervision',description:'Show assignments in instructor columns.'/i);
+  assert.match(calendar, /label:\s*'Supervision',\s*description:\s*'Show assignments in instructor columns\.'/i);
   assert.match(calendar, /Supervision strip – acknowledged/i);
   assert.match(calendar, /data-supervision-block/i);
   assert.match(calendar, /setSupervisionActionBooking\(booking\)/i);

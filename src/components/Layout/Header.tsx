@@ -12,6 +12,7 @@ import {
   XeroMemberBalance,
 } from '../../lib/xeroMemberBalance';
 import { useFinancialProviders } from '../../context/financialProviderState';
+import { getPortalLayoutRect } from '../../utils/portalViewport';
 
 const formatCurrency = (amount: number, decimals: number) =>
   new Intl.NumberFormat('en-AU', {
@@ -26,7 +27,7 @@ export const Header: React.FC = () => {
   React.useLayoutEffect(() => {
     const header = headerRef.current;
     if (!header) return;
-    const measure = () => document.documentElement.style.setProperty('--portal-header-height', `${header.getBoundingClientRect().height}px`);
+    const measure = () => document.documentElement.style.setProperty('--portal-header-height', `${getPortalLayoutRect(header).height}px`);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(header);

@@ -291,7 +291,7 @@ export const DutyTimePicker: React.FC<DutyTimePickerProps> = ({ label, value, de
                       <span
                         key={item}
                         className={`duty-time-picker-dial-label pointer-events-none absolute left-1/2 top-1/2 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-lg font-semibold ${isSelected ? 'is-selected bg-blue-600 text-white' : 'text-white'}`}
-                        style={{ transform: `translate(-50%, -50%) rotate(${angle}deg) translateY(calc(min(76vw, 320px) * -0.39)) rotate(${-angle}deg)` }}
+                        style={{ transform: `translate(-50%, -50%) rotate(${angle}deg) translateY(calc(min(76vw / var(--portal-scale, 1), 320px) * -0.39)) rotate(${-angle}deg)` }}
                       >
                         {phase === 'minute' ? pad(item) : item}
                       </span>

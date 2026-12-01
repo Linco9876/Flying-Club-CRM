@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { StudentInfoSection } from '../Students/StudentInfoDialog';
+import { getPortalLayoutRect } from '../../utils/portalViewport';
 
 /** Member-facing version of the student editor's section navigation and cards. */
 export function ProfileInfoSections({ sections, initialSection, children }: {
@@ -12,7 +13,7 @@ export function ProfileInfoSections({ sections, initialSection, children }: {
   useEffect(() => {
     const header = document.querySelector('.app-sticky-header');
     if (!header) return;
-    const measure = () => setHeaderHeight(header.getBoundingClientRect().height);
+    const measure = () => setHeaderHeight(getPortalLayoutRect(header).height);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(header);
