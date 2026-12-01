@@ -14,6 +14,7 @@ import {
   addDays,
   isSameDay,
   isToday,
+  startOfDay,
   startOfWeek,
   endOfWeek,
   startOfMonth,
@@ -275,6 +276,8 @@ const parseCalendarDateParam = (value: string | null) => {
   const date = new Date(`${value}T12:00:00`);
   return Number.isNaN(date.getTime()) ? null : date;
 };
+
+const KIOSK_CALENDAR_IDLE_MS = 10 * 60_000;
 
 const isCancelledBooking = (booking: Booking) =>
   booking.status === 'cancelled' || Boolean(booking.deletedAt);
@@ -1237,7 +1240,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     }
   };
 
-  const goToToday = () => {
+  const goToToday = useCallback((replaceHistory = false) => {
     clearNotificationFocusTimers();
     setNotificationFocusBookingId(null);
     const today = new Date();
@@ -1249,8 +1252,52 @@ export const Calendar: React.FC<CalendarProps> = ({
     setCurrentDate(today);
     setDatePickerMonth(today);
     setShowDatePicker(false);
-    setSearchParams(prev => buildCalendarTodaySearchParams(prev, format(today, 'yyyy-MM-dd')));
-  };
+    setSearchParams(prev => buildCalendarTodaySearchParams(prev, format(today, 'yyyy-MM-dd')), { replace: replaceHistory });
+  }, [clearNotificationFocusTimers, setSearchParams, viewMode]);
+
+  const lastKioskActivityAt = useRef(Date.now());
+  useEffect(() => {
+    if (!isKioskMode) return;
+
+    const displayedDate = (viewMode === 'list' && parseCalendarDateParam(listStartDate)) || currentDate;
+    const activityEvents = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'scroll', 'click'] as const;
+    let timer: number;
+    const recordActivity = () => { lastKioskActivityAt.current = Date.now(); };
+    const checkKioskDate = () => {
+      window.clearTimeout(timer);
+      if (document.hidden) return;
+
+      const now = new Date();
+      if (isSameDay(displayedDate, now)) {
+        // A kiosk left on Today must also advance when midnight passes.
+        timer = window.setTimeout(checkKioskDate, startOfDay(addDays(now, 1)).getTime() - now.getTime());
+        return;
+      }
+
+      const remaining = KIOSK_CALENDAR_IDLE_MS - (now.getTime() - lastKioskActivityAt.current);
+      if (remaining > 0) {
+        timer = window.setTimeout(checkKioskDate, remaining);
+        return;
+      }
+
+      // Keep the date in place while an edit or drag is in progress.
+      if (isDragging || isInteractingWithBooking || draggedSupervisionBooking || document.querySelector('[aria-modal="true"], dialog[open]')) {
+        timer = window.setTimeout(checkKioskDate, 15_000);
+        return;
+      }
+
+      goToToday(true);
+    };
+
+    for (const type of activityEvents) window.addEventListener(type, recordActivity, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', checkKioskDate);
+    checkKioskDate();
+    return () => {
+      window.clearTimeout(timer);
+      for (const type of activityEvents) window.removeEventListener(type, recordActivity, true);
+      document.removeEventListener('visibilitychange', checkKioskDate);
+    };
+  }, [isKioskMode, currentDate, viewMode, listStartDate, goToToday, isDragging, isInteractingWithBooking, draggedSupervisionBooking]);
 
   const getWeekDays = () => {
     const weekStartsOn = calendarSettings?.week_starts_on === 'sunday' ? 0 : 1;
@@ -3558,7 +3605,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     <button
       type="button"
       data-calendar-compact-control
-      onClick={goToToday}
+      onClick={() => goToToday()}
       className={`inline-flex shrink-0 items-center justify-center rounded-xl border border-gray-200 bg-white font-bold text-gray-700 shadow-sm transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700 dark:border-[#363b45] dark:bg-[#171a21] dark:text-gray-100 dark:hover:border-blue-400/50 dark:hover:bg-[#262b33] dark:hover:text-blue-200 ${
         isKioskMode ? 'min-h-11 px-4 text-sm' : 'min-h-10 px-3 text-sm'
       }`}
@@ -5800,7 +5847,7 @@ export const Calendar: React.FC<CalendarProps> = ({
         <div className="mt-4 flex justify-between gap-2 border-t border-gray-100 pt-3 dark:border-[#2c2f36]">
           <button
             type="button"
-            onClick={goToToday}
+            onClick={() => goToToday()}
             className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50 dark:border-[#363b45] dark:text-gray-100 dark:hover:bg-[#262b33]"
           >
             Today
