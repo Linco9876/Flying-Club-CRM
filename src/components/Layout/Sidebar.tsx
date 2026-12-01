@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { getAuthorizedMenuItems } from '../../utils/rbac';
 import {
@@ -38,6 +38,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onViewChange }) =>
   const { capabilities, loading: providersLoading } = useFinancialProviders();
   const { settings: organisationSettings } = useOrganisationSettings();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const mobileNavRef = useRef<HTMLElement>(null);
   const [isCollapsed, setIsCollapsed] = useState(() => {
     if (typeof window === 'undefined') return false;
     return window.localStorage.getItem('crm-sidebar-collapsed') === 'true';
@@ -110,6 +111,45 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onViewChange }) =>
       window.removeEventListener('keydown', closeOnEscape);
     };
   }, [isMobileMenuOpen]);
+
+  useEffect(() => {
+    const nav = mobileNavRef.current;
+    const viewport = window.visualViewport;
+    if (!nav || !viewport) return;
+
+    let frame = 0;
+    const alignNavigation = () => {
+      const height = nav.offsetHeight;
+      if (!height || viewport.scale !== 1) {
+        nav.style.removeProperty('top');
+        nav.style.removeProperty('bottom');
+        return;
+      }
+
+      // WebKit can position bottom-fixed elements against a stale viewport
+      // during momentum scrolling or after the browser controls move.
+      nav.style.top = Math.max(0, viewport.offsetTop + viewport.height - height) + 'px';
+      nav.style.bottom = 'auto';
+    };
+    const scheduleAlignment = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(alignNavigation);
+    };
+
+    const observer = new ResizeObserver(scheduleAlignment);
+    observer.observe(nav);
+    alignNavigation();
+    viewport.addEventListener('resize', scheduleAlignment);
+    viewport.addEventListener('scroll', scheduleAlignment);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      viewport.removeEventListener('resize', scheduleAlignment);
+      viewport.removeEventListener('scroll', scheduleAlignment);
+      nav.style.removeProperty('top');
+      nav.style.removeProperty('bottom');
+    };
+  }, []);
 
   const mobilePrimaryItems = useMemo(() => {
     const firstAvailable = (...ids: string[]) => ids.find(id => filteredMenuItems.some(item => item.id === id));
@@ -211,7 +251,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onViewChange }) =>
       </aside>
 
       {/* Mobile app navigation */}
-      <nav className="app-mobile-bottom-nav fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/90 bg-white/95 shadow-[0_-10px_30px_rgba(15,23,42,0.12)] backdrop-blur-xl dark:border-slate-700 dark:bg-slate-950/95 lg:hidden" aria-label="Primary navigation">
+      <nav ref={mobileNavRef} className="app-mobile-bottom-nav fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/90 bg-white shadow-[0_-10px_30px_rgba(15,23,42,0.12)] dark:border-slate-700 dark:bg-slate-950 lg:hidden" aria-label="Primary navigation">
         <div className="mx-auto grid max-w-lg px-1 pt-1.5" style={{ gridTemplateColumns: `repeat(${mobilePrimaryItems.length + 1}, minmax(0, 1fr))` }}>
           {mobilePrimaryItems.map(item => {
             const Icon = item.icon;

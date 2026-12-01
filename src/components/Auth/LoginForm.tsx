@@ -36,7 +36,7 @@ export const LoginForm: React.FC<{ initialEmail?: string; existingAccountOnly?: 
   };
 
   if (showForgotPassword) {
-    return <ForgotPasswordForm initialEmail={email} onBackToLogin={() => setShowForgotPassword(false)} />;
+    return <ForgotPasswordForm initialEmail={email} existingAccountOnly={existingAccountOnly} onBackToLogin={() => setShowForgotPassword(false)} />;
   }
 
   return (
