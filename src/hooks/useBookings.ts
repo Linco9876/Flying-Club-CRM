@@ -1,7 +1,7 @@
 import { requestBookingRulesSettings } from './useSettings';
 import { bookingCancellationNoticeHours } from '../utils/bookingCancellationNotice';
 import { loadPagedQuery } from '../utils/trainingRecordQueries';
-import { buildAbsenceDateTime } from '../utils/instructorAbsenceTime';
+import { BusyBookingCancelled, doesTemporaryDowntimeOverlapBooking, getSydneyDateTimeParts, type CalendarBookingPeriod } from '../utils/calendarDowntime';
 import { aircraftResourcesConflict, normaliseAircraftRegistration, hasPrivateRegistrationOverlap, privateAircraftValidationError } from '../utils/privateAircraft';
 import { useState, useRef } from 'react';
 import { supabase } from '../lib/supabase';
@@ -49,6 +49,7 @@ const OPTIONAL_BOOKING_COLUMNS = new Set([
 
 interface AddBookingOptions {
   silent?: boolean;
+  acceptedBusyPeriods?: ReadonlySet<string>;
   recurrence?: {
     seriesId: string;
     occurrenceIndex: number;
@@ -543,75 +544,78 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
     bEnd: Date | string
   ) => new Date(aStart) < new Date(bEnd) && new Date(aEnd) > new Date(bStart);
 
-  const toLocalDateString = (date: Date) => {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
-
-  const addDays = (date: Date, days: number) =>
-    new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
-
-  const getDatesBetween = (startTime: Date, endTime: Date) => {
-    const dates: Date[] = [];
-    let cursor = new Date(startTime.getFullYear(), startTime.getMonth(), startTime.getDate());
-    const end = new Date(endTime.getFullYear(), endTime.getMonth(), endTime.getDate());
-
-    while (cursor <= end) {
-      dates.push(cursor);
-      cursor = addDays(cursor, 1);
-    }
-
-    return dates;
-  };
-
-  const findInstructorAbsenceConflicts = async (
+  const checkInstructorBookingAvailability = async (
     instructorId: string | null | undefined,
-    startTime: Date,
-    endTime: Date
+    periods: CalendarBookingPeriod[],
+    acceptedBusyPeriods: ReadonlySet<string> = new Set(),
   ) => {
-    if (!instructorId) return [];
+    if (!instructorId || periods.length === 0) return acceptedBusyPeriods;
 
-    const bookingStartDate = toLocalDateString(startTime);
-    const bookingEndDate = toLocalDateString(endTime);
+    const bookingStartDate = periods.map(period => getSydneyDateTimeParts(period.startTime).date).sort()[0];
+    const bookingEndDate = periods.map(period => getSydneyDateTimeParts(period.endTime).date).sort().at(-1)!;
 
     const { data, error } = await supabase
       .from('instructor_absences')
-      .select('id,user_id,instructor_id,start_date,end_date,start_time,end_time,reason')
+      .select('id,start_date,end_date,start_time,end_time,reason,available_for_supervision,updated_at')
       .or(`user_id.eq.${instructorId},instructor_id.eq.${instructorId}`)
       .lte('start_date', bookingEndDate)
-      .gte('end_date', bookingStartDate);
+      .gte('end_date', bookingStartDate)
+      .order('start_date');
 
     if (error) {
       console.error('Error checking instructor absences:', error);
       throw new Error('Could not check instructor availability');
     }
 
-    return (data || []).filter((absence: any) =>
-      getDatesBetween(startTime, endTime).some((date) => {
-        const dateString = toLocalDateString(date);
-        if (dateString < absence.start_date || dateString > absence.end_date) return false;
-
-        const absenceStart = buildAbsenceDateTime(date, absence.start_time, 'start');
-        const absenceEnd = buildAbsenceDateTime(date, absence.end_time, 'end');
-        return timeRangesOverlap(startTime, endTime, absenceStart, absenceEnd);
-      })
+    const absences = (data || []).filter(absence =>
+      periods.some(period => doesTemporaryDowntimeOverlapBooking({
+        startDate: absence.start_date,
+        endDate: absence.end_date,
+        startTime: absence.start_time?.slice(0, 5),
+        endTime: absence.end_time?.slice(0, 5),
+      }, period))
     );
+    const offDuty = absences.find(absence => absence.available_for_supervision !== true);
+    if (offDuty) {
+      const reason = offDuty.reason?.trim();
+      throw new Error(`Instructor is off duty during that time${reason ? ` (${reason})` : ''}`);
+    }
+
+    const absenceKey = (absence: (typeof absences)[number]) => `${absence.id}:${absence.updated_at}`;
+    const busy = absences.filter(absence => !acceptedBusyPeriods.has(absenceKey(absence)));
+    if (!busy.length) return acceptedBusyPeriods;
+
+    const formatter = new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+    const describeDate = (date: string) => formatter.format(new Date(`${date}T00:00:00Z`));
+    const details = busy.map(absence => {
+      const date = absence.start_date === absence.end_date
+        ? describeDate(absence.start_date)
+        : `${describeDate(absence.start_date)} – ${describeDate(absence.end_date)}`;
+      const time = absence.start_time && absence.end_time
+        ? `${absence.start_time.slice(0, 5)}–${absence.end_time.slice(0, 5)}`
+        : 'All day';
+      return `${date}, ${time}${absence.reason?.trim() ? ` — ${absence.reason.trim()}` : ''}`;
+    });
+    const summary = periods.length === 1 ? 'This booking overlaps' : 'One or more bookings overlap';
+    if (!window.confirm(`${summary} a period when the instructor is marked Busy.\n\n${details.join('\n')}\n\nContinue?`)) {
+      throw new BusyBookingCancelled();
+    }
+    return new Set([...acceptedBusyPeriods, ...busy.map(absenceKey)]);
   };
 
-  const assertInstructorAvailable = async (
-    bookingData: Pick<Booking, 'instructorId' | 'startTime' | 'endTime'>
+  const confirmRecurringInstructorAvailability = async (
+    instructorId: string | undefined,
+    startTimes: Date[],
+    durationMs: number,
   ) => {
-    const absences = await findInstructorAbsenceConflicts(
-      bookingData.instructorId,
-      new Date(bookingData.startTime),
-      new Date(bookingData.endTime)
-    );
-
-    if (absences.length > 0) {
-      const reason = absences[0]?.reason ? ` (${absences[0].reason})` : '';
-      throw new Error(`Instructor is unavailable during that time${reason}`);
+    try {
+      return await checkInstructorBookingAvailability(instructorId, startTimes.map(startTime => ({
+        startTime,
+        endTime: new Date(startTime.getTime() + durationMs),
+      })));
+    } catch (error) {
+      if (!(error instanceof BusyBookingCancelled)) toast.error(getErrorMessage(error) || 'Could not check instructor availability');
+      throw error;
     }
   };
 
@@ -698,7 +702,7 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
         throw new Error('Students need an instructor assigned before booking an aircraft solo. Pilots can book solo.');
       }
 
-      await assertInstructorAvailable(bookingData);
+      await checkInstructorBookingAvailability(bookingData.instructorId, [bookingData], options.acceptedBusyPeriods);
       const dutyResult = await assessDutyBooking(bookingData);
 
       const conflicts = findConfirmedConflicts(bookingData);
@@ -805,6 +809,7 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
         toast.success('Booking created successfully');
       }
     } catch (err: any) {
+      if (err instanceof BusyBookingCancelled) throw err;
       console.error('Error adding booking:', err);
       console.error('Error details:', {
         message: err?.message,
@@ -912,12 +917,8 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
         validateTimingRules(target.startTime, target.endTime, {
           enforceMinNotice: Boolean(instructorId),
         });
-        await assertInstructorAvailable({
-          instructorId,
-          startTime: target.startTime,
-          endTime: target.endTime,
-        });
       }
+      await checkInstructorBookingAvailability(instructorId, updatePlan);
 
       const bookingPurpose = isGuestBooking
         ? normaliseGuestBookingPurpose(
@@ -995,6 +996,7 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
       }
       return updatedCount;
     } catch (err) {
+      if (err instanceof BusyBookingCancelled) throw err;
       console.error('Error updating recurring booking series:', err);
       if (!silent) {
         toast.error(getErrorMessage(err) || 'Failed to update recurring booking series');
@@ -1111,7 +1113,7 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
         bookingData.startTime !== undefined ||
         bookingData.endTime !== undefined
       )) {
-        await assertInstructorAvailable(candidateBooking);
+        await checkInstructorBookingAvailability(candidateBooking.instructorId, [candidateBooking]);
         const dutyResult = await assessDutyBooking(candidateBooking, id);
         updateData.duty_override_reason = dutyResult.overrideReason || null;
       }
@@ -1174,6 +1176,7 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
         toast('This booking overlaps an existing booking, so it has been placed on the waiting list.');
       }
     } catch (err) {
+      if (err instanceof BusyBookingCancelled) throw err;
       console.error('Error updating booking:', err);
       if (!silent) {
         toast.error(getErrorMessage(err) || 'Failed to update booking');
@@ -1332,7 +1335,7 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
         deletedAt: undefined,
       };
 
-      await assertInstructorAvailable(candidateBooking);
+      await checkInstructorBookingAvailability(candidateBooking.instructorId, [candidateBooking]);
       const dutyResult = await assessDutyBooking(candidateBooking, id);
 
       const conflicts = findConfirmedConflicts(candidateBooking, id);
@@ -1369,6 +1372,7 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
       requestBookingCalendarRefresh({ bookingId: id, reason: 'booking-restored' });
       toast.success(isWaitlisted ? 'Booking reinstated on the waiting list' : 'Booking reinstated');
     } catch (err) {
+      if (err instanceof BusyBookingCancelled) throw err;
       console.error('Error reinstating booking:', err);
       toast.error(err instanceof Error ? err.message : 'Failed to reinstate booking');
       throw err;
@@ -1450,11 +1454,10 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
         throw new Error('Booking could not be found');
       }
 
-      await assertInstructorAvailable({
-        instructorId: bookingToApprove.instructor_id || undefined,
+      await checkInstructorBookingAvailability(bookingToApprove.instructor_id, [{
         startTime: new Date(bookingToApprove.start_time),
         endTime: new Date(bookingToApprove.end_time),
-      });
+      }]);
 
       const conflicts = (activeBookings || []).filter((existing: any) =>
         existing.id !== bookingId &&
@@ -1516,6 +1519,7 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
         toast.success('Booking approved successfully');
       }
     } catch (err) {
+      if (err instanceof BusyBookingCancelled) throw err;
       console.error('Error approving booking:', err);
       toast.error(err instanceof Error ? err.message : 'Failed to approve booking');
       throw err;
@@ -1622,6 +1626,7 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
     bookings,
     loading,
     error,
+    confirmRecurringInstructorAvailability,
     addBooking,
     finaliseRecurringBookingSeries,
     updateRecurringBookingSeries,

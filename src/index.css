@@ -3,6 +3,20 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    --portal-scale: 1;
+    --portal-viewport-height: calc(100dvh / var(--portal-scale));
+  }
+
+  @supports (zoom: 0.8) {
+    @media screen and (min-width: 1024px) {
+      html {
+        --portal-scale: 0.8;
+        zoom: var(--portal-scale);
+      }
+    }
+  }
+
   html,
   body,
   #root {

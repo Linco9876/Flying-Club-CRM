@@ -10,6 +10,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { TrainingModulesProvider } from './context/TrainingModulesContext';
 import { PageLoadGate } from './context/PageLoadContext';
 import { useBookings } from './hooks/useBookings';
+import { BusyBookingCancelled } from './utils/calendarDowntime';
 import { Booking } from './types';
 import { Header } from './components/Layout/Header';
 import { Sidebar } from './components/Layout/Sidebar';
@@ -692,7 +693,7 @@ const KioskAuthenticatedRoute: React.FC<{
   setBookingFormData,
 }) => {
   const { logout } = useAuth();
-  const { bookings, addBooking, finaliseRecurringBookingSeries, updateRecurringBookingSeries, updateBooking, deleteBooking, deleteRecurringBookingSeries, restoreBooking, approveBooking, refetch: refetchBookings } = useBookings(true, { includeCalendarNames: true });
+  const { bookings, confirmRecurringInstructorAvailability, addBooking, finaliseRecurringBookingSeries, updateRecurringBookingSeries, updateBooking, deleteBooking, deleteRecurringBookingSeries, restoreBooking, approveBooking, refetch: refetchBookings } = useBookings(true, { includeCalendarNames: true });
   const { settings: portalSettings } = usePortalUxSettings();
   const userRoles = user?.roles && user.roles.length > 0 ? user.roles : [user?.role];
   const isAdminUser = userRoles.includes('admin');
@@ -796,6 +797,9 @@ const KioskAuthenticatedRoute: React.FC<{
       const occurrenceCount = occurrenceStarts.length;
       const durationMs = endTime.getTime() - startTime.getTime();
       const recurrenceSeriesId = occurrenceCount > 1 ? crypto.randomUUID() : undefined;
+      const acceptedBusyPeriods = recurrenceSeriesId
+        ? await confirmRecurringInstructorAvailability(bookingData.instructorId, occurrenceStarts, durationMs)
+        : undefined;
 
       for (const [occurrenceIndex, occurrenceStart] of occurrenceStarts.entries()) {
         const occurrenceEnd = new Date(occurrenceStart.getTime() + durationMs);
@@ -827,6 +831,7 @@ const KioskAuthenticatedRoute: React.FC<{
             membershipOverrideReason: bookingData.membershipOverrideReason || undefined,
           }, {
             silent: occurrenceCount > 1,
+            acceptedBusyPeriods,
             recurrence: recurrenceSeriesId ? {
               seriesId: recurrenceSeriesId,
               occurrenceIndex: occurrenceIndex + 1,
@@ -967,7 +972,7 @@ const AuthenticatedApp: React.FC<{
   const location = useLocation();
   const activeView = getViewForPath(location.pathname);
   const bookingsEnabled = activeView === 'calendar' || showBookingForm || showTrainingRecordForm || Boolean(editingBooking || selectedBookingForRecord);
-  const { bookings, addBooking, finaliseRecurringBookingSeries, updateRecurringBookingSeries, updateBooking, deleteBooking, deleteRecurringBookingSeries, restoreBooking, approveBooking, refetch: refetchBookings } = useBookings(bookingsEnabled);
+  const { bookings, confirmRecurringInstructorAvailability, addBooking, finaliseRecurringBookingSeries, updateRecurringBookingSeries, updateBooking, deleteBooking, deleteRecurringBookingSeries, restoreBooking, approveBooking, refetch: refetchBookings } = useBookings(bookingsEnabled);
   const { settings: portalSettings, loading: portalSettingsLoading } = usePortalUxSettings();
   const { preferences: userPreferences, loading: userPreferencesLoading } = useUserPreferences(user?.id || '');
   const effectiveTheme = userPreferences?.theme || getStoredPortalTheme(user?.id) || 'auto';
@@ -1081,6 +1086,9 @@ const AuthenticatedApp: React.FC<{
       const occurrenceCount = occurrenceStarts.length;
       const durationMs = endTime.getTime() - startTime.getTime();
       const recurrenceSeriesId = occurrenceCount > 1 ? crypto.randomUUID() : undefined;
+      const acceptedBusyPeriods = recurrenceSeriesId
+        ? await confirmRecurringInstructorAvailability(bookingData.instructorId, occurrenceStarts, durationMs)
+        : undefined;
 
       for (const [occurrenceIndex, occurrenceStart] of occurrenceStarts.entries()) {
         const occurrenceEnd = new Date(occurrenceStart.getTime() + durationMs);
@@ -1112,6 +1120,7 @@ const AuthenticatedApp: React.FC<{
             membershipOverrideReason: bookingData.membershipOverrideReason || undefined,
           }, {
             silent: occurrenceCount > 1,
+            acceptedBusyPeriods,
             recurrence: recurrenceSeriesId ? {
               seriesId: recurrenceSeriesId,
               occurrenceIndex: occurrenceIndex + 1,
@@ -1131,7 +1140,7 @@ const AuthenticatedApp: React.FC<{
         }
       }
     } catch (error) {
-      console.error('Error saving booking:', error);
+      if (!(error instanceof BusyBookingCancelled)) console.error('Error saving booking:', error);
       throw error;
     }
   };
@@ -1149,7 +1158,7 @@ const AuthenticatedApp: React.FC<{
         await updateBooking(bookingId, updates, silent);
       }
     } catch (error) {
-      console.error('Error updating booking:', error);
+      if (!(error instanceof BusyBookingCancelled)) console.error('Error updating booking:', error);
       throw error;
     }
   };

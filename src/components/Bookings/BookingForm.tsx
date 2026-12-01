@@ -1,4 +1,5 @@
 import { useKeyboardDialog } from '../../hooks/useKeyboardDialog';
+import { BusyBookingCancelled } from '../../utils/calendarDowntime';
 import { bookingCredentialContext } from '../../utils/bookingCredentialContext';
 
 import { VisitorContactPicker } from './VisitorContactPicker';
@@ -1692,6 +1693,8 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
     } catch (error) {
 
       setIsSubmitting(false);
+
+      if (error instanceof BusyBookingCancelled) return;
 
       throw error;
 
@@ -4046,4 +4049,3 @@ function generateTimeOptions(startHour: number, endHour: number): string[] {
 
 
 export default BookingForm;
-

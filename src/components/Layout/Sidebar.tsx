@@ -193,7 +193,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onViewChange }) =>
   return (
     <>
       {/* Desktop Sidebar */}
-      <aside style={{ top: 'var(--portal-header-height, 65px)', height: 'calc(100dvh - var(--portal-header-height, 65px))' }} className={`app-sidebar sticky hidden shrink-0 overflow-y-auto overscroll-contain border-r border-gray-200 bg-white shadow-md transition-[width] duration-200 lg:block ${isCollapsed ? 'w-20' : 'w-64'}`}>
+      <aside style={{ top: 'var(--portal-header-height, 65px)', height: 'calc(var(--portal-viewport-height) - var(--portal-header-height, 65px))' }} className={`app-sidebar sticky hidden shrink-0 overflow-y-auto overscroll-contain border-r border-gray-200 bg-white shadow-md transition-[width] duration-200 lg:block ${isCollapsed ? 'w-20' : 'w-64'}`}>
         <nav className={`${isCollapsed ? 'px-3' : 'px-4'} py-5`}>
           <div className={`mb-4 flex ${isCollapsed ? 'justify-center' : 'justify-end'}`}>
             <button

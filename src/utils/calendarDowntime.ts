@@ -17,9 +17,37 @@ export interface TemporaryDowntimeDraft {
   reason?: string;
 }
 
+export type DowntimeSeriesDraft = TemporaryDowntimeDraft & { availableForSupervision?: boolean };
+
+export const buildDowntimeSeriesUpdate = <T extends DowntimeSeriesDraft>(
+  periods: T[],
+  original: DowntimeSeriesDraft,
+  edited: DowntimeSeriesDraft,
+): T[] => {
+  const startShift = differenceInCalendarDays(parseISO(edited.startDate), parseISO(original.startDate));
+  const endShift = differenceInCalendarDays(parseISO(edited.endDate), parseISO(original.endDate));
+  const timesChanged = edited.startTime !== original.startTime || edited.endTime !== original.endTime;
+
+  return periods.map(period => ({
+    ...period,
+    startDate: startShift ? formatDateOnly(addDays(parseISO(period.startDate), startShift)) : period.startDate,
+    endDate: endShift ? formatDateOnly(addDays(parseISO(period.endDate), endShift)) : period.endDate,
+    ...(timesChanged ? { startTime: edited.startTime, endTime: edited.endTime } : {}),
+    ...(edited.reason !== original.reason ? { reason: edited.reason } : {}),
+    ...(edited.availableForSupervision !== original.availableForSupervision
+      ? { availableForSupervision: edited.availableForSupervision } : {}),
+  }));
+};
+
 export interface CalendarBookingPeriod {
   startTime: string | Date;
   endTime: string | Date;
+}
+
+export class BusyBookingCancelled extends Error {
+  constructor() {
+    super('Booking cancelled at the instructor Busy warning');
+  }
 }
 
 export type DowntimeRecurrenceFrequency = 'daily' | 'weekly' | 'monthly';
@@ -74,7 +102,7 @@ export const canManageCalendarDowntime = (
   isAdmin: boolean,
 ) => Boolean(downtimeOwnerId && currentUserId && (isAdmin || downtimeOwnerId === currentUserId));
 
-const getSydneyDateTimeParts = (value: string | Date) => {
+export const getSydneyDateTimeParts = (value: string | Date) => {
   const date = value instanceof Date ? value : new Date(value);
   const parts = new Intl.DateTimeFormat('en-AU', {
     timeZone: 'Australia/Sydney',

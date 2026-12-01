@@ -6,6 +6,7 @@ import { useAuth } from '../../context/AuthContext';
 import { usePortalUxSettings } from '../../hooks/useSettings';
 import { bookingToCalendarEvent } from '../../utils/calendar';
 import { getCalendarFlightLogBlockReason } from '../../utils/flightLogBookingRules';
+import { getPortalLayoutRect, getPortalScale } from '../../utils/portalViewport';
 import { AddToCalendarModal } from './AddToCalendarModal';
 import { SupervisorAssignmentModal } from './SupervisorAssignmentModal';
 import type { ManualSupervisorOption } from '../../utils/manualBookingSupervision';
@@ -95,8 +96,8 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
   const [showCalendarModal, setShowCalendarModal] = React.useState(false);
   const [showSupervisorModal, setShowSupervisorModal] = React.useState(false);
   const [fixedMenuStyle, setFixedMenuStyle] = React.useState<React.CSSProperties>(() => ({
-    left: position?.x ?? 0,
-    top: position?.y ?? 0,
+    left: (position?.x ?? 0) / getPortalScale(),
+    top: (position?.y ?? 0) / getPortalScale(),
   }));
   const menuRef = React.useRef<HTMLDivElement>(null);
 
@@ -164,11 +165,15 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
     if (!menuVisible) return;
     const place = () => {
       if (!menuRef.current) return;
-      const { width, height } = menuRef.current.getBoundingClientRect();
-      const anchor = triggerRef.current?.getBoundingClientRect();
-      const x = position?.x ?? ((anchor?.right ?? width + 8) - width);
-      const y = position?.y ?? anchor?.bottom ?? 8;
-      setFixedMenuStyle({ left: Math.min(Math.max(x, 8), Math.max(8, window.innerWidth - width - 8)), top: Math.min(Math.max(y, 8), Math.max(8, window.innerHeight - height - 8)) });
+      const scale = getPortalScale();
+      const { width, height } = getPortalLayoutRect(menuRef.current, scale);
+      const anchor = triggerRef.current && getPortalLayoutRect(triggerRef.current, scale);
+      const x = position ? position.x / scale : (anchor?.right ?? width + 8) - width;
+      const y = position ? position.y / scale : anchor?.bottom ?? 8;
+      setFixedMenuStyle({
+        left: Math.min(Math.max(x, 8), Math.max(8, window.innerWidth / scale - width - 8)),
+        top: Math.min(Math.max(y, 8), Math.max(8, window.innerHeight / scale - height - 8)),
+      });
     };
     place();
     window.addEventListener('resize', place);
@@ -344,7 +349,7 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
     {!position && <button ref={triggerRef} type="button" aria-label="Booking actions" aria-haspopup="dialog" aria-expanded={menuVisible} onClick={event => { event.stopPropagation(); setIsOpen(open => !open); }} className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-gray-600 hover:bg-gray-100"><MoreVertical className="h-5 w-5" /></button>}
     {menuVisible && createPortal(<>
       <button type="button" className="booking-action-backdrop fixed inset-0 z-[49] bg-black/35 md:bg-transparent" onClick={closeMenu} aria-label="Dismiss booking actions" />
-      <div ref={menuRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Booking actions" className="booking-action-menu fixed z-50 w-80 max-w-[calc(100vw-16px)] overflow-y-auto rounded-2xl border border-gray-200 bg-white shadow-xl outline-none dark:border-slate-700 dark:bg-slate-900" style={{ ...fixedMenuStyle, maxHeight: 'calc(100dvh - 16px)' }}>
+      <div ref={menuRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Booking actions" className="booking-action-menu fixed z-50 max-h-[calc(100dvh-16px)] w-80 max-w-[calc(100vw-16px)] overflow-y-auto rounded-2xl border border-gray-200 bg-white shadow-xl outline-none dark:border-slate-700 dark:bg-slate-900" style={fixedMenuStyle}>
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2 dark:border-slate-700 dark:bg-slate-900">
           <div><h2 className="text-sm font-semibold text-slate-900 dark:text-white">{isGroundSession ? 'Ground session' : 'Booking actions'}</h2><p className="text-xs text-slate-500 dark:text-slate-300">{isCancelledBooking ? 'Cancelled booking' : isFlightLogged ? 'Logged booking' : 'Choose an action'}</p></div>
           <button type="button" aria-label="Close booking actions" onClick={closeMenu} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"><XIcon className="h-5 w-5" /></button>

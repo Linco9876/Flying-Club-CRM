@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   buildDefaultDowntimeRecurrence,
+  buildDowntimeSeriesUpdate,
   buildRecurringDowntimeOccurrences,
   canManageCalendarDowntime,
   doesTemporaryDowntimeOverlapBooking,
@@ -162,7 +163,26 @@ test('recurring downtime validates its end controls and is exposed in the editor
   const source = readFileSync(new URL('../components/Calendar/Calendar.tsx', import.meta.url), 'utf8');
   assert.match(source, /Recurring downtime/);
   assert.match(source, /Save & create series/);
-  assert.match(source, /updateAbsenceWithCopies/);
+  assert.match(source, /saveDowntimeSeries/);
+  assert.match(source, /All events in this series/);
+});
+
+test('series edits keep relative dates and preserve fields not changed by the user', () => {
+  const earlier = { ...validDraft, startDate: '2026-10-01', endDate: '2026-10-01', reason: 'Earlier exception' };
+  const selected = { ...validDraft, startDate: '2026-10-08', endDate: '2026-10-08' };
+  const result = buildDowntimeSeriesUpdate([earlier, selected], selected, {
+    ...selected,
+    startDate: '2026-10-09',
+    endDate: '2026-10-10',
+    startTime: undefined,
+    endTime: undefined,
+  });
+
+  assert.deepEqual(result.map(period => [period.startDate, period.endDate, period.startTime, period.endTime, period.reason]), [
+    ['2026-10-02', '2026-10-03', undefined, undefined, 'Earlier exception'],
+    ['2026-10-09', '2026-10-10', undefined, undefined, 'Appointment'],
+  ]);
+  assert.equal(earlier.startTime, '10:00');
 });
 
 

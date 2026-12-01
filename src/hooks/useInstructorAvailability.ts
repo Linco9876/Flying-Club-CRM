@@ -1,11 +1,12 @@
-import { loadRecurrenceLimit } from '../lib/recurrenceLimits';
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
 import { hasAnyRole } from '../utils/rbac';
 import {
+  buildDowntimeSeriesUpdate,
   doesTemporaryDowntimeOverlapBooking,
+  type DowntimeSeriesDraft,
   type TemporaryDowntimeDraft,
 } from '../utils/calendarDowntime';
 import { useLatestEffect } from './useLatestEffect';
@@ -78,6 +79,8 @@ export interface Absence {
   endTime?: string;
   reason?: string;
   availableForSupervision?: boolean;
+  recurrenceSeriesId?: string;
+  updatedAt?: string;
 }
 
 export interface ScheduleChange {
@@ -115,6 +118,8 @@ const mapAbsenceRow = (a: any): Absence => ({
   startTime: normalizeTime(a.start_time),
   endTime: normalizeTime(a.end_time),
   availableForSupervision: a.available_for_supervision === true,
+  recurrenceSeriesId: a.recurrence_series_id || undefined,
+  updatedAt: a.updated_at || undefined,
   reason: a.reason
 });
 
@@ -428,102 +433,60 @@ export const useInstructorAvailability = (instructorId?: string) => {
     }
   };
 
-  const updateAbsenceWithCopies = async (
-    id: string,
-    absence: Partial<Omit<Absence, 'id' | 'userId'>>,
-    copies: Omit<Absence, 'id'>[],
+  const saveDowntimeSeries = async (
+    original: Absence,
+    edited: DowntimeSeriesDraft,
+    newPeriods?: DowntimeSeriesDraft[],
+    existingMatches: Absence[] = [],
   ) => {
-    const copyIds: string[] = [];
-    let originalUpdated = false;
-
     try {
-      const maxOccurrences = await loadRecurrenceLimit();
-      if (copies.length + 1 > maxOccurrences) throw new Error(`Choose no more than ${maxOccurrences} total occurrences, including the original.`);
-      const existingAbsence = await getAbsence(id);
-      const ownerId = existingAbsence?.userId;
-      requireAbsencePermission(ownerId);
-      if (!ownerId) throw new Error('The downtime owner could not be found. Refresh and retry.');
-      if (copies.length === 0) throw new Error('Choose a recurrence that creates at least one new downtime period.');
-      if (copies.some(copy => copy.userId !== ownerId)) {
-        throw new Error('Recurring downtime copies must belong to the same instructor.');
-      }
+      requireAbsencePermission(original.userId);
+      const seriesId = original.recurrenceSeriesId;
+      let periods: (DowntimeSeriesDraft & Partial<Pick<Absence, 'id' | 'updatedAt'>>)[];
 
-      const updatedAbsence = existingAbsence
-        ? { ...existingAbsence, ...absence }
-        : absence;
-      if (!updatedAbsence.startDate || !updatedAbsence.endDate) {
-        throw new Error('The downtime dates could not be found. Refresh and retry.');
-      }
-      const updatedPeriod = {
-        availableForSupervision: updatedAbsence.availableForSupervision,
-        startDate: updatedAbsence.startDate,
-        endDate: updatedAbsence.endDate,
-        startTime: updatedAbsence.startTime,
-        endTime: updatedAbsence.endTime,
-      };
-      await confirmSupervisionImpact(ownerId, 'This recurring absence', [
-        updatedPeriod,
-        ...copies,
-      ]);
-
-      const copyRows = copies.map(copy => {
-        const copyId = crypto.randomUUID();
-        copyIds.push(copyId);
-        return {
-          id: copyId,
-          user_id: copy.userId,
-          instructor_id: copy.userId,
-          start_date: copy.startDate,
-          end_date: copy.endDate,
-          start_time: copy.startTime || null,
-          end_time: copy.endTime || null,
-          available_for_supervision: copy.availableForSupervision ?? false,
-          reason: copy.reason,
-        };
-      });
-
-      const { error: copyError } = await supabase
-        .from('instructor_absences')
-        .insert(copyRows);
-      if (copyError) throw copyError;
-
-      const updateData: any = { updated_at: new Date().toISOString() };
-      if (absence.startDate) updateData.start_date = absence.startDate;
-      if (absence.endDate) updateData.end_date = absence.endDate;
-      if (absence.startTime !== undefined) updateData.start_time = absence.startTime || null;
-      if (absence.endTime !== undefined) updateData.end_time = absence.endTime || null;
-      if (absence.reason !== undefined) updateData.reason = absence.reason;
-      if (absence.availableForSupervision !== undefined) updateData.available_for_supervision = absence.availableForSupervision;
-
-      const { error: updateError } = await supabase
-        .from('instructor_absences')
-        .update(updateData)
-        .eq('id', id);
-      if (updateError) throw updateError;
-      originalUpdated = true;
-
-      await fetchAbsences(instructorId);
-      notifyAvailabilityUpdated();
-      toast.success(`Downtime updated and ${copies.length} recurring ${copies.length === 1 ? 'copy' : 'copies'} added`);
-    } catch (error) {
-      let reportedError = error;
-      if (copyIds.length > 0 && !originalUpdated) {
-        const { error: cleanupError } = await supabase
-          .from('instructor_absences')
-          .delete()
-          .in('id', copyIds);
-        if (cleanupError) {
-          reportedError = new Error('The original downtime could not be updated and some recurring copies may remain. Refresh the calendar before retrying.');
+      if (seriesId) {
+        const { data, error } = await supabase.from('instructor_absences')
+          .select('*')
+          .eq('recurrence_series_id', seriesId)
+          .or(`user_id.eq.${original.userId},instructor_id.eq.${original.userId}`);
+        if (error) throw error;
+        const current = (data || []).map(mapAbsenceRow);
+        if (!current.some(period => period.id === original.id && period.updatedAt === original.updatedAt)) {
+          throw new Error('This downtime event changed while you were editing. Reopen it and try again.');
         }
+        periods = buildDowntimeSeriesUpdate(current, original, edited);
+      } else {
+        periods = [{ ...original, ...edited }, ...existingMatches, ...(newPeriods || [])];
       }
 
-      console.error('Error updating recurring absence:', reportedError);
-      toast.error(availabilityMutationErrorMessage('update', reportedError), { duration: 8000 });
-      throw reportedError;
+      await confirmSupervisionImpact(original.userId, 'This downtime series', periods);
+      const { error } = await supabase.rpc('save_instructor_downtime_series', {
+        p_anchor_id: original.id,
+        p_expected_series_id: seriesId ?? null,
+        p_periods: periods.map(period => ({
+          id: period.id ?? null,
+          updated_at: period.updatedAt ?? null,
+          start_date: period.startDate,
+          end_date: period.endDate,
+          start_time: period.startTime || null,
+          end_time: period.endTime || null,
+          reason: period.reason ?? null,
+          available_for_supervision: period.availableForSupervision ?? false,
+        })),
+      });
+      if (error) throw error;
+
+      notifyAvailabilityUpdated();
+      await fetchAbsences(instructorId).catch(() => undefined);
+      toast.success(`${seriesId ? 'Updated' : 'Saved'} ${periods.length} downtime ${periods.length === 1 ? 'event' : 'events'}`);
+    } catch (error) {
+      console.error('Error saving downtime series:', error);
+      toast.error(availabilityMutationErrorMessage('update', error), { duration: 8000 });
+      throw error;
     }
   };
 
-  const updateAbsence = async (id: string, absence: Partial<Omit<Absence, 'id' | 'userId'>>) => {
+  const updateAbsence = async (id: string, absence: Partial<DowntimeSeriesDraft>, expectedUpdatedAt?: string) => {
     try {
       const existingAbsence = await getAbsence(id);
       const ownerId = existingAbsence?.userId;
@@ -544,12 +507,15 @@ export const useInstructorAvailability = (instructorId?: string) => {
       if (absence.reason !== undefined) updateData.reason = absence.reason;
       if (absence.availableForSupervision !== undefined) updateData.available_for_supervision = absence.availableForSupervision;
 
-      const { error } = await supabase
+      const update = supabase
         .from('instructor_absences')
         .update(updateData)
         .eq('id', id);
+      if (expectedUpdatedAt) update.eq('updated_at', expectedUpdatedAt);
+      const { data, error } = await update.select('id').maybeSingle();
 
       if (error) throw error;
+      if (!data) throw new Error('This downtime event changed while you were editing. Reopen it and try again.');
 
       await fetchAbsences(instructorId);
       notifyAvailabilityUpdated();
@@ -789,7 +755,7 @@ export const useInstructorAvailability = (instructorId?: string) => {
     upsertWeeklySchedules,
     deleteWeeklySchedule,
     addAbsence,
-    updateAbsenceWithCopies,
+    saveDowntimeSeries,
     updateAbsence,
     deleteAbsence,
     addScheduleChange,

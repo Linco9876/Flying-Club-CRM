@@ -2737,6 +2737,18 @@
       "security_definer": true,
       "fixed_search_path": true,
       "rationale": "One-time token acknowledges only its unchanged submitted review."
+    },
+    {
+      "signature": "public.save_instructor_downtime_series(p_anchor_id uuid, p_expected_series_id uuid, p_periods jsonb)",
+      "function_name": "save_instructor_downtime_series",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated"
+      ],
+      "security_definer": false,
+      "fixed_search_path": true,
+      "rationale": "The instructor who owns the periods or an administrator can save the series atomically under row-level security.",
+      "reviewed_at": "2026-11-30"
     }
   ]
 }

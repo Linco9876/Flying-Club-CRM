@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { getPortalScale } from '../utils/portalViewport';
 
 /** Fit a modal to the visible viewport, including iOS/Android keyboard changes. */
 export function useKeyboardDialog(enabled = true) {
@@ -9,7 +10,10 @@ export function useKeyboardDialog(enabled = true) {
     const viewport = window.visualViewport;
     let frame = 0;
     const update = () => {
-      if (viewport) setStyle({ top: viewport.offsetTop, left: viewport.offsetLeft, width: viewport.width, height: viewport.height, bottom: 'auto', right: 'auto' });
+      if (viewport) {
+        const scale = getPortalScale();
+        setStyle({ top: viewport.offsetTop / scale, left: viewport.offsetLeft / scale, width: viewport.width / scale, height: viewport.height / scale, bottom: 'auto', right: 'auto' });
+      }
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const focused = document.activeElement;

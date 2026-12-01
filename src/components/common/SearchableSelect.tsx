@@ -17,6 +17,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { filterSelectOptionsByPrefix, type SearchableSelectOption } from '../../utils/searchableSelect';
+import { getPortalLayoutRect, getPortalScale } from '../../utils/portalViewport';
 
 type OptionElementProps = {
   'data-search-terms'?: string;
@@ -174,12 +175,13 @@ export const SearchableSelect = ({
 
   const updateMenuPosition = useCallback(() => {
     if (!wrapperRef.current || phone) return;
-    const rect = wrapperRef.current.getBoundingClientRect();
+    const scale = getPortalScale();
+    const rect = getPortalLayoutRect(wrapperRef.current, scale);
     const viewport = window.visualViewport;
-    const viewportTop = viewport?.offsetTop ?? 0;
-    const viewportLeft = viewport?.offsetLeft ?? 0;
-    const viewportHeight = viewport?.height ?? window.innerHeight;
-    const viewportWidth = viewport?.width ?? window.innerWidth;
+    const viewportTop = (viewport?.offsetTop ?? 0) / scale;
+    const viewportLeft = (viewport?.offsetLeft ?? 0) / scale;
+    const viewportHeight = (viewport?.height ?? window.innerHeight) / scale;
+    const viewportWidth = (viewport?.width ?? window.innerWidth) / scale;
     const gap = 6;
     const below = viewportTop + viewportHeight - rect.bottom - gap;
     const above = rect.top - viewportTop - gap;
@@ -188,7 +190,7 @@ export const SearchableSelect = ({
     const width = Math.min(Math.max(rect.width, 220), viewportWidth - 16);
     const left = Math.min(Math.max(rect.left, viewportLeft + 8), viewportLeft + viewportWidth - width - 8);
     setMenuPosition(openUp
-      ? { left, width, maxHeight, bottom: window.innerHeight - rect.top + gap }
+      ? { left, width, maxHeight, bottom: window.innerHeight / scale - rect.top + gap }
       : { left, width, maxHeight, top: rect.bottom + gap });
   }, [phone]);
 
