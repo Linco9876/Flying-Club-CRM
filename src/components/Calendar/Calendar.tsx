@@ -276,6 +276,9 @@ const parseCalendarDateParam = (value: string | null) => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
+const isCancelledBooking = (booking: Booking) =>
+  booking.status === 'cancelled' || Boolean(booking.deletedAt);
+
 export const Calendar: React.FC<CalendarProps> = ({
   bookings,
   onNewBooking,
@@ -387,7 +390,8 @@ export const Calendar: React.FC<CalendarProps> = ({
   const bookingInstructorDirectory = useMemo(() => {
     const merged = new Map<string, { id: string; name: string; email: string }>();
     bookings.forEach((booking) => {
-      if (!booking.instructorId || !booking.instructorName) return;
+      // Retained cancellations can appear in booking history without creating a calendar resource.
+      if (!booking.instructorId || !booking.instructorName || isCancelledBooking(booking)) return;
       if (!merged.has(booking.instructorId)) {
         merged.set(booking.instructorId, {
           id: booking.instructorId,
@@ -1333,9 +1337,6 @@ export const Calendar: React.FC<CalendarProps> = ({
   const isBookingFlightLogged = (booking: Booking) =>
     Boolean(booking.flight_logged || booking.flightLog || booking.ground_session_logged || booking.groundSessionLog);
   const canDragOrResizeBooking = (booking: Booking) => !isBookingFlightLogged(booking);
-
-  const isCancelledBooking = (booking: Booking) =>
-    booking.status === 'cancelled' || Boolean(booking.deletedAt);
 
   const passesCalendarFilters = (booking: Booking) => {
     if (isCancelledBooking(booking)) return showCancelledBookings;
