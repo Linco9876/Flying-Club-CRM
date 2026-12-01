@@ -59,7 +59,7 @@ export const KioskCalendarShell: React.FC<KioskCalendarShellProps> = ({
 
   return (
     <div
-      className="kiosk-app-surface h-screen overflow-y-auto overflow-x-hidden bg-slate-100 text-gray-950"
+      className="kiosk-app-surface h-[var(--portal-viewport-height)] overflow-y-auto overflow-x-hidden bg-slate-100 text-gray-950"
       data-kiosk-theme={kioskTheme}
     >
       <button
