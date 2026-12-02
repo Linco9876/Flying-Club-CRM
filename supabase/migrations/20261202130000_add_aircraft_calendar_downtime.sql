@@ -58,7 +58,8 @@ returns trigger language plpgsql security definer set search_path = public, pg_t
 declare
   v_label text;
 begin
-  if new.aircraft_id is null or new.deleted_at is not null
+  if new.aircraft_id is null or new.aircraft_id = '00000000-0000-4000-8000-000000000001'::uuid
+     or new.deleted_at is not null
      or new.status not in ('confirmed', 'pending_approval', 'pending_supervision')
      or new.end_time <= statement_timestamp() then
     return new;
@@ -71,7 +72,8 @@ begin
       and not (coalesce(old.has_conflict,false) and not coalesce(new.has_conflict,false)) then
     return new;
   end if;
-  -- Share the resource lock already used by booking conflict handling.
+  -- The conflict trigger has already locked old and new resources in order.
+  -- Keep this lock for updates that only change has_conflict.
   perform pg_advisory_xact_lock(hashtextextended('aircraft:' || new.aircraft_id::text, 0));
   v_label := private.aircraft_downtime_label(new.aircraft_id, new.start_time, new.end_time);
   if v_label is not null then
@@ -82,7 +84,9 @@ begin
 end;
 $$;
 revoke all on function private.prevent_booking_during_aircraft_downtime() from public, anon, authenticated, service_role;
-create trigger ac_prevent_booking_during_aircraft_downtime
+-- PostgreSQL runs BEFORE triggers in name order. The conflict-policy trigger
+-- must take all resource locks before this guard takes the aircraft lock.
+create trigger apply_booking_downtime_guard
 before insert or update of aircraft_id, start_time, end_time, status, deleted_at, has_conflict
 on public.bookings for each row execute function private.prevent_booking_during_aircraft_downtime();
 
