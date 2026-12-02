@@ -14,7 +14,6 @@ import {
   PlaneTakeoff,
   Mail,
   AlertTriangle,
-  Loader2,
   Search,
   UserPlus,
   Archive,
@@ -33,10 +32,9 @@ import { useStudents } from '../../hooks/useStudents';
 import { hasAnyRole } from '../../utils/rbac';
 import type { MemberCredentials } from '../../utils/memberCredentialChanges';
 import { InviteUserResult, useInvitations } from '../../hooks/useInvitations';
-import { useTrainingRecords } from '../../hooks/useTrainingRecords';
-import { useFlightLogs } from '../../hooks/useFlightLogs';
+import { useMemberDirectoryActivity, type MemberDirectoryActivity } from '../../hooks/useMemberDirectoryActivity';
 import { useAuth } from '../../context/AuthContext';
-import { usePageLoadState } from '../../context/PageLoadContext';
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { prefetchStudentProfile } from './studentProfileLoader';
 import { useAdminPasswordReset } from '../../hooks/useAdminPasswordReset';
 import { useAdminMfaReset } from '../../hooks/useAdminMfaReset';
@@ -50,15 +48,18 @@ import {
 
 const slimDirectoryColumns = 'xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,0.95fr)_minmax(0,0.8fr)_76px]';
 
+const activityDateFormatter = new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
+const emptyActivity: MemberDirectoryActivity = { lessonCount: 0 };
+
 export const StudentList: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { students, loading, addStudent, updateStudent, deleteStudent, setStudentActive, refetch } = useStudents();
+  const { students, loading, error, addStudent, updateStudent, deleteStudent, setStudentActive, refetch } =
+    useStudents({ participateInPageLoad: false });
   const { inviteUser } = useInvitations();
   const { resettingUserId, sendPasswordReset } = useAdminPasswordReset();
   const { statusByUserId: mfaStatusByUserId, statusLoadingUserId, resettingMfaUserId, loadMfaStatus, resetMfa } = useAdminMfaReset();
-  const { trainingRecords, loading: trainingRecordsLoading } = useTrainingRecords();
-  const { flightLogs, loading: flightLogsLoading } = useFlightLogs();
+  const { activity, error: activityError, refetch: refetchActivity } = useMemberDirectoryActivity();
   const {
     summariesByUserId: membershipSummaries,
     loading: membershipSummariesLoading,
@@ -86,12 +87,6 @@ export const StudentList: React.FC = () => {
     user?.role === 'instructor' ||
     user?.role === 'senior_instructor' ||
     user?.roles?.some(role => role === 'instructor' || role === 'senior_instructor');
-  usePageLoadState(
-    loading || trainingRecordsLoading || flightLogsLoading || membershipSummariesLoading,
-    'Loading members',
-    'Preparing club membership, portal access, recent activity and member details...'
-  );
-
   useEffect(() => {
     const timer = window.setTimeout(prefetchStudentProfile, 700);
     return () => window.clearTimeout(timer);
@@ -143,42 +138,9 @@ export const StudentList: React.FC = () => {
     });
   }, [matchesRoleFilter, membershipSummaries, searchTerm, statusFilter, students]);
 
-  const statsByStudent = useMemo(() => {
-    const stats = new Map<string, { lessonCount: number; lastFlight?: Date }>();
-
-    rawVisibleMembers.forEach(student => {
-      stats.set(student.id, { lessonCount: 0 });
-    });
-
-    flightLogs.forEach(log => {
-      const flightDate = log.start_time ? new Date(log.start_time) : undefined;
-      const participantIds = new Set([log.student_id, log.instructor_id].filter(Boolean) as string[]);
-
-      participantIds.forEach(participantId => {
-        if (!stats.has(participantId)) return;
-        const current = stats.get(participantId)!;
-        stats.set(participantId, {
-          ...current,
-          lastFlight: flightDate && (!current.lastFlight || flightDate > current.lastFlight) ? flightDate : current.lastFlight
-        });
-      });
-    });
-
-    trainingRecords.forEach(record => {
-      if (!stats.has(record.studentId)) return;
-      const current = stats.get(record.studentId)!;
-      stats.set(record.studentId, {
-        ...current,
-        lessonCount: current.lessonCount + 1
-      });
-    });
-
-    return stats;
-  }, [flightLogs, trainingRecords, rawVisibleMembers]);
-
   const getStudentStats = React.useCallback(
-    (studentId: string) => statsByStudent.get(studentId) || { lessonCount: 0 },
-    [statsByStudent],
+    (studentId: string) => activity?.get(studentId) ?? emptyActivity,
+    [activity],
   );
 
   const visibleMembers = useMemo(() => {
@@ -266,7 +228,7 @@ export const StudentList: React.FC = () => {
 
   const getMemberAttentionItems = (
     student: Student,
-    stats: { lessonCount: number; lastFlight?: Date },
+    stats: MemberDirectoryActivity,
   ) => memberCardAttentionItems({
     email: student.email,
     phone: getContactNumber(student),
@@ -289,9 +251,10 @@ export const StudentList: React.FC = () => {
     raausMembershipExpiry: student.licenceExpiry,
   });
 
-  const formatActivityDate = (date?: Date) => date
-    ? new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }).format(date)
-    : 'No portal flight';
+  const formatActivityDate = (date?: Date) => {
+    if (!activity) return activityError ? 'Activity unavailable' : 'Loading activity…';
+    return date ? activityDateFormatter.format(date) : 'No portal flight';
+  };
 
   const membershipToneClass = (tone: ReturnType<typeof memberCardMembershipPresentation>['tone']) => {
     switch (tone) {
@@ -525,17 +488,25 @@ export const StudentList: React.FC = () => {
     return result;
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
-    );
+  if (loading && students.length === 0) {
+    return <PortalSectionLoader message="Loading members" detail="Getting member profiles and contact details." />;
   }
 
   return (
     <div className="min-h-full bg-transparent p-3 sm:p-6">
       <div className="mx-auto max-w-6xl">
+        {error && (
+          <div role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            Member profiles could not be refreshed.
+            <button type="button" className="ml-2 font-semibold underline" onClick={() => void refetch()}>Retry profiles</button>
+          </div>
+        )}
+        {activityError && (
+          <div role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            Flight and training activity could not be refreshed.
+            <button type="button" className="ml-2 font-semibold underline" onClick={() => void refetchActivity()}>Retry activity</button>
+          </div>
+        )}
         <div className="mb-4"><MedicalReviewQueue /></div>
         <section className="mb-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-col gap-3 bg-gradient-to-r from-slate-950 via-slate-900 to-blue-950 px-4 py-4 text-white sm:flex-row sm:items-center sm:justify-between sm:px-5">
@@ -787,7 +758,9 @@ export const StudentList: React.FC = () => {
                   <div className="min-w-0">
                     <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400 xl:hidden">Last flight</p>
                     <p className="whitespace-nowrap text-sm font-medium tabular-nums text-slate-800 dark:text-slate-200">{formatActivityDate(stats.lastFlight)}</p>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{stats.lessonCount} student record{stats.lessonCount === 1 ? '' : 's'}</p>
+                    {activity && (
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{stats.lessonCount} student record{stats.lessonCount === 1 ? '' : 's'}</p>
+                    )}
                   </div>
                   <div className="absolute right-4 top-4 flex w-[76px] justify-end xl:static xl:justify-self-end">
                     {renderActionsMenu(student, 'desktop', attentionItems)}
@@ -860,10 +833,12 @@ export const StudentList: React.FC = () => {
                   <PlaneTakeoff className="h-3.5 w-3.5 text-gray-400" />
                   <span>{formatActivityDate(stats.lastFlight)}</span>
                 </div>
-                <div className="inline-flex items-center gap-1 text-gray-600" title="Training records as the student">
-                  <FileText className="h-3.5 w-3.5 text-gray-400" />
-                  <span>{stats.lessonCount} record{stats.lessonCount === 1 ? '' : 's'}</span>
-                </div>
+                {activity && (
+                  <div className="inline-flex items-center gap-1 text-gray-600" title="Training records as the student">
+                    <FileText className="h-3.5 w-3.5 text-gray-400" />
+                    <span>{stats.lessonCount} record{stats.lessonCount === 1 ? '' : 's'}</span>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-gray-100 px-3 py-2 text-[11px]">
