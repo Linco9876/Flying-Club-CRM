@@ -1,5 +1,5 @@
 import React from 'react';
-import { Navigate } from 'react-router-dom';
+import { PortalRouteMessage } from './PortalRouteMessage';
 import { useAuth } from '../../context/AuthContext';
 import { can, Action, getAuthorizedMenuItems } from '../../utils/rbac';
 
@@ -30,7 +30,7 @@ export const RouteGuard: React.FC<RouteGuardProps> = ({
         ? '/profile'
         : `/${fallbackView.replace('mylogbook', 'my-logbook')}`;
 
-    return <Navigate to={fallbackPath} replace />;
+    return <PortalRouteMessage title="Access required" detail="This page is restricted to specific portal roles. Contact the club if you need access." returnTo={fallbackPath} />;
   }
 
   return <>{children}</>;

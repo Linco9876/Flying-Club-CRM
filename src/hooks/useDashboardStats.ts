@@ -47,8 +47,14 @@ export interface DashboardStats {
   myCreditVisible: boolean;
 }
 
-export function useDashboardStats(userId?: string, userRole?: string, scheduleScope: 'global' | 'user' = 'global') {
+export function useDashboardStats(
+  userId?: string,
+  userRole?: string,
+  scheduleScope: 'global' | 'user' = 'global',
+  { includeCredit = true } = {},
+) {
   const { capabilities, loading: providersLoading, error: providersError } = useFinancialProviders();
+  const readCredit = includeCredit && !providersLoading && !providersError && capabilities.xero.accountingAvailable;
   const [stats, setStats] = useState<DashboardStats>({
     totalStudents: 0,
     totalAircraft: 0,
@@ -278,7 +284,7 @@ export function useDashboardStats(userId?: string, userRole?: string, scheduleSc
             .order('start_time', { ascending: true })
             .limit(1)
             .maybeSingle(),
-          (!providersLoading && !providersError && capabilities.xero.accountingAvailable ? fetchOwnXeroBalance().catch(()=>({connected:false,linked:false,availableCredit:undefined})) : Promise.resolve({connected:false,linked:false,availableCredit:undefined})),
+          (readCredit ? fetchOwnXeroBalance().catch(()=>({connected:false,linked:false,availableCredit:undefined})) : Promise.resolve({connected:false,linked:false,availableCredit:undefined})),
           supabase
             .from('bookings')
             .select('id', { count: 'exact' })
@@ -340,7 +346,7 @@ export function useDashboardStats(userId?: string, userRole?: string, scheduleSc
   useLatestEffect(() => {
     fetchStats();
     return () => { generation.current++; };
-  }, [userId, userRole, scheduleScope, providersLoading, providersError, capabilities.xero.accountingAvailable]);
+  }, [userId, userRole, scheduleScope, readCredit]);
 
   return { stats, loading, refetch: fetchStats };
 }

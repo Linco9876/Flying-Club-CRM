@@ -169,7 +169,7 @@ export const ProfileDashboard: React.FC = () => {
         ? 'student'
         : user?.role;
 
-  const { stats, loading } = useDashboardStats(user?.id, operationalRole, 'user');
+  const { stats, loading } = useDashboardStats(user?.id, operationalRole, 'user', { includeCredit: false });
   const { settings: portalSettings } = usePortalUxSettings();
   const { preferences: userPreferences, loading: preferencesLoading } = useUserPreferences(user?.id || '');
   const credentialReminders = useCredentialReminders(user?.id);

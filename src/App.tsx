@@ -6,6 +6,7 @@ import React, { Suspense, useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, useLocation, useNavigate, useParams, Navigate } from 'react-router-dom';
 import toast, { Toaster } from 'react-hot-toast';
 import { RouteGuard } from './components/Layout/RouteGuard';
+import { PortalRouteMessage } from './components/Layout/PortalRouteMessage';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { TrainingModulesProvider } from './context/TrainingModulesContext';
 import { PageLoadGate } from './context/PageLoadContext';
@@ -548,6 +549,10 @@ const AppContent: React.FC = () => {
   }
 
   if (normalisedPathname === '/welcome') return <MemberWelcomePage />;
+
+  if (normalisedPathname !== '/' && getViewForPath(normalisedPathname) === 'dashboard') {
+    return <PortalRouteMessage title="Page not found" detail="Check the link or open the portal to find the page you need." />;
+  }
 
   if (!user) {
     return <LoginForm />;
@@ -1389,7 +1394,8 @@ const pathViewMap: Record<string, string> = Object.entries(viewPathMap).reduce(
 const getPathForView = (view: string) => viewPathMap[view] || '/';
 
 const getViewForPath = (pathname: string) => {
-  if (pathViewMap[pathname]) return pathViewMap[pathname];
+  const path = pathname.replace(/\/+$/, '') || '/';
+  if (pathViewMap[path]) return pathViewMap[path];
   if (pathname.startsWith('/bookings')) return 'calendar';
   if (pathname.startsWith('/students')) return 'students';
   if (pathname.startsWith('/aircraft')) return 'aircraft';

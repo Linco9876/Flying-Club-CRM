@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { Plane, Eye, EyeOff } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { clearPasswordSetupMarker, hasRecentPasswordSetupMarker } from '../../utils/invitationSetup';
 import { getAuthErrorMessage } from '../../utils/authErrorMessage';
 
@@ -15,6 +15,7 @@ export const ResetPasswordPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isValidToken, setIsValidToken] = useState(false);
+  const [linkUnavailable, setLinkUnavailable] = useState(false);
   const [verificationMessage, setVerificationMessage] = useState('Please wait...');
   const [recoveryEmail, setRecoveryEmail] = useState<string | null>(null);
   const [postResetReturnTo, setPostResetReturnTo] = useState<string | null>(null);
@@ -68,6 +69,11 @@ export const ResetPasswordPage: React.FC = () => {
     const hasPasswordSetupIntent = passwordSetupType || hasRecentPasswordSetupMarker();
     const isNonPasswordVerification = Boolean(linkType && !passwordSetupType);
     const hasRecoveryLink = passwordSetupType || Boolean((accessToken && refreshToken) || code);
+    if (!hasRecoveryLink && !hasPasswordSetupIntent && !isNonPasswordVerification) {
+      setVerificationMessage('Open the link from your password reset email, or request a new link from sign-in.');
+      setLinkUnavailable(true);
+      return;
+    }
 
     const markValid = (email?: string | null) => {
       if (!cancelled) {
@@ -374,8 +380,13 @@ export const ResetPasswordPage: React.FC = () => {
             <div className="mx-auto h-16 w-16 bg-blue-600 rounded-full flex items-center justify-center mb-4">
               <Plane className="h-8 w-8 text-white" />
             </div>
-            <h2 className="text-2xl font-extrabold text-gray-900 mb-2">Verifying Reset Link</h2>
-            <p className="text-gray-600">{verificationMessage}</p>
+            <h1 className="mb-2 text-2xl font-extrabold text-gray-900">{linkUnavailable ? 'Reset link unavailable' : 'Verifying reset link'}</h1>
+            <p role={linkUnavailable ? 'alert' : 'status'} className="text-gray-600">{verificationMessage}</p>
+            {linkUnavailable && (
+              <Link to="/" className="mt-6 inline-flex min-h-11 items-center rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white hover:bg-blue-800">
+                Return to sign-in
+              </Link>
+            )}
           </div>
         </div>
       </div>
