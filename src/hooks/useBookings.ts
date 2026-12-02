@@ -63,7 +63,10 @@ export interface BookingCancellationInput {
   recurringScope?: RecurringBookingEditScope;
 }
 
-export const useBookings = (enabled = true, { includeCalendarNames = false }: { includeCalendarNames?: boolean } = {}) => {
+export const useBookings = (enabled = true, {
+  includeCalendarNames = false,
+  listenForTableChanges = true,
+}: { includeCalendarNames?: boolean; listenForTableChanges?: boolean } = {}) => {
   const { capabilities: financialProviders } = useFinancialProviders();
   const financialCaptureEnabled = shouldCaptureFinancialDetails(financialProviders);
   const [bookings, setBookings] = useState<Booking[]>([]);
@@ -1586,41 +1589,31 @@ export const useBookings = (enabled = true, { includeCalendarNames = false }: { 
 
     window.addEventListener(BOOKING_CALENDAR_REFRESH_EVENT, handleRequestedRefresh);
 
-    const bookingsSubscription = supabase
-      .channel(`${channelId}_bookings`)
+    const bookingsSubscription = listenForTableChanges ? supabase
+      .channel(channelId)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'bookings' },
         scheduleBookingsRefresh
       )
-      .subscribe();
-
-    const flightLogsSubscription = supabase
-      .channel(`${channelId}_flight_logs`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'flight_logs' },
         scheduleBookingsRefresh
       )
-      .subscribe();
-
-    const groundSessionLogsSubscription = supabase
-      .channel(`${channelId}_ground_session_logs`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'ground_session_logs' },
         scheduleBookingsRefresh
       )
-      .subscribe();
+      .subscribe() : undefined;
 
     return () => {
       if (refreshTimer) clearTimeout(refreshTimer);
       window.removeEventListener(BOOKING_CALENDAR_REFRESH_EVENT, handleRequestedRefresh);
-      bookingsSubscription.unsubscribe();
-      flightLogsSubscription.unsubscribe();
-      groundSessionLogsSubscription.unsubscribe();
+      if (bookingsSubscription) void supabase.removeChannel(bookingsSubscription);
     };
-  }, [enabled, includeCalendarNames]);
+  }, [enabled, includeCalendarNames, listenForTableChanges, user?.id]);
 
   return {
     bookings,

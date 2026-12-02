@@ -4,6 +4,7 @@ import { offsetDateInputValue, toLocalDateTimeInputValue } from '../../utils/log
 import { AircraftCalendarMenu } from './AircraftCalendarMenu';
 import { AircraftDowntimeDialog, type AircraftDowntimeSelection } from './AircraftDowntimeDialog';
 import { useAircraftDowntime } from '../../hooks/useAircraftDowntime';
+import { useCalendarLiveUpdates } from '../../hooks/useCalendarLiveUpdates';
 import { DEFAULT_AIRCRAFT_DOWNTIME_TYPES } from '../../lib/aircraftDowntime';
 import { useCalendarFilterPreferences } from '../../hooks/useCalendarFilterPreferences';
 import { CalendarFilterBar } from './CalendarFilterBar';
@@ -145,7 +146,7 @@ interface CalendarProps {
   onDeleteBooking?: (bookingId: string, cancellation?: BookingCancellationInput) => Promise<void> | void;
   onRestoreBooking?: (bookingId: string) => Promise<void> | void;
   onApproveBooking?: (bookingId: string) => Promise<void> | void;
-  onRefresh?: () => Promise<void> | void;
+  onRefresh?: (options?: { silent?: boolean }) => Promise<void> | void;
   isKioskMode?: boolean;
 }
 
@@ -389,7 +390,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { aircraft, loading: aircraftLoading } = useAircraft({ participateInPageLoad: false, includePrivateOption: true });
+  const { aircraft, loading: aircraftLoading, refetch: refetchAircraft } = useAircraft({ participateInPageLoad: false, includePrivateOption: true });
   const { users, loading: usersLoading } = useUsers();
   const [publicInstructorDirectory, setPublicInstructorDirectory] = useState<Array<{ id: string; name: string; email: string }>>([]);
   const { deleteFlightLog, getFlightLogDeleteImpact, findFlightLogForBooking } = useFlightLogs(undefined, { participateInPageLoad: false });
@@ -505,7 +506,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   }, [isKioskMode, isLimitedCalendarUser]);
   const { settings: recurrenceSettings } = useBookingRulesSettings();
   const maxRecurrenceOccurrences = recurrenceSettings?.max_recurrence_occurrences ?? 12;
-  const { settings: calendarSettings, loading: calendarSettingsLoading } = useCalendarSettings();
+  const { settings: calendarSettings, loading: calendarSettingsLoading, refetch: refetchCalendarSettings } = useCalendarSettings();
   const { preferences: userPreferences, loading: userPreferencesLoading, updatePreferencesSilent } = useUserPreferences(user?.id || '');
   const { settings: organisationSettings, loading: organisationSettingsLoading } = useOrganisationSettings();
   const {
@@ -523,7 +524,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     updateAbsence,
     deleteAbsence,
     refetch: refetchAvailability,
-  } = useInstructorAvailability();
+  } = useInstructorAvailability(undefined, { listenForTableChanges: false });
   const lastAvailabilityRef = useRef({
     weeklySchedules,
     absences,
@@ -585,6 +586,13 @@ export const Calendar: React.FC<CalendarProps> = ({
   const { blocks: aircraftDowntime, error: aircraftDowntimeError, refresh: refreshAircraftDowntime } = useAircraftDowntime(
     viewMode === 'list' ? undefined : user?.id, downtimeRangeStart.toISOString(), downtimeRangeEnd.toISOString(),
   );
+  useCalendarLiveUpdates(user?.id, {
+    bookings: () => onRefresh?.({ silent: true }),
+    availability: refetchAvailability,
+    downtime: refreshAircraftDowntime,
+    fleet: refetchAircraft,
+    settings: refetchCalendarSettings,
+  });
   const [aircraftDowntimeSelection, setAircraftDowntimeSelection] = useState<AircraftDowntimeSelection | null>(null);
   const resourceCalendarGridRef = useRef<HTMLDivElement | null>(null);
   const resourceCalendarHeaderRef = useRef<HTMLDivElement | null>(null);
@@ -5916,9 +5924,11 @@ export const Calendar: React.FC<CalendarProps> = ({
 
   const handleCalendarRefresh = async () => {
     await Promise.all([
-      onRefresh?.(),
+      onRefresh?.({ silent: true }),
       refetchAvailability(),
       refreshAircraftDowntime(),
+      refetchAircraft(),
+      refetchCalendarSettings(),
     ]);
   };
 

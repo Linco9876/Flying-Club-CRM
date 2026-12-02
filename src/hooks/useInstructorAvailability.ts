@@ -137,7 +137,7 @@ const mapScheduleChangeRow = (c: any): ScheduleChange => ({
   supervisionLocationIds: Array.isArray(c.supervision_location_ids) ? c.supervision_location_ids : [],
 });
 
-export const useInstructorAvailability = (instructorId?: string) => {
+export const useInstructorAvailability = (instructorId?: string, { listenForTableChanges = true } = {}) => {
   const { user } = useAuth();
   const [weeklySchedules, setWeeklySchedules] = useState<WeeklySchedule[]>(() => weeklySchedulesCache || []);
   const [absences, setAbsences] = useState<Absence[]>(() => absencesCache || []);
@@ -632,6 +632,7 @@ export const useInstructorAvailability = (instructorId?: string) => {
   }, [instructorId]);
 
   useLatestEffect(() => {
+    if (!listenForTableChanges) return;
     const rowMatchesInstructor = (row: any) => {
       if (!instructorId) return true;
       return (row?.user_id || row?.instructor_id) === instructorId;
@@ -741,9 +742,9 @@ export const useInstructorAvailability = (instructorId?: string) => {
       .subscribe();
 
     return () => {
-      channel.unsubscribe();
+      void supabase.removeChannel(channel);
     };
-  }, [instructorId]);
+  }, [instructorId, listenForTableChanges]);
 
   return {
     weeklySchedules,

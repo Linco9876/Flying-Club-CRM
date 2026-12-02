@@ -30,17 +30,10 @@ export function useAircraftDowntime(userId: string | undefined, rangeStart: stri
     if (!userId) return;
     const observedRequest = request.current;
     void refresh();
-    const channel = supabase.channel('aircraft-downtime-calendar:' + userId + ':' + rangeStart + ':' + rangeEnd)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'aircraft_downtime' }, () => void refresh())
-      .subscribe();
-    const refreshVisible = () => { if (!document.hidden) void refresh(); };
-    document.addEventListener('visibilitychange', refreshVisible);
     return () => {
       observedRequest.version++;
-      document.removeEventListener('visibilitychange', refreshVisible);
-      void supabase.removeChannel(channel);
     };
-  }, [userId, rangeStart, rangeEnd, refresh]);
+  }, [userId, refresh]);
 
   return { blocks, error, refresh };
 }
