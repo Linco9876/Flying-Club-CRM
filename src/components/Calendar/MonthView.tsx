@@ -1,8 +1,9 @@
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState } from 'react';
-import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isToday, isSameDay, startOfWeek, endOfWeek } from 'date-fns';
+import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isToday, isSameDay, startOfWeek, endOfWeek, addDays } from 'date-fns';
 import { Booking } from '../../types';
 import { Plane, User } from 'lucide-react';
+import type { AircraftDowntime } from '../../lib/aircraftDowntime';
 
 interface MonthViewProps {
   currentDate: Date;
@@ -10,6 +11,7 @@ interface MonthViewProps {
   aircraft: Array<{ id: string; registration: string; make: string; model: string }>;
   instructors: Array<{ id: string; name: string }>;
   defaultAircraftId?: string;
+  aircraftDowntime?: AircraftDowntime[];
   onDayClick: (date: Date) => void;
   weekStartsOn: 0 | 1;
   showWeekends: boolean;
@@ -23,6 +25,7 @@ export const MonthView: React.FC<MonthViewProps> = ({
   aircraft,
   instructors,
   defaultAircraftId,
+  aircraftDowntime = [],
   onDayClick,
   weekStartsOn,
   showWeekends,
@@ -194,6 +197,9 @@ export const MonthView: React.FC<MonthViewProps> = ({
             {calendarDays.map((day, index) => {
               const dayBookings = getBookingsForDay(day);
               const bookingCount = dayBookings.length;
+              const dayDowntime = selectedResourceType === 'aircraft' ? aircraftDowntime.filter(block =>
+                block.aircraft_id === selectedResourceId && Date.parse(block.starts_at) < addDays(day, 1).getTime()
+                && Date.parse(block.ends_at) > day.getTime()) : [];
               const availabilityStatus = getAvailabilityStatus(day);
               const isCurrentMonth = isSameMonth(day, currentDate);
               const isTodayDate = isToday(day);
@@ -237,6 +243,11 @@ export const MonthView: React.FC<MonthViewProps> = ({
                     )}
                   </div>
 
+                  {dayDowntime.map(block => (
+                    <span key={block.id} title={block.label} className="mb-1 block truncate rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-900 dark:bg-violet-950 dark:text-violet-100">
+                      {block.label}
+                    </span>
+                  ))}
                   {bookingCount > 0 && (
                     <div className="space-y-1 mt-2">
                       {dayBookings.slice(0, 2).map(booking => (

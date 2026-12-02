@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { Calendar, RotateCcw } from 'lucide-react';
 import { useCalendarSettings } from '../../hooks/useSettings';
 import { SettingsLoadError } from './SettingsLoadError';
+import { DEFAULT_AIRCRAFT_DOWNTIME_TYPES, parseAircraftDowntimeTypes } from '../../lib/aircraftDowntime';
 
 interface CalendarSettingsProps {
   canEdit: boolean;
@@ -21,6 +22,7 @@ export const CalendarSettings: React.FC<CalendarSettingsProps> = ({ canEdit, onF
     weekStartsOn: 'monday',
     showWeekends: true,
     highlightUnloggedBookings: false,
+    aircraftDowntimeTypes: DEFAULT_AIRCRAFT_DOWNTIME_TYPES.join('\n'),
   });
   const [resetResourceLayout, setResetResourceLayout] = useState(false);
 
@@ -36,6 +38,7 @@ export const CalendarSettings: React.FC<CalendarSettingsProps> = ({ canEdit, onF
         weekStartsOn: settings.week_starts_on,
         showWeekends: settings.show_weekends ?? true,
         highlightUnloggedBookings: settings.highlight_unlogged_bookings ?? false,
+        aircraftDowntimeTypes: (settings.aircraft_downtime_types ?? DEFAULT_AIRCRAFT_DOWNTIME_TYPES).join('\n'),
       });
     }
   }, [settings]);
@@ -52,6 +55,7 @@ export const CalendarSettings: React.FC<CalendarSettingsProps> = ({ canEdit, onF
         week_starts_on: formData.weekStartsOn,
         show_weekends: formData.showWeekends,
         highlight_unlogged_bookings: formData.highlightUnloggedBookings,
+        aircraft_downtime_types: parseAircraftDowntimeTypes(formData.aircraftDowntimeTypes),
         ...(resetResourceLayout ? { hidden_resources: [], resource_order: [] } : {}),
       });
       setResetResourceLayout(false);
@@ -68,6 +72,7 @@ export const CalendarSettings: React.FC<CalendarSettingsProps> = ({ canEdit, onF
         weekStartsOn: settings.week_starts_on,
         showWeekends: settings.show_weekends ?? true,
         highlightUnloggedBookings: settings.highlight_unlogged_bookings ?? false,
+        aircraftDowntimeTypes: (settings.aircraft_downtime_types ?? DEFAULT_AIRCRAFT_DOWNTIME_TYPES).join('\n'),
       });
       setResetResourceLayout(false);
     };
@@ -100,6 +105,14 @@ export const CalendarSettings: React.FC<CalendarSettingsProps> = ({ canEdit, onF
         </h2>
         <p className="text-gray-600">Configure calendar display preferences and behaviour</p>
       </div>
+
+      <section aria-labelledby="aircraft-downtime-types-heading" className="space-y-2">
+        <h3 id="aircraft-downtime-types-heading" className="text-lg font-medium text-gray-900 dark:text-slate-100">Aircraft downtime types</h3>
+        <label htmlFor="aircraft-downtime-types" className="block text-sm text-gray-600 dark:text-slate-300">Enter one type on each line. Each name appears on the calendar when used.</label>
+        <textarea id="aircraft-downtime-types" rows={3} value={formData.aircraftDowntimeTypes}
+          onChange={event => handleInputChange('aircraftDowntimeTypes', event.target.value)} disabled={!canEdit}
+          className="w-full max-w-md rounded-md border border-gray-300 px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100" />
+      </section>
 
       {/* Display Settings */}
       <div className="space-y-6">
