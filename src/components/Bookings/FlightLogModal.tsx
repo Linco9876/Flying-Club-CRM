@@ -884,9 +884,11 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
         solo_time: roundFlightDecimal(formData.solo_time),
         takeoffs: isTakeoffsLandingsEnabled ? formData.takeoffs : undefined,
         comments: isFieldEnabled('comments') ? formData.comments || undefined : undefined,
-        training_record_status: bookingPurposeNeedsTrainingRecord(booking.bookingPurpose, Boolean(booking.isGuestBooking))
-          ? 'pending' as const
-          : 'dismissed' as const,
+        ...(mode === 'create' && {
+          training_record_status: bookingPurposeNeedsTrainingRecord(booking.bookingPurpose, Boolean(booking.isGuestBooking))
+            ? 'pending' as const
+            : 'dismissed' as const,
+        }),
         ...(financialCaptureEnabled && {
           flight_type_id: isVoucherBooking ? undefined : formData.flight_type_id || undefined,
           payment_type: isVoucherBooking ? voucherPaymentType : formData.payment_type || undefined,

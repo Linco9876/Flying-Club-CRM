@@ -100,6 +100,10 @@ jobs:
         run: |
           createdb stable_supervision
           psql -d stable_supervision -v ON_ERROR_STOP=1 -f tests/database/stable-supervision-assignments.sql
+      - name: Keep submitted flight records out of overdue reminders
+        run: |
+          createdb flight_training_reminders
+          psql -d flight_training_reminders -v ON_ERROR_STOP=1 -f tests/database/flight-training-reminders.sql
 
   edge-functions:
     runs-on: ubuntu-latest
