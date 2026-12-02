@@ -12,7 +12,7 @@ import { XeroContactPanel } from './XeroContactPanel';
 import { StudentBookingsPanel } from './StudentBookingsPanel';
 import { getTrainingRecordInstructorName, getTrainingRecordSubmitterName } from '../../utils/trainingRecordInstructor';
 import { PilotFileCourseHeader } from './PilotFileCourseHeader';
-import { coursesByRecentActivity, courseFlightTotals } from '../../utils/pilotFileSummary';
+import { coursesByRecentActivity, courseFlightTotals, selectCurrentCourseProgress } from '../../utils/pilotFileSummary';
 import { isLessonRecord } from "../../utils/lessonRecordVisibility";
 import { assessLicence } from '../../utils/licenceMedicals';
 import { MedicalRecordsPanel } from './MedicalRecordsPanel';
@@ -360,7 +360,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     refetch: refetchTrainingRecords,
   } = useTrainingRecords(studentId, { requireStudentId: true });
   const { users } = useUsers(loadPlan.userDirectory);
-  const { modules: allTrainingCourses } = useTrainingModules();
+  const { modules: allTrainingCourses, loading: trainingCoursesLoading } = useTrainingModules();
   const trainingCourses = useMemo(
     () => allTrainingCourses.filter(course => (course.coursePurpose ?? 'training') === 'training'),
     [allTrainingCourses]
@@ -370,7 +370,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     enabled: loadPlan.safetyReports,
     participateInPageLoad: false,
   });
-  const { settings: trainingSettings } = useTrainingSettings();
+  const { settings: trainingSettings, loading: trainingSettingsLoading } = useTrainingSettings();
   const availableInfoLicenceTypes = useMemo(
     () => availableCredentialOptions(trainingSettings.licenceTypes, infoForm.licences),
     [infoForm.licences, trainingSettings.licenceTypes],
@@ -444,16 +444,16 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     () => calculateCourseProgress(trainingCourses, studentTrainingRecords, trainingSettings.courseCompletionRule),
     [studentTrainingRecords, trainingCourses, trainingSettings.courseCompletionRule]
   );
-  const mostAdvancedCourseProgress = useMemo(() => {
-    return courseProgressSummaries
-      .filter(progress => progress.recordsCount > 0 || progress.completedLessons > 0 || progress.percentage > 0)
-      .sort((a, b) =>
-        b.percentage - a.percentage ||
-        b.completedLessons - a.completedLessons ||
-        b.recordsCount - a.recordsCount ||
-        a.course.title.localeCompare(b.course.title)
-      )[0] ?? null;
-  }, [courseProgressSummaries]);
+  const currentCourseProgress = useMemo(
+    () => selectCurrentCourseProgress(courseProgressSummaries, courseEnrolments, studentTrainingRecords),
+    [courseProgressSummaries, courseEnrolments, studentTrainingRecords],
+  );
+  const currentCourseCompetentSequences = useMemo(() => {
+    if (!currentCourseProgress) return 0;
+    return studentTrainingRecords
+      .filter(record => record.courseId === currentCourseProgress.course.id && record.status !== 'draft')
+      .reduce((sum, record) => sum + record.sequences.filter(sequence => sequence.competence === 'C').length, 0);
+  }, [currentCourseProgress, studentTrainingRecords]);
 
   useEffect(() => {
     if (trainingRecordsLoading || courseEnrolmentsLoading) return;
@@ -1122,7 +1122,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
 
   const loading = studentsLoading;
   const recordsLoading = trainingRecordsLoading;
-  const overviewRecordsLoading = recordsLoading || courseEnrolmentsLoading;
+  const overviewRecordsLoading = recordsLoading || courseEnrolmentsLoading || trainingCoursesLoading || trainingSettingsLoading;
 
   const handleAddTrainingRecord = () => {
     if (!student?.id) return;
@@ -2434,28 +2434,34 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-                    <div className="bg-blue-50 p-4 rounded-lg">
-                      <p className="text-sm font-medium text-blue-900">Lessons Completed</p>
-                      <p className="text-2xl font-bold text-blue-600">{studentTrainingRecords.length}</p>
-                    </div>
+                  {currentCourseProgress ? (
+                    <div className="mb-6">
+                      <p className="text-sm text-gray-600">Current course</p>
+                      <h3 className="mb-4 font-semibold text-gray-900">{currentCourseProgress.course.title}</h3>
+                      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                        <div className="bg-blue-50 p-4 rounded-lg">
+                          <p className="text-sm font-medium text-blue-900">Lessons Recorded</p>
+                          <p className="text-2xl font-bold text-blue-600">
+                            {currentCourseProgress.completedLessons}/{currentCourseProgress.totalLessons}
+                          </p>
+                        </div>
 
-                    <div className="bg-green-50 p-4 rounded-lg">
-                      <p className="text-sm font-medium text-green-900">Competent Sequences</p>
-                      <p className="text-2xl font-bold text-green-600">
-                        {studentTrainingRecords.reduce((sum, r) => sum + r.sequences.filter(s => s.competence === 'C').length, 0)}
-                      </p>
-                    </div>
+                        <div className="bg-green-50 p-4 rounded-lg">
+                          <p className="text-sm font-medium text-green-900">Competent Sequences</p>
+                          <p className="text-2xl font-bold text-green-600">
+                            {currentCourseCompetentSequences}
+                          </p>
+                        </div>
 
-                    <div className="bg-orange-50 p-4 rounded-lg">
-                      <p className="text-sm font-medium text-orange-900">
-                        {mostAdvancedCourseProgress ? `Progress to ${mostAdvancedCourseProgress.course.title}` : 'Course Progress'}
-                      </p>
-                      <p className="text-2xl font-bold text-orange-600">
-                        {mostAdvancedCourseProgress?.percentage ?? 0}%
-                      </p>
+                        <div className="bg-orange-50 p-4 rounded-lg">
+                          <p className="text-sm font-medium text-orange-900">Course Progress</p>
+                          <p className="text-2xl font-bold text-orange-600">{currentCourseProgress.percentage}%</p>
+                        </div>
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <p className="mb-4 text-sm text-gray-600">No course currently in progress.</p>
+                  )}
 
                   {studentTrainingRecords.length === 0 ? (
                 <div className="text-center py-12">
