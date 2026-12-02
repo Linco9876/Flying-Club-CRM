@@ -588,5 +588,15 @@
     "version": "20261123071556",
     "digest": "dba6d884fcaebe2afe23b0349ea02dfc",
     "sourceSha256": "227d2732c8b4cde5fadf454f26c2e7a3d0737d2353e9a69d3b33dcc3786beb14"
+  },
+  "20261203090000_wix_membership_sync.sql": {
+    "version": "20261202212338",
+    "digest": "65788450d5edc0301d1c4c6d912c45d2",
+    "sourceSha256": "620e5a9e7e16429a0da2010501a743d28243c0f44db654d5c25b9bd47a43c269"
+  },
+  "20261203091000_enable_wix_membership_sync.sql": {
+    "version": "20261202212640",
+    "digest": "7eac304f9dc60b47bfccab9d173f4548",
+    "sourceSha256": "440b7b5f706e523f792ba4d74accff26bd46e26447f713440da8cfc2ae591d02"
   }
 }
