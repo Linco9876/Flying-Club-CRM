@@ -113,10 +113,8 @@ Deno.serve(async (req) => {
   const reminderCutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
 
   const { data: logs, error: logsError } = await admin
-    .from("flight_logs")
+    .from("pending_flight_training_reminders")
     .select("id, student_id, instructor_id, aircraft_id, start_time, training_record_overdue_email_sent_at")
-    .eq("training_record_status", "pending")
-    .not("instructor_id", "is", null)
     .lt("start_time", cutoff)
     .or(`training_record_overdue_email_sent_at.is.null,training_record_overdue_email_sent_at.lt.${reminderCutoff}`)
     .order("start_time", { ascending: true })
