@@ -3,6 +3,7 @@ import { MobileCalendarDateStrip, MobileCalendarNavigation } from './MobileCalen
 import { offsetDateInputValue, toLocalDateTimeInputValue } from '../../utils/logDateTime';
 import { AircraftCalendarMenu } from './AircraftCalendarMenu';
 import { AircraftDowntimeDialog, type AircraftDowntimeSelection } from './AircraftDowntimeDialog';
+import { CalendarTimeSlotDialog } from './CalendarTimeSlotDialog';
 import { useAircraftDowntime } from '../../hooks/useAircraftDowntime';
 import { useCalendarLiveUpdates } from '../../hooks/useCalendarLiveUpdates';
 import { DEFAULT_AIRCRAFT_DOWNTIME_TYPES } from '../../lib/aircraftDowntime';
@@ -7005,77 +7006,53 @@ export const Calendar: React.FC<CalendarProps> = ({
       )}
 
       {downtimeChoice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-sm rounded-lg bg-white shadow-xl border border-gray-200">
-            <div className="px-4 py-3 border-b border-gray-200">
-              <h3 className="text-base font-semibold text-gray-900">Instructor Time Slot</h3>
-              <p className="text-sm text-gray-600 mt-1">
-                {format(downtimeChoice.date, 'MMM d, yyyy')} · {downtimeChoice.startTime} - {downtimeChoice.endTime}
-              </p>
-            </div>
-
-            <div className="p-4 space-y-4">
+        <CalendarTimeSlotDialog
+          title="Instructor Time Slot"
+          summary={`${format(downtimeChoice.date, 'MMM d, yyyy')} · ${downtimeChoice.startTime} - ${downtimeChoice.endTime}`}
+          bookingDescription="Book a student or pilot with this instructor."
+          busy={creatingDowntime}
+          onCreateBooking={() => {
+            if (openBookingFormForSelection(
+              downtimeChoice.date,
+              downtimeChoice.startTime,
+              downtimeChoice.endTime,
+              downtimeChoice.instructorId,
+              'instructor',
+            )) setDowntimeChoice(null);
+          }}
+          onCancel={() => setDowntimeChoice(null)}
+        >
+          <div className="rounded-md border border-gray-200 p-3 dark:border-slate-700">
+            <label className="block text-sm font-medium text-gray-700 dark:text-slate-200">
+              Downtime reason
+              <input
+                type="text"
+                value={downtimeReason}
+                onChange={(event) => setDowntimeReason(event.target.value)}
+                className="mt-2 w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+                placeholder="Temporary off period"
+              />
+            </label>
+            <div className="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Availability during this period">
               <button
                 type="button"
-                onClick={() => {
-                  openBookingFormForSelection(
-                    downtimeChoice.date,
-                    downtimeChoice.startTime,
-                    downtimeChoice.endTime,
-                    downtimeChoice.instructorId,
-                    'instructor'
-                  );
-                  setDowntimeChoice(null);
-                }}
-                className="w-full rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-left hover:bg-blue-100 transition-colors"
+                onClick={() => void handleCreateInstructorDowntime(false)}
+                disabled={creatingDowntime}
+                title="Off duty: unavailable for lessons and automatic supervision allocation. This does not clock you off or change recorded duty hours."
+                className="min-h-11 min-w-0 rounded-lg bg-gray-900 px-3 py-2 text-sm font-semibold text-white hover:bg-gray-800 disabled:opacity-50 dark:bg-slate-700 dark:hover:bg-slate-600"
               >
-                <span className="block text-sm font-semibold text-blue-900">Create booking</span>
-                <span className="block text-xs text-blue-700 mt-1">Book a student or pilot with this instructor.</span>
+                Off duty
               </button>
-
-              <div className="rounded-md border border-gray-200 p-3">
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Downtime reason
-                </label>
-                <input
-                  type="text"
-                  value={downtimeReason}
-                  onChange={(event) => setDowntimeReason(event.target.value)}
-                  className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  placeholder="Temporary off period"
-                />
-                <div className="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Availability during this period">
-                <button
-                  type="button"
-                  onClick={() => void handleCreateInstructorDowntime(false)}
-                  disabled={creatingDowntime}
-                  title="Off duty: unavailable for lessons and automatic supervision allocation. This does not clock you off or change recorded duty hours."
-                  className="min-h-11 min-w-0 rounded-lg bg-gray-900 px-3 py-2 text-sm font-semibold text-white hover:bg-gray-800 disabled:opacity-50"
-                >
-                  Off duty
+              {canKeepSupervising(downtimeChoice.instructorId, format(downtimeChoice.date, 'yyyy-MM-dd')) && (
+                <button type="button" disabled={creatingDowntime} onClick={() => void handleCreateInstructorDowntime(true)}
+                  title="Bookings during Busy periods require confirmation. You can still supervise within your roster, authorisation and duty limits."
+                  className="min-h-11 min-w-0 rounded-lg bg-cyan-700 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-800 disabled:opacity-50">
+                  Busy
                 </button>
-                {canKeepSupervising(downtimeChoice.instructorId, format(downtimeChoice.date, 'yyyy-MM-dd')) && (
-                  <button type="button" disabled={creatingDowntime} onClick={() => void handleCreateInstructorDowntime(true)}
-                    title="Bookings during Busy periods require confirmation. You can still supervise within your roster, authorisation and duty limits."
-                    className="min-h-11 min-w-0 rounded-lg bg-cyan-700 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-800 disabled:opacity-50">
-                    Busy
-                  </button>
-                )}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex justify-end px-4 py-3 border-t border-gray-200 bg-gray-50">
-              <button
-                type="button"
-                onClick={() => setDowntimeChoice(null)}
-                className="rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 transition-colors"
-              >
-                Cancel
-              </button>
+              )}
             </div>
           </div>
-        </div>
+        </CalendarTimeSlotDialog>
       )}
     </div>
   );
