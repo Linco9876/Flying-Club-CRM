@@ -6,6 +6,8 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { StudentFileLink } from '../Students/StudentFileLink';
 import { SettingsLoadError } from './SettingsLoadError';
+import { loadPagedQuery } from '../../utils/trainingRecordQueries';
+import { logbookCsvCell } from '../../utils/flightLogPerson';
 
 interface AuditDataSettingsProps {
   canEdit: boolean;
@@ -51,7 +53,7 @@ const exportTables: ExportTable[] = [
   { table: 'training_records', label: 'Training records', description: 'Student training records and embedded audit history' },
   { table: 'training_sequence_results', label: 'Training results', description: 'Training criteria/result rows' },
   { table: 'training_courses', label: 'Training courses', description: 'Course and lesson library records' },
-  { table: 'defect_reports', label: 'Defect reports', description: 'Aircraft defect reports' },
+  { table: 'defects', label: 'Defect reports', description: 'Aircraft defect reports' },
   { table: 'maintenance_milestones', label: 'Maintenance milestones', description: 'Aircraft maintenance due items' },
   { table: 'maintenance_completions', label: 'Maintenance completions', description: 'Completed maintenance records' },
   { table: 'maintenance_audit_log', label: 'Maintenance audit', description: 'Maintenance and defect audit events' },
@@ -97,6 +99,9 @@ const sensitiveExportFields: Record<string, string[]> = {
   safety_reports: ['reporter_name', 'reporter_email', 'reporter_phone', 'involved_persons', 'witnesses', 'attachments'],
   invoices: ['billing_address', 'customer_email', 'customer_phone'],
   account_transactions: ['payment_reference', 'external_reference', 'notes'],
+  bookings: ['guest_email', 'guest_phone'],
+  admin_audit_log: ['old_data', 'new_data', 'metadata'],
+  maintenance_audit_log: ['details'],
 };
 
 const sanitizeRowsForExport = (table: string, rows: unknown[]) => {
@@ -123,8 +128,7 @@ const formatDateTime = (date: Date) => date.toLocaleString('en-AU', {
 
 const escapeCsv = (value: unknown) => {
   if (value === null || value === undefined) return '';
-  const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
-  return `"${text.replace(/"/g, '""')}"`;
+  return logbookCsvCell(typeof value === 'object' ? JSON.stringify(value) : value);
 };
 
 const downloadFile = (filename: string, contents: string, type: string) => {
@@ -242,8 +246,8 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
         userName: userMap.get(row.performed_by) || row.performed_by || 'Unknown user',
         userId: row.performed_by || undefined,
         action: row.action || 'MAINTENANCE',
-        resource: row.defect_report_id ? 'Defect report' : row.aircraft_id ? 'Aircraft maintenance' : 'Maintenance',
-        details: row.notes || JSON.stringify({ oldValues: row.old_values, newValues: row.new_values }),
+        resource: row.defect_id ? 'Defect report' : row.aircraft_id ? 'Aircraft maintenance' : 'Maintenance',
+        details: row.details ? (typeof row.details === 'string' ? row.details : JSON.stringify(row.details)) : 'No details recorded',
         source: 'Maintenance',
       }));
 
@@ -374,10 +378,11 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
       const rowCounts: Record<string, number | string> = {};
 
       await Promise.all(exportTables.map(async table => {
-        const { data, error } = await supabase
+        const { data, error } = await loadPagedQuery((from, to) => supabase
           .from(table.table)
           .select('*')
-          .limit(10000);
+          .order('id')
+          .range(from, to));
 
         if (error) {
           results[table.table] = { error: error.message };
@@ -401,7 +406,12 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
         'application/json'
       );
       await recordExportAudit(includeSensitiveData ? 'sensitive' : 'sanitized', rowCounts);
-      toast.success(includeSensitiveData ? 'Private system data export downloaded' : 'Sanitized system data export downloaded');
+      const failedTables = Object.values(rowCounts).filter(count => count === 'error').length;
+      if (failedTables) {
+        toast.error(`Partial export downloaded. ${failedTables} ${failedTables === 1 ? 'table' : 'tables'} failed to export. See the table errors in the file.`);
+      } else {
+        toast.success(includeSensitiveData ? 'Private system data export downloaded' : 'Masked system data export downloaded');
+      }
     } catch (err) {
       console.error('Failed to export system data:', err);
       toast.error('Failed to export system data');
@@ -506,7 +516,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
         <div className="rounded-lg border border-gray-200 bg-white p-4">
           <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Audit events</p>
           <p className="mt-2 text-2xl font-semibold text-gray-900">{auditLog.length}</p>
-          <p className="mt-1 text-xs text-gray-500">from admin audit, maintenance, and training sources</p>
+          <p className="mt-1 text-xs text-gray-500">Recent events from admin audit, maintenance, and training sources</p>
         </div>
         <div className="rounded-lg border border-gray-200 bg-white p-4">
           <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Unavailable tables</p>
@@ -522,8 +532,8 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
         </div>
         <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-4">
           <div className="rounded-lg border border-green-200 bg-green-50 p-4">
-            <h4 className="text-sm font-medium text-gray-900 mb-2">Safer System Data</h4>
-            <p className="text-xs text-gray-600 mb-3">Downloads CRM tables as JSON, redacting contact, emergency, medical and credential fields by default.</p>
+            <h4 className="text-sm font-medium text-gray-900 mb-2">Masked System Data</h4>
+            <p className="text-xs text-gray-600 mb-3">Downloads the listed tables as JSON with selected fields masked. Treat this file as private because it may contain names and free-text notes.</p>
             <button onClick={() => exportSystemJson(false)} disabled={exporting} className="inline-flex items-center gap-2 px-3 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 disabled:opacity-50">
               {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileJson className="h-4 w-4" />}
               JSON
@@ -533,7 +543,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
           <div className="rounded-lg border border-red-200 bg-red-50 p-4">
             <h4 className="text-sm font-medium text-red-950 mb-2 flex items-center gap-2">
               <AlertTriangle className="h-4 w-4" />
-              Complete Private Data
+              Private Data
             </h4>
             <p className="text-xs text-red-800 mb-3">Contains private member, billing, emergency contact, medical and student record data. Use only for controlled admin recovery or legal/accounting export.</p>
             <button onClick={() => setShowSensitiveConfirm(true)} disabled={exporting} className="inline-flex items-center gap-2 px-3 py-2 bg-red-700 text-white rounded-md hover:bg-red-800 disabled:opacity-50">
@@ -657,7 +667,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
 
       <section className="min-w-0 space-y-4">
         <div>
-          <h3 className="text-lg font-medium text-gray-900">Audit Log</h3>
+          <h3 className="text-lg font-medium text-gray-900">Recent Audit Log</h3>
           <p className="text-sm text-gray-500 mt-1">Admin-only audit trail for booking, flight log, billing, training, and member profile edits/deletes.</p>
         </div>
 

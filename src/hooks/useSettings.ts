@@ -1,8 +1,26 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
 import { storePortalTheme } from '../utils/theme';
 import { useLatestEffect } from './useLatestEffect';
+
+const settingsReads = new Map<string, Promise<unknown>>();
+
+function shareSettingsRead<T>(key: string, read: () => PromiseLike<T>): Promise<T> {
+  const pending = settingsReads.get(key);
+  if (pending) return pending as Promise<T>;
+  const request = Promise.resolve(read()).finally(() => {
+    if (settingsReads.get(key) === request) settingsReads.delete(key);
+  });
+  settingsReads.set(key, request);
+  return request;
+}
+
+export function notifyUserPreferencesUpdated(userId: string) {
+  settingsReads.delete(`user_preferences:${userId}`);
+  window.dispatchEvent(new Event('user-preferences-updated'));
+}
 
 export interface OrganisationSettings {
   id: string;
@@ -240,6 +258,8 @@ export const defaultPortalUxSettings: Omit<PortalUxSettings, 'id'> = {
 };
 
 export const usePortalUxSettings = () => {
+  const { user } = useAuth();
+  const readKey = `portal_ux_settings:${user?.id || 'anonymous'}`;
   const [settings, setSettings] = useState<PortalUxSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -248,29 +268,33 @@ export const usePortalUxSettings = () => {
     [settings]
   );
 
+  const readVersion = useRef(0);
   const fetchSettings = async () => {
+    const version = ++readVersion.current;
     try {
-      const { data, error } = await supabase
+      const { data, error } = await shareSettingsRead(readKey, () => supabase
         .from('portal_ux_settings')
         .select('*')
-        .maybeSingle();
+        .maybeSingle());
 
+      if (version !== readVersion.current) return;
       if (error) throw error;
       setSettings(data);
       setError(null);
     } catch (err: any) {
+      if (version !== readVersion.current) return;
       setError(err.message);
     } finally {
-      setLoading(false);
+      if (version === readVersion.current) setLoading(false);
     }
   };
 
-  useEffect(() => {
+  useLatestEffect(() => {
     fetchSettings();
     const handleUpdated = () => fetchSettings();
     window.addEventListener('portal-ux-settings-updated', handleUpdated);
     return () => window.removeEventListener('portal-ux-settings-updated', handleUpdated);
-  }, []);
+  }, [readKey]);
 
   const updateSettings = async (updates: Partial<PortalUxSettings>) => {
     if (error) throw new Error('Portal & UX settings must load successfully before they can be changed.');
@@ -293,8 +317,9 @@ export const usePortalUxSettings = () => {
       throw saveError;
     }
 
-    await fetchSettings();
+    settingsReads.delete(readKey);
     window.dispatchEvent(new Event('portal-ux-settings-updated'));
+    await fetchSettings();
     toast.success('Portal & UX settings saved');
   };
 
@@ -308,29 +333,35 @@ export const usePortalUxSettings = () => {
 };
 
 export const useOrganisationSettings = () => {
+  const { user } = useAuth();
+  const readKey = `organisation_settings:${user?.id || 'anonymous'}`;
   const [settings, setSettings] = useState<OrganisationSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const readVersion = useRef(0);
   const fetchSettings = async () => {
+    const version = ++readVersion.current;
     try {
-      const { data, error } = await supabase
+      const { data, error } = await shareSettingsRead(readKey, () => supabase
         .from('organisation_settings')
         .select('*')
-        .maybeSingle();
+        .maybeSingle());
 
+      if (version !== readVersion.current) return;
       if (error) throw error;
       setSettings(data);
       setError(null);
     } catch (err: any) {
+      if (version !== readVersion.current) return;
       setError(err.message);
       toast.error('Failed to load organisation settings');
     } finally {
-      setLoading(false);
+      if (version === readVersion.current) setLoading(false);
     }
   };
 
-  useEffect(() => {
+  useLatestEffect(() => {
     fetchSettings();
 
     const handleSettingsUpdated = () => {
@@ -341,7 +372,7 @@ export const useOrganisationSettings = () => {
     return () => {
       window.removeEventListener('organisation-settings-updated', handleSettingsUpdated);
     };
-  }, []);
+  }, [readKey]);
 
   const uploadLogo = async (file: File): Promise<string | null> => {
     const extensionsByMimeType: Record<string, string> = {
@@ -406,8 +437,9 @@ export const useOrganisationSettings = () => {
 
       if (error) throw error;
 
-      await fetchSettings();
+      settingsReads.delete(readKey);
       window.dispatchEvent(new Event('organisation-settings-updated'));
+      await fetchSettings();
       toast.success('Organisation settings saved');
     } catch (err: any) {
       const message = err instanceof Error ? err.message : '';
@@ -422,34 +454,40 @@ export const useOrganisationSettings = () => {
 };
 
 export const useCalendarSettings = () => {
+  const { user } = useAuth();
+  const readKey = `calendar_settings:${user?.id || 'anonymous'}`;
   const [settings, setSettings] = useState<CalendarSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const readVersion = useRef(0);
   const fetchSettings = async () => {
+    const version = ++readVersion.current;
     try {
-      const { data, error } = await supabase
+      const { data, error } = await shareSettingsRead(readKey, () => supabase
         .from('calendar_settings')
         .select('*')
-        .maybeSingle();
+        .maybeSingle());
 
+      if (version !== readVersion.current) return;
       if (error) throw error;
       setSettings(data);
       setError(null);
     } catch (err: any) {
+      if (version !== readVersion.current) return;
       setError(err.message);
       toast.error('Failed to load calendar settings');
     } finally {
-      setLoading(false);
+      if (version === readVersion.current) setLoading(false);
     }
   };
 
-  useEffect(() => {
+  useLatestEffect(() => {
     fetchSettings();
     const handleUpdated = () => fetchSettings();
     window.addEventListener('calendar-settings-updated', handleUpdated);
     return () => window.removeEventListener('calendar-settings-updated', handleUpdated);
-  }, []);
+  }, [readKey]);
 
   const updateSettings = async (updates: Partial<CalendarSettings>) => {
     if (error) throw new Error('Calendar settings must load successfully before they can be changed.');
@@ -479,8 +517,9 @@ export const useCalendarSettings = () => {
 
       if (error) throw error;
 
-      await fetchSettings();
+      settingsReads.delete(readKey);
       window.dispatchEvent(new Event('calendar-settings-updated'));
+      await fetchSettings();
       toast.success('Calendar settings updated successfully');
     } catch (err: any) {
       toast.error('Failed to update calendar settings');
@@ -515,6 +554,7 @@ export const useCalendarSettings = () => {
 
       if (error) throw error;
 
+      settingsReads.delete(readKey);
       setSettings(prev => prev ? { ...prev, ...updates } : { id: '', ...payload } as CalendarSettings);
     } catch (_err: any) {
       // silent
@@ -756,7 +796,9 @@ export const useUserPreferences = (userId: string) => {
     };
   };
 
+  const readVersion = useRef(0);
   const fetchPreferences = async (background = false) => {
+    const version = ++readVersion.current;
     if (!userId) {
       setPreferences(null);
       setLoading(false);
@@ -765,45 +807,41 @@ export const useUserPreferences = (userId: string) => {
 
     try {
       if (!background) setLoading(true);
-      const { data, error } = await supabase
-        .from('user_preferences')
-        .select('*')
-        .eq('user_id', userId)
-        .maybeSingle();
+      const normalizedPreferences = await shareSettingsRead(`user_preferences:${userId}`, async () => {
+        const { data, error } = await supabase
+          .from('user_preferences')
+          .select('*')
+          .eq('user_id', userId)
+          .maybeSingle();
 
-      if (error) throw error;
+        if (error) throw error;
+        if (data) return normalizePreferences(data);
 
-      if (!data) {
-        const defaultPreferences = defaultUserPreferences(userId);
-
+        // A first visit can mount multiple preference readers at once.
         const { data: newData, error: insertError } = await supabase
           .from('user_preferences')
-          .upsert(defaultPreferences, { onConflict: 'user_id' })
+          .upsert(defaultUserPreferences(userId), { onConflict: 'user_id' })
           .select()
           .single();
-
         if (insertError) throw insertError;
-        const normalizedPreferences = normalizePreferences(newData);
-        setPreferences(normalizedPreferences);
-        storePortalTheme(normalizedPreferences.theme, userId);
-      } else {
-        const normalizedPreferences = normalizePreferences(data);
-        setPreferences(normalizedPreferences);
-        storePortalTheme(normalizedPreferences.theme, userId);
-      }
+        return normalizePreferences(newData);
+      });
+      if (version !== readVersion.current) return;
+      setPreferences(normalizedPreferences);
+      storePortalTheme(normalizedPreferences.theme, userId);
       setError(null);
     } catch (err: any) {
+      if (version !== readVersion.current) return;
       setError(err.message);
       toast.error('Failed to load user preferences');
     } finally {
-      setLoading(false);
+      if (version === readVersion.current) setLoading(false);
     }
   };
 
   useLatestEffect(() => {
-    if (userId) {
-      fetchPreferences();
-    }
+    void fetchPreferences();
+    return () => { readVersion.current++; };
   }, [userId]);
 
   useLatestEffect(() => {
@@ -842,8 +880,8 @@ export const useUserPreferences = (userId: string) => {
       if (error) throw error;
 
       storePortalTheme(nextPreferences.theme, userId);
+      notifyUserPreferencesUpdated(userId);
       await fetchPreferences();
-      window.dispatchEvent(new Event('user-preferences-updated'));
       toast.success('Preferences updated successfully');
     } catch (err: any) {
       console.error('Failed to update preferences:', err);
@@ -862,7 +900,7 @@ export const useUserPreferences = (userId: string) => {
       });
       if (error) throw error;
       setPreferences(normalizePreferences(data));
-      window.dispatchEvent(new Event('user-preferences-updated'));
+      notifyUserPreferencesUpdated(userId);
       return;
     }
 
@@ -889,7 +927,7 @@ export const useUserPreferences = (userId: string) => {
     const normalizedPreferences = normalizePreferences(nextPreferences);
     setPreferences(normalizedPreferences);
     storePortalTheme(normalizedPreferences.theme, userId);
-    window.dispatchEvent(new Event('user-preferences-updated'));
+    notifyUserPreferencesUpdated(userId);
   };
 
   return {

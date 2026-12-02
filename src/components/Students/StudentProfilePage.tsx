@@ -1859,7 +1859,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
   const medicalNoticeKey = medicalReminderKey(medicalAssessment.record?.medical_type || student.medicalType);
 
   const complianceItems = [
-    { label: 'Pilot status', value: isPilot ? 'Pilot - solo hire permitted' : 'Student - instructor/approval required', warn: !isPilot },
+    { label: 'Pilot status', value: isPilot ? 'Pilot' : 'Student - instructor approval required', warn: !isPilot },
     { label: 'RAAus membership', value: student.licenceExpiry?.toLocaleDateString() || 'Not recorded', warn: isExpiryNear(student.licenceExpiry) },
     {
       label: 'Medical',

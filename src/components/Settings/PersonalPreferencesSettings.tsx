@@ -97,10 +97,7 @@ type AccountLicence = Pick<Licence,
 interface PendingLicenceDraft {
   localId: string;
   type: string;
-  licenceNumber: string;
   dateObtained: string;
-  expiryDate: string;
-  issuingAuthority: string;
   proofFile: File | null;
 }
 
@@ -171,10 +168,7 @@ const createPendingEndorsement = (type = ''): PendingEndorsementDraft => ({
 const createPendingLicence = (type = ''): PendingLicenceDraft => ({
   localId: createLocalId(),
   type,
-  licenceNumber: '',
   dateObtained: '',
-  expiryDate: '',
-  issuingAuthority: '',
   proofFile: null,
 });
 
@@ -815,17 +809,9 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
         throw new Error('Licence is already recorded');
       }
       recordedLicenceTypes.add(normalisedType);
-      if (!licence.licenceNumber.trim()) {
-        toast.error(`Add the licence number for ${licence.type.trim()}`);
-        throw new Error('Licence number is required');
-      }
       if (!licence.dateObtained) {
         toast.error(`Add the issue date for ${licence.type.trim()}`);
         throw new Error('Licence issue date is required');
-      }
-      if (licence.expiryDate && licence.expiryDate < licence.dateObtained) {
-        toast.error(`The expiry date for ${licence.type.trim()} cannot be before its issue date`);
-        throw new Error('Licence dates are invalid');
       }
       if (!licence.proofFile) {
         toast.error(`Upload proof for ${licence.type.trim()} before saving`);
@@ -928,10 +914,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
           .insert({
             student_id: user.id,
             type: licence.type.trim(),
-            licence_number: licence.licenceNumber.trim(),
             date_obtained: licence.dateObtained,
-            expiry_date: licence.expiryDate || null,
-            issuing_authority: licence.issuingAuthority.trim() || null,
             instructor_id: null,
             source_course_id: null,
             is_active: false,
@@ -1409,7 +1392,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <label className="block">
                           <span className="mb-2 block text-sm font-medium text-gray-700">Licence</span>
                           <SearchableSelect value={licence.type} onChange={event => updatePendingLicence(licence.localId, 'type', event.target.value)} disabled={!canEdit} className={inputClass}>
@@ -1418,20 +1401,8 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
                           </SearchableSelect>
                         </label>
                         <label className="block">
-                          <span className="mb-2 block text-sm font-medium text-gray-700">Licence number</span>
-                          <input value={licence.licenceNumber} onChange={event => updatePendingLicence(licence.localId, 'licenceNumber', event.target.value)} disabled={!canEdit} className={inputClass} />
-                        </label>
-                        <label className="block">
-                          <span className="mb-2 block text-sm font-medium text-gray-700">Issuing authority</span>
-                          <input value={licence.issuingAuthority} onChange={event => updatePendingLicence(licence.localId, 'issuingAuthority', event.target.value)} disabled={!canEdit} placeholder="RAAus or CASA" className={inputClass} />
-                        </label>
-                        <label className="block">
                           <span className="mb-2 block text-sm font-medium text-gray-700">Issue date</span>
                           <input type="date" value={licence.dateObtained} onChange={event => updatePendingLicence(licence.localId, 'dateObtained', event.target.value)} disabled={!canEdit} className={inputClass} />
-                        </label>
-                        <label className="block">
-                          <span className="mb-2 block text-sm font-medium text-gray-700">Expiry date</span>
-                          <input type="date" value={licence.expiryDate} onChange={event => updatePendingLicence(licence.localId, 'expiryDate', event.target.value)} disabled={!canEdit} className={inputClass} />
                         </label>
                       </div>
 

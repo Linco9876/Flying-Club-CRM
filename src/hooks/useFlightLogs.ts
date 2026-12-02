@@ -179,15 +179,17 @@ const getSupabaseFunctionErrorMessage = async (error: unknown, fallback: string)
 
 interface UseFlightLogsOptions {
   participateInPageLoad?: boolean;
+  loadList?: boolean;
 }
 
 export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
   const { user: currentUser } = useAuth();
   const { capabilities: financialProviders } = useFinancialProviders();
   const financialCaptureEnabled = shouldCaptureFlightFinancialDetails(financialProviders);
+  const loadList = options?.loadList ?? true;
   const participateInPageLoad = options?.participateInPageLoad ?? true;
   const [flightLogs, setFlightLogs] = useState<FlightLog[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(loadList);
   usePageLoadState(
     participateInPageLoad && loading,
     'Loading flight logs',
@@ -197,6 +199,10 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
 
   const fetchVersion = useRef(0);
   const fetchFlightLogs = async () => {
+    if (!loadList) {
+      setLoading(false);
+      return;
+    }
     const version = ++fetchVersion.current;
     try {
       setLoading(true);
@@ -275,7 +281,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
   useLatestEffect(() => {
     fetchFlightLogs();
     return () => { fetchVersion.current++; };
-  }, [userId]);
+  }, [loadList, userId]);
 
   const buildDeleteImpact = async (id: string): Promise<FlightLogDeleteImpact> => {
     const { data: log, error: logError } = await supabase

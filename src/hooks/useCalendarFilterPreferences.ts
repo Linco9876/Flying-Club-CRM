@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
 import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
+import { notifyUserPreferencesUpdated } from './useSettings';
 import { readCalendarFilters, type CalendarFilters } from '../utils/calendarFilterPreferences';
 
 // Serialise writes across calendar mounts so rapid changes cannot arrive out of order.
@@ -41,7 +42,7 @@ export function useCalendarFilterPreferences({ userId, kiosk, preferences, loadi
       if (session?.user.id !== userId) return;
       const { error } = await supabase.rpc('merge_my_preferences', { p_preferences: { [key]: state.filters } });
       if (error) throw error;
-      window.dispatchEvent(new Event('user-preferences-updated'));
+      notifyUserPreferencesUpdated(userId);
     }).catch(error => {
       console.error('Failed to save calendar filters:', error);
       toast.error('Calendar filters could not be saved. Please try changing the filter again.');

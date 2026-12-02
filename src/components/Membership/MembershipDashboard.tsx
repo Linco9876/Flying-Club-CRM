@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { OrganisationDocumentLibrary } from './OrganisationDocumentLibrary';
 import { MembershipApplicationApprovalCard } from './MembershipApplicationApprovalCard';
 import { ManualMembershipInvoiceButton } from './ManualMembershipInvoiceButton';
@@ -1878,8 +1879,18 @@ export const MembershipDashboard: React.FC = () => {
   const membershipApi = useMembership();
   const [tab, setTab] = useState<MembershipTab>(() => membershipApi.isAdmin ? 'dashboard' : 'mine');
   const [registerFocus, setRegisterFocus] = useState<MembershipRegisterFocus>('current');
-  if (membershipApi.loading) return <div className="flex min-h-[50vh] items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-blue-700" /></div>;
-  if (membershipApi.error) return <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-red-800"><AlertTriangle className="mb-2 h-5 w-5" />{membershipApi.error}</div>;
+  if (membershipApi.loading) return <PortalSectionLoader message="Loading club membership" detail="Checking membership records and applications." />;
+  if (membershipApi.error) {
+    return (
+      <div className="m-3 rounded-2xl border border-red-200 bg-red-50 p-5 text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100 sm:m-6" role="alert">
+        <h1 className="flex items-center gap-2 text-lg font-bold"><AlertTriangle className="h-5 w-5 shrink-0" />Membership records could not be loaded</h1>
+        <p className="mt-2 text-sm">{membershipApi.error}</p>
+        <button type="button" onClick={() => void membershipApi.refetch()} className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg bg-red-800 px-4 text-sm font-semibold text-white hover:bg-red-900">
+          <RefreshCw className="h-4 w-4" />Retry
+        </button>
+      </div>
+    );
+  }
   const pendingCount = membershipApi.applications.filter(item => item.status === 'pending').length
     + membershipApi.changeRequests.filter(item => ['pending', 'needs_review'].includes(item.status)).length;
   const tabs = membershipApi.isAdmin

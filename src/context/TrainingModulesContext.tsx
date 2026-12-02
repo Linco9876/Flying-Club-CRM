@@ -1,15 +1,15 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
 import { LessonStudyAsset, TrainingExam, TrainingLesson, TrainingModule, TrainingResource } from '../types';
 import { useAuth } from './AuthContext';
-import { useLatestEffect } from '../hooks/useLatestEffect';
 
 type TrainingModulesContextValue = {
   modules: TrainingModule[];
   loading: boolean;
   error: string | null;
   refetch: () => Promise<void>;
+  ensureLoaded: () => void;
   addModule: (module: TrainingModule) => Promise<TrainingModule>;
   createBlankModule: () => Promise<TrainingModule>;
   duplicateModule: (moduleId: string, overrides?: Partial<TrainingModule>) => Promise<TrainingModule | null>;
@@ -233,27 +233,41 @@ function lessonToDbRow(lesson: TrainingLesson, courseId: string, sortOrder: numb
 // ---- Provider ---------------------------------------------------------------
 
 export const TrainingModulesProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, isLoading: authLoading } = useAuth();
+  const { user } = useAuth();
+  const userId = user?.id;
+  const activeUser = useRef(userId);
+  const requestedUser = useRef<string>();
+  const [resultOwner, setResultOwner] = useState<string>();
+  const requestVersion = useRef(0);
   const [modules, setModules] = useState<TrainingModule[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  useLayoutEffect(() => {
+    if (activeUser.current === userId) return;
+    activeUser.current = userId;
+    requestVersion.current++;
+    requestedUser.current = undefined;
+    setResultOwner(undefined);
+    setModules([]);
+    setError(null);
+  }, [userId]);
+
   const fetchModules = useCallback(async () => {
+    if (!userId || activeUser.current !== userId) return;
+    const version = ++requestVersion.current;
+    requestedUser.current = userId;
     try {
       setLoading(true);
-      const { data: courses, error: coursesErr } = await supabase
-        .from('training_courses')
-        .select('*')
-        .order('last_updated', { ascending: false });
-
-      if (coursesErr) throw coursesErr;
-
-      const { data: lessons, error: lessonsErr } = await supabase
-        .from('training_lessons')
-        .select('*')
-        .order('sort_order', { ascending: true });
-
-      if (lessonsErr) throw lessonsErr;
+      const [coursesResult, lessonsResult] = await Promise.all([
+        supabase.from('training_courses').select('*').order('last_updated', { ascending: false }),
+        supabase.from('training_lessons').select('*').order('sort_order', { ascending: true }),
+      ]);
+      if (version !== requestVersion.current) return;
+      if (coursesResult.error) throw coursesResult.error;
+      if (lessonsResult.error) throw lessonsResult.error;
+      const { data: courses } = coursesResult;
+      const { data: lessons } = lessonsResult;
 
       const lessonsByCourse: Record<string, TrainingLesson[]> = {};
       for (const row of lessons ?? []) {
@@ -268,25 +282,22 @@ export const TrainingModulesProvider: React.FC<{ children: React.ReactNode }> = 
       setModules(mapped);
       setError(null);
     } catch (err) {
+      if (version !== requestVersion.current) return;
       console.error('Error fetching training courses:', err);
       setModules([]);
       setError(err instanceof Error ? err.message : 'Training courses could not be loaded');
       toast.error('Failed to load training courses');
     } finally {
-      setLoading(false);
+      if (version === requestVersion.current) {
+        setResultOwner(userId);
+        setLoading(false);
+      }
     }
-  }, []);
+  }, [userId]);
 
-  useLatestEffect(() => {
-    if (authLoading) return;
-    if (!user) {
-      setModules([]);
-      setLoading(false);
-      setError(null);
-      return;
-    }
-    fetchModules();
-  }, [authLoading, fetchModules, user?.id]);
+  const ensureLoaded = useCallback(() => {
+    if (userId && requestedUser.current !== userId) void fetchModules();
+  }, [fetchModules, userId]);
 
   const addModule = useCallback(async (module: TrainingModule): Promise<TrainingModule> => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -533,15 +544,31 @@ export const TrainingModulesProvider: React.FC<{ children: React.ReactNode }> = 
   }, []);
 
   const value = useMemo(
-    () => ({ modules, loading, error, refetch: fetchModules, addModule, createBlankModule, duplicateModule, updateModule, reorderLessons, deleteModule }),
-    [modules, loading, error, fetchModules, addModule, createBlankModule, duplicateModule, updateModule, reorderLessons, deleteModule]
+    () => ({
+      modules: resultOwner === userId ? modules : [],
+      loading: Boolean(userId) && (loading || resultOwner !== userId),
+      error: resultOwner === userId ? error : null,
+      refetch: fetchModules,
+      ensureLoaded,
+      addModule,
+      createBlankModule,
+      duplicateModule,
+      updateModule,
+      reorderLessons,
+      deleteModule,
+    }),
+    [modules, loading, error, resultOwner, userId, fetchModules, ensureLoaded, addModule, createBlankModule, duplicateModule, updateModule, reorderLessons, deleteModule]
   );
 
   return <TrainingModulesContext.Provider value={value}>{children}</TrainingModulesContext.Provider>;
 };
 
-export const useTrainingModules = () => {
+export const useTrainingModules = (enabled = true) => {
   const context = useContext(TrainingModulesContext);
+  const ensureLoaded = context?.ensureLoaded;
+  useEffect(() => {
+    if (enabled) ensureLoaded?.();
+  }, [enabled, ensureLoaded]);
   if (!context) {
     throw new Error('useTrainingModules must be used within a TrainingModulesProvider');
   }

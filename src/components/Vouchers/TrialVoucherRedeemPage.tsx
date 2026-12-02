@@ -500,22 +500,27 @@ export const TrialVoucherRedeemPage: React.FC = () => {
           </section>
 
           <section className="rounded-3xl bg-white p-5 text-slate-950 shadow-2xl sm:p-6">
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <input
-                value={code}
-                onChange={event => setCode(event.target.value.toUpperCase())}
-                placeholder="BFC-XXXX-XXXX-XXXX"
-                className="min-w-0 flex-1 rounded-xl border border-slate-300 px-4 py-3 font-mono text-lg outline-none focus:ring-2 focus:ring-blue-500"
-              />
+            <form className="flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={event => { event.preventDefault(); void verifyVoucher(); }}>
+              <label className="min-w-0 flex-1">
+                <span className="mb-1.5 block text-sm font-semibold">Voucher code</span>
+                <input
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  value={code}
+                  onChange={event => setCode(event.target.value.toUpperCase())}
+                  placeholder="BFC-XXXX-XXXX-XXXX"
+                  className="w-full rounded-xl border border-slate-300 px-4 py-3 font-mono text-lg outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </label>
               <button
-                onClick={() => verifyVoucher()}
+                type="submit"
                 disabled={loading}
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
               >
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ticket className="h-4 w-4" />}
                 Verify
               </button>
-            </div>
+            </form>
 
             {voucher && (
               <div className="mt-6 space-y-5">
@@ -541,9 +546,18 @@ export const TrialVoucherRedeemPage: React.FC = () => {
 
                 {!redeemed && voucher.status === 'issued' ? (
                   <div className="grid gap-3">
-                    <input value={form.fullName} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} placeholder="Full name" className="rounded-xl border border-slate-300 px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
-                    <input type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} placeholder="Email" className="rounded-xl border border-slate-300 px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
-                    <input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} placeholder="Phone" className="rounded-xl border border-slate-300 px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
+                    <label className="space-y-1.5">
+                      <span className="block text-sm font-semibold">Full name</span>
+                      <input autoComplete="name" value={form.fullName} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
+                    </label>
+                    <label className="space-y-1.5">
+                      <span className="block text-sm font-semibold">Email</span>
+                      <input type="email" autoComplete="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
+                    </label>
+                    <label className="space-y-1.5">
+                      <span className="block text-sm font-semibold">Phone</span>
+                      <input type="tel" autoComplete="tel" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
+                    </label>
                     <button onClick={redeemVoucher} disabled={loading} className="rounded-xl bg-slate-950 px-5 py-3 font-semibold text-white hover:bg-slate-800 disabled:opacity-60">
                       Continue
                     </button>

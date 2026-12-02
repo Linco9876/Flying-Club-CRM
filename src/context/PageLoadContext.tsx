@@ -30,17 +30,11 @@ export const usePageLoadState = (loading: boolean, message?: string, detail?: st
 export const PageLoadGate: React.FC<{
   children: React.ReactNode;
   routeKey: string;
-}> = ({ children, routeKey }) => {
-  const [entries, setEntries] = useState<Map<symbol, PageLoadEntry>>(() => new Map());
-  const [initialising, setInitialising] = useState(true);
-  const [showOverlay, setShowOverlay] = useState(false);
+}> = ({ children, routeKey }) => <PageLoadBoundary key={routeKey}>{children}</PageLoadBoundary>;
 
-  useEffect(() => {
-    setInitialising(true);
-    setEntries(new Map());
-    const timer = window.setTimeout(() => setInitialising(false), 180);
-    return () => window.clearTimeout(timer);
-  }, [routeKey]);
+const PageLoadBoundary: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [entries, setEntries] = useState<Map<symbol, PageLoadEntry>>(() => new Map());
+  const [showOverlay, setShowOverlay] = useState(false);
 
   const setPageLoadEntry = useCallback((id: symbol, entry: PageLoadEntry | null) => {
     setEntries(current => {
@@ -59,7 +53,7 @@ export const PageLoadGate: React.FC<{
     [entries]
   );
   const primaryEntry = loadingEntries[loadingEntries.length - 1];
-  const isLoading = initialising || loadingEntries.length > 0;
+  const isLoading = loadingEntries.length > 0;
   const contextValue = useMemo(() => ({ setPageLoadEntry }), [setPageLoadEntry]);
 
   useEffect(() => {
@@ -75,14 +69,16 @@ export const PageLoadGate: React.FC<{
     return () => window.clearTimeout(timer);
   }, [isLoading]);
 
+  const overlayVisible = isLoading && showOverlay;
+
   return (
     <PageLoadContext.Provider value={contextValue}>
       <div className="relative min-h-[22rem]">
-        <div className={showOverlay ? 'pointer-events-none opacity-0' : 'opacity-100 transition-opacity duration-150'}>
+        <div className={overlayVisible ? 'invisible' : undefined}>
           {children}
         </div>
-        {showOverlay && (
-          <div className="fixed inset-0 z-[120] bg-gray-50/95 dark:bg-[#0f1117]/95">
+        {overlayVisible && (
+          <div className="absolute inset-0 z-30 bg-gray-50 dark:bg-[#0f1117]">
             <PortalSectionLoader
               message={primaryEntry?.message || 'Loading this page'}
               detail={primaryEntry?.detail || 'Preparing the latest club information before opening the page...'}

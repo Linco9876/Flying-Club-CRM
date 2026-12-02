@@ -24,14 +24,21 @@ const isUnder18 = (dateOfBirth?: Date) => {
 
 export const StudentAcknowledgementModal: React.FC = () => {
   const { user } = useAuth();
-  const { modules } = useTrainingModules();
-  const { trainingRecords, loading, updateTrainingRecord } = useTrainingRecords();
+  const eligible = user && (user.role === 'student' || user.role === 'pilot' || user.roles?.some(role => role === 'student' || role === 'pilot'));
+  return eligible ? <StudentAcknowledgementContent key={user.id} /> : null;
+};
+
+const StudentAcknowledgementContent: React.FC = () => {
+  const { user } = useAuth();
+  const { trainingRecords, loading, updateTrainingRecord } = useTrainingRecords(user?.id, { pendingAcknowledgementOnly: true });
   const {
     enrolments,
     loading: enrolmentsLoading,
     signCourseDeclaration,
   } = useStudentCourseEnrolments(user?.id);
-  const { settings } = useTrainingSettings();
+  const needsCourseDetails = trainingRecords.length > 0 || enrolments.some(enrolment => enrolment.status === 'active');
+  const { modules, loading: coursesLoading } = useTrainingModules(needsCourseDetails);
+  const { settings, loading: settingsLoading } = useTrainingSettings();
   const [dismissed, setDismissed] = useState(false);
   const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
   const [acknowledgingAll, setAcknowledgingAll] = useState(false);
@@ -39,10 +46,8 @@ export const StudentAcknowledgementModal: React.FC = () => {
   const [declarationSignatureName, setDeclarationSignatureName] = useState('');
   const [declarationMemberNumber, setDeclarationMemberNumber] = useState('');
 
-  const isStudentLike = Boolean(user && (user.role === 'student' || user.role === 'pilot' || user.roles?.some(role => role === 'student' || role === 'pilot')));
-
   const pendingRecords = useMemo(() => {
-    if (!user || !isStudentLike) return [];
+    if (!user) return [];
     return trainingRecords
       .filter(record => {
         if (record.flightReviewRecordId || record.studentId !== user.id || record.status !== 'submitted' || record.studentAck) return false;
@@ -51,10 +56,10 @@ export const StudentAcknowledgementModal: React.FC = () => {
         return Boolean(course?.requiresStudentAcknowledgement);
       })
       .sort((a, b) => (b.bookingStartTime || b.date).getTime() - (a.bookingStartTime || a.date).getTime());
-  }, [isStudentLike, modules, settings.forceStudentAcknowledgementForAllCourses, trainingRecords, user]);
+  }, [modules, settings.forceStudentAcknowledgementForAllCourses, trainingRecords, user]);
 
   const pendingDeclarations = useMemo(() => {
-    if (!user || !isStudentLike) return [];
+    if (!user) return [];
     return enrolments
       .filter(enrolment => enrolment.studentId === user.id && enrolment.status === 'active')
       .map(enrolment => {
@@ -73,7 +78,7 @@ export const StudentAcknowledgementModal: React.FC = () => {
       })
       .filter((item): item is { enrolment: typeof enrolments[number]; course: TrainingModule; guardianRequired: boolean; needsStudentSignature: boolean; needsGuardianSignature: boolean } => Boolean(item))
       .sort((a, b) => a.course.title.localeCompare(b.course.title));
-  }, [enrolments, isStudentLike, modules, user]);
+  }, [enrolments, modules, user]);
 
   const activeDeclaration = pendingDeclarations[0];
 
@@ -154,7 +159,7 @@ export const StudentAcknowledgementModal: React.FC = () => {
     }
   };
 
-  if (!isStudentLike || loading || enrolmentsLoading || dismissed || (pendingDeclarations.length === 0 && pendingRecords.length === 0)) {
+  if (!user || loading || enrolmentsLoading || (needsCourseDetails && (coursesLoading || settingsLoading)) || dismissed || (pendingDeclarations.length === 0 && pendingRecords.length === 0)) {
     return null;
   }
 
