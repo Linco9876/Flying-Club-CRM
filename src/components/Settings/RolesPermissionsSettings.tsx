@@ -74,7 +74,7 @@ const getPermissionScope = (role: UserRole, action: Action): Resource | undefine
 
 export const RolesPermissionsSettings: React.FC<RolesPermissionsSettingsProps> = ({ canEdit }) => {
   const { user: currentUser } = useAuth();
-  const { users, loading, error, addRole, removeRole, updateUser, refetch } = useUsers();
+  const { users, loading, error, setUserRoles, refetch } = useUsers();
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -132,23 +132,7 @@ export const RolesPermissionsSettings: React.FC<RolesPermissionsSettingsProps> =
     try {
       setUpdatingUserId(userId);
 
-      if (role === 'senior_instructor' && isChecked && !targetRoles.includes('instructor')) {
-        await addRole(userId, 'instructor');
-      }
-
-      if (role === 'cfi' && isChecked && !targetRoles.includes('instructor')) {
-        await addRole(userId, 'instructor');
-      }
-
-      if (role === 'senior_instructor') {
-        await updateUser(userId, { isSeniorInstructor: isChecked });
-      }
-
-      if (isChecked) {
-        await addRole(userId, role);
-      } else {
-        await removeRole(userId, role);
-      }
+      await setUserRoles(userId, nextRoles);
     } catch (err) {
       console.error('Error changing user role:', err);
       await refetch();
