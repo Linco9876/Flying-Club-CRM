@@ -25,6 +25,7 @@ export const FinancialProviderProvider: React.FC<{ children: React.ReactNode }> 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef<Promise<void> | null>(null);
+  const requested = useRef(false);
 
   const refresh = useCallback((): Promise<void> => {
     if (inFlight.current) return inFlight.current;
@@ -47,8 +48,13 @@ export const FinancialProviderProvider: React.FC<{ children: React.ReactNode }> 
     return pending;
   }, []);
 
-  useEffect(() => {
+  const ensureLoaded = useCallback(() => {
+    if (requested.current) return;
+    requested.current = true;
     void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
     const handleRefresh = () => void refresh();
     window.addEventListener(FINANCIAL_PROVIDER_REFRESH_EVENT, handleRefresh);
     return () => {
@@ -71,8 +77,8 @@ export const FinancialProviderProvider: React.FC<{ children: React.ReactNode }> 
   }, [error, loading, refresh]);
 
   const value = useMemo(
-    () => ({ capabilities, loading, error, refresh }),
-    [capabilities, error, loading, refresh],
+    () => ({ capabilities, loading, error, refresh, ensureLoaded }),
+    [capabilities, error, loading, refresh, ensureLoaded],
   );
 
   return (

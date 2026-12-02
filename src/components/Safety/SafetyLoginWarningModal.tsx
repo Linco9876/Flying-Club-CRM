@@ -29,10 +29,16 @@ const isDismissedForSession = (storageKey: string) => {
 
 export const SafetyLoginWarningModal: React.FC = () => {
   const { user } = useAuth();
+  if (!user || isDismissedForSession(`safety-login-warning-reminder-choices:${user.id}`)) return null;
+  return <SafetyLoginWarningCheck key={user.id} />;
+};
+
+const SafetyLoginWarningCheck: React.FC = () => {
+  const { user } = useAuth();
   const reminders = useCredentialReminders(user?.id);
   const [savingKey, setSavingKey] = React.useState<string | null>(null);
   const navigate = useNavigate();
-  const { students, loading: studentsLoading, error: studentsError } = useStudents();
+  const { students, loading: studentsLoading, error: studentsError } = useStudents({ scopeStudentId: user?.id, participateInPageLoad: false });
   const { flightLogs, loading: flightLogsLoading, error: flightLogsError } = useFlightLogs(user?.id);
   const {
     baselines: logbookBaselines,

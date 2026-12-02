@@ -97,7 +97,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   flightLogId,
 }) => {
   const keyboardDialog = useKeyboardDialog();
-  const { createFlightLog, updateFlightLog, checkTachOverlap } = useFlightLogs();
+  const { createFlightLog, updateFlightLog, checkTachOverlap } = useFlightLogs(undefined, { loadList: false });
   const { user: currentUser } = useAuth();
   const [chargeSplit, setChargeSplit] = useState<FlightChargeSplit | null>(null);
   const {

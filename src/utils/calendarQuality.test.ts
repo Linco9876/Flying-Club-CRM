@@ -34,7 +34,7 @@ test('calendar overlays and view controls expose complete keyboard semantics', (
   assert.match(calendar, /filteredListBookings\.length === 1 \? 'matches' : 'match'/);
   assert.match(calendar, /viewMode === 'list'\s*\? parseCalendarDateParam\(listStartDate\)/);
   assert.match(calendar, /refetch: refetchAvailability/);
-  assert.match(calendar, /Promise\.all\(\[\s*onRefresh\?\.\(\),\s*refetchAvailability\(\)/);
+  assert.match(calendar, /Promise\.all\(\[\s*onRefresh\?\.\(\{ silent: true \}\),\s*refetchAvailability\(\)/);
   assert.match(calendar, /onDayClick=\{\(date\) => \{\s*setCurrentDate\(date\);\s*handleViewModeChange\('day', date\)/);
   assert.match(calendar, /if \(focusDate\) next\.set\('date', format\(focusDate, 'yyyy-MM-dd'\)\)/);
   assert.match(bookingForm, /aria-label="Close booking form"/);

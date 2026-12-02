@@ -17,7 +17,6 @@ import { Header } from './components/Layout/Header';
 import { Sidebar } from './components/Layout/Sidebar';
 import { AppErrorBoundary } from './components/Layout/AppErrorBoundary';
 import { PortalSectionLoader } from './components/Layout/PortalSectionLoader';
-import { MemberWelcomePage } from './components/Auth/MemberWelcomePage';
 import { LoginForm } from './components/Auth/LoginForm';
 import { format } from 'date-fns';
 import { usePortalUxSettings, useUserPreferences } from './hooks/useSettings';
@@ -26,7 +25,6 @@ import { KioskLoginForm } from './components/Kiosk/KioskLoginForm';
 import { KioskCalendarShell } from './components/Kiosk/KioskCalendarShell';
 import { supabase } from './lib/supabase';
 import { getSupabaseFunctionErrorMessage } from './lib/supabaseFunctionErrors';
-import { Plane } from 'lucide-react';
 import { MfaGate } from './components/Auth/MfaSecurity';
 import { FinancialProviderProvider } from './context/FinancialProviderContext';
 import { StudentProfileSkeleton } from './components/Students/StudentProfileSkeleton';
@@ -36,6 +34,7 @@ import { PwaNotificationPermissionPrompt } from './components/Layout/PwaNotifica
 import { openOutstandingRecordPopup, OUTSTANDING_RECORD_POPUP_EVENT, type OutstandingRecordPopupRequest } from './utils/outstandingRecordPopup';
 import type { RecurringBookingEditScope } from './utils/recurringBookingEdits';
 
+const MemberWelcomePage = lazy(() => import('./components/Auth/MemberWelcomePage').then(module => ({ default: module.MemberWelcomePage })));
 const ResetPasswordPage = lazy(() => import('./components/Auth/ResetPasswordPage').then(module => ({ default: module.ResetPasswordPage })));
 const AcceptInvitationPage = lazy(() => import('./components/Auth/AcceptInvitationPage').then(module => ({ default: module.AcceptInvitationPage })));
 const MembershipJoinPage = lazy(() => import('./components/Auth/MembershipJoinPage').then(module => ({ default: module.MembershipJoinPage })));
@@ -107,24 +106,15 @@ const PortalBootScreen = ({
   message?: string;
   detail?: string;
 }) => (
-  <div className="portal-boot-screen fixed inset-0 z-[9999] flex min-h-screen items-center justify-center overflow-hidden bg-[#07111f] px-6 text-white">
-    <div className="portal-boot-sky" />
-    <div className="portal-boot-cloud portal-boot-cloud-a" />
-    <div className="portal-boot-cloud portal-boot-cloud-b" />
-    <div className="portal-boot-cloud portal-boot-cloud-c" />
-    <div className="relative z-10 w-full max-w-md text-center">
-      <div className="portal-boot-orbit mx-auto mb-7 flex h-28 w-28 items-center justify-center rounded-full border border-white/15 bg-white/10 shadow-2xl shadow-blue-950/60 backdrop-blur">
-        <div className="portal-boot-runway" />
-        <img src="/favicon.svg" alt="" className="relative z-10 h-16 w-16 drop-shadow-xl" />
-        <Plane className="portal-boot-plane absolute h-6 w-6 text-white" />
-      </div>
-      <p className="text-xs font-semibold uppercase tracking-[0.32em] text-blue-200/90">Bendigo Flying Club</p>
-      <h1 className="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl">Members Flight Management System</h1>
-      <p className="mt-3 text-sm leading-6 text-blue-100/80">{message}</p>
-      <div className="mx-auto mt-7 h-1.5 max-w-xs overflow-hidden rounded-full bg-white/10">
-        <div className="portal-boot-progress h-full rounded-full bg-gradient-to-r from-sky-300 via-white to-amber-200" />
-      </div>
-      <p className="mt-3 text-xs text-blue-100/60">{detail}</p>
+  <div role="status" className="portal-boot-screen fixed inset-0 z-[9999] grid place-items-center bg-slate-950 px-6 text-white">
+    <div className="w-full max-w-md text-center">
+      <img src="/favicon.svg" alt="" className="mx-auto mb-5 h-14 w-14" />
+      <h1 className="text-2xl font-semibold tracking-tight">Bendigo Flying Club</h1>
+      <p className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-blue-100">
+        <span aria-hidden="true" className="h-4 w-4 rounded-full border-2 border-blue-100/25 border-t-blue-100 motion-safe:animate-spin" />
+        {message}
+      </p>
+      <p className="mt-2 text-sm text-slate-300">{detail}</p>
     </div>
   </div>
 );
@@ -548,7 +538,7 @@ const AppContent: React.FC = () => {
     localStorage.removeItem(KIOSK_SESSION_KEY);
   }
 
-  if (normalisedPathname === '/welcome') return <MemberWelcomePage />;
+  if (normalisedPathname === '/welcome') return <Suspense fallback={<PageLoader />}><MemberWelcomePage /></Suspense>;
 
   if (normalisedPathname !== '/' && getViewForPath(normalisedPathname) === 'dashboard') {
     return <PortalRouteMessage title="Page not found" detail="Check the link or open the portal to find the page you need." />;
@@ -687,7 +677,7 @@ const KioskAuthenticatedRoute: React.FC<{
   setBookingFormData,
 }) => {
   const { logout } = useAuth();
-  const { bookings, confirmRecurringInstructorAvailability, addBooking, finaliseRecurringBookingSeries, updateRecurringBookingSeries, updateBooking, deleteBooking, deleteRecurringBookingSeries, restoreBooking, approveBooking, refetch: refetchBookings } = useBookings(true, { includeCalendarNames: true, listenForTableChanges: false });
+  const { bookings, loading: bookingsLoading, error: bookingsError, confirmRecurringInstructorAvailability, addBooking, finaliseRecurringBookingSeries, updateRecurringBookingSeries, updateBooking, deleteBooking, deleteRecurringBookingSeries, restoreBooking, approveBooking, refetch: refetchBookings } = useBookings(true, { includeCalendarNames: true, listenForTableChanges: false });
   const { settings: portalSettings } = usePortalUxSettings();
   const userRoles = user?.roles && user.roles.length > 0 ? user.roles : [user?.role];
   const isAdminUser = userRoles.includes('admin');
@@ -863,6 +853,8 @@ const KioskAuthenticatedRoute: React.FC<{
         <Suspense fallback={<PageLoader />}>
           <Calendar
             bookings={bookings}
+            bookingsLoading={bookingsLoading}
+            bookingsError={bookingsError}
             onNewBooking={handleNewBooking}
             onNewBookingWithTime={handleNewBookingWithResource}
             onEditBooking={(booking) => {
@@ -966,9 +958,9 @@ const AuthenticatedApp: React.FC<{
   const location = useLocation();
   const activeView = getViewForPath(location.pathname);
   const bookingsEnabled = activeView === 'calendar' || showBookingForm || showTrainingRecordForm || Boolean(editingBooking || selectedBookingForRecord);
-  const { bookings, confirmRecurringInstructorAvailability, addBooking, finaliseRecurringBookingSeries, updateRecurringBookingSeries, updateBooking, deleteBooking, deleteRecurringBookingSeries, restoreBooking, approveBooking, refetch: refetchBookings } = useBookings(bookingsEnabled, { listenForTableChanges: activeView !== 'calendar' });
+  const { bookings, loading: bookingsLoading, error: bookingsError, confirmRecurringInstructorAvailability, addBooking, finaliseRecurringBookingSeries, updateRecurringBookingSeries, updateBooking, deleteBooking, deleteRecurringBookingSeries, restoreBooking, approveBooking, refetch: refetchBookings } = useBookings(bookingsEnabled, { listenForTableChanges: activeView !== 'calendar' });
   const { settings: portalSettings, loading: portalSettingsLoading } = usePortalUxSettings();
-  const { preferences: userPreferences, loading: userPreferencesLoading } = useUserPreferences(user?.id || '');
+  const { preferences: userPreferences } = useUserPreferences(user?.id || '');
   const effectiveTheme = userPreferences?.theme || getStoredPortalTheme(user?.id) || 'auto';
   const backgroundColor = userPreferences?.background_color || '#f3f4f6';
 
@@ -992,6 +984,10 @@ const AuthenticatedApp: React.FC<{
   };
 
   const handleNewBooking = (date?: Date) => {
+    if ((user.role === 'student' || user.role === 'pilot') && portalSettingsLoading) {
+      toast('Booking preferences are loading. Please try again in a moment.');
+      return;
+    }
     if ((user.role === 'student' || user.role === 'pilot') && !portalSettings.allow_self_booking) {
       toast.error('Student self-booking is disabled. Please contact the club.');
       return;
@@ -1014,6 +1010,10 @@ const AuthenticatedApp: React.FC<{
       locationId?: string;
     } = {}
   ) => {
+    if ((user.role === 'student' || user.role === 'pilot') && portalSettingsLoading) {
+      toast('Booking preferences are loading. Please try again in a moment.');
+      return;
+    }
     if ((user.role === 'student' || user.role === 'pilot') && !portalSettings.allow_self_booking) {
       toast.error('Student self-booking is disabled. Please contact the club.');
       return;
@@ -1183,10 +1183,6 @@ const AuthenticatedApp: React.FC<{
     }
   }, [location.pathname, navigate]);
 
-  if (portalSettingsLoading || userPreferencesLoading) {
-    return <PortalBootScreen message="Applying your portal preferences" detail="Setting up theme, calendar defaults and account options..." />;
-  }
-
   const renderActiveView = (view: string) => {
     switch (view) {
       case 'dashboard':
@@ -1196,6 +1192,8 @@ const AuthenticatedApp: React.FC<{
           <div className="bg-transparent p-3 sm:p-6">
             <Calendar
               bookings={bookings}
+              bookingsLoading={bookingsLoading}
+              bookingsError={bookingsError}
               onNewBooking={handleNewBooking}
               onNewBookingWithTime={handleNewBookingWithResource}
               onEditBooking={(booking) => {

@@ -61,13 +61,17 @@ const roundUpToQuarterHour = (hours: number) => {
   return Math.max(0.25, Math.ceil((hours - Number.EPSILON) * 4) / 4);
 };
 
-export const useGroundSessionLogs = (bookingId?: string) => {
+export const useGroundSessionLogs = (bookingId?: string, { loadList = true } = {}) => {
   const { capabilities: financialProviders } = useFinancialProviders();
   const financialCaptureEnabled = shouldCaptureFinancialDetails(financialProviders);
   const [logs, setLogs] = useState<GroundSessionLog[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(loadList);
 
   const fetchLogs = async () => {
+    if (!loadList) {
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
       let query = supabase
@@ -91,7 +95,7 @@ export const useGroundSessionLogs = (bookingId?: string) => {
 
   useLatestEffect(() => {
     void fetchLogs();
-  }, [bookingId]);
+  }, [bookingId, loadList]);
 
   const calculatePricing = async (
     flightTypeId: string | undefined,

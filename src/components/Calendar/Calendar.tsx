@@ -4,6 +4,7 @@ import { offsetDateInputValue, toLocalDateTimeInputValue } from '../../utils/log
 import { AircraftCalendarMenu } from './AircraftCalendarMenu';
 import { AircraftDowntimeDialog, type AircraftDowntimeSelection } from './AircraftDowntimeDialog';
 import { CalendarTimeSlotDialog } from './CalendarTimeSlotDialog';
+import { lazyWithRecovery as lazy } from '../../lib/lazyWithRecovery';
 import { useAircraftDowntime } from '../../hooks/useAircraftDowntime';
 import { useCalendarLiveUpdates } from '../../hooks/useCalendarLiveUpdates';
 import { DEFAULT_AIRCRAFT_DOWNTIME_TYPES } from '../../lib/aircraftDowntime';
@@ -13,7 +14,7 @@ import { clampCalendarSelection } from '../../utils/calendarSelection';
 import { isPrivateAircraft } from '../../utils/privateAircraft';
 import { getPortalLayoutRect, getPortalScale } from '../../utils/portalViewport';
 import { SearchableSelect } from '../common/SearchableSelect';
-import React, { useState, useEffect, useCallback, useRef, useLayoutEffect, useMemo } from 'react';
+import React, { Suspense, useState, useEffect, useCallback, useRef, useLayoutEffect, useMemo } from 'react';
 import {
   format,
   addDays,
@@ -75,8 +76,6 @@ import { isPastBooking } from '../../utils/timeUtils';
 import { BookingActionMenu } from '../Bookings/BookingActionMenu';
 import { SupervisionReassignmentModal } from '../Bookings/SupervisionReassignmentModal';
 import { SupervisionActionModal } from '../Bookings/SupervisionActionModal';
-import { FlightLogModal } from '../Bookings/FlightLogModal';
-import { GroundSessionLogModal } from '../Bookings/GroundSessionLogModal';
 import { BookingCancellationModal } from '../Bookings/BookingCancellationModal';
 import { RecurringBookingInteractionModal } from '../Bookings/RecurringBookingInteractionModal';
 import { GuestPromotionModal } from '../Bookings/GuestPromotionModal';
@@ -120,8 +119,19 @@ import { getCalendarStickyHeaderTransition } from '../../utils/calendarStickyHea
 import { layoutSupervisionMarkers } from '../../utils/calendarSupervision';
 import type { RecurringBookingEditScope } from '../../utils/recurringBookingEdits';
 
+const FlightLogModal = lazy(() => import('../Bookings/FlightLogModal').then(module => ({ default: module.FlightLogModal })));
+const GroundSessionLogModal = lazy(() => import('../Bookings/GroundSessionLogModal').then(module => ({ default: module.GroundSessionLogModal })));
+
+const LogFormLoading = () => (
+  <p role="status" className="fixed inset-x-4 bottom-16 z-[80] mx-auto w-fit rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-900 shadow-lg dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+    Loading log form…
+  </p>
+);
+
 interface CalendarProps {
   bookings: Booking[];
+  bookingsLoading?: boolean;
+  bookingsError?: string | null;
   onNewBooking: (date?: Date) => void;
   onNewBookingWithTime?: (
     date: Date,
@@ -290,6 +300,8 @@ const isCancelledBooking = (booking: Booking) =>
 
 export const Calendar: React.FC<CalendarProps> = ({
   bookings,
+  bookingsLoading = false,
+  bookingsError,
   onNewBooking,
   onNewBookingWithTime,
   onEditBooking,
@@ -391,11 +403,11 @@ export const Calendar: React.FC<CalendarProps> = ({
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { aircraft, loading: aircraftLoading, refetch: refetchAircraft } = useAircraft({ participateInPageLoad: false, includePrivateOption: true });
+  const { aircraft, loading: aircraftLoading, refetch: refetchAircraft } = useAircraft({ participateInPageLoad: false, includePrivateOption: true, includeRates: false });
   const { users, loading: usersLoading } = useUsers();
   const [publicInstructorDirectory, setPublicInstructorDirectory] = useState<Array<{ id: string; name: string; email: string }>>([]);
-  const { deleteFlightLog, getFlightLogDeleteImpact, findFlightLogForBooking } = useFlightLogs(undefined, { participateInPageLoad: false });
-  const { deleteGroundSessionLog } = useGroundSessionLogs();
+  const { deleteFlightLog, getFlightLogDeleteImpact, findFlightLogForBooking } = useFlightLogs(undefined, { participateInPageLoad: false, loadList: false });
+  const { deleteGroundSessionLog } = useGroundSessionLogs(undefined, { loadList: false });
   const bookingInstructorDirectory = useMemo(() => {
     const merged = new Map<string, { id: string; name: string; email: string }>();
     bookings.forEach((booking) => {
@@ -557,6 +569,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   const hasAvailabilityData =
     !availabilityLoading || lastAvailabilityRef.current.hasLoaded;
   const initialCalendarLoading =
+    bookingsLoading ||
     aircraftLoading ||
     usersLoading ||
     calendarSettingsLoading ||
@@ -6154,6 +6167,11 @@ export const Calendar: React.FC<CalendarProps> = ({
       </div>
 
       {renderFloatingResourceHeader()}
+      {bookingsError && (
+        <p role="alert" className="bg-amber-50 px-4 py-2 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+          Latest bookings could not be loaded. <button type="button" className="font-semibold underline" onClick={() => void onRefresh?.()}>Retry</button>
+        </p>
+      )}
       {viewMode !== 'list' && aircraftDowntimeError && (
         <p role="status" className="bg-amber-50 px-4 py-2 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
           Aircraft downtime could not be loaded. <button type="button" className="font-semibold underline" onClick={() => void refreshAircraftDowntime()}>Retry</button>
@@ -6477,44 +6495,48 @@ export const Calendar: React.FC<CalendarProps> = ({
       )}
 
       {showFlightLogModal && flightLogBooking && (
-        <FlightLogModal
-          booking={{
-            ...flightLogBooking,
-            studentId: flightLogBooking.studentId || flightLogBooking.pilotId || '',
-            aircraftId: flightLogBooking.aircraftId || '',
-          }}
-          mode={flightLogMode}
-          flightLogId={getBookingFlightLogId(flightLogBooking)}
-          onApproveBooking={onApproveBooking}
-          onSaved={() => Promise.resolve(onRefresh?.())}
-          onClose={() => {
-            setShowFlightLogModal(false);
-            setFlightLogBooking(null);
-            setFlightLogMode('create');
-          }}
-          onSuccess={() => {
-            setShowFlightLogModal(false);
-            setFlightLogBooking(null);
-            setFlightLogMode('create');
-          }}
-        />
+        <Suspense fallback={<LogFormLoading />}>
+          <FlightLogModal
+            booking={{
+              ...flightLogBooking,
+              studentId: flightLogBooking.studentId || flightLogBooking.pilotId || '',
+              aircraftId: flightLogBooking.aircraftId || '',
+            }}
+            mode={flightLogMode}
+            flightLogId={getBookingFlightLogId(flightLogBooking)}
+            onApproveBooking={onApproveBooking}
+            onSaved={() => Promise.resolve(onRefresh?.())}
+            onClose={() => {
+              setShowFlightLogModal(false);
+              setFlightLogBooking(null);
+              setFlightLogMode('create');
+            }}
+            onSuccess={() => {
+              setShowFlightLogModal(false);
+              setFlightLogBooking(null);
+              setFlightLogMode('create');
+            }}
+          />
+        </Suspense>
       )}
 
       {showGroundSessionLogModal && flightLogBooking && (
-        <GroundSessionLogModal
-          booking={flightLogBooking}
-          mode={flightLogBooking.groundSessionLog ? 'edit' : 'create'}
-          groundSessionLogId={getBookingGroundSessionLogId(flightLogBooking)}
-          onClose={() => {
-            setShowGroundSessionLogModal(false);
-            setFlightLogBooking(null);
-          }}
-          onSuccess={() => {
-            setShowGroundSessionLogModal(false);
-            setFlightLogBooking(null);
-            void Promise.resolve(onRefresh?.());
-          }}
-        />
+        <Suspense fallback={<LogFormLoading />}>
+          <GroundSessionLogModal
+            booking={flightLogBooking}
+            mode={flightLogBooking.groundSessionLog ? 'edit' : 'create'}
+            groundSessionLogId={getBookingGroundSessionLogId(flightLogBooking)}
+            onClose={() => {
+              setShowGroundSessionLogModal(false);
+              setFlightLogBooking(null);
+            }}
+            onSuccess={() => {
+              setShowGroundSessionLogModal(false);
+              setFlightLogBooking(null);
+              void Promise.resolve(onRefresh?.());
+            }}
+          />
+        </Suspense>
       )}
 
       {(scholarshipEdit || cancellationBooking?.paymentType === 'Scholarship') && (

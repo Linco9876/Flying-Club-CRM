@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useEffect } from 'react';
 import {
   disabledFinancialProviderCapabilities,
   type FinancialProviderCapabilities,
@@ -12,6 +12,7 @@ export interface FinancialProviderContextValue {
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
+  ensureLoaded: () => void;
 }
 
 export const FinancialProviderContext =
@@ -20,11 +21,16 @@ export const FinancialProviderContext =
     loading: true,
     error: null,
     refresh: async () => undefined,
+    ensureLoaded: () => undefined,
   });
 
 export const requestFinancialProviderRefresh = () => {
   window.dispatchEvent(new Event(FINANCIAL_PROVIDER_REFRESH_EVENT));
 };
 
-export const useFinancialProviders = () =>
-  useContext(FinancialProviderContext);
+export const useFinancialProviders = () => {
+  const context = useContext(FinancialProviderContext);
+  const { ensureLoaded } = context;
+  useEffect(() => { ensureLoaded(); }, [ensureLoaded]);
+  return context;
+};

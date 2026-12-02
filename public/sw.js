@@ -30,6 +30,9 @@ self.addEventListener('fetch', (event) => {
   if (!['script', 'style', 'image', 'font'].includes(request.destination)) return;
   event.respondWith(
     caches.match(request).then((cached) => {
+      // Vite gives each compiled script and stylesheet a new URL when its content changes.
+      if (cached && /^\/assets\/[^/]+-[a-zA-Z0-9_-]{8,}\.(?:m?js|css)$/.test(url.pathname)) return cached;
+
       const refreshed = fetch(request).then((response) => {
         if (response.ok && response.type === 'basic') {
           caches.open(CACHE).then((cache) => cache.put(request, response.clone()));

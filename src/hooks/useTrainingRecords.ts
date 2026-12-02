@@ -20,6 +20,7 @@ const fromDateOnly = (value: string) => {
 
 interface UseTrainingRecordsOptions {
   requireStudentId?: boolean;
+  pendingAcknowledgementOnly?: boolean;
 }
 
 export const useTrainingRecords = (studentId?: string, options: UseTrainingRecordsOptions = {}) => {
@@ -29,7 +30,8 @@ export const useTrainingRecords = (studentId?: string, options: UseTrainingRecor
   const [error, setError] = useState<string | null>(null);
   const realtimeRefetchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestFetchIdRef = useRef(0);
-  const requireStudentId = options.requireStudentId ?? false;
+  const pendingAcknowledgementOnly = options.pendingAcknowledgementOnly ?? false;
+  const requireStudentId = Boolean(options.requireStudentId || pendingAcknowledgementOnly);
   const realtimeChannelIdRef = useRef(
     typeof crypto !== 'undefined' && 'randomUUID' in crypto
       ? crypto.randomUUID()
@@ -53,6 +55,10 @@ export const useTrainingRecords = (studentId?: string, options: UseTrainingRecor
         let query = supabase.from('training_records').select('*')
           .order('date', { ascending: false }).order('id');
         if (studentId) query = query.eq('student_id', studentId);
+        if (pendingAcknowledgementOnly) {
+          query = query.eq('status', 'submitted').is('flight_review_record_id', null)
+            .or('student_ack.is.null,student_ack.eq.false');
+        }
         return query.range(from, to);
       });
 
@@ -196,7 +202,7 @@ export const useTrainingRecords = (studentId?: string, options: UseTrainingRecor
         setLoading(false);
       }
     }
-  }, [requireStudentId, studentId]);
+  }, [pendingAcknowledgementOnly, requireStudentId, studentId]);
 
   const queueRealtimeRefetch = useCallback(() => {
     if (realtimeRefetchTimeoutRef.current) {

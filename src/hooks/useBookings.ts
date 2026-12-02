@@ -157,6 +157,7 @@ export const useBookings = (enabled = true, {
     'end_tach',
     'calculated_cost',
   ].join(',');
+  const groundLogCalendarFields = 'id,booking_id,student_id,instructor_id,start_time,end_time,duration_hours,flight_type_id,payment_type,description_option_id,description_text,notes,calculated_cost,payment_status,xero_invoice_id,xero_invoice_number,xero_invoice_status,xero_sync_status,xero_sync_error';
   const mapBookingRow = (row: any, flightLog?: FlightLog, groundSessionLog?: GroundSessionLog): Booking => ({
     id: row.id,
     studentId: row.student_id,
@@ -399,7 +400,8 @@ export const useBookings = (enabled = true, {
       const runBookingsQuery = async () => {
         const bookingsPromise = loadPagedQuery((from, to) => supabase
           .from(shouldUsePublicCalendarView ? 'calendar_booking_public' : 'bookings')
-          .select(getBookingSelectFields())
+          // A left embed keeps every booking visible and applies each log table's existing RLS.
+          .select(`${getBookingSelectFields()},flight_logs(${flightLogCalendarFields}),ground_session_logs(${groundLogCalendarFields})`)
           .order('start_time', { ascending: false }).order('id').range(from, to));
 
         return Promise.race([
@@ -422,11 +424,7 @@ export const useBookings = (enabled = true, {
 
       if (bookingsError) {
         console.error('Bookings error:', bookingsError);
-        if (fetchSequence === bookingFetchSequenceRef.current) {
-          setError(null);
-          setLoading(false);
-        }
-        return;
+        throw new Error(bookingsError.message || 'Failed to fetch bookings');
       }
 
       // Shared kiosk sessions cannot read the full member directory. The existing
@@ -447,45 +445,9 @@ export const useBookings = (enabled = true, {
         bookingsData = bookingsData.map(row => ({ ...row, ...namesByBooking.get(row.id) }));
       }
 
-      const bookingIds = (bookingsData || [])
-        .map((booking: any) => booking.id)
-        .filter(Boolean);
-
-      let flightLogsData: any[] = [];
-      let flightLogsError: any = null;
-      let groundSessionLogsData: any[] = [];
-      let groundSessionLogsError: any = null;
-      if (bookingIds.length > 0) {
-        const chunkSize = 150;
-        for (let index = 0; index < bookingIds.length; index += chunkSize) {
-          const response = await supabase
-            .from('flight_logs')
-            .select(flightLogCalendarFields)
-            .in('booking_id', bookingIds.slice(index, index + chunkSize));
-          if (response.error) {
-            flightLogsError = response.error;
-            break;
-          }
-          flightLogsData = [...flightLogsData, ...(response.data || [])];
-
-          const groundResponse = await supabase
-            .from('ground_session_logs')
-            .select('id, booking_id, student_id, instructor_id, start_time, end_time, duration_hours, flight_type_id, payment_type, description_option_id, description_text, notes, calculated_cost, payment_status, xero_invoice_id, xero_invoice_number, xero_invoice_status, xero_sync_status, xero_sync_error')
-            .in('booking_id', bookingIds.slice(index, index + chunkSize));
-          if (groundResponse.error) {
-            groundSessionLogsError = groundResponse.error;
-            break;
-          }
-          groundSessionLogsData = [...groundSessionLogsData, ...(groundResponse.data || [])];
-        }
-      }
-
-      if (flightLogsError) {
-        console.error('Flight logs error:', flightLogsError);
-      }
-      if (groundSessionLogsError) {
-        console.error('Ground session logs error:', groundSessionLogsError);
-      }
+      // PostgREST returns arrays or objects depending on relationship cardinality.
+      const flightLogsData = (bookingsData || []).flatMap(row => row.flight_logs ?? []);
+      const groundSessionLogsData = (bookingsData || []).flatMap(row => row.ground_session_logs ?? []);
 
       const flightLogsMap = new Map(flightLogsData?.map(fl => [fl.booking_id, {
         id: fl.id,
