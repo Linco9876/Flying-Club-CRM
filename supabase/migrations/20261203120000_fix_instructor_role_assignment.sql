@@ -1,13 +1,53 @@
 -- A role edit affects one account, and should never synchronously rewrite the
 -- whole club calendar. Keep the booking triggers and eligibility checks in use.
 create function private.refresh_instructor_role_bookings(p_instructor_id uuid, p_include_supervising boolean)
-returns void language sql security definer set search_path = pg_catalog, public
+returns void language plpgsql security definer set search_path = pg_catalog, public
 as $$
+declare
+  v_released_slots tstzmultirange;
+begin
+  with affected as materialized (
+    select b.id, b.start_time, b.end_time, b.supervising_instructor_id, b.supervision_status
+    from public.bookings b
+    where b.deleted_at is null
+      and b.end_time > now()
+      and b.status not in ('cancelled', 'no-show', 'completed')
+      and (b.instructor_id = p_instructor_id or (p_include_supervising and b.supervising_instructor_id = p_instructor_id))
+  ), refreshed as (
+    update public.bookings b set updated_at = clock_timestamp()
+    from affected previous
+    where b.id = previous.id
+    returning previous.start_time, previous.end_time,
+      previous.supervision_status as old_status, previous.supervising_instructor_id as old_supervisor,
+      b.supervision_status as new_status, b.supervising_instructor_id as new_supervisor
+  )
+  select range_agg(tstzrange(r.start_time, r.end_time, '[)')) into v_released_slots
+  from refreshed r
+  where r.old_supervisor is not null and r.old_status in ('assigned', 'acknowledged')
+    and (r.old_supervisor is distinct from r.new_supervisor or r.new_status not in ('assigned', 'acknowledged'));
+
+  if v_released_slots is null then return; end if;
+
+  -- A released assignment can make an overlapping uncovered booking eligible.
+  -- Use its own supervision window, including briefing and debriefing time.
+  with candidates as (
+    select b.id
+    from public.bookings b
+    left join public.instructor_supervision_requirements r on r.instructor_id = b.instructor_id
+      and r.effective_from <= (b.start_time at time zone 'Australia/Sydney')::date
+      and (r.effective_to is null or r.effective_to >= (b.end_time at time zone 'Australia/Sydney')::date)
+    where b.instructor_id is not null and b.deleted_at is null
+      and b.end_time > now() and b.status not in ('cancelled', 'no-show', 'completed')
+      and b.supervision_status = 'pending' and b.supervising_instructor_id is null
+      and tstzrange(
+        b.start_time - make_interval(mins => coalesce(r.preflight_minutes, 30)),
+        b.end_time + make_interval(mins => coalesce(r.postflight_minutes, 30)),
+        '[)'
+      ) && v_released_slots
+  )
   update public.bookings b set updated_at = clock_timestamp()
-  where b.deleted_at is null
-    and b.end_time > now()
-    and b.status not in ('cancelled', 'no-show', 'completed')
-    and (b.instructor_id = p_instructor_id or (p_include_supervising and b.supervising_instructor_id = p_instructor_id));
+  from candidates c where b.id = c.id;
+end;
 $$;
 
 revoke all on function private.refresh_instructor_role_bookings(uuid, boolean) from public, anon, authenticated, service_role;
