@@ -285,7 +285,8 @@ Deno.serve(async (req: Request) => {
     }
 
     if (voucherError || !voucher) {
-      return json({ error: voucherError?.message || "Could not create voucher checkout record" }, 500);
+      const status = voucherError?.code === "23P01" ? 409 : 500;
+      return json({ error: voucherError?.message || "Could not create voucher checkout record" }, status);
     }
 
     const form = new URLSearchParams();

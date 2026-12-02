@@ -1,7 +1,10 @@
 import type { CalendarFilters } from '../../utils/calendarFilterPreferences';
 import { MobileCalendarDateStrip, MobileCalendarNavigation } from './MobileCalendarNavigation';
-import { offsetDateInputValue } from '../../utils/logDateTime';
+import { offsetDateInputValue, toLocalDateTimeInputValue } from '../../utils/logDateTime';
 import { AircraftCalendarMenu } from './AircraftCalendarMenu';
+import { AircraftDowntimeDialog, type AircraftDowntimeSelection } from './AircraftDowntimeDialog';
+import { useAircraftDowntime } from '../../hooks/useAircraftDowntime';
+import { DEFAULT_AIRCRAFT_DOWNTIME_TYPES } from '../../lib/aircraftDowntime';
 import { useCalendarFilterPreferences } from '../../hooks/useCalendarFilterPreferences';
 import { CalendarFilterBar } from './CalendarFilterBar';
 import { clampCalendarSelection } from '../../utils/calendarSelection';
@@ -175,7 +178,7 @@ interface UnavailabilityPeriod {
   endTime: Date;
   reason: string;
   pattern: 'diagonal' | 'solid';
-  source?: 'absence' | 'schedule';
+  source?: 'absence' | 'schedule' | 'aircraft-downtime';
   availableForSupervision?: boolean;
 }
 
@@ -183,6 +186,7 @@ const isBusyPeriod = (period: UnavailabilityPeriod) =>
   period.source === 'absence' && period.availableForSupervision === true;
 
 const getDowntimeDescription = (period: UnavailabilityPeriod) => {
+  if (period.source === 'aircraft-downtime') return period.reason;
   const label = isBusyPeriod(period) ? 'Busy' : 'Off duty';
   return period.reason ? `${label} — ${period.reason}` : label;
 };
@@ -573,6 +577,15 @@ export const Calendar: React.FC<CalendarProps> = ({
   const [showDatePicker, setShowDatePicker] = useState(false);
   const datePickerRef = useRef<HTMLDivElement | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('day');
+  const weekStartsOn = calendarSettings?.week_starts_on === 'sunday' ? 0 : 1;
+  const downtimeMonthStart = viewMode === 'month' ? startOfMonth(currentDate) : currentDate;
+  const downtimeMonthEnd = viewMode === 'month' ? endOfMonth(currentDate) : currentDate;
+  const downtimeRangeStart = viewMode === 'day' ? startOfDay(currentDate) : startOfWeek(downtimeMonthStart, { weekStartsOn });
+  const downtimeRangeEnd = viewMode === 'day' ? addDays(downtimeRangeStart, 1) : addDays(startOfDay(endOfWeek(downtimeMonthEnd, { weekStartsOn })), 1);
+  const { blocks: aircraftDowntime, error: aircraftDowntimeError, refresh: refreshAircraftDowntime } = useAircraftDowntime(
+    viewMode === 'list' ? undefined : user?.id, downtimeRangeStart.toISOString(), downtimeRangeEnd.toISOString(),
+  );
+  const [aircraftDowntimeSelection, setAircraftDowntimeSelection] = useState<AircraftDowntimeSelection | null>(null);
   const resourceCalendarGridRef = useRef<HTMLDivElement | null>(null);
   const resourceCalendarHeaderRef = useRef<HTMLDivElement | null>(null);
   const floatingHeaderFrameRef = useRef<number | null>(null);
@@ -1914,6 +1927,16 @@ export const Calendar: React.FC<CalendarProps> = ({
         return true;
       }
 
+      if (resourceType === 'aircraft' && isStaffCalendarUser && !isPrivateAircraft(resourceId)) {
+        const day = format(date, 'yyyy-MM-dd');
+        setAircraftDowntimeSelection({
+          aircraftId: resourceId,
+          start: toLocalDateTimeInputValue(day + 'T' + startTime),
+          end: toLocalDateTimeInputValue(day + 'T' + endTime),
+        });
+        return true;
+      }
+
       return openBookingFormForSelection(date, startTime, endTime, resourceId, resourceType);
     } catch (error) {
       console.error('Failed to allocate new booking time from calendar:', error);
@@ -2118,8 +2141,16 @@ export const Calendar: React.FC<CalendarProps> = ({
       const cachedPeriods = cache.get(dateStr);
       if (cachedPeriods) return cachedPeriods;
 
-      const periods: UnavailabilityPeriod[] = [];
       const dayOfWeek = date.getDay();
+      const dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarStartHour);
+      const dayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarEndHour);
+      const periods: UnavailabilityPeriod[] = aircraftDowntime.flatMap(block => {
+        const startTime = new Date(Math.max(dayStart.getTime(), Date.parse(block.starts_at)));
+        const endTime = new Date(Math.min(dayEnd.getTime(), Date.parse(block.ends_at)));
+        if (startTime >= endTime) return [];
+        return [{ id: block.id, resourceId: block.aircraft_id, resourceType: 'aircraft',
+          startTime, endTime, reason: block.label, pattern: 'diagonal', source: 'aircraft-downtime' }];
+      });
 
       displayInstructors.forEach((instructor) => {
         // One-off absences layer over the permanent weekly schedule.
@@ -2310,6 +2341,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       return periods;
     };
   }, [
+    aircraftDowntime,
     calendarEndHour,
     calendarStartHour,
     displayAbsences,
@@ -2324,6 +2356,9 @@ export const Calendar: React.FC<CalendarProps> = ({
       const selectedAircraft = aircraftForLookup.find(item => item.id === resource.id);
       if (!selectedAircraft) return false;
       const dayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarEndHour, 0);
+      const dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarStartHour, 0);
+      if (getUnavailabilityPeriods(date).some(period => period.source === 'aircraft-downtime'
+        && period.resourceId === resource.id && period.startTime <= dayStart && period.endTime >= dayEnd)) return true;
       if (selectedAircraft.autoGroundedUntil) return selectedAircraft.autoGroundedUntil >= dayEnd;
       return selectedAircraft.status !== 'serviceable';
     }
@@ -2641,6 +2676,27 @@ export const Calendar: React.FC<CalendarProps> = ({
   const getUnavailabilityBlockProps = (
     period: UnavailabilityPeriod,
   ): React.HTMLAttributes<HTMLDivElement> => {
+    if (period.source === 'aircraft-downtime') {
+      if (!isStaffCalendarUser) return { className: 'pointer-events-none relative z-[3] overflow-hidden border-r border-violet-400' };
+      const edit = (event: React.MouseEvent<HTMLDivElement> | React.KeyboardEvent<HTMLDivElement>) => {
+        event.stopPropagation();
+        const block = aircraftDowntime.find(item => item.id === period.id);
+        if (!block) return;
+        setAircraftDowntimeSelection({ aircraftId: block.aircraft_id, start: toLocalDateTimeInputValue(block.starts_at),
+          end: toLocalDateTimeInputValue(block.ends_at), block });
+      };
+      return {
+        role: 'button', tabIndex: 0, title: 'Edit downtime · ' + period.reason,
+        'aria-label': 'Edit aircraft downtime · ' + period.reason,
+        className: 'relative z-[3] cursor-pointer overflow-hidden border-r border-violet-400 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-600',
+        onClick: edit,
+        onKeyDown: event => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          edit(event);
+        },
+      };
+    }
     if (isBusyPeriod(period)) {
       return { className: 'pointer-events-none relative z-[2] overflow-hidden border-r border-cyan-400' };
     }
@@ -2690,6 +2746,11 @@ export const Calendar: React.FC<CalendarProps> = ({
 
   const renderUnavailabilityLabel = (unavailability: UnavailabilityPeriod, height: number) => {
     if (unavailability.source === 'schedule') return null;
+    if (unavailability.source === 'aircraft-downtime') return (
+      <span className="pointer-events-none absolute inset-x-1 top-0.5 truncate rounded bg-violet-50 px-1 text-[11px] font-semibold leading-4 text-violet-950 dark:bg-violet-950 dark:text-violet-100">
+        {unavailability.reason}
+      </span>
+    );
 
     const busy = isBusyPeriod(unavailability);
     const canEditDowntime =
@@ -3899,6 +3960,43 @@ export const Calendar: React.FC<CalendarProps> = ({
 
   const phoneTimeHeading = <span className="calendar-time-heading text-[10px] font-medium text-gray-600 dark:text-slate-300 md:hidden">Time</span>;
 
+  const renderDayResourceHeading = (resource: Resource, progress?: number) => {
+    const floating = progress !== undefined;
+    const compactness = progress ?? 0;
+    const status = resource.status === 'serviceable' ? undefined : resource.status;
+    const name = resource.type === 'aircraft' && !isKioskMode
+      ? <AircraftCalendarMenu aircraftId={resource.id} registration={resource.name} />
+      : <span title={resource.name} className="calendar-resource-title min-w-0 whitespace-normal break-words text-xs font-semibold text-gray-900 dark:text-white">{resource.name}</span>;
+
+    return (
+      <div
+        key={resource.id}
+        className={`calendar-day-resource-heading flex min-w-0 md:grid flex-col justify-center border-r border-gray-200 bg-gray-50 text-center dark:border-[#363b45] dark:bg-[#171a21] ${floating ? '' : 'min-h-11 p-0.5 md:h-[88px] md:p-2'}`}
+        style={floating ? { padding: 8 - compactness * 4 } : undefined}
+      >
+        <div className="calendar-day-resource-name flex min-w-0 items-center justify-center gap-1"
+          style={floating && isPhone ? { marginBottom: 4 - compactness * 2 } : undefined}>
+          <span className="shrink-0 text-gray-600 dark:text-gray-300"
+            style={floating ? { transform: `scale(${1 - compactness * 0.12})` } : undefined}>
+            {resource.icon}
+          </span>
+          {name}
+          {floating && status && <span className="h-2 w-2 shrink-0 rounded-full bg-red-500" style={{ opacity: compactness }} />}
+        </div>
+        <div className={`calendar-day-resource-date hidden text-xs font-medium md:block ${isToday(currentDate) ? 'text-blue-600 dark:text-blue-300' : 'text-gray-500 dark:text-gray-400'}`}>
+          {format(currentDate, 'EEE d')}
+        </div>
+        <div
+          className={`calendar-day-resource-status overflow-hidden text-xs capitalize text-red-600 dark:text-red-400 ${status ? 'mt-1 md:mt-0' : 'hidden md:block'}`}
+          style={floating ? { height: 16 * (1 - compactness), opacity: 1 - compactness, marginTop: isPhone ? 4 * (1 - compactness) : undefined } : undefined}
+          aria-hidden={status ? undefined : true}
+        >
+          {status}
+        </div>
+      </div>
+    );
+  };
+
   const renderFloatingResourceHeader = () => {
     if (isFullscreen || !floatingHeader.visible || floatingHeader.width <= 0 || floatingHeader.contentWidth <= 0) return null;
 
@@ -3966,49 +4064,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                 </span>
                 {phoneTimeHeading}
               </div>
-              {resources.map(resource => (
-                <div
-                  key={`floating-${resource.id}`}
-                  className="flex min-w-0 flex-col justify-center border-r border-gray-200 bg-gray-50 text-center dark:border-[#363b45] dark:bg-[#171a21]"
-                  style={{ padding: `${8 - transitionProgress * 4}px` }}
-                >
-                  <div
-                    className="flex min-w-0 items-center justify-center gap-1"
-                    style={{ marginBottom: `${4 - transitionProgress * 2}px` }}
-                  >
-                    <span
-                      className="shrink-0 text-gray-600 dark:text-gray-300"
-                      style={{ transform: `scale(${1 - transitionProgress * 0.12})` }}
-                    >
-                      {resource.icon}
-                    </span>
-                    {resource.type === 'aircraft' && !isKioskMode ? <AircraftCalendarMenu aircraftId={resource.id} registration={resource.name} /> : <span className="calendar-resource-title min-w-0 whitespace-normal break-words text-xs font-semibold text-gray-900 dark:text-white">
-                      {resource.name}
-                    </span>}
-                    {resource.status && resource.status !== 'serviceable' && (
-                      <span
-                        className="h-2 w-2 shrink-0 rounded-full bg-red-500"
-                        style={{ opacity: transitionProgress }}
-                      />
-                    )}
-                  </div>
-                  <div className={`hidden text-xs font-medium md:block ${isToday(currentDate) ? 'text-blue-600 dark:text-blue-300' : 'text-gray-500 dark:text-gray-400'}`}>
-                    {format(currentDate, 'EEE d')}
-                  </div>
-                  {resource.status && resource.status !== 'serviceable' && (
-                    <div
-                      className="overflow-hidden text-xs capitalize text-red-600 dark:text-red-400"
-                      style={{
-                        height: `${16 * (1 - transitionProgress)}px`,
-                        marginTop: `${4 * (1 - transitionProgress)}px`,
-                        opacity: 1 - transitionProgress,
-                      }}
-                    >
-                      {resource.status}
-                    </div>
-                  )}
-                </div>
-              ))}
+              {resources.map(resource => renderDayResourceHeading(resource, transitionProgress))}
             </div>
           </div>
         </div>
@@ -4161,34 +4217,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                 <span className="hidden -rotate-90 whitespace-nowrap text-xs font-medium text-gray-500 md:inline">Local time</span>
               </div>
 
-              {resources.map((resource) => (
-                <div
-                  key={resource.id}
-                  className="flex min-w-0 min-h-11 md:h-[88px] flex-col justify-center border-r border-gray-200 bg-gray-50 p-0.5 md:p-2 text-center"
-                >
-                  <div className="flex items-center justify-center space-x-1 md:mb-1">
-                    {resource.icon}
-                    {resource.type === 'aircraft' && !isKioskMode ? <AircraftCalendarMenu aircraftId={resource.id} registration={resource.name} /> : <span className="calendar-resource-title min-w-0 whitespace-normal break-words text-xs font-semibold text-gray-900">
-                      {resource.name}
-                    </span>}
-                  </div>
-                  <div
-                    className={`hidden md:block text-xs font-medium ${
-                      isToday(currentDate)
-                        ? 'text-blue-600'
-                        : 'text-gray-500'
-                    }`}
-                  >
-                    {format(currentDate, 'EEE d')}
-                  </div>
-                  {resource.status &&
-                    resource.status !== 'serviceable' && (
-                      <div className="text-xs text-red-600 mt-1 capitalize">
-                        {resource.status}
-                      </div>
-                    )}
-                </div>
-                ))}
+              {resources.map(resource => renderDayResourceHeading(resource))}
             </div>
           </div>
 
@@ -4364,12 +4393,13 @@ export const Calendar: React.FC<CalendarProps> = ({
               );
             })}
 
-            {showUnavailableBlocks && resources.map((resource, resourceIndex) =>
+            {resources.map((resource, resourceIndex) =>
               getUnavailabilityPeriods(currentDate)
                 .filter(
                   (period) =>
                     period.resourceId === resource.id &&
-                    period.resourceType === resource.type
+                    period.resourceType === resource.type &&
+                    (showUnavailableBlocks || period.source === 'aircraft-downtime')
                 )
                 .map((period) => {
                   const position = getPeriodPosition(period.startTime, period.endTime);
@@ -5004,7 +5034,7 @@ export const Calendar: React.FC<CalendarProps> = ({
               );
             })}
 
-            {showUnavailableBlocks && weekDays.map((day, dayIndex) => {
+            {weekDays.map((day, dayIndex) => {
               const overlays: React.ReactNode[] = [];
               let columnOffset = 0;
 
@@ -5038,7 +5068,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                 columnOffset++;
               }
 
-              if (hasInstructor) {
+              if (hasInstructor && showUnavailableBlocks) {
                 const columnIndex = dayIndex * columnsPerDay + columnOffset;
                 getUnavailabilityPeriods(day)
                   .filter(
@@ -5888,6 +5918,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     await Promise.all([
       onRefresh?.(),
       refetchAvailability(),
+      refreshAircraftDowntime(),
     ]);
   };
 
@@ -6082,6 +6113,10 @@ export const Calendar: React.FC<CalendarProps> = ({
         <span className="hidden h-4 w-px bg-gray-300 dark:bg-gray-600 sm:block" aria-hidden="true" />
         <span className="font-extrabold uppercase tracking-wide text-gray-500 dark:text-gray-400">Calendar shading</span>
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <span className="h-3.5 w-3.5 shrink-0 rounded border border-violet-500" style={{ background: getCalendarUnavailabilityBackground('aircraft-downtime') }} aria-hidden="true" />
+          Aircraft downtime
+        </span>
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
           <span className="calendar-downtime-legend-swatch h-3.5 w-3.5 shrink-0 rounded border border-orange-500" aria-hidden="true" />
           Off duty
         </span>
@@ -6108,6 +6143,11 @@ export const Calendar: React.FC<CalendarProps> = ({
       </div>
 
       {renderFloatingResourceHeader()}
+      {viewMode !== 'list' && aircraftDowntimeError && (
+        <p role="status" className="bg-amber-50 px-4 py-2 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+          Aircraft downtime could not be loaded. <button type="button" className="font-semibold underline" onClick={() => void refreshAircraftDowntime()}>Retry</button>
+        </p>
+      )}
 
       <div className={isKioskMode ? 'shrink-0' : undefined}>
         {viewMode === 'day' && renderDayView()}
@@ -6118,6 +6158,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           currentDate={currentDate}
           bookings={bookings}
           aircraft={displayAircraft}
+          aircraftDowntime={aircraftDowntime}
           instructors={displayInstructors}
           defaultAircraftId={preferredAircraftId}
           onDayClick={(date) => {
@@ -6933,6 +6974,23 @@ export const Calendar: React.FC<CalendarProps> = ({
             setRecurringInteraction(null);
             applyBookingInteractionUpdate(pending.booking, pending.updates, pending.action, scope);
           }}
+        />
+      )}
+
+      {aircraftDowntimeSelection && (
+        <AircraftDowntimeDialog
+          selection={aircraftDowntimeSelection}
+          registration={aircraftForLookup.find(item => item.id === aircraftDowntimeSelection.aircraftId)?.registration || 'Aircraft'}
+          types={calendarSettings?.aircraft_downtime_types ?? DEFAULT_AIRCRAFT_DOWNTIME_TYPES}
+          onCreateBooking={() => {
+            const { aircraftId, start, end } = aircraftDowntimeSelection;
+            const date = parseCalendarDateParam(start.slice(0, 10));
+            if (!date) return;
+            const endTime = end.slice(0, 10) === start.slice(0, 10) ? end.slice(11, 16) : '24:00';
+            if (openBookingFormForSelection(date, start.slice(11, 16), endTime, aircraftId, 'aircraft')) setAircraftDowntimeSelection(null);
+          }}
+          onClose={() => setAircraftDowntimeSelection(null)}
+          onSaved={() => { setAircraftDowntimeSelection(null); void refreshAircraftDowntime(); }}
         />
       )}
 

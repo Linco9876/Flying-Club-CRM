@@ -1009,6 +1009,7 @@ const buildAvailableSlots = async (adminClient: SupabaseAdminClient, product: an
     { data: users, error: usersError },
     { data: endorsements, error: endorsementsError },
     { data: activeHolds, error: activeHoldsError },
+    { data: aircraftDowntime, error: aircraftDowntimeError },
   ] = await Promise.all([
     adminClient.from("aircraft").select("id,registration,make,model,status,required_endorsement_type,is_archived").in("id", aircraftIds),
     adminClient
@@ -1040,6 +1041,8 @@ const buildAvailableSlots = async (adminClient: SupabaseAdminClient, product: an
       .gt("hold_expires_at", now.toISOString())
       .gt("held_end_time", queryStart.toISOString())
       .lt("held_start_time", queryEnd.toISOString()),
+    adminClient.from("aircraft_downtime").select("aircraft_id,starts_at,ends_at").in("aircraft_id", aircraftIds)
+      .is("cancelled_at", null).gt("ends_at", queryStart.toISOString()).lt("starts_at", queryEnd.toISOString()),
   ]);
 
   if (aircraftError) throw aircraftError;
@@ -1050,6 +1053,7 @@ const buildAvailableSlots = async (adminClient: SupabaseAdminClient, product: an
   if (usersError) throw usersError;
   if (endorsementsError) throw endorsementsError;
   if (activeHoldsError) throw activeHoldsError;
+  if (aircraftDowntimeError) throw aircraftDowntimeError;
 
   const eligibleAircraft = (aircraftRows || [])
     .filter((aircraft: any) => aircraft.status === "serviceable")
@@ -1105,6 +1109,9 @@ const buildAvailableSlots = async (adminClient: SupabaseAdminClient, product: an
           const availableAircraft = eligibleAircraft
             .filter((candidate: any) =>
               instructorHasTrialVoucherAircraftEndorsement(instructorId, candidate, endorsementsByInstructor) &&
+              !(aircraftDowntime || []).some((period: { aircraft_id: string; starts_at: string; ends_at: string }) =>
+                period.aircraft_id === candidate.id && overlaps(start, end, period.starts_at, period.ends_at)
+              ) &&
               !activeBookings.some((booking: any) =>
                 overlaps(start, end, booking.start_time, booking.end_time) &&
                 (booking.aircraft_id === candidate.id || booking.instructor_id === instructorId)

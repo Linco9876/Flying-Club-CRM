@@ -36,6 +36,7 @@ export interface CalendarSettings {
   show_weekends: boolean;
   highlight_unlogged_bookings: boolean;
   hidden_resources: string[];
+  aircraft_downtime_types?: string[];
   resource_order: { id: string; type: 'aircraft' | 'instructor' }[];
 }
 
@@ -466,6 +467,7 @@ export const useCalendarSettings = () => {
         highlight_unlogged_bookings: updates.highlight_unlogged_bookings ?? settings?.highlight_unlogged_bookings ?? false,
         hidden_resources: updates.hidden_resources ?? settings?.hidden_resources ?? [],
         resource_order: updates.resource_order ?? settings?.resource_order ?? [],
+        ...(updates.aircraft_downtime_types !== undefined ? { aircraft_downtime_types: updates.aircraft_downtime_types } : {}),
         updated_at: new Date().toISOString(),
         updated_by: userData.user?.id
       };
@@ -501,6 +503,7 @@ export const useCalendarSettings = () => {
         highlight_unlogged_bookings: updates.highlight_unlogged_bookings ?? settings?.highlight_unlogged_bookings ?? false,
         hidden_resources: updates.hidden_resources ?? settings?.hidden_resources ?? [],
         resource_order: updates.resource_order ?? settings?.resource_order ?? [],
+        ...(updates.aircraft_downtime_types !== undefined ? { aircraft_downtime_types: updates.aircraft_downtime_types } : {}),
         updated_at: new Date().toISOString(),
         updated_by: userData.user?.id
       };

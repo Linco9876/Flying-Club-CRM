@@ -91,10 +91,12 @@ export const TEMPORARY_DOWNTIME_BACKGROUND = `repeating-linear-gradient(
 
 export const BUSY_SUPERVISION_BACKGROUND = 'repeating-linear-gradient(0deg, rgba(6, 182, 212, 0.40) 0 2px, rgba(6, 182, 212, 0.10) 2px 8px)';
 
-export const getCalendarUnavailabilityBackground = (source?: 'absence' | 'schedule', availableForSupervision = false) =>
-  source === 'absence'
+export const getCalendarUnavailabilityBackground = (source?: 'absence' | 'schedule' | 'aircraft-downtime', availableForSupervision = false) => {
+  if (source === 'aircraft-downtime') return 'repeating-linear-gradient(135deg, rgba(124, 58, 237, .32) 0 3px, rgba(124, 58, 237, .14) 3px 8px)';
+  return source === 'absence'
     ? availableForSupervision ? BUSY_SUPERVISION_BACKGROUND : TEMPORARY_DOWNTIME_BACKGROUND
     : REGULAR_UNAVAILABLE_BACKGROUND;
+};
 
 export const canManageCalendarDowntime = (
   downtimeOwnerId: string | null | undefined,

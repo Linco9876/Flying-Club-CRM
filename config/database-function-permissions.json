@@ -2749,6 +2749,30 @@
       "fixed_search_path": true,
       "rationale": "The instructor who owns the periods or an administrator can save the series atomically under row-level security.",
       "reviewed_at": "2026-11-30"
+    },
+    {
+      "signature": "public.save_aircraft_downtime(p_aircraft_id uuid, p_starts_at timestamp with time zone, p_ends_at timestamp with time zone, p_label text, p_id uuid, p_expected_updated_at timestamp with time zone, p_acknowledged_booking_ids uuid[])",
+      "rationale": "Staff gate, conflict acknowledgement and audited aircraft downtime writes.",
+      "function_name": "save_aircraft_downtime",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "reviewed_at": "2026-12-02"
+    },
+    {
+      "signature": "public.cancel_aircraft_downtime(p_id uuid, p_expected_updated_at timestamp with time zone)",
+      "rationale": "Staff gate, concurrency check and audited aircraft downtime cancellation.",
+      "function_name": "cancel_aircraft_downtime",
+      "classification": "authenticated_self_service",
+      "allowed_roles": [
+        "authenticated"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "reviewed_at": "2026-12-02"
     }
   ]
 }
