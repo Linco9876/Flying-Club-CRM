@@ -3960,6 +3960,43 @@ export const Calendar: React.FC<CalendarProps> = ({
 
   const phoneTimeHeading = <span className="calendar-time-heading text-[10px] font-medium text-gray-600 dark:text-slate-300 md:hidden">Time</span>;
 
+  const renderDayResourceHeading = (resource: Resource, progress?: number) => {
+    const floating = progress !== undefined;
+    const compactness = progress ?? 0;
+    const status = resource.status === 'serviceable' ? undefined : resource.status;
+    const name = resource.type === 'aircraft' && !isKioskMode
+      ? <AircraftCalendarMenu aircraftId={resource.id} registration={resource.name} />
+      : <span title={resource.name} className="calendar-resource-title min-w-0 whitespace-normal break-words text-xs font-semibold text-gray-900 dark:text-white">{resource.name}</span>;
+
+    return (
+      <div
+        key={resource.id}
+        className={`calendar-day-resource-heading flex min-w-0 md:grid flex-col justify-center border-r border-gray-200 bg-gray-50 text-center dark:border-[#363b45] dark:bg-[#171a21] ${floating ? '' : 'min-h-11 p-0.5 md:h-[88px] md:p-2'}`}
+        style={floating ? { padding: 8 - compactness * 4 } : undefined}
+      >
+        <div className="calendar-day-resource-name flex min-w-0 items-center justify-center gap-1"
+          style={floating && isPhone ? { marginBottom: 4 - compactness * 2 } : undefined}>
+          <span className="shrink-0 text-gray-600 dark:text-gray-300"
+            style={floating ? { transform: `scale(${1 - compactness * 0.12})` } : undefined}>
+            {resource.icon}
+          </span>
+          {name}
+          {floating && status && <span className="h-2 w-2 shrink-0 rounded-full bg-red-500" style={{ opacity: compactness }} />}
+        </div>
+        <div className={`calendar-day-resource-date hidden text-xs font-medium md:block ${isToday(currentDate) ? 'text-blue-600 dark:text-blue-300' : 'text-gray-500 dark:text-gray-400'}`}>
+          {format(currentDate, 'EEE d')}
+        </div>
+        <div
+          className={`calendar-day-resource-status overflow-hidden text-xs capitalize text-red-600 dark:text-red-400 ${status ? 'mt-1 md:mt-0' : 'hidden md:block'}`}
+          style={floating ? { height: 16 * (1 - compactness), opacity: 1 - compactness, marginTop: isPhone ? 4 * (1 - compactness) : undefined } : undefined}
+          aria-hidden={status ? undefined : true}
+        >
+          {status}
+        </div>
+      </div>
+    );
+  };
+
   const renderFloatingResourceHeader = () => {
     if (isFullscreen || !floatingHeader.visible || floatingHeader.width <= 0 || floatingHeader.contentWidth <= 0) return null;
 
@@ -4027,49 +4064,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                 </span>
                 {phoneTimeHeading}
               </div>
-              {resources.map(resource => (
-                <div
-                  key={`floating-${resource.id}`}
-                  className="flex min-w-0 flex-col justify-center border-r border-gray-200 bg-gray-50 text-center dark:border-[#363b45] dark:bg-[#171a21]"
-                  style={{ padding: `${8 - transitionProgress * 4}px` }}
-                >
-                  <div
-                    className="flex min-w-0 items-center justify-center gap-1"
-                    style={{ marginBottom: `${4 - transitionProgress * 2}px` }}
-                  >
-                    <span
-                      className="shrink-0 text-gray-600 dark:text-gray-300"
-                      style={{ transform: `scale(${1 - transitionProgress * 0.12})` }}
-                    >
-                      {resource.icon}
-                    </span>
-                    {resource.type === 'aircraft' && !isKioskMode ? <AircraftCalendarMenu aircraftId={resource.id} registration={resource.name} /> : <span className="calendar-resource-title min-w-0 whitespace-normal break-words text-xs font-semibold text-gray-900 dark:text-white">
-                      {resource.name}
-                    </span>}
-                    {resource.status && resource.status !== 'serviceable' && (
-                      <span
-                        className="h-2 w-2 shrink-0 rounded-full bg-red-500"
-                        style={{ opacity: transitionProgress }}
-                      />
-                    )}
-                  </div>
-                  <div className={`hidden text-xs font-medium md:block ${isToday(currentDate) ? 'text-blue-600 dark:text-blue-300' : 'text-gray-500 dark:text-gray-400'}`}>
-                    {format(currentDate, 'EEE d')}
-                  </div>
-                  {resource.status && resource.status !== 'serviceable' && (
-                    <div
-                      className="overflow-hidden text-xs capitalize text-red-600 dark:text-red-400"
-                      style={{
-                        height: `${16 * (1 - transitionProgress)}px`,
-                        marginTop: `${4 * (1 - transitionProgress)}px`,
-                        opacity: 1 - transitionProgress,
-                      }}
-                    >
-                      {resource.status}
-                    </div>
-                  )}
-                </div>
-              ))}
+              {resources.map(resource => renderDayResourceHeading(resource, transitionProgress))}
             </div>
           </div>
         </div>
@@ -4222,34 +4217,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                 <span className="hidden -rotate-90 whitespace-nowrap text-xs font-medium text-gray-500 md:inline">Local time</span>
               </div>
 
-              {resources.map((resource) => (
-                <div
-                  key={resource.id}
-                  className="flex min-w-0 min-h-11 md:h-[88px] flex-col justify-center border-r border-gray-200 bg-gray-50 p-0.5 md:p-2 text-center"
-                >
-                  <div className="flex items-center justify-center space-x-1 md:mb-1">
-                    {resource.icon}
-                    {resource.type === 'aircraft' && !isKioskMode ? <AircraftCalendarMenu aircraftId={resource.id} registration={resource.name} /> : <span className="calendar-resource-title min-w-0 whitespace-normal break-words text-xs font-semibold text-gray-900">
-                      {resource.name}
-                    </span>}
-                  </div>
-                  <div
-                    className={`hidden md:block text-xs font-medium ${
-                      isToday(currentDate)
-                        ? 'text-blue-600'
-                        : 'text-gray-500'
-                    }`}
-                  >
-                    {format(currentDate, 'EEE d')}
-                  </div>
-                  {resource.status &&
-                    resource.status !== 'serviceable' && (
-                      <div className="text-xs text-red-600 mt-1 capitalize">
-                        {resource.status}
-                      </div>
-                    )}
-                </div>
-                ))}
+              {resources.map(resource => renderDayResourceHeading(resource))}
             </div>
           </div>
 

@@ -320,6 +320,30 @@
     overflow-wrap: anywhere;
   }
 
+
+  @media (min-width: 768px) {
+    .calendar-day-resource-heading {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: 2rem 1rem auto;
+      align-content: center;
+      row-gap: 2px;
+    }
+
+    .calendar-day-resource-date,
+    .calendar-day-resource-status {
+      height: 1rem;
+      line-height: 1rem;
+    }
+
+    .calendar-day-resource-name > span.calendar-resource-title,
+    .calendar-day-resource-name > button.calendar-resource-title > span {
+      display: -webkit-box;
+      overflow: hidden;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+    }
+  }
+
   .portal-boot-screen {
     background:
       radial-gradient(circle at 24% 22%, rgb(59 130 246 / 0.24), transparent 28rem),
