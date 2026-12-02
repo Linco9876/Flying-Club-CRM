@@ -645,6 +645,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
   } | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submissionError, setSubmissionError] = useState('');
 
   const [dutyWarningState, setDutyWarningState] = useState<{ assessment: DutyAssessment; pendingData: typeof formData & { dutyOverrideReason?: string }; reason: string } | null>(null);
 
@@ -983,6 +984,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
     setRecurringEditScope('single');
 
     setIsSubmitting(false);
+    setSubmissionError('');
 
   }, [buildDefaultRecurrence, buildInitialFormData, isOpen, users]);
 
@@ -1548,6 +1550,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
     if (isSubmitting || isLoading) return;
 
+    setSubmissionError('');
     setIsSubmitting(true);
 
     try {
@@ -1691,13 +1694,13 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
       onClose();
 
     } catch (error) {
-
-      setIsSubmitting(false);
-
       if (error instanceof BusyBookingCancelled) return;
-
-      throw error;
-
+      const message = error instanceof Error ? error.message : '';
+      setSubmissionError(/verified licences and endorsements required for solo hire/i.test(message)
+        ? 'The selected pilot does not meet the verified licence or endorsement requirements for solo hire of this aircraft. Choose an eligible pilot, or add an instructor for a training flight.'
+        : message || 'The booking could not be saved. Please try again.');
+    } finally {
+      setIsSubmitting(false);
     }
 
   };
@@ -3198,6 +3201,13 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
           </div>
 
 
+
+          {submissionError && (
+            <div role="alert" className="mx-4 mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-100">
+              <p className="font-semibold">Booking could not be saved</p>
+              <p className="mt-1">{submissionError}</p>
+            </div>
+          )}
 
           <div className="flex items-center gap-2 px-4 py-3 border-t border-gray-200 bg-gray-50">
 
