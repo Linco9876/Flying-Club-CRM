@@ -697,6 +697,15 @@ export const Calendar: React.FC<CalendarProps> = ({
   const daylightLocationId = filters.daylightLocationId;
   const setDaylightLocationId = (value: React.SetStateAction<typeof daylightLocationId>) => setFilter('daylightLocationId', value);
   const highlightUnlogged = filters.highlightUnlogged;
+  const passesCalendarFilters = useCallback((booking: Booking) => {
+    if (isCancelledBooking(booking)) return showCancelledBookings;
+    if (!showWaitlistedBookings && booking.hasConflict) return false;
+    if (!showPendingBookings && (
+      booking.status === 'pending_approval'
+      || ((isStaffCalendarUser || isKioskMode) && booking.status === 'pending_supervision')
+    )) return false;
+    return true;
+  }, [isStaffCalendarUser, isKioskMode, showCancelledBookings, showWaitlistedBookings, showPendingBookings]);
   const [listStartDate, setListStartDate] = useState(() =>
     getDefaultCalendarListRange(parseCalendarDateParam(searchParams.get('date')) || new Date()).startDate
   );
@@ -1239,16 +1248,14 @@ export const Calendar: React.FC<CalendarProps> = ({
     const afterLastDay = addDays(firstDay, viewMode === 'week' ? 7 : 1);
     return bookings.reduce((height, booking) => {
       const start = new Date(booking.startTime);
-      if (start < firstDay || start >= afterLastDay) return height;
-      if (isCancelledBooking(booking) && !showCancelledBookings) return height;
-      if (booking.hasConflict && !showWaitlistedBookings) return height;
+      if (start < firstDay || start >= afterLastDay || !passesCalendarFilters(booking)) return height;
       const duration = (new Date(booking.endTime).getTime() - start.getTime()) / 60_000;
       if (!Number.isFinite(duration) || duration <= 0) return height;
       // Only stretch the grid when a booking needs the space for its label.
       const slots = Math.max(1, Math.ceil(duration / snapMinutes));
       return Math.max(height, KIOSK_BOOKING_LABEL_HEIGHT / slots);
     }, minimum);
-  }, [bookings, calendarSettings?.snap_duration, currentDate, isKioskMode, showCancelledBookings, showWaitlistedBookings, viewMode, weekStartsOn]);
+  }, [bookings, calendarSettings?.snap_duration, currentDate, isKioskMode, passesCalendarFilters, viewMode, weekStartsOn]);
 
   // Size the timeline for the active layout and display.
   useLatestEffect(() => {
@@ -1530,16 +1537,6 @@ export const Calendar: React.FC<CalendarProps> = ({
   const isBookingFlightLogged = (booking: Booking) =>
     Boolean(booking.flight_logged || booking.flightLog || booking.ground_session_logged || booking.groundSessionLog);
   const canDragOrResizeBooking = (booking: Booking) => !isBookingFlightLogged(booking);
-
-  const passesCalendarFilters = (booking: Booking) => {
-    if (isCancelledBooking(booking)) return showCancelledBookings;
-    if (!showWaitlistedBookings && booking.hasConflict) return false;
-    if (!showPendingBookings && (
-      booking.status === 'pending_approval'
-      || (isStaffCalendarUser && booking.status === 'pending_supervision')
-    )) return false;
-    return true;
-  };
 
   const pilotOptions = displayUsers
     .filter((candidate) =>
