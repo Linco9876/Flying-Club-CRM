@@ -6,9 +6,19 @@
   html {
     --portal-scale: 1;
     --portal-viewport-height: calc(100dvh / var(--portal-scale));
+    --portal-safe-area-top: calc(env(safe-area-inset-top, 0px) / var(--portal-scale));
+    --portal-safe-area-bottom: calc(env(safe-area-inset-bottom, 0px) / var(--portal-scale));
   }
 
   @supports (zoom: 0.8) {
+    @media screen and (max-width: 767px),
+           screen and (max-width: 1023px) and (max-height: 500px) and (pointer: coarse) {
+      html {
+        --portal-scale: 0.75;
+        zoom: var(--portal-scale);
+      }
+    }
+
     @media screen and (min-width: 1024px) {
       html {
         --portal-scale: 0.8;
@@ -91,31 +101,31 @@
   }
 
   .app-header-safe-area {
-    padding-top: env(safe-area-inset-top, 0px);
+    padding-top: var(--portal-safe-area-top);
   }
 
   .app-mobile-bottom-nav {
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-bottom: var(--portal-safe-area-bottom);
   }
 
   .app-drawer-safe-area {
-    padding-top: max(1rem, env(safe-area-inset-top, 0px));
+    padding-top: max(1rem, var(--portal-safe-area-top));
   }
 
   .app-drawer-bottom-safe-area {
-    padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+    padding-bottom: max(0.75rem, var(--portal-safe-area-bottom));
   }
 
   .notification-mobile-panel {
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-bottom: var(--portal-safe-area-bottom);
   }
 
   .resource-mobile-panel {
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-bottom: var(--portal-safe-area-bottom);
   }
 
   .mobile-settings-switcher {
-    top: calc(3.75rem + env(safe-area-inset-top, 0px));
+    top: calc(3.75rem + var(--portal-safe-area-top));
   }
 
 
@@ -362,17 +372,17 @@
   @media (max-width: 1023px) {
     @supports (height: 100dvh) {
       .min-h-screen {
-        min-height: 100dvh !important;
+        min-height: var(--portal-viewport-height) !important;
       }
 
       .h-screen {
-        height: 100dvh !important;
+        height: var(--portal-viewport-height) !important;
       }
     }
 
     .portal-main {
       width: 100%;
-      padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+      padding-bottom: calc(5rem + var(--portal-safe-area-bottom));
     }
   }
 
@@ -464,7 +474,7 @@
     }
 
     .app-mobile-toast {
-      bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px)) !important;
+      bottom: calc(4.75rem + var(--portal-safe-area-bottom)) !important;
       left: 0.75rem !important;
       right: 0.75rem !important;
     }
@@ -494,15 +504,15 @@
 
     body :where([class~='fixed'][class~='inset-0'][class*='justify-center']):has(> [class*='max-w-']):not(.portal-boot-screen):not(.duty-time-picker-overlay):not(.portal-media-overlay) {
       align-items: flex-end !important;
-      padding: max(0.5rem, env(safe-area-inset-top, 0px)) 0 0 !important;
+      padding: max(0.5rem, var(--portal-safe-area-top)) 0 0 !important;
     }
 
     body :where([class~='fixed'][class~='inset-0'][class*='justify-center']):has(> [class*='max-w-']):not(.portal-boot-screen):not(.duty-time-picker-overlay):not(.portal-media-overlay) > :where([class*='max-w-']):not(.portal-form-shell):not(.keyboard-aware-dialog) {
       width: 100% !important;
       max-width: none !important;
-      max-height: calc(100dvh - max(0.5rem, env(safe-area-inset-top, 0px))) !important;
+      max-height: calc(var(--portal-viewport-height) - max(0.5rem, var(--portal-safe-area-top))) !important;
       border-radius: 1.5rem 1.5rem 0 0 !important;
-      padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+      padding-bottom: max(1rem, var(--portal-safe-area-bottom));
       overflow-y: auto !important;
       overscroll-behavior-y: contain;
     }
@@ -523,9 +533,9 @@
       inset: auto 0 0 0 !important;
       width: 100% !important;
       min-width: 0 !important;
-      max-height: min(82dvh, 44rem);
+      max-height: min(calc(var(--portal-viewport-height) * 0.82), 44rem);
       margin: 0 !important;
-      padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+      padding-bottom: max(0.75rem, var(--portal-safe-area-bottom));
       overflow-y: auto;
       border-radius: 1.5rem 1.5rem 0 0 !important;
       box-shadow: 0 -18px 48px rgb(15 23 42 / 0.24);
@@ -537,7 +547,7 @@
     }
 
     .booking-menu-loading {
-      inset: auto 1rem calc(5rem + env(safe-area-inset-bottom, 0px)) 1rem !important;
+      inset: auto 1rem calc(5rem + var(--portal-safe-area-bottom)) 1rem !important;
       width: auto !important;
       min-width: 0 !important;
     }
@@ -2181,7 +2191,7 @@ html[data-portal-theme='dark'] .calendar-slot-non-daylight.calendar-slot-selecte
 .booking-action-items button:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; border-radius: 8px; }
 html[data-portal-theme='dark'] .booking-action-items .text-gray-700 { color: #e2e8f0; }
 html[data-portal-theme='dark'] .booking-action-items .hover\:bg-gray-100:hover { background: #1e293b; }
-@media (max-width: 767px) { .booking-action-menu { max-height: min(82dvh, 44rem) !important; } }
+@media (max-width: 767px) { .booking-action-menu { max-height: min(calc(var(--portal-viewport-height) * 0.82), 44rem) !important; } }
 
 @media (max-width: 767px) { .booking-action-menu { max-width: 100% !important; } }
 
@@ -2197,13 +2207,12 @@ html[data-portal-theme='dark'] .booking-action-items .hover\:bg-gray-100:hover {
 .student-info-footer button { min-height: 44px; border-radius: 10px; justify-content: center; font-size: 14px; font-weight: 600; }
 html[data-portal-theme='dark'] .student-info-content [data-student-section] { background: #171a21; border-color: #363b45; }
 @media (max-width: 639px) {
-  .student-info-dialog { height: 100dvh; max-height: 100dvh; border-radius: 0; }
+  .student-info-dialog { height: var(--portal-viewport-height); max-height: var(--portal-viewport-height); border-radius: 0; }
   .student-info-content [data-student-section] { padding: 16px; border-radius: 14px; }
-  .student-info-footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .student-info-footer { padding-bottom: max(12px, var(--portal-safe-area-bottom)); }
   .student-info-footer button { flex: 1; }
 }
 @media (max-height: 500px) {
-  .student-info-dialog { height: 100dvh; max-height: 100dvh; }
   .student-info-dialog > header { padding-top: 8px; padding-bottom: 8px; }
 }
 .student-info-content h3:focus-visible { outline: 2px solid #93c5fd; outline-offset: 4px; border-radius: 4px; }
@@ -2222,11 +2231,11 @@ html[data-portal-theme='dark'] .student-info-content [data-student-section] { ba
 body .portal-form-shell {
   overflow: hidden !important;
   padding-bottom: 0 !important;
-  max-height: calc(100dvh - max(1rem, env(safe-area-inset-top, 0px))) !important;
+  max-height: calc(var(--portal-viewport-height) - max(1rem, var(--portal-safe-area-top))) !important;
 }
 .portal-form-shell [data-form-scroll] { scroll-padding-block: 16px; }
 .portal-form-shell [data-form-actions] {
-  padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+  padding-bottom: max(1rem, var(--portal-safe-area-bottom));
 }
 
 /* A row-oriented 8rem flex basis makes stacked mobile actions excessively tall. */
@@ -2318,6 +2327,10 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
   .booking-action-menu button { min-height: 44px; min-width: 44px; touch-action: manipulation; }
   [data-calendar-layout] .calendar-resize-handle { height: 16px; }
   [data-calendar-layout] .calendar-booking-card { -webkit-touch-callout: none; user-select: none; }
+}
+
+.calendar-grid-kiosk .calendar-resize-handle {
+  max-height: 25%;
 }
 
 /* Compact controls and date navigation in the phone calendar. */

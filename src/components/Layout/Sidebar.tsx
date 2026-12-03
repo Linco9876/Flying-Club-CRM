@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { getAuthorizedMenuItems } from '../../utils/rbac';
+import { getPortalScale } from '../../utils/portalViewport';
 import {
   Users,
   Plane,
@@ -128,7 +129,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onViewChange }) =>
 
       // WebKit can position bottom-fixed elements against a stale viewport
       // during momentum scrolling or after the browser controls move.
-      nav.style.top = Math.max(0, viewport.offsetTop + viewport.height - height) + 'px';
+      const viewportBottom = (viewport.offsetTop + viewport.height) / getPortalScale();
+      nav.style.top = Math.max(0, viewportBottom - height) + 'px';
       nav.style.bottom = 'auto';
     };
     const scheduleAlignment = () => {

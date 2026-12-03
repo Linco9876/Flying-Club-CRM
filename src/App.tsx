@@ -745,8 +745,8 @@ const KioskAuthenticatedRoute: React.FC<{
     if (editingBooking) {
         const bookingUpdates = {
           studentId: bookingData.studentId,
-          instructorId: bookingData.instructorId || undefined,
-          aircraftId: bookingKind === 'ground' ? undefined : bookingData.aircraftId,
+          instructorId: bookingData.instructorId || '',
+          aircraftId: bookingKind === 'ground' ? '' : bookingData.aircraftId,
           medicalOperation: bookingData.medicalOperation || undefined,
           privateAircraftType: bookingData.privateAircraftType,
           privateAircraftRegistration: bookingData.privateAircraftRegistration,
@@ -1044,8 +1044,8 @@ const AuthenticatedApp: React.FC<{
       if (editingBooking) {
         const bookingUpdates = {
           studentId: bookingData.studentId,
-          instructorId: bookingData.instructorId || undefined,
-          aircraftId: bookingKind === 'ground' ? undefined : bookingData.aircraftId,
+          instructorId: bookingData.instructorId || '',
+          aircraftId: bookingKind === 'ground' ? '' : bookingData.aircraftId,
           medicalOperation: bookingData.medicalOperation || undefined,
           privateAircraftType: bookingData.privateAircraftType,
           privateAircraftRegistration: bookingData.privateAircraftRegistration,
