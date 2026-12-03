@@ -190,7 +190,7 @@ export const DefectEditForm: React.FC<DefectEditFormProps> = ({
 
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Hobbs Hours (Optional)
+                Airswitch hours (optional)
               </label>
               <input
                 type="number"

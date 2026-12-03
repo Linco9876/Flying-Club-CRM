@@ -503,7 +503,7 @@ export const AircraftProfilePage: React.FC = () => {
                     )}
                     {defect.hobbsHours != null && (
                       <div>
-                        <span className="font-semibold">Hobbs:</span> {defect.hobbsHours.toFixed(1)}
+                        <span className="font-semibold">Airswitch:</span> {defect.hobbsHours.toFixed(1)}
                       </div>
                     )}
                   </div>

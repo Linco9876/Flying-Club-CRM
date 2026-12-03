@@ -102,14 +102,14 @@ const fieldMeta: FieldMeta[] = [
   },
   {
     fieldName: 'hobbs_start',
-    label: 'Hobbs Start',
-    description: 'Optional Hobbs meter start reading for aircraft with a Hobbs meter.',
+    label: 'Airswitch start',
+    description: 'Optional Airswitch reading at the start of the flight for maintenance records.',
     group: 'Aircraft Servicing',
   },
   {
     fieldName: 'hobbs_end',
-    label: 'Hobbs End',
-    description: 'Optional Hobbs meter end reading for cross-checking utilisation.',
+    label: 'Airswitch end',
+    description: 'Optional Airswitch reading at the end of the flight for maintenance records.',
     group: 'Aircraft Servicing',
   },
   {

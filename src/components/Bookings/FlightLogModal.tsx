@@ -646,9 +646,9 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     if (isTakeoffsLandingsMandatory && (formData.takeoffs === undefined || formData.landings === undefined)) return 'Please enter takeoffs and landings';
     if (isFieldMandatory('comments') && !formData.comments.trim()) return 'Please enter debrief comments';
     if (isFieldMandatory('observations') && !formData.observations.trim()) return 'Please enter observations';
-    if (isFieldMandatory('hobbs_start') && formData.hobbs_start === undefined) return 'Please enter Hobbs start';
-    if (isFieldMandatory('hobbs_end') && formData.hobbs_end === undefined) return 'Please enter Hobbs end';
-    if (formData.hobbs_start !== undefined && formData.hobbs_end !== undefined && formData.hobbs_end < formData.hobbs_start) return 'Hobbs end must be greater than or equal to Hobbs start';
+    if (isFieldMandatory('hobbs_start') && formData.hobbs_start === undefined) return 'Please enter the Airswitch start reading';
+    if (isFieldMandatory('hobbs_end') && formData.hobbs_end === undefined) return 'Please enter the Airswitch end reading';
+    if (formData.hobbs_start !== undefined && formData.hobbs_end !== undefined && formData.hobbs_end < formData.hobbs_start) return 'The Airswitch end reading must be at least the start reading';
     if (isFieldMandatory('fuel_start') && formData.fuel_start === undefined) return 'Please enter fuel before flight';
     if (isFieldMandatory('fuel_end') && formData.fuel_end === undefined) return 'Please enter fuel after flight';
     if (isFieldMandatory('oil_added') && formData.oil_added === undefined) return 'Please enter oil added';
@@ -1350,7 +1350,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             {isFieldEnabled('hobbs_start') && (
               <div>
                 <label className={labelClass}>
-                  Hobbs Start {isFieldMandatory('hobbs_start') && <span className="text-red-500">*</span>}
+                  Airswitch start {isFieldMandatory('hobbs_start') && <span className="text-red-500">*</span>}
                 </label>
                 <input
                   type="number"
@@ -1366,7 +1366,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             {isFieldEnabled('hobbs_end') && (
               <div>
                 <label className={labelClass}>
-                  Hobbs End {isFieldMandatory('hobbs_end') && <span className="text-red-500">*</span>}
+                  Airswitch end {isFieldMandatory('hobbs_end') && <span className="text-red-500">*</span>}
                 </label>
                 <input
                   type="number"

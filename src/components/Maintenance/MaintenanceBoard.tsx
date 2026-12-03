@@ -172,7 +172,7 @@ const DefectDetailsModal: React.FC<DefectDetailsModalProps> = ({
               <div className="flex items-center space-x-3">
                 <FileText className="h-4 w-4 text-gray-400" />
                 <div>
-                  <p className="text-xs text-gray-500">Hobbs Hours</p>
+                  <p className="text-xs text-gray-500">Airswitch hours</p>
                   <p className="text-sm font-medium text-gray-900">{defect.hobbsHours}</p>
                 </div>
               </div>
