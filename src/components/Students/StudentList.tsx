@@ -27,6 +27,8 @@ import {
   X,
   MoreVertical,
   History,
+  SlidersHorizontal,
+  ChevronDown,
 } from 'lucide-react';
 import { useStudents } from '../../hooks/useStudents';
 import { hasAnyRole } from '../../utils/rbac';
@@ -74,6 +76,7 @@ export const StudentList: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'active' | 'archived' | 'all'>('active');
   const [sortBy, setSortBy] = useState<'name' | 'role' | 'membership' | 'lastFlight'>('name');
   const [viewMode, setViewMode] = useState<'detailed' | 'slim'>('detailed');
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [openActionsId, setOpenActionsId] = useState<string | null>(null);
   const canManageMembers = user?.role === 'admin' || user?.roles?.includes('admin');
   const canManageCredentials = hasAnyRole(user, ['admin', 'instructor', 'senior_instructor']);
@@ -507,14 +510,13 @@ export const StudentList: React.FC = () => {
             <button type="button" className="ml-2 font-semibold underline" onClick={() => void refetchActivity()}>Retry activity</button>
           </div>
         )}
-        <div className="mb-4"><MedicalReviewQueue /></div>
-        <section className="mb-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-col gap-3 bg-gradient-to-r from-slate-950 via-slate-900 to-blue-950 px-4 py-4 text-white sm:flex-row sm:items-center sm:justify-between sm:px-5">
+        <section className="mb-3 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm sm:mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 bg-gradient-to-r from-slate-950 via-slate-900 to-blue-950 px-3 py-3 text-white sm:px-5 sm:py-4">
             <div>
               <h2 className="text-2xl font-bold leading-tight text-white sm:text-xl">Members</h2>
-              <p className="text-sm text-blue-100/80">{visibleMembers.length} shown · {memberStatusCounts.total} active members</p>
+              <p className="text-sm text-blue-100/80">{visibleMembers.length} shown <span className="hidden sm:inline">· {memberStatusCounts.total} active members</span></p>
             </div>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="hidden gap-2 overflow-x-auto sm:flex">
                 {[
                   { label: 'Active', value: memberStatusCounts.active, tone: 'border-emerald-300/30 bg-emerald-400/15 text-emerald-100' },
@@ -532,14 +534,14 @@ export const StudentList: React.FC = () => {
                 <>
                   <button
                     onClick={() => setShowPastVisitorsModal(true)}
-                    className="inline-flex self-start items-center justify-center gap-2 rounded-lg border border-white/25 bg-white/10 px-3 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-white/20 sm:self-auto"
+                    className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-white/20"
                   >
                     <History className="h-4 w-4" />
                     Past visitors
                   </button>
                   <button
                     onClick={() => setShowInviteModal(true)}
-                    className="inline-flex self-start items-center justify-center gap-2 rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-950 shadow-sm transition-colors hover:bg-blue-50 sm:self-auto sm:px-3"
+                    className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-white px-3 text-sm font-semibold text-slate-950 shadow-sm transition-colors hover:bg-blue-50"
                   >
                     <UserPlus className="h-4 w-4" />
                     Add user
@@ -549,14 +551,16 @@ export const StudentList: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid gap-3 p-4 sm:p-5 xl:grid-cols-[minmax(280px,1fr)_auto_auto_auto] xl:items-center">
+          <div className="grid gap-2 p-3 sm:gap-3 sm:p-5 xl:grid-cols-[minmax(280px,1fr)_auto_auto_auto] xl:items-center">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
             <input
+              type="search"
+              aria-label="Search members"
               value={searchTerm}
               onChange={event => setSearchTerm(event.target.value)}
               placeholder="Search name, email, phone, RAAus or CASA..."
-              className="w-full rounded-xl border border-gray-300 bg-white py-3 pl-10 pr-10 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 lg:rounded-lg lg:py-2.5"
+              className="min-h-11 w-full rounded-xl border border-gray-300 bg-white py-2 pl-10 pr-10 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 lg:rounded-lg [&::-webkit-search-cancel-button]:hidden"
             />
             {searchTerm && (
               <button
@@ -570,7 +574,7 @@ export const StudentList: React.FC = () => {
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:hidden">
+          <div id="mobile-member-filters" className={`order-2 grid-cols-2 gap-2 sm:hidden ${mobileFiltersOpen ? 'grid' : 'hidden'}`}>
             <label className="block">
               <span className="sr-only">Status</span>
               <SearchableSelect
@@ -580,7 +584,7 @@ export const StudentList: React.FC = () => {
               >
                 <option value="active">Active ({memberStatusCounts.active})</option>
                 <option value="archived">Archived ({memberStatusCounts.archived})</option>
-                <option value="all">All ({memberStatusCounts.total})</option>
+                <option value="all">All statuses</option>
               </SearchableSelect>
             </label>
             <label className="block">
@@ -594,7 +598,7 @@ export const StudentList: React.FC = () => {
                   const count = filter.id === 'all' ? memberStatusCounts.total : memberStatusCounts.roles[filter.id];
                   return (
                     <option key={filter.id} value={filter.id}>
-                      {filter.label} ({count})
+                      {filter.id === 'all' ? 'All roles' : `${filter.label} (${count})`}
                     </option>
                   );
                 })}
@@ -622,7 +626,7 @@ export const StudentList: React.FC = () => {
             })}
           </div>
 
-          <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+          <div id="member-sort-options" className={`order-2 grid-cols-[minmax(0,1fr)_auto] gap-2 sm:order-none sm:grid ${mobileFiltersOpen ? 'grid' : 'hidden'}`}>
             <label className="relative block">
               <ArrowUpDown className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
               <SearchableSelect
@@ -644,7 +648,20 @@ export const StudentList: React.FC = () => {
             </button>
           </div>
 
-          <div className="flex rounded-xl bg-gray-100 p-1 sm:w-fit xl:justify-self-end">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 sm:contents">
+            <button
+              type="button"
+              aria-expanded={mobileFiltersOpen}
+              aria-controls="mobile-member-filters member-sort-options"
+              onClick={() => setMobileFiltersOpen(open => !open)}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-gray-300 px-3 text-sm font-semibold text-gray-700 sm:hidden"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              Filters
+              {(statusFilter !== 'active' || roleFilter !== 'all' || sortBy !== 'name') && <span aria-label="Filters applied" className="h-2 w-2 rounded-full bg-blue-600" />}
+              <ChevronDown className={`h-4 w-4 transition-transform ${mobileFiltersOpen ? 'rotate-180' : ''}`} />
+            </button>
+            <div role="group" aria-label="Member list layout" className="flex rounded-lg bg-gray-100 p-0.5 sm:w-fit sm:rounded-xl sm:p-1 xl:justify-self-end">
             {([
               { id: 'detailed', label: 'Detailed' },
               { id: 'slim', label: 'Slim' }
@@ -652,8 +669,9 @@ export const StudentList: React.FC = () => {
               <button
                 key={option.id}
                 type="button"
+                aria-pressed={viewMode === option.id}
                 onClick={() => setViewMode(option.id)}
-                className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors sm:flex-none ${
+                className={`min-h-11 flex-1 rounded-lg px-3 text-sm font-semibold transition-colors sm:flex-none sm:px-4 ${
                   viewMode === option.id
                     ? 'bg-white text-blue-700 shadow-sm'
                     : 'text-gray-600 hover:text-gray-900'
@@ -662,6 +680,7 @@ export const StudentList: React.FC = () => {
                 {option.label}
               </button>
             ))}
+          </div>
           </div>
           </div>
 
@@ -687,6 +706,7 @@ export const StudentList: React.FC = () => {
           </div>
           </div>
         </section>
+        <MedicalReviewQueue />
 
       {viewMode === 'slim' ? (
         <div className="overflow-visible rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
@@ -852,7 +872,6 @@ export const StudentList: React.FC = () => {
                 </span>
                 {student.raausId && <span className="rounded-full bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">RAAus {student.raausId}</span>}
                 {student.casaId && <span className="rounded-full bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">CASA {student.casaId}</span>}
-                {!student.raausId && !student.casaId && <span className="text-gray-400">No aviation ID</span>}
               </div>
 
             </article>
