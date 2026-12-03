@@ -2636,8 +2636,8 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
 }
 
 .kiosk-booking-summary {
-  font-size: clamp(0.625rem, min(0.95vh, 1.1vw), 1rem);
-  line-height: 1.05;
+  font-size: clamp(0.625rem, min(0.95vh, 1.1vw), 0.875rem);
+  line-height: 1.2;
 }
 
 .kiosk-booking-time {

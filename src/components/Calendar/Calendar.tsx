@@ -238,7 +238,7 @@ const PHONE_TIME_COLUMN_WIDTH = 16;
 const PHONE_DAY_HOUR_HEIGHT = 32;
 const KIOSK_SLOT_HEIGHT_SCALE = 0.5;
 const MIN_KIOSK_HOUR_HEIGHT = 32;
-const KIOSK_BOOKING_LABEL_HEIGHT = 36;
+const KIOSK_BOOKING_LABEL_HEIGHT = 44;
 
 const CALENDAR_BOOKING_COLOUR_CLASSES = {
   confirmed: 'bg-blue-100/90 border-blue-500 hover:bg-blue-100 text-blue-950',
@@ -1243,7 +1243,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       if (isCancelledBooking(booking) && !showCancelledBookings) return height;
       if (booking.hasConflict && !showWaitlistedBookings) return height;
       const duration = (new Date(booking.endTime).getTime() - start.getTime()) / 60_000;
-      if (duration <= 0) return height;
+      if (!Number.isFinite(duration) || duration <= 0) return height;
       // Only stretch the grid when a booking needs the space for its label.
       const slots = Math.max(1, Math.ceil(duration / snapMinutes));
       return Math.max(height, KIOSK_BOOKING_LABEL_HEIGHT / slots);
