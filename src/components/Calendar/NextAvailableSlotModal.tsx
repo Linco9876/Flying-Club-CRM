@@ -1,10 +1,11 @@
-import { SearchableSelect } from '../common/SearchableSelect';
-import React from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { format } from 'date-fns';
-import { Clock, Loader2, MapPin, Plane, Search, User, X } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { ArrowRight, Clock, Loader2, Plane, Search, User, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import type { OrganisationLocation } from '../../hooks/useOrganisationLocations';
+import { useKeyboardDialog } from '../../hooks/useKeyboardDialog';
+import { BookingReadiness, useBookingReadiness } from '../Bookings/BookingReadiness';
+import { SearchableSelect } from '../common/SearchableSelect';
 
 export interface NextAvailableSlot {
   slot_start: string;
@@ -12,220 +13,201 @@ export interface NextAvailableSlot {
   aircraft_id: string;
   aircraft_registration: string;
   aircraft_description: string;
-  instructor_id: string;
-  instructor_name: string;
+  instructor_id?: string;
+  instructor_name?: string;
   location_id: string;
   location_name: string;
 }
 
 interface NextAvailableSlotModalProps {
-  isOpen: boolean;
   initialDate: Date;
   aircraft: Array<{ id: string; registration: string; make?: string; model?: string }>;
   instructors: Array<{ id: string; name: string }>;
   locations: OrganisationLocation[];
   primaryLocation: OrganisationLocation | null;
+  pilotId?: string;
+  allowSolo: boolean;
+  studentBooking: boolean;
   onClose: () => void;
   onSelect: (slot: NextAvailableSlot) => void;
 }
 
-const nextQuarterHour = (value: Date) => {
-  const next = new Date(value);
-  next.setSeconds(0, 0);
-  next.setMinutes(Math.ceil(next.getMinutes() / 15) * 15);
-  return next;
+const inputClass = 'mt-1.5 min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-base text-slate-950 sm:text-sm dark:border-slate-600 dark:bg-slate-950 dark:text-white';
+const modeClass = 'flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg px-3 text-sm font-semibold focus-visible:outline focus-visible:outline-blue-500';
+
+const startingTime = (date: Date) => {
+  const now = new Date(Math.ceil(Date.now() / (15 * 60 * 1000)) * (15 * 60 * 1000));
+  const requested = new Date(date);
+  requested.setHours(9, 0, 0, 0);
+  return requested > now ? requested : now;
 };
 
-export const NextAvailableSlotModal: React.FC<NextAvailableSlotModalProps> = ({
-  isOpen,
-  initialDate,
-  aircraft,
-  instructors,
-  locations,
-  primaryLocation,
-  onClose,
-  onSelect,
-}) => {
-  const [afterDate, setAfterDate] = React.useState('');
-  const [afterTime, setAfterTime] = React.useState('09:00');
-  const [durationMinutes, setDurationMinutes] = React.useState(120);
-  const [aircraftId, setAircraftId] = React.useState('');
-  const [instructorId, setInstructorId] = React.useState('');
-  const [locationId, setLocationId] = React.useState('');
-  const [slots, setSlots] = React.useState<NextAvailableSlot[]>([]);
-  const [searching, setSearching] = React.useState(false);
-  const [searched, setSearched] = React.useState(false);
-  const [searchError, setSearchError] = React.useState('');
+export function NextAvailableSlotModal({
+  initialDate, aircraft, instructors, locations, primaryLocation, pilotId, allowSolo, studentBooking, onClose, onSelect,
+}: NextAvailableSlotModalProps) {
+  const [from, setFrom] = useState(() => ({
+    date: format(startingTime(initialDate), 'yyyy-MM-dd'),
+    time: format(startingTime(initialDate), 'HH:mm'),
+  }));
+  const [duration, setDuration] = useState(120);
+  const [solo, setSolo] = useState(false);
+  const [aircraftId, setAircraftId] = useState('');
+  const [instructorId, setInstructorId] = useState('');
+  const [locationId, setLocationId] = useState('');
+  const [results, setResults] = useState<{ key: string; slots: NextAvailableSlot[] }>();
+  const [searching, setSearching] = useState(false);
+  const [searched, setSearched] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const [submittedKey, setSubmittedKey] = useState('');
+  const request = useRef<AbortController>();
+  const close = useRef<HTMLButtonElement>(null);
+  const dialog = useKeyboardDialog();
+  const effectiveLocationId = locationId || primaryLocation?.id || locations[0]?.id || '';
+  const key = [solo, from.date, from.time, duration, aircraftId, solo ? '' : instructorId, effectiveLocationId].join('|');
+  const after = new Date(`${from.date}T${from.time}:00`);
+  const validAfter = Number.isFinite(after.getTime());
+  const slots = results?.key === key ? results.slots : [];
+  const eligibility = useBookingReadiness({
+    enabled: Boolean(aircraftId && (solo || instructorId) && validAfter),
+    pilotId,
+    aircraftId,
+    instructorId: solo ? undefined : instructorId,
+    start: validAfter ? after.toISOString() : undefined,
+    end: validAfter ? new Date(after.getTime() + duration * 60000).toISOString() : undefined,
+  });
 
-  React.useEffect(() => {
-    if (!isOpen) return;
-    const now = nextQuarterHour(new Date());
-    const requestedDate = new Date(initialDate);
-    requestedDate.setHours(9, 0, 0, 0);
-    const after = requestedDate.getTime() > now.getTime() ? requestedDate : now;
-    setAfterDate(format(after, 'yyyy-MM-dd'));
-    setAfterTime(format(after, 'HH:mm'));
-    setDurationMinutes(120);
-    setAircraftId('');
-    setInstructorId('');
-    setLocationId(primaryLocation?.id || locations[0]?.id || '');
-    setSlots([]);
-    setSearched(false);
-    setSearchError('');
-  }, [initialDate, isOpen, locations, primaryLocation?.id]);
+  useEffect(() => {
+    const prior = document.activeElement;
+    close.current?.focus();
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      request.current?.abort();
+      document.body.style.overflow = overflow;
+      if (prior instanceof HTMLElement && prior.isConnected) prior.focus({ preventScroll: true });
+    };
+  }, []);
 
-  React.useEffect(() => {
-    if (!isOpen) return undefined;
+  useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !searching) onClose();
+      if (event.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose, searching]);
-
-  if (!isOpen) return null;
+  }, [onClose]);
 
   const search = async () => {
-    const after = new Date(`${afterDate}T${afterTime}:00`);
-    if (Number.isNaN(after.getTime())) {
-      toast.error('Choose a valid date and time');
-      return;
-    }
+    if (searching || !validAfter || (solo && !aircraftId)) return;
+    const controller = new AbortController();
+    request.current = controller;
     setSearching(true);
     setSearched(true);
+    setSubmittedKey(key);
     setSearchError('');
+    const started = performance.now();
     try {
-      const { data, error } = await supabase.rpc('find_next_available_slots', {
-        p_after: after.toISOString(),
-        p_duration_minutes: durationMinutes,
-        p_search_days: 30,
-        p_aircraft_ids: aircraftId ? [aircraftId] : null,
-        p_instructor_ids: instructorId ? [instructorId] : null,
-        p_location_id: locationId || null,
-        p_limit: 10,
-      });
-      if (error) throw error;
-      setSlots((data || []) as NextAvailableSlot[]);
-    } catch (caught) {
-      console.error('Available slot search failed:', caught);
-      const errorCode = typeof caught === 'object' && caught && 'code' in caught
-        ? String((caught as { code?: unknown }).code || '')
-        : '';
-      const message = errorCode === '57014'
-        ? 'The availability search took too long. Narrow the aircraft or instructor and try again.'
-        : 'Availability could not be searched. Check your connection and try again.';
-      setSearchError(message);
-      toast.error(message);
-      setSlots([]);
+      const response = solo
+        ? await supabase.rpc('find_next_solo_slots', {
+          p_after: after.toISOString(), p_duration_minutes: duration, p_aircraft_id: aircraftId,
+          p_location_id: effectiveLocationId || null, p_search_days: 30,
+        }).abortSignal(controller.signal)
+        : await supabase.rpc('find_next_available_slots', {
+          p_after: after.toISOString(), p_duration_minutes: duration, p_search_days: 30,
+          p_aircraft_ids: aircraftId ? [aircraftId] : null, p_instructor_ids: instructorId ? [instructorId] : null,
+          p_location_id: effectiveLocationId || null, p_limit: 10,
+        }).abortSignal(controller.signal);
+      if (controller.signal.aborted) return;
+      if (response.error) throw response.error;
+      setResults({ key, slots: response.data || [] });
+      performance.measure('bfc.calendar.availability', { start: started, end: performance.now() });
+    } catch (failure) {
+      if (controller.signal.aborted) return;
+      const errorCode = (failure as { code?: string })?.code;
+      setSearchError(errorCode === '57014'
+        ? 'The search took too long. Choose a specific aircraft or instructor and try again.'
+        : 'Availability couldn’t load. Check your connection and try again.');
     } finally {
-      setSearching(false);
+      if (!controller.signal.aborted) setSearching(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/55 p-4" role="dialog" aria-modal="true" aria-labelledby="next-slot-title">
-      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#363b45] dark:bg-[#171a21]">
-        <header className="flex items-start justify-between gap-4 border-b border-gray-200 px-5 py-4 dark:border-[#363b45]">
-          <div>
-            <h2 id="next-slot-title" className="text-lg font-bold text-gray-950 dark:text-white">
-              Find the next available slot
-            </h2>
-            <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-              Search aircraft and instructor availability before starting a booking.
-            </p>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close availability finder" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-[#262b33]">
-            <X className="h-5 w-5" />
-          </button>
+    <div ref={dialog.ref} style={dialog.style} className="fixed inset-0 z-[75] flex items-end justify-center bg-slate-950/55 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="next-slot-title">
+      <form onSubmit={event => { event.preventDefault(); void search(); }} className="flex max-h-full min-w-0 w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[92dvh] sm:rounded-2xl dark:border-slate-700 dark:bg-slate-900">
+        <header className="flex shrink-0 items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-700 sm:px-5">
+          <span className="rounded-xl bg-blue-100 p-2 text-blue-700 dark:bg-blue-950 dark:text-blue-300"><Search className="size-5" aria-hidden="true" /></span>
+          <h2 id="next-slot-title" className="flex-1 text-lg font-bold text-slate-950 dark:text-white">Find next available</h2>
+          <button ref={close} type="button" onClick={onClose} aria-label="Close availability finder" className="grid size-11 shrink-0 place-items-center rounded-xl text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"><X className="size-5" /></button>
         </header>
 
-        <div className="overflow-y-auto p-5">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <label className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
-              Search from date
-              <input type="date" value={afterDate} onChange={(event) => setAfterDate(event.target.value)} className="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-normal text-gray-950 dark:border-[#4a505c] dark:bg-[#11141a] dark:text-white" />
+        <div className="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5">
+          {allowSolo && (
+            <div className="mb-4 flex gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800" aria-label="Flight type">
+              <button type="button" aria-pressed={!solo} onClick={() => setSolo(false)} className={`${modeClass} ${!solo ? 'bg-white text-blue-800 shadow-sm dark:bg-slate-950 dark:text-blue-300' : 'text-slate-700 dark:text-slate-200'}`}><User className="size-4 shrink-0" />With instructor</button>
+              <button type="button" aria-pressed={solo} onClick={() => setSolo(true)} className={`${modeClass} ${solo ? 'bg-white text-blue-800 shadow-sm dark:bg-slate-950 dark:text-blue-300' : 'text-slate-700 dark:text-slate-200'}`}><Plane className="size-4 shrink-0" />Solo hire</button>
+            </div>
+          )}
+          {studentBooking && <p className="mb-4 rounded-xl bg-blue-50 px-3 py-2 text-sm text-blue-900 dark:bg-blue-950/40 dark:text-blue-200">Your selected time is held while your instructor reviews the booking.</p>}
+          <div className="grid gap-x-3 gap-y-3 text-sm font-medium text-slate-700 min-[360px]:grid-cols-[repeat(2,minmax(0,1fr))] dark:text-slate-200">
+            <label className="min-w-0">From date
+              <input type="date" required value={from.date} onChange={event => setFrom(previous => ({ ...previous, date: event.target.value }))} className={inputClass} />
             </label>
-            <label className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
-              Earliest time
-              <input type="time" step="900" value={afterTime} onChange={(event) => setAfterTime(event.target.value)} className="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-normal text-gray-950 dark:border-[#4a505c] dark:bg-[#11141a] dark:text-white" />
+            <label className="min-w-0">Earliest time
+              <input type="time" required step="900" value={from.time} onChange={event => setFrom(previous => ({ ...previous, time: event.target.value }))} className={inputClass} />
             </label>
-            <label className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
-              Booking length
-              <SearchableSelect value={durationMinutes} onChange={(event) => setDurationMinutes(Number(event.target.value))} className="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-normal text-gray-950 dark:border-[#4a505c] dark:bg-[#11141a] dark:text-white">
-                {[30, 45, 60, 90, 120, 150, 180, 240].map((minutes) => (
-                  <option key={minutes} value={minutes}>{minutes < 60 ? `${minutes} minutes` : `${minutes / 60} hours`}</option>
-                ))}
+            <label className="min-w-0">Aircraft
+              <SearchableSelect value={aircraftId} onChange={event => setAircraftId(event.target.value)} className={inputClass}>
+                <option value="">{solo ? 'Choose aircraft' : 'Any aircraft'}</option>
+                {aircraft.map(item => <option key={item.id} value={item.id}>{item.registration} · {[item.make, item.model].filter(Boolean).join(' ')}</option>)}
               </SearchableSelect>
             </label>
-            <label className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
-              <Plane className="mr-1 inline h-3.5 w-3.5" />
-              Aircraft
-              <SearchableSelect value={aircraftId} onChange={(event) => setAircraftId(event.target.value)} className="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-normal text-gray-950 dark:border-[#4a505c] dark:bg-[#11141a] dark:text-white">
-                <option value="">Any serviceable aircraft</option>
-                {aircraft.map((item) => <option key={item.id} value={item.id}>{item.registration} — {[item.make, item.model].filter(Boolean).join(' ')}</option>)}
+            <label className="min-w-0">Duration
+              <SearchableSelect value={duration} onChange={event => setDuration(Number(event.target.value))} className={inputClass}>
+                {[30, 45, 60, 90, 120, 150, 180, 240].map(minutes => <option key={minutes} value={minutes}>{minutes} min</option>)}
               </SearchableSelect>
             </label>
-            <label className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
-              <User className="mr-1 inline h-3.5 w-3.5" />
-              Instructor
-              <SearchableSelect value={instructorId} onChange={(event) => setInstructorId(event.target.value)} className="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-normal text-gray-950 dark:border-[#4a505c] dark:bg-[#11141a] dark:text-white">
+            {!solo && <label className="col-span-full min-w-0 sm:col-span-1">Instructor
+              <SearchableSelect value={instructorId} onChange={event => setInstructorId(event.target.value)} className={inputClass}>
                 <option value="">Any rostered instructor</option>
-                {instructors.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                {instructors.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               </SearchableSelect>
-            </label>
-            {locations.length > 1 && (
-              <label className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
-                <MapPin className="mr-1 inline h-3.5 w-3.5" />
-                Location
-                <SearchableSelect value={locationId} onChange={(event) => setLocationId(event.target.value)} className="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-normal text-gray-950 dark:border-[#4a505c] dark:bg-[#11141a] dark:text-white">
-                  {locations.map((location) => <option key={location.id} value={location.id}>{location.name}{location.isPrimary ? ' (primary)' : ''}</option>)}
-                </SearchableSelect>
-              </label>
-            )}
+            </label>}
+            {locations.length > 1 && <label className="col-span-full min-w-0 sm:col-span-1">Location
+              <SearchableSelect value={effectiveLocationId} onChange={event => setLocationId(event.target.value)} className={inputClass}>
+                {locations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </SearchableSelect>
+            </label>}
           </div>
+          {(eligibility.loading || eligibility.result) && <div className="mt-4"><BookingReadiness {...eligibility} pilotId={pilotId} ownBooking /></div>}
+          {solo && !aircraftId && <p className="mt-3 text-xs text-slate-600 dark:text-slate-300">Choose an aircraft to check your solo eligibility and find a time.</p>}
 
-          <button type="button" onClick={() => void search()} disabled={searching} className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60">
-            {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
-            Search next 30 days
-          </button>
-
-          <div className="mt-5 space-y-2" aria-live="polite">
-            {!searching && searchError && (
-              <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-5 text-center text-sm text-red-900 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200">
-                {searchError}
-              </div>
-            )}
-            {!searching && searched && !searchError && slots.length === 0 && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-5 text-center text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-                No matching aircraft and instructor slot was found in the next 30 days.
-              </div>
-            )}
-            {slots.map((slot) => {
+          <div className="mt-4 space-y-2" aria-live="polite" aria-busy={searching}>
+            {submittedKey === key && searchError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-900 dark:bg-red-950/40 dark:text-red-200">{searchError}</p>}
+            {submittedKey === key && !searching && searched && !searchError && slots.length === 0 && <p className="rounded-xl bg-slate-100 p-3 text-sm text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+              No matching times in the next 30 days. Try another aircraft, instructor or duration.
+            </p>}
+            {slots.length > 0 && <h3 className="text-sm font-semibold text-slate-950 dark:text-white">Available times</h3>}
+            {slots.map(slot => {
               const start = new Date(slot.slot_start);
               const end = new Date(slot.slot_end);
-              return (
-                <button
-                  key={`${slot.slot_start}:${slot.aircraft_id}:${slot.instructor_id}`}
-                  type="button"
-                  onClick={() => onSelect(slot)}
-                  className="flex w-full items-center gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 text-left hover:border-blue-400 hover:bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-[#363b45] dark:bg-[#11141a] dark:hover:border-blue-600 dark:hover:bg-blue-950/30"
-                >
-                  <span className="rounded-lg bg-blue-100 p-2 text-blue-700 dark:bg-blue-950 dark:text-blue-200"><Clock className="h-4 w-4" /></span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-bold text-gray-950 dark:text-white">
-                      {start.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })}, {format(start, 'HH:mm')}–{format(end, 'HH:mm')}
-                    </span>
-                    <span className="mt-0.5 block truncate text-sm text-gray-600 dark:text-gray-300">
-                      {slot.aircraft_registration} · {slot.instructor_name} · {slot.location_name}
-                    </span>
-                  </span>
-                  <span className="text-xs font-bold text-blue-700 dark:text-blue-300">Choose</span>
-                </button>
-              );
+              return <button key={`${slot.slot_start}:${slot.aircraft_id}:${slot.instructor_id || 'solo'}`} type="button" onClick={() => onSelect(slot)}
+                className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-slate-200 px-3 py-2 text-left hover:border-blue-400 hover:bg-blue-50 focus-visible:outline focus-visible:outline-blue-500 dark:border-slate-700 dark:hover:bg-blue-950/40">
+                <Clock className="size-4 shrink-0 text-blue-700 dark:text-blue-300" aria-hidden="true" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold text-slate-950 dark:text-white">{format(start, 'EEE d MMM · h:mm a')}–{format(end, 'h:mm a')}</span>
+                  <span className="block text-xs text-slate-600 dark:text-slate-300">{[slot.aircraft_registration, slot.instructor_name || 'Solo hire', slot.location_name].filter(Boolean).join(' · ')}</span>
+                </span>
+                <ArrowRight className="size-4 shrink-0 text-blue-700 dark:text-blue-300" aria-hidden="true" />
+              </button>;
             })}
           </div>
         </div>
-      </div>
+        <div className="shrink-0 border-t border-slate-200 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-slate-700 sm:px-5">
+          <button type="submit" disabled={searching || !validAfter || (solo && !aircraftId)} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60">
+            {searching ? <Loader2 className="size-4 animate-spin" /> : <Search className="size-4" />}{searching ? 'Searching…' : searchError && key === submittedKey ? 'Retry search' : 'Search next 30 days'}
+          </button>
+        </div>
+      </form>
     </div>
   );
-};
+}

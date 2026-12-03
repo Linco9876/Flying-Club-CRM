@@ -1970,6 +1970,32 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
       onFull={() => { setRecordEntryType('review_test'); void handleStartReview(template.id, true); }} />
   ));
 
+  const savedLessonDrafts = activeLog && !isDraftSession && !activeDraftRecord && !draftSavedAt
+    ? (draftRecordsByStudent.get(activeLog.student_id) ?? []).filter(record => {
+        if (record.isFlightReview) return false;
+        const lesson = courses.find(course => course.id === record.courseId)?.lessons.find(item => item.id === record.lessonId);
+        return isGroundSession ? lesson?.stage === 'ground' : lesson?.stage !== 'ground';
+      })
+    : [];
+
+  const resumeLessonDraft = (log: OutstandingFlightLog) => savedLessonDrafts.length > 0 && (
+    <details className="mb-4 rounded-xl border border-blue-200 bg-blue-50 dark:border-blue-900 dark:bg-blue-950/30">
+      <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-blue-950 dark:text-blue-100">
+        Resume a saved lesson draft ({savedLessonDrafts.length})
+      </summary>
+      <ul className="divide-y divide-blue-100 border-t border-blue-100 dark:divide-blue-900 dark:border-blue-900">
+        {savedLessonDrafts.map(record => {
+          const course = courses.find(item => item.id === record.courseId);
+          const lesson = course?.lessons.find(item => item.id === record.lessonId);
+          return <li key={record.id}><button type="button" onClick={() => openLog(log, record)} className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-2 text-left text-sm text-blue-900 hover:bg-blue-100 dark:text-blue-200 dark:hover:bg-blue-950">
+            <span>{lesson?.name || course?.title || 'Lesson draft'} <span className="whitespace-nowrap text-xs">{format(record.date, 'd MMM yyyy')}</span></span>
+            <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+          </button></li>;
+        })}
+      </ul>
+    </details>
+  );
+
   const renderRecordTypeSelector = (compact = false) => !canChooseReviewRecord || compact || isGroundSession ? null : (
     <>
     {continuationOffers}
@@ -2548,6 +2574,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
             </div>
 
             <div className="space-y-6 p-4 sm:p-6 lg:p-8">
+              {resumeLessonDraft(activeLog)}
               <div>
                 <h4 className="text-base font-bold text-gray-950 dark:text-white">What are you recording?</h4>
                 <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Choose the form that matches this session. The selected workspace will take over the main area.</p>
@@ -2803,6 +2830,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
                   {format(new Date(activeLog.start_time), 'EEE d MMM yyyy')} &middot; {format(new Date(activeLog.start_time), 'h:mm a')} &middot; {activeLog.aircraft_registration ?? '-'}
                 </p>
               </div>
+              {(step === 'course' || step === 'action') && resumeLessonDraft(activeLog)}
               {/* Step: action — shouldn't normally render, just in case */}
               {step === 'action' && (
                 <div className="flex flex-col gap-4">

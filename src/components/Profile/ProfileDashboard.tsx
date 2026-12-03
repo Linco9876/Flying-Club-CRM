@@ -22,7 +22,6 @@ import {
   CreditCard,
   GraduationCap,
   Contact,
-  Loader2,
   Mail,
   MapPin,
   Pencil,
@@ -34,13 +33,12 @@ import {
   Vote,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { useDashboardStats } from '../../hooks/useDashboardStats';
+import { useHomeSchedule } from '../../hooks/useHomeSchedule';
 import { usePortalUxSettings, useUserPreferences } from '../../hooks/useSettings';
 import { useTrainingRecords } from '../../hooks/useTrainingRecords';
 import { useStudentCourseEnrolments } from '../../hooks/useStudentCourseEnrolments';
 import { useTrainingModules } from '../../context/TrainingModulesContext';
 import { useTrainingSettings } from '../../hooks/useTrainingSettings';
-import { usePageLoadState } from '../../context/PageLoadContext';
 import { useOwnMembershipSummary } from '../../hooks/useOwnMembershipSummary';
 import { supabase } from '../../lib/supabase';
 import {
@@ -63,6 +61,8 @@ import {
   getCourseLessonCompletionPercentage,
 } from '../../utils/courseFlightTestCompletion';
 import { AddToCalendarModal } from '../Bookings/AddToCalendarModal';
+import { HomeWorkQueue } from './HomeWorkQueue';
+import { getBookingCalendarRoute } from '../../utils/notificationDestination';
 
 interface ProfileStudentDetails {
   raausId?: string;
@@ -75,6 +75,7 @@ interface ProfileStudentDetails {
   licences: Array<{
     type?: string;
     issuingAuthority?: string;
+    verificationStatus?: string;
   }>;
   instructorCurrency?: {
     nextSpCheckDue?: Date;
@@ -161,15 +162,7 @@ export const ProfileDashboard: React.FC = () => {
     ['pilot', 'instructor', 'senior_instructor'].includes(role)
   );
   const isFlyingMember = roles.some(role => ['student', 'pilot', 'instructor', 'senior_instructor'].includes(role));
-  const operationalRole = isInstructor
-    ? 'instructor'
-    : roles.includes('pilot')
-      ? 'pilot'
-      : roles.includes('student')
-        ? 'student'
-        : user?.role;
-
-  const { stats, loading } = useDashboardStats(user?.id, operationalRole, 'user', { includeCredit: false });
+  const { stats, loading, error: scheduleError, reload: reloadSchedule } = useHomeSchedule(user?.id);
   const { settings: portalSettings } = usePortalUxSettings();
   const { preferences: userPreferences, loading: preferencesLoading } = useUserPreferences(user?.id || '');
   const credentialReminders = useCredentialReminders(user?.id);
@@ -185,6 +178,7 @@ export const ProfileDashboard: React.FC = () => {
   const [studentDetails, setStudentDetails] = useState<ProfileStudentDetails | null>(null);
   const [studentDetailsLoading, setStudentDetailsLoading] = useState(true);
   const [showCalendarModal, setShowCalendarModal] = useState(false);
+  const [pendingReviewAcknowledgement, setPendingReviewAcknowledgement] = useState<{ userId: string; reviewId: string }>();
   const showUpcomingBookings = userPreferences?.show_upcoming_bookings ?? true;
   const showTrainingProgress = userPreferences?.show_progress_dashboard ?? true;
   const showRecentActivity = userPreferences?.show_recent_activity ?? true;
@@ -199,6 +193,21 @@ export const ProfileDashboard: React.FC = () => {
     () => courseEnrolments.filter(enrolment => enrolment.status === 'active'),
     [courseEnrolments]
   );
+
+  useEffect(() => {
+    if (!user?.id || !isFlyingMember) return;
+    const userId = user.id;
+    const controller = new AbortController();
+    void supabase.from('flight_review_records').select('id').eq('candidate_id', userId)
+      .in('status', ['completed', 'further_training_required'])
+      .or('candidate_ack.is.null,candidate_ack.eq.false')
+      .filter('template_snapshot->review_configuration->>candidate_ack_required', 'eq', 'true')
+      .order('review_date', { ascending: false }).limit(1)
+      .abortSignal(controller.signal).then(({ data }) => {
+        if (!controller.signal.aborted) setPendingReviewAcknowledgement(data?.[0] && { userId, reviewId: data[0].id });
+      });
+    return () => controller.abort();
+  }, [user?.id, isFlyingMember]);
 
   const courseProgressSummaries = useMemo(() => activeCourseEnrolments
     .map(enrolment => {
@@ -281,7 +290,7 @@ export const ProfileDashboard: React.FC = () => {
         .maybeSingle();
       const licencesQuery = supabase
         .from('licences')
-        .select('type, issuing_authority')
+        .select('type, issuing_authority, verification_status')
         .eq('student_id', user.id)
         .eq('is_active', true);
       const instructorCurrencyQuery = isInstructor
@@ -319,6 +328,7 @@ export const ProfileDashboard: React.FC = () => {
           licences: (licenceRows || []).map(licence => ({
             type: licence.type,
             issuingAuthority: licence.issuing_authority || undefined,
+            verificationStatus: licence.verification_status,
           })),
           instructorCurrency: isInstructor ? {
             nextSpCheckDue: latestCurrency?.next_sp_check_due
@@ -333,6 +343,7 @@ export const ProfileDashboard: React.FC = () => {
           licences: (licenceRows || []).map(licence => ({
             type: licence.type,
             issuingAuthority: licence.issuing_authority || undefined,
+            verificationStatus: licence.verification_status,
           })),
           instructorCurrency: isInstructor ? {
             nextSpCheckDue: latestCurrency?.next_sp_check_due
@@ -354,7 +365,7 @@ export const ProfileDashboard: React.FC = () => {
     };
   }, [isInstructor, user?.emergencyContact, user?.emergencyContactUpdatedAt, user?.id]);
 
-  const pageLoading = loading ||
+  const readinessLoading =
     credentialReminders.loading ||
     preferencesLoading ||
     trainingRecordsLoading ||
@@ -363,12 +374,6 @@ export const ProfileDashboard: React.FC = () => {
     courseEnrolmentsLoading ||
     studentDetailsLoading ||
     membershipLoading;
-
-  usePageLoadState(
-    pageLoading,
-    'Loading your profile',
-    'Checking your next booking, membership, readiness and recent flying...'
-  );
 
   const missingProfileFields = useMemo(() => {
     if (!user) return [];
@@ -593,19 +598,15 @@ export const ProfileDashboard: React.FC = () => {
         level: 'warning',
       });
     }
-    if (membership.legalStatus !== 'current') {
+    if (membership.legalStatus !== 'current' && membership.applicationStatus !== 'pending') {
       actions.push({
         id: 'membership-status',
-        title: membership.applicationStatus === 'pending'
-          ? 'Membership application pending'
-          : 'Set up your BFC membership',
-        detail: membership.applicationStatus === 'pending' && membership.automaticCommencementAt
-          ? `Scheduled commencement ${formatStoredDate(membership.automaticCommencementAt, datePattern)} if not approved earlier.`
-          : 'Open Membership to review or begin the process.',
+        title: 'Set up your BFC membership',
+        detail: 'Open Membership to review or begin the process.',
         to: getProfileReadinessDestination('membership'),
-        level: membership.applicationStatus === 'pending' ? 'warning' : 'action',
+        level: 'action',
       });
-    } else if (membershipFinanceActive && !membership.financiallyCleared) {
+    } else if (membership.legalStatus === 'current' && membershipFinanceActive && !membership.financiallyCleared) {
       actions.push({
         id: 'membership-payment',
         title: 'Membership payment required',
@@ -707,7 +708,6 @@ export const ProfileDashboard: React.FC = () => {
     medicalRequirement.reason,
     medicalRequirement.required,
     membership.applicationStatus,
-    membership.automaticCommencementAt,
     membership.financiallyCleared,
     membershipFinanceActive,
     membership.graceExpiresAt,
@@ -732,7 +732,7 @@ export const ProfileDashboard: React.FC = () => {
       title: `BFC booking – ${booking.aircraftRegistration}`,
       description: [
         `Status: ${humaniseStatus(visibleStatus)}`,
-        booking.instructorName ? `Instructor: ${booking.instructorName}` : '',
+        booking.instructorName ? `${booking.participantLabel}: ${booking.instructorName}` : '',
         isStaffUser && booking.supervisorName ? `Supervising senior instructor: ${booking.supervisorName}` : '',
         'The BFC portal is the source of truth for this booking.',
       ].filter(Boolean).join('\n'),
@@ -743,14 +743,37 @@ export const ProfileDashboard: React.FC = () => {
     };
   }, [isStaffUser, stats.nextBooking]);
 
-  if (pageLoading) {
-    return (
-      <div className="flex h-64 items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
-
+  const awaitingClub = [
+    ...stats.pendingBookings.map(booking => ({
+      id: booking.id,
+      title: 'Booking awaiting instructor approval',
+      detail: `${booking.aircraftRegistration} · ${format(booking.startTime, datePattern)} · The slot is held.`,
+      to: getBookingCalendarRoute(booking.id),
+    })),
+    ...(!membershipLoading && membership.applicationStatus === 'pending' && membership.legalStatus !== 'current' ? [{
+      id: 'membership',
+      title: 'Membership application submitted',
+      detail: 'Awaiting a club decision.',
+      to: '/membership?tab=mine',
+    }] : []),
+    ...(studentDetails?.licences.some(licence => licence.verificationStatus === 'pending') ? [{
+      id: 'licence',
+      title: 'Licence evidence awaiting verification',
+      detail: 'View your submitted licences and their status.',
+      to: '/settings?tab=account-info&focus=licences',
+    }] : []),
+    ...(medicalRecords.some(record => record.review_state === 'pending') ? [{
+      id: 'medical',
+      title: 'Medical evidence awaiting review',
+      detail: 'View the status of your medical documents.',
+      to: getProfileReadinessDestination('medical'),
+    }] : []),
+  ];
+  const unacknowledgedLessons = trainingCoursesLoading ? 0 : studentTrainingRecords.filter(record =>
+    record.status === 'submitted' && !record.studentAck
+    && trainingCourses.find(course => course.id === record.courseId)?.requiresStudentAcknowledgement !== false
+  ).length;
+  const pendingReview = pendingReviewAcknowledgement?.userId === user?.id ? pendingReviewAcknowledgement?.reviewId : undefined;
   const readinessStyle = levelStyles[overallReadiness.level];
   const roleLabel = isInstructor
     ? roles.includes('senior_instructor') ? 'Senior instructor' : 'Instructor'
@@ -798,13 +821,13 @@ export const ProfileDashboard: React.FC = () => {
                   </span>
                 </div>
                 <p className="mt-1 truncate text-sm text-slate-300">{user?.email}</p>
-                <p className="mt-2 text-sm font-medium text-blue-100">
+                {!membershipLoading && <p className="mt-2 text-sm font-medium text-blue-100">
                   {getMembershipIdentityLabel({
                     legalStatus: membership.legalStatus,
                     membershipClassName: membership.membershipClassName,
                     hasVotingRights: membership.hasVotingRights,
                   })}
-                </p>
+                </p>}
               </div>
             </div>
             <div className="flex flex-wrap gap-2 lg:justify-end">
@@ -843,6 +866,8 @@ export const ProfileDashboard: React.FC = () => {
           )}
         </section>
 
+        {isStaffUser && user && <HomeWorkQueue key={`${user.id}:${isAdmin}:${roles.includes('cfi')}`} userId={user.id} admin={isAdmin} cfi={roles.includes('cfi')} />}
+
         <nav aria-label="My profile shortcuts" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {[
             { label: 'Pilot file', detail: 'Lessons & reviews', path: '/pilot-file', Icon: BookOpen },
@@ -855,7 +880,32 @@ export const ProfileDashboard: React.FC = () => {
           </button>)}
         </nav>
 
-        {actionItems.length > 0 && (
+        {(awaitingClub.length > 0 || unacknowledgedLessons > 0 || pendingReview) && (
+          <div className={`grid gap-4 ${awaitingClub.length > 0 && (unacknowledgedLessons > 0 || pendingReview) ? 'sm:grid-cols-2' : ''}`}>
+            {awaitingClub.length > 0 && <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
+              <h2 className="px-4 py-3 font-bold text-slate-950 dark:text-white">Waiting on the club</h2>
+              <ul className="divide-y divide-slate-100 border-t border-slate-100 dark:divide-slate-800 dark:border-slate-800">
+                {awaitingClub.map(item => <li key={item.id}><Link to={item.to} className="flex min-h-12 items-center gap-3 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-slate-900 dark:text-white">{item.title}</span><span className="block text-xs text-slate-600 dark:text-slate-300">{item.detail}</span></span>
+                  <ChevronRight className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
+                </Link></li>)}
+              </ul>
+            </section>}
+            {(unacknowledgedLessons > 0 || pendingReview) && <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
+              <h2 className="px-4 py-3 font-bold text-slate-950 dark:text-white">Your training actions</h2>
+              <div className="divide-y divide-slate-100 border-t border-slate-100 dark:divide-slate-800 dark:border-slate-800">
+                {unacknowledgedLessons > 0 && <Link to="/pilot-file?tab=training" className="flex min-h-12 items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-slate-800">
+                  Acknowledge {unacknowledgedLessons} {unacknowledgedLessons === 1 ? 'training record' : 'training records'} <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+                </Link>}
+                {pendingReview && <Link to={`/pilot-file?subtab=reviews&reviewId=${pendingReview}`} className="flex min-h-12 items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-slate-800">
+                  Acknowledge a review or flight test <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+                </Link>}
+              </div>
+            </section>}
+          </div>
+        )}
+
+        {!readinessLoading && actionItems.length > 0 && (
         <section className={`rounded-2xl border p-5 shadow-sm ${readinessStyle.panel}`} aria-labelledby="readiness-title">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="flex items-start gap-3">
@@ -871,10 +921,10 @@ export const ProfileDashboard: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => navigate('/calendar')}
+              onClick={() => navigate('/calendar?findSlot=1')}
               className="inline-flex min-h-10 items-center justify-center gap-2 self-start rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
             >
-              Check booking eligibility
+              Find an available flight
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
@@ -945,6 +995,7 @@ export const ProfileDashboard: React.FC = () => {
                   Calendar
                 </button>
               </div>
+              {scheduleError && <p role="status" className="flex flex-wrap items-center gap-2 px-5 pt-4 text-sm text-amber-800 dark:text-amber-300">Schedule couldn’t refresh. <button type="button" onClick={() => void reloadSchedule()} className="font-semibold underline">Retry</button></p>}
               {stats.nextBooking ? (
                 <div>
                   <div className="grid gap-5 p-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
@@ -970,7 +1021,7 @@ export const ProfileDashboard: React.FC = () => {
                           <p className="flex items-center gap-2"><MapPin className="h-4 w-4 text-slate-400" />{stats.nextBooking.location}</p>
                         )}
                         {stats.nextBooking.instructorName && (
-                          <p>Instructor/student: <span className="font-semibold">{stats.nextBooking.instructorName}</span></p>
+                          <p>{stats.nextBooking.participantLabel} <span className="font-semibold">{stats.nextBooking.instructorName}</span></p>
                         )}
                         {isStaffUser && stats.nextBooking.supervisorName && (
                           <p className="text-xs">Supervising senior instructor: {stats.nextBooking.supervisorName}</p>
@@ -983,13 +1034,13 @@ export const ProfileDashboard: React.FC = () => {
                     <div className="flex flex-wrap gap-2 sm:flex-col">
                       <button
                         type="button"
-                        onClick={() => navigate(`/calendar?date=${format(stats.nextBooking!.startTime, 'yyyy-MM-dd')}`)}
+                        onClick={() => navigate(getBookingCalendarRoute(stats.nextBooking!.id))}
                         className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
                       >
                         View booking
                         <ChevronRight className="h-4 w-4" />
                       </button>
-                      {calendarEvent && (
+                      {calendarEvent && !stats.nextBooking.isGround && (
                         <button
                           type="button"
                           onClick={() => setShowCalendarModal(true)}
@@ -1017,24 +1068,24 @@ export const ProfileDashboard: React.FC = () => {
                     </div>
                   )}
                 </div>
-              ) : (
+              ) : loading ? <p role="status" className="p-5 text-sm text-slate-600 dark:text-slate-300">Checking your schedule…</p> : !scheduleError && (
                 <div className="p-6 text-center">
                   <Calendar className="mx-auto h-9 w-9 text-slate-300 dark:text-slate-600" />
                   <p className="mt-3 font-semibold text-slate-800 dark:text-slate-100">No upcoming booking</p>
                   <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Open the calendar when you are ready to plan your next flight.</p>
                   <button
                     type="button"
-                    onClick={() => navigate('/calendar')}
+                    onClick={() => navigate('/calendar?findSlot=1')}
                     className="mt-4 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
                   >
-                    Open booking calendar
+                    Find next available
                   </button>
                 </div>
               )}
             </section>
             )}
 
-            {showTrainingProgress && isStudentOnly && currentCourseSummary && (
+            {showTrainingProgress && isStudentOnly && !trainingCoursesLoading && !trainingRecordsLoading && !courseEnrolmentsLoading && currentCourseSummary && (
               <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="flex items-start gap-3">
@@ -1048,10 +1099,10 @@ export const ProfileDashboard: React.FC = () => {
                   </div>
                   <button
                     type="button"
-                    onClick={() => navigate('/pilot-file')}
+                    onClick={() => navigate('/pilot-file?tab=courses')}
                     className="inline-flex items-center gap-1 text-sm font-semibold text-blue-700 dark:text-blue-300"
                   >
-                    Pilot file <ChevronRight className="h-4 w-4" />
+                    Course material <ChevronRight className="h-4 w-4" />
                   </button>
                 </div>
                 <div className="mt-5 flex items-center justify-between text-sm">
@@ -1115,7 +1166,7 @@ export const ProfileDashboard: React.FC = () => {
           </div>
 
           <aside className="space-y-5">
-            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+            {!membershipLoading && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
                   <span className="rounded-xl bg-blue-100 p-2 text-blue-700 dark:bg-blue-950 dark:text-blue-300">
@@ -1182,7 +1233,7 @@ export const ProfileDashboard: React.FC = () => {
                 Manage membership
                 <ChevronRight className="h-4 w-4" />
               </button>
-            </section>
+            </section>}
 
             <details className="group rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-5">

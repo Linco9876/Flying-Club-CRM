@@ -15,6 +15,7 @@ import { isPrivateAircraft, privateAircraftValidationError, normaliseAircraftReg
 import { SearchableSelect } from '../common/SearchableSelect';
 
 import { BookingHistoryButton } from './BookingHistoryButton';
+import { BookingReadiness, useBookingReadiness } from './BookingReadiness';
 
 import React, { useMemo, useState } from 'react';
 
@@ -689,7 +690,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
     && !displayUserRoles.some(role => ['admin', 'cfi', 'instructor', 'senior_instructor'].includes(role));
 
-  const isLoading = kioskPilotsLoading || aircraftLoading || usersLoading || studentsLoading || flightLogsLoading || externalLogbookLoading || locationsLoading
+  const bookingDependenciesLoading = kioskPilotsLoading || aircraftLoading || usersLoading || studentsLoading || flightLogsLoading || externalLogbookLoading || locationsLoading
 
     || trainingSettingsLoading || financialProvidersLoading || safetySettingsLoading || bookingFieldsLoading || billingSettingsLoading
 
@@ -701,7 +702,12 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
     || portalSettingsError || bookingRulesError || organisationSettingsError;
 
-  const showModalLoader = isLoading || isSubmitting;
+  const [hasLoadedForm, setHasLoadedForm] = useState(false);
+  React.useEffect(() => {
+    if (!isOpen) setHasLoadedForm(false);
+    else if (!bookingDependenciesLoading) setHasLoadedForm(true);
+  }, [bookingDependenciesLoading, isOpen]);
+  const isLoading = bookingDependenciesLoading && !hasLoadedForm;
 
   const isRecurringSeriesEdit = Boolean(isEdit && booking?.recurrenceSeriesId);
 
@@ -1883,7 +1889,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
 
 
-  const runSafetyCheckOrSubmit = (data: typeof formData & { status?: Booking['status'] }) => {
+  const getBookingCompliance = (data: typeof formData) => {
 
     const selectedPerson = students.find((student) => student.id === data.studentId);
 
@@ -1901,7 +1907,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
       );
 
-      const compliance = buildSafetyComplianceSummary(selectedPerson, safetySettings, flightLogs, {
+      return buildSafetyComplianceSummary(selectedPerson, safetySettings, flightLogs, {
 
         ...credentialContext,
 
@@ -1917,6 +1923,15 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
       });
 
+    }
+
+    return null;
+
+  };
+
+  const runSafetyCheckOrSubmit = (data: typeof formData & { status?: Booking['status'] }) => {
+    const compliance = getBookingCompliance(data);
+    if (compliance) {
       // Licence-specific medical checks run authoritatively on save for both participants.
 
       // A general medical warning could incorrectly block supervised training.
@@ -1933,7 +1948,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
           blocking: concerns.some(concern => concern.severity === 'blocked'),
 
-          pilotName: selectedPerson.name,
+          pilotName: students.find(student => student.id === data.studentId)?.name || 'Selected pilot',
 
           picHours: compliance.picHours
 
@@ -2101,6 +2116,27 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
 
 
+  const previewStart = new Date(`${formData.date}T${formData.startTime}:00`);
+  const previewEnd = new Date(`${formData.endDate || formData.date}T${formData.endTime}:00`);
+  const previewDatesValid = previewStart > new Date() && previewEnd > previewStart;
+  const bookingReadiness = useBookingReadiness({
+    enabled: isOpen && !isKioskMode && !formData.isGuestBooking && !isPrivateBooking && previewDatesValid,
+    pilotId: formData.studentId,
+    aircraftId: formData.aircraftId,
+    instructorId: formData.instructorId,
+    start: previewDatesValid ? previewStart.toISOString() : undefined,
+    end: previewDatesValid ? previewEnd.toISOString() : undefined,
+  });
+  const readinessResult = bookingReadiness.result;
+  const checkFlightCurrency = !isLoading && (readinessResult?.state === 'ready' || readinessResult?.state === 'approval');
+  const bookingConcerns = checkFlightCurrency ? getBookingCompliance(formData)?.concerns.filter(concern => concern.type !== 'medical') : undefined;
+  const currencyConcern = bookingConcerns?.find(concern => concern.severity === 'blocked') || bookingConcerns?.[0];
+  const displayedReadiness = currencyConcern && readinessResult ? {
+    state: currencyConcern.severity === 'blocked' ? 'blocked' as const : 'warning' as const,
+    message: currencyConcern.message,
+    action: currencyConcern.type === 'bfr' ? 'currency' as const : currencyConcern.type === 'recency' ? 'logbook' as const : 'licence' as const,
+  } : readinessResult;
+
   if (!isOpen) return null;
 
 
@@ -2113,7 +2149,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
       <div className="keyboard-aware-dialog relative bg-white rounded-xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-hidden flex flex-col" role="dialog" aria-modal="true" aria-labelledby="booking-form-title">
 
-        {showModalLoader && (
+        {isLoading && (
 
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-white/88 backdrop-blur-[1px]">
 
@@ -2125,17 +2161,13 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
                 <p className="text-sm font-semibold text-gray-900">
 
-                  {isSubmitting ? (isEdit ? 'Updating booking...' : 'Creating booking...') : 'Loading booking details...'}
+                  Loading booking details…
 
                 </p>
 
                 <p className="mt-1 text-xs text-gray-500">
 
-                  {isSubmitting
-
-                    ? 'Please wait while we save the booking.'
-
-                    : 'Preparing members, aircraft and safety checks for this booking.'}
+                  Preparing the aircraft, people and booking rules.
 
                 </p>
 
@@ -2160,6 +2192,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
             type="button"
 
             onClick={onClose}
+            disabled={isSubmitting}
 
             className="p-1.5 hover:bg-gray-200 rounded-md transition-colors"
 
@@ -2175,9 +2208,9 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
 
 
-        <form onSubmit={handleSubmit} className="min-h-0 overflow-y-auto overscroll-contain flex-1">
+        <form onSubmit={handleSubmit} aria-busy={isSubmitting} className="min-h-0 overflow-y-auto overscroll-contain flex-1">
 
-          <div className="p-4 space-y-3">
+          <fieldset disabled={isSubmitting} className="min-w-0 p-4 space-y-3">
 
           {!isLoading && (financialProvidersError || bookingDataError) && (
 
@@ -2980,6 +3013,8 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
 
 
+          <BookingReadiness {...bookingReadiness} result={displayedReadiness} pilotId={formData.studentId} ownBooking={formData.studentId === user?.id} />
+
           {!isLoading && isGroundSessionBooking && shouldShowInstructorField && (
 
             <div>
@@ -3198,9 +3233,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
 
 
-          </div>
-
-
+          </fieldset>
 
           {submissionError && (
             <div role="alert" className="mx-4 mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-100">
@@ -3222,6 +3255,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
               type="button"
 
               onClick={onClose}
+              disabled={isSubmitting}
 
               className="px-4 py-1.5 text-sm text-gray-700 bg-white border border-gray-300 hover:bg-gray-100 rounded-md transition-colors font-medium"
 
@@ -3238,6 +3272,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
                 type="button"
 
                 onClick={openRecurrenceModal}
+                disabled={isSubmitting}
 
                 title="Create repeated bookings using this booking as the template"
 
@@ -3265,7 +3300,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
               type="submit"
 
-              disabled={isSubmitting || isLoading || Boolean(financialProvidersError) || Boolean(bookingDataError)}
+              disabled={isSubmitting || bookingDependenciesLoading || Boolean(financialProvidersError) || Boolean(bookingDataError)}
 
               className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors font-medium shadow-sm disabled:cursor-not-allowed disabled:opacity-60"
 

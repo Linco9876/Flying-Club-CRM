@@ -8,7 +8,8 @@ import { readXeroReference } from '../../lib/xeroReadCache';
 import { MembershipRenewalAdmin } from './MembershipRenewalAdmin';
 import { MembershipRenewalPayment } from './MembershipRenewalPayment';
 import { SearchableSelect } from '../common/SearchableSelect';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
@@ -547,10 +548,15 @@ const MyMembership = ({ membershipApi }: { membershipApi: ReturnType<typeof useM
 };
 
 const MembershipChangeRequestsAdmin = ({ membershipApi }: { membershipApi: ReturnType<typeof useMembership> }) => {
+  const [params] = useSearchParams();
+  const requestedChange = params.get('changeId');
   const requests = membershipApi.changeRequests.filter(item => ['pending', 'needs_review'].includes(item.status));
   const [deciding, setDeciding] = useState<MembershipChangeRequest | null>(null);
   const [decision, setDecision] = useState<'approve' | 'reject'>('approve');
   const [reason, setReason] = useState('');
+  useEffect(() => {
+    if (requestedChange) document.getElementById(`membership-change-${requestedChange}`)?.scrollIntoView({ block: 'center' });
+  }, [requestedChange]);
 
   if (requests.length === 0) return null;
   return (
@@ -560,7 +566,7 @@ const MembershipChangeRequestsAdmin = ({ membershipApi }: { membershipApi: Retur
         <p className="mt-1 text-sm text-slate-600">Review class changes separately from new membership applications.</p>
       </div>
       {requests.map(request => (
-        <article key={request.id} className={`rounded-2xl border bg-white p-5 shadow-sm ${request.status === 'needs_review' ? 'border-red-300' : 'border-slate-200'}`}>
+        <article key={request.id} id={`membership-change-${request.id}`} className={`rounded-2xl border bg-white p-5 shadow-sm ${request.status === 'needs_review' ? 'border-red-300' : 'border-slate-200'} ${requestedChange === request.id ? 'ring-2 ring-blue-500' : ''}`}>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -641,19 +647,25 @@ const MembershipChangeRequestsAdmin = ({ membershipApi }: { membershipApi: Retur
 };
 
 const ApplicationsAdmin = ({ membershipApi }: { membershipApi: ReturnType<typeof useMembership> }) => {
+  const [params] = useSearchParams();
+  const requestedApplication = params.get('applicationId');
   const pending = membershipApi.applications.filter(item => item.status === 'pending');
   const [approving, setApproving] = useState<MembershipApplication | null>(null);
   const [rejecting, setRejecting] = useState<MembershipApplication | null>(null);
   const [reason, setReason] = useState('');
+  useEffect(() => {
+    if (requestedApplication) document.getElementById(`membership-application-${requestedApplication}`)?.scrollIntoView({ block: 'center' });
+  }, [requestedApplication]);
   return <div className="space-y-4">
     {pending.length === 0 ? <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-600"><BadgeCheck className="mx-auto mb-3 h-8 w-8 text-emerald-600" />No new membership applications are waiting for a decision.</div> : pending.map(application => (
-      <MembershipApplicationApprovalCard key={application.id} application={application}
+      <div key={application.id} id={`membership-application-${application.id}`} className={requestedApplication === application.id ? 'rounded-2xl ring-2 ring-blue-500' : undefined}>
+      <MembershipApplicationApprovalCard application={application}
         applicantName={<StudentFileLink studentId={application.userId} name={application.userName || 'Applicant'} />}
         payment={<ApplicationInvoiceStatus applicationId={application.id} admin compact />}
         busy={membershipApi.busyAction === `application:${application.id}`}
         onApprove={() => {setApproving(application);setReason('');}}
         onReject={() => {setRejecting(application);setReason('');}}
-      />
+      /></div>
     ))}
     <details className="text-sm text-slate-500"><summary className="cursor-pointer py-2">Invoice issues</summary><div className="pt-2"><ApplicationInvoiceStatus admin /></div></details>
     {approving && <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4"><div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl"><h3 className="text-lg font-bold text-slate-950">Approve <StudentFileLink studentId={approving.userId} name={approving.userName} />'s application</h3><p className="mt-1 text-sm text-slate-600">Membership commences immediately. Add the committee meeting or delegated-authority reference when one is available.</p><input autoFocus value={reason} onChange={event => setReason(event.target.value)} className="mt-4 w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="e.g. Committee minutes 28 July 2026 (optional)" /><div className="mt-4 flex justify-end gap-2"><button onClick={() => setApproving(null)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Cancel</button><button disabled={membershipApi.busyAction === `application:${approving.id}`} onClick={async () => { await membershipApi.decideApplication(approving.id, 'approve', reason); setApproving(null); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Approve and commence</button></div></div></div>}
@@ -1877,7 +1889,18 @@ const MembershipSettingsPanel = ({ membershipApi }: { membershipApi: ReturnType<
 
 export const MembershipDashboard: React.FC = () => {
   const membershipApi = useMembership();
-  const [tab, setTab] = useState<MembershipTab>(() => membershipApi.isAdmin ? 'dashboard' : 'mine');
+  const [params, setParams] = useSearchParams();
+  const requestedTab = params.get('tab');
+  const tab: MembershipTab = !membershipApi.isAdmin || requestedTab === 'mine' ? 'mine'
+    : requestedTab === 'applications' || requestedTab === 'register' || requestedTab === 'settings' ? requestedTab
+      : 'dashboard';
+  const setTab = (nextTab: MembershipTab) => {
+    const next = new URLSearchParams(params);
+    next.set('tab', nextTab);
+    next.delete('applicationId');
+    next.delete('changeId');
+    setParams(next);
+  };
   const [registerFocus, setRegisterFocus] = useState<MembershipRegisterFocus>('current');
   if (membershipApi.loading) return <PortalSectionLoader message="Loading club membership" detail="Checking membership records and applications." />;
   if (membershipApi.error) {
