@@ -696,7 +696,12 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
       || (data.endDate || data.date) > CASA_CLASS_TWO_DUAL_LAST_DAY) return null;
     return 'casa_dual_class2';
   };
+  const usesAutomaticClass2 = (aircraftId: string) =>
+    !isPrivateAircraft(aircraftId) && aircraft.some(item =>
+      item.id === aircraftId && item.registration.trim().toUpperCase() === 'VH-BIU'
+    );
   const class2Operation = class2OperationFor(formData);
+  const automaticClass2 = usesAutomaticClass2(formData.aircraftId);
 
   const displayUserRoles = user?.roles && user.roles.length > 0 ? user.roles : [userRole];
 
@@ -1702,7 +1707,9 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
         ...normalisedBookingData,
 
-        medicalOperation: data.medicalOperation === class2OperationFor(data) ? data.medicalOperation : null,
+        medicalOperation: !usesAutomaticClass2(data.aircraftId) && data.medicalOperation === class2OperationFor(data)
+          ? data.medicalOperation
+          : null,
 
         recurrence: !isEdit && !normalisedBookingData.isGuestBooking && recurrence.enabled ? recurrence : undefined,
 
@@ -1790,7 +1797,8 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
       assessment: assessLicence(
         licence, selectedPerson?.medicalRecords, selectedPerson?.dateOfBirth, trainingSettings.licenceMedicalRequirements, now, through,
-        false, data.medicalOperation === 'casa_private_class2' && class2OperationFor(data) === 'casa_private_class2',
+        false, class2OperationFor(data) === 'casa_private_class2'
+          && (usesAutomaticClass2(data.aircraftId) || data.medicalOperation === 'casa_private_class2'),
       ),
 
     }));
@@ -3006,7 +3014,15 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
 
 
-          {!isLoading && class2Operation && (
+          {!isLoading && automaticClass2 && class2Operation && (
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              {class2Operation === 'casa_dual_class2'
+                ? 'When using a Class 2 medical to instruct, this lesson must stay within Australia and carry no passengers.'
+                : 'When using a Class 2 medical with a CPL, fly within private pilot licence privileges.'}
+            </p>
+          )}
+
+          {!isLoading && !automaticClass2 && class2Operation && (
             <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800">
               <input
                 type="checkbox"

@@ -157,4 +157,47 @@ begin
   assert b.medical_operation is null, 'Removing confirmation clears the saved operation';
   assert not (b.medical_eligibility_snapshot->'instructor'->>'eligible')::boolean, 'Removing confirmation recomputes the booking assessment';
 end $$;
+
+\ir ../../supabase/migrations/20261204100000_automatic_class_two_for_vh_biu.sql
+do $$
+declare
+  pilot uuid:='00000000-0000-0000-0000-000000000004';
+  student uuid:='00000000-0000-0000-0000-000000000003';
+  archer uuid:='10000000-0000-0000-0000-000000000002';
+  b bookings;
+  starts timestamptz:='2027-05-01 10:00+10';
+  ends timestamptz:='2027-05-01 11:00+10';
+begin
+  b.aircraft_id:=archer;
+  b.student_id:=pilot;
+  b.booking_kind:='flight';
+  b.booking_purpose:='standard';
+  assert private.casa_class2_booking_operation(b) is null, 'Other aircraft still require explicit confirmation';
+
+  update aircraft set registration='VH-BIU',max_weight=0 where id=archer;
+  assert private.casa_class2_booking_operation(b)='casa_private_class2', 'VH-BIU applies the private pathway automatically';
+  assert (private.booking_licence_medical_results(b,starts,ends)->'pilot'->>'eligible')::boolean, 'VH-BIU accepts a valid CPL and Class 2 for a private flight';
+
+  b.student_id:=student;
+  b.instructor_id:=pilot;
+  assert (private.booking_licence_medical_results(b,starts,ends)->'instructor'->>'eligible')::boolean, 'VH-BIU accepts Class 2 for qualifying dual lessons';
+  assert not (private.booking_licence_medical_results(b,'2027-06-01 10:00+10','2027-06-01 11:00+10')->'instructor'->>'eligible')::boolean,
+    'Automatic dual selection still respects the exemption expiry';
+  b.booking_purpose:='trial_flight';
+  assert private.casa_class2_booking_operation(b) is null, 'Trial flights remain excluded';
+  b.booking_purpose:='standard';
+  b.is_guest_booking:=true;
+  assert private.casa_class2_booking_operation(b) is null, 'Guest bookings remain excluded';
+  b.is_guest_booking:=false;
+  update aircraft set max_weight=8618 where id=archer;
+  assert private.casa_class2_booking_operation(b) is null, 'Automatic selection still respects the weight limit';
+  update aircraft set max_weight=0 where id=archer;
+
+  insert into bookings(student_id,instructor_id,aircraft_id,start_time,end_time,status,booking_kind)
+  values(student,pilot,archer,starts,ends,'confirmed','flight') returning * into b;
+  assert b.medical_operation='casa_dual_class2', 'The save trigger records the operation without a client flag';
+  assert (b.medical_eligibility_snapshot->'instructor'->>'eligible')::boolean, 'The saved booking uses the same medical check';
+  update member_medicals set expires_on='2027-04-30' where user_id=pilot and type_id='casa-class-2';
+  assert not (private.booking_licence_medical_results(b,starts,ends)->'instructor'->>'eligible')::boolean, 'An expired Class 2 still fails';
+end $$;
 rollback;
