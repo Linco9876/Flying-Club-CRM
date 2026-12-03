@@ -62,18 +62,18 @@ export const KioskCalendarShell: React.FC<KioskCalendarShellProps> = ({
       className="kiosk-app-surface h-[var(--portal-viewport-height)] overflow-y-auto overflow-x-hidden bg-slate-100 text-gray-950"
       data-kiosk-theme={kioskTheme}
     >
+      <main className="min-h-full">
+        {children}
+      </main>
       <button
         type="button"
         onClick={() => void onExit()}
-        className="fixed bottom-3 right-3 z-50 inline-flex items-center gap-1.5 rounded-full border border-gray-300 bg-white/90 px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-sm backdrop-blur transition hover:bg-white"
+        className="kiosk-calendar-logout z-50 inline-flex items-center gap-1.5 rounded-full border border-gray-300 bg-white/90 px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-sm backdrop-blur transition hover:bg-white"
         title="Logout of kiosk mode"
       >
         <LogOut className="h-3.5 w-3.5" />
         Logout
       </button>
-      <main className="min-h-full">
-        {children}
-      </main>
     </div>
   );
 };
