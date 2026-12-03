@@ -3877,9 +3877,11 @@ export const Calendar: React.FC<CalendarProps> = ({
   ) => {
     if (viewMode !== 'day' && viewMode !== 'week') return null;
     const showLocation = enabled && activeLocations.length > 1;
-    const currentDaylight = !isPhone && viewMode === 'day' ? getDaylightTimesForDate(currentDate) : null;
     if (isDesktopFilterDialog) {
-      if (!showLocation && !(enabled && currentDaylight)) return null;
+      const draftDaylight = enabled && location && viewMode === 'day'
+        ? getCalendarDaylightTimes(currentDate, location.latitude, location.longitude, organisationSettings?.timezone || 'Australia/Melbourne')
+        : null;
+      if (!showLocation && !draftDaylight) return null;
       return (
         <div className="space-y-2 px-2 py-1.5 pl-[3.25rem] text-xs text-slate-600 dark:text-slate-300">
           {showLocation && (
@@ -3891,13 +3893,14 @@ export const Calendar: React.FC<CalendarProps> = ({
               </select>
             </label>
           )}
-          {enabled && currentDaylight && (
-            <p>Sunrise {formatCalendarMinute(currentDaylight.sunriseMinutes)} · Sunset {formatCalendarMinute(currentDaylight.sunsetMinutes)}</p>
+          {draftDaylight && (
+            <p>Sunrise {formatCalendarMinute(draftDaylight.sunriseMinutes)} · Sunset {formatCalendarMinute(draftDaylight.sunsetMinutes)}</p>
           )}
         </div>
       );
     }
     if (isPhone && !showLocation) return null;
+    const currentDaylight = !isPhone && viewMode === 'day' ? getDaylightTimesForDate(currentDate) : null;
     const inputSize = isKioskMode ? 'h-3.5 w-3.5' : 'h-4 w-4';
     const controlPadding = isKioskMode ? 'px-2.5 py-1.5 text-xs' : 'px-2.5 py-2 text-sm';
 
