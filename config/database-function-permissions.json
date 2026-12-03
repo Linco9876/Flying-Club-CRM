@@ -2773,6 +2773,26 @@
       "security_definer": true,
       "fixed_search_path": true,
       "reviewed_at": "2026-12-02"
+    },
+    {
+      "signature": "public.preview_flight_booking(p_aircraft_id uuid, p_pilot_id uuid, p_instructor_id uuid, p_start timestamp with time zone, p_end timestamp with time zone)",
+      "function_name": "preview_flight_booking",
+      "classification": "authenticated_self_service",
+      "allowed_roles": ["authenticated", "service_role"],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Own or staff-authorised booking eligibility. Other instructor credential details are concealed from members.",
+      "reviewed_at": "2026-12-03"
+    },
+    {
+      "signature": "public.find_next_solo_slots(p_after timestamp with time zone, p_duration_minutes integer, p_aircraft_id uuid, p_location_id uuid, p_search_days integer)",
+      "function_name": "find_next_solo_slots",
+      "classification": "authenticated_self_service",
+      "allowed_roles": ["authenticated", "service_role"],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Bounded availability search for the authenticated pilot and selected club aircraft.",
+      "reviewed_at": "2026-12-03"
     }
   ]
 }

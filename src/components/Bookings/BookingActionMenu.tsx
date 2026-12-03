@@ -1,5 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { BookingCompletion } from './BookingCompletion';
 import { Pencil as Edit, FileText, Trash2, MoreVertical, Check, X as XIcon, User, Copy, RotateCcw, CalendarPlus, ShieldCheck } from 'lucide-react';
 import { Booking } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -43,6 +44,7 @@ interface BookingActionMenuProps {
   onClose?: () => void;
   calendarAircraftLabel?: string;
   allowAddToCalendar?: boolean;
+  showCompletion?: boolean;
 }
 
 export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
@@ -77,6 +79,7 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
   onClose,
   calendarAircraftLabel,
   allowAddToCalendar = true,
+  showCompletion = false,
 }) => {
   const { user } = useAuth();
   const userRoles = user?.roles?.length ? user.roles : user?.role ? [user.role] : [];
@@ -85,6 +88,9 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
   const isGroundSession = booking.bookingKind === 'ground';
   const hasFlightCommenced = !isGroundSession && new Date(booking.startTime).getTime() <= Date.now();
   const isCancelledBooking = booking.status === 'cancelled' || Boolean(booking.deletedAt);
+  const isOwnBooking = Boolean(user && (booking.studentId === user.id || booking.pilotId === user.id));
+  const showPostFlight = showCompletion && (isOwnBooking || canSeeSupervision) && !isCancelledBooking
+    && booking.status !== 'no-show' && (isFlightLogged || new Date(booking.endTime).getTime() <= Date.now());
   const supervisionCovered = !booking.supervisionRequired || (Boolean(booking.supervisingInstructorId) && booking.supervisionStatus !== 'pending');
   const flightLogBlockReason = getCalendarFlightLogBlockReason(booking);
   const effectiveCanLogFlight = canLogFlight && supervisionCovered && !flightLogBlockReason;
@@ -177,11 +183,18 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
     };
     place();
     window.addEventListener('resize', place);
-    return () => window.removeEventListener('resize', place);
+    const observer = new ResizeObserver(place);
+    if (menuRef.current) observer.observe(menuRef.current);
+    return () => {
+      window.removeEventListener('resize', place);
+      observer.disconnect();
+    };
   }, [position, menuVisible, booking.status, isFlightLogged, assigningSupervisor]);
 
   const menuContent = (
     <>
+      {showPostFlight && <BookingCompletion key={booking.id} booking={booking} logSaved={isFlightLogged}
+        staff={canSeeSupervision} ownBooking={isOwnBooking} openAction={handleAction} />}
       {canSeeSupervision && booking.isGuestBooking && onConvertGuestToMember && (
         <button
           onClick={() => handleAction(onConvertGuestToMember)}

@@ -588,6 +588,13 @@ export const Calendar: React.FC<CalendarProps> = ({
   const [orderedIds, setOrderedIds] = useState<string[]>([]);
   const [currentDate, setCurrentDate] = useState(() => parseCalendarDateParam(searchParams.get('date')) || new Date());
   const [showNextAvailableSlot, setShowNextAvailableSlot] = useState(false);
+  useEffect(() => {
+    if (searchParams.get('findSlot') !== '1') return;
+    setShowNextAvailableSlot(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete('findSlot');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
   const [datePickerMonth, setDatePickerMonth] = useState(() => parseCalendarDateParam(searchParams.get('date')) || new Date());
   const [showDatePicker, setShowDatePicker] = useState(false);
   const datePickerRef = useRef<HTMLDivElement | null>(null);
@@ -1542,6 +1549,16 @@ export const Calendar: React.FC<CalendarProps> = ({
       setBookingMenuLoading((current) => current?.bookingId === booking.id ? null : current);
     }, 80);
   }, []);
+
+  const handledBookingActionLink = useRef('');
+  useEffect(() => {
+    if (initialCalendarLoading || isKioskMode || searchParams.get('actions') !== '1') return;
+    const booking = bookings.find(item => item.id === searchParams.get('bookingId'));
+    const key = `${location.key}:${booking?.id}`;
+    if (!booking || handledBookingActionLink.current === key) return;
+    handledBookingActionLink.current = key;
+    openBookingActionMenu(booking, { x: window.innerWidth / 2, y: window.innerHeight / 3 });
+  }, [bookings, initialCalendarLoading, isKioskMode, location.key, openBookingActionMenu, searchParams]);
 
   const getBookingFlightLogId = (booking: Booking) => booking.flightLog?.id || '';
   const getBookingGroundSessionLogId = (booking: Booking) => booking.groundSessionLog?.id || '';
@@ -6237,6 +6254,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       {actionMenuBooking && (
         <BookingActionMenu
           booking={actionMenuBooking}
+          showCompletion={!isKioskMode}
           allowAddToCalendar={false}
           calendarAircraftLabel={(() => {
             const calendarAircraft = aircraft.find(item => item.id === actionMenuBooking.aircraftId);
@@ -6556,16 +6574,18 @@ export const Calendar: React.FC<CalendarProps> = ({
         />
       )}
 
-      <NextAvailableSlotModal
-        isOpen={showNextAvailableSlot}
+      {showNextAvailableSlot && <NextAvailableSlotModal
         initialDate={currentDate}
         aircraft={displayAircraft.filter((item) => item.status === 'serviceable')}
         instructors={displayInstructors}
         locations={activeLocations}
         primaryLocation={primaryLocation}
+        pilotId={isKioskMode ? undefined : user?.id}
+        allowSolo={!isKioskMode && userRoles.includes('pilot')}
+        studentBooking={!isKioskMode && userRoles.includes('student') && !userRoles.includes('pilot') && !isStaffCalendarUser}
         onClose={() => setShowNextAvailableSlot(false)}
         onSelect={handleNextAvailableSlotSelected}
-      />
+      />}
 
       {downtimeEditor && (
         <div
