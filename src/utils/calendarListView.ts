@@ -23,6 +23,7 @@ export interface CalendarListFilters {
   resourceId: string;
   bookingType: CalendarListBookingType;
   status: CalendarListStatus;
+  includeSupervisionInPending?: boolean;
   query: string;
   sort: CalendarListSort;
 }
@@ -87,13 +88,15 @@ const isBookingLogged = (booking: Booking) => Boolean(
 const isBookingCancelled = (booking: Booking) =>
   booking.status === 'cancelled' || Boolean(booking.deletedAt);
 
-const matchesStatus = (booking: Booking, status: CalendarListStatus) => {
+const matchesStatus = (booking: Booking, status: CalendarListStatus, includeSupervisionInPending?: boolean) => {
   if (status === 'all') return true;
   if (status === 'waitlist') return Boolean(booking.hasConflict);
   if (status === 'logged') return isBookingLogged(booking);
   if (status === 'not_logged') return !isBookingLogged(booking) && !isBookingCancelled(booking);
   if (status === 'cancelled') return isBookingCancelled(booking);
-  return booking.status === status;
+  return booking.status === status || (
+    includeSupervisionInPending === true && status === 'pending_approval' && booking.status === 'pending_supervision'
+  );
 };
 
 const matchesBookingType = (booking: Booking, bookingType: CalendarListBookingType) => {
@@ -129,7 +132,7 @@ export const filterCalendarListBookings = (
         booking.aircraftId !== filters.resourceId
       ) return false;
       if (!matchesBookingType(booking, filters.bookingType)) return false;
-      if (!matchesStatus(booking, filters.status)) return false;
+      if (!matchesStatus(booking, filters.status, filters.includeSupervisionInPending)) return false;
       if (
         normalisedQuery &&
         !`${booking.id} ${getSearchText(booking)}`.toLocaleLowerCase().includes(normalisedQuery)
