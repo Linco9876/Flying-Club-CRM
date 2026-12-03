@@ -6,6 +6,7 @@ import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../context/AuthContext";
 import { MEDICALS_UPDATED } from "../../hooks/useMedicalRecords";
 import type { MedicalRecord } from "../../utils/medicalRecords";
+import { ChevronDown, ShieldCheck } from "lucide-react";
 
 export function MedicalReviewQueue() {
   const { user } = useAuth();
@@ -135,17 +136,20 @@ export function MedicalReviewQueue() {
   };
   if (!staff) return null;
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+    <section className="mb-3 rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
       <button
         type="button"
-        className="text-sm font-semibold text-blue-700 dark:text-blue-300"
+        className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-sm font-semibold text-blue-700 hover:bg-slate-50 dark:text-blue-300 dark:hover:bg-slate-700 sm:px-4"
         aria-expanded={open}
+        aria-controls="medical-review-queue"
         onClick={() => setOpen(!open)}
       >
-        Medical review queue {open ? "−" : "+"}
+        <ShieldCheck className="h-4 w-4 shrink-0" />
+        Medical review queue
+        <ChevronDown className={`ml-auto h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
-        <div className="mt-3 space-y-3">
+        <div id="medical-review-queue" className="space-y-3 border-t border-slate-100 p-3 dark:border-slate-700 sm:p-4">
           <p className="text-xs text-slate-500">
             Check evidence and details before approving. Requesting a correction
             does not suspend flying. Manage restrictions or archive duplicate
