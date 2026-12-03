@@ -89,4 +89,72 @@ begin
  update member_medicals set status='suspended' where id=r.id;
  assert not (public.check_booking_medicals(b.id,false)->'pilot'->>'eligible')::boolean,'Preflight detects restriction added since booking';
 end $$;
+
+-- Rehearse the operation-specific rule on the current medical workflow.
+alter table aircraft add column max_weight numeric;
+alter table bookings add column booking_purpose text default 'standard';
+\ir ../../supabase/migrations/20260912030000_self_service_medicals.sql
+\ir ../../supabase/migrations/20261016093000_defer_private_booking_licence_classification.sql
+\ir ../../supabase/migrations/20261204090000_casa_class_two_booking_operations.sql
+do $$
+declare
+  pilot uuid:='00000000-0000-0000-0000-000000000004';
+  student uuid:='00000000-0000-0000-0000-000000000003';
+  archer uuid:='10000000-0000-0000-0000-000000000002';
+  certificate uuid;
+  b bookings;
+  s timestamptz:='2026-12-04 10:00+11';
+  e timestamptz:='2026-12-04 11:00+11';
+begin
+  insert into licences(student_id,type) values(pilot,'CASA Commercial Pilot Licence (CPL)');
+  insert into member_medicals(user_id,type_id,medical_type,status,expires_on,validity_mode)
+  values(pilot,'casa-class-2','CASA Class 2','active','2035-01-01','expiry_date') returning id into certificate;
+  update aircraft set max_weight=1157 where id=archer;
+  b.student_id:=pilot;
+  b.aircraft_id:=archer;
+  b.booking_kind:='flight';
+  b.booking_purpose:='standard';
+
+  assert not (private.booking_licence_medical_results(b,s,e)->'pilot'->>'eligible')::boolean, 'Unclassified booking must retain the CPL Class 1 check';
+  b.medical_operation:='casa_private_class2';
+  assert (private.booking_licence_medical_results(b,s,e)->'pilot'->>'eligible')::boolean, 'PPL privileges accept CPL and Class 2';
+  assert (private.booking_licence_medical_results(b,'2027-06-01 10:00+10','2027-06-01 11:00+10')->'pilot'->>'eligible')::boolean, 'Private privileges do not use the training exemption sunset';
+  b.student_id:=student;
+  b.instructor_id:=pilot;
+  assert not (private.booking_licence_medical_results(b,s,e)->'instructor'->>'eligible')::boolean, 'Private confirmation cannot be used for instructor privileges';
+  b.medical_operation:='casa_dual_class2';
+  assert (private.booking_licence_medical_results(b,s,e)->'instructor'->>'eligible')::boolean, 'Confirmed dual training accepts CPL and Class 2';
+  assert (private.booking_licence_medical_results(b,'2027-05-31 10:00+10','2027-05-31 11:00+10')->'instructor'->>'eligible')::boolean, 'Last day of the exemption is included';
+  assert not (private.booking_licence_medical_results(b,'2027-05-31 23:30+10','2027-06-01 00:30+10')->'instructor'->>'eligible')::boolean, 'Dual exemption must cover the whole flight';
+
+  b.booking_purpose:='trial_flight';
+  assert not (private.booking_licence_medical_results(b,s,e)->'instructor'->>'eligible')::boolean, 'Trial bookings cannot use this confirmation';
+  b.booking_purpose:='external_flight_test';
+  assert not (private.booking_licence_medical_results(b,s,e)->'instructor'->>'eligible')::boolean, 'External flight tests cannot use this confirmation';
+  b.booking_purpose:='standard';
+  b.is_guest_booking:=true;
+  assert not (private.booking_licence_medical_results(b,s,e)->'instructor'->>'eligible')::boolean, 'Guest bookings cannot use this confirmation';
+  b.is_guest_booking:=false;
+  update aircraft set max_weight=8618 where id=archer;
+  assert not (private.booking_licence_medical_results(b,s,e)->'instructor'->>'eligible')::boolean, 'The weight limit is exclusive';
+  update aircraft set max_weight=null where id=archer;
+  assert (private.booking_licence_medical_results(b,s,e)->'instructor'->>'eligible')::boolean, 'Recorded confirmation supplies weight eligibility when omitted from the fleet profile';
+  update licences set verification_status='pending' where student_id=pilot;
+  assert not (private.booking_licence_medical_results(b,s,e)->'instructor'->>'eligible')::boolean, 'Unverified CPL does not qualify';
+  update licences set verification_status='verified' where student_id=pilot;
+  update member_medicals set expires_on='2026-12-03' where id=certificate;
+  assert not (private.booking_licence_medical_results(b,s,e)->'instructor'->>'eligible')::boolean, 'Expired Class 2 does not qualify';
+  update member_medicals set expires_on='2035-01-01',status='suspended' where id=certificate;
+  assert not (private.booking_licence_medical_results(b,s,e)->'instructor'->>'eligible')::boolean, 'Restrictions still block';
+  update member_medicals set status='active' where id=certificate;
+
+  insert into bookings(student_id,instructor_id,aircraft_id,start_time,end_time,status,booking_kind,medical_operation)
+  values(student,pilot,archer,least(s,now()-interval '2 hours'),least(e,now()-interval '1 hour'),
+    'confirmed','flight','casa_dual_class2') returning * into b;
+  assert b.medical_operation='casa_dual_class2', 'Save trigger retains the confirmation';
+  assert (b.medical_eligibility_snapshot->'instructor'->>'eligible')::boolean, 'Save trigger uses the same rule';
+  update bookings set medical_operation=null where id=b.id returning * into b;
+  assert b.medical_operation is null, 'Removing confirmation clears the saved operation';
+  assert not (b.medical_eligibility_snapshot->'instructor'->>'eligible')::boolean, 'Removing confirmation recomputes the booking assessment';
+end $$;
 rollback;

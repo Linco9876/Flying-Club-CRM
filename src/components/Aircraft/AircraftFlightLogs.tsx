@@ -636,7 +636,7 @@ export const AircraftFlightLogs: React.FC<AircraftFlightLogsProps> = ({ aircraft
                   const timeRange = `${startDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - ${endDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
                   const aircraftDetails = [
                     log.aircraft_condition ? `Condition: ${log.aircraft_condition}` : null,
-                    log.hobbs_start != null || log.hobbs_end != null ? `Hobbs: ${log.hobbs_start ?? '–'}-${log.hobbs_end ?? '–'}` : null,
+                    log.hobbs_start != null || log.hobbs_end != null ? `Airswitch: ${log.hobbs_start ?? '–'}-${log.hobbs_end ?? '–'}` : null,
                     log.fuel_start != null || log.fuel_end != null ? `Fuel: ${log.fuel_start ?? '–'}-${log.fuel_end ?? '–'}` : null,
                     log.fuel_added != null ? `Fuel added: ${log.fuel_added}${log.fuel_type ? ` ${log.fuel_type}` : ''}` : null,
                     log.oil_start != null || log.oil_end != null ? `Oil: ${log.oil_start ?? '–'}-${log.oil_end ?? '–'}` : null,

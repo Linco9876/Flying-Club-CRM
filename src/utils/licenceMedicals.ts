@@ -16,6 +16,8 @@ export interface LicenceMedicalRule {
 
 export type LicenceMedicalRequirements = Record<string, LicenceMedicalRule>;
 
+export const CASA_CLASS_TWO_DUAL_LAST_DAY = '2027-05-31';
+
 export const licenceKey = (name: string) => name.trim().toLowerCase();
 
 export function defaultLicenceMedicalRule(name: string): LicenceMedicalRule {
@@ -129,6 +131,8 @@ export function assessLicence(
 
   instructing = false,
 
+  allowClass2ForCpl = false,
+
 ): { valid: boolean; reason: string } {
 
   if (
@@ -175,15 +179,19 @@ export function assessLicence(
 
     };
 
-  const accepted = instructing
+  const configured = instructing
 
     ? rule.instructorMedicalTypeIds
 
     : rule.acceptedMedicalTypeIds;
 
-  if (!accepted.length)
+  if (!configured.length)
 
     return { valid: false, reason: "Medical requirements need configuration" };
+
+  const accepted = allowClass2ForCpl && licenceKey(licence.type) === 'casa commercial pilot licence (cpl)'
+    ? [...configured, 'casa-class-2']
+    : configured;
 
   const current = (record: MedicalRecord, date: Date) =>
 

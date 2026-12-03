@@ -239,6 +239,7 @@ export const BookingsList: React.FC<BookingsListProps> = ({
         endTime: new Date(`${bookingData.endDate}T${bookingData.endTime}`),
         studentId: bookingData.studentId,
         aircraftId: bookingData.aircraftId,
+        medicalOperation: bookingData.medicalOperation,
         privateAircraftType: bookingData.privateAircraftType,
         privateAircraftRegistration: bookingData.privateAircraftRegistration,
         instructorId: bookingData.instructorId || undefined,

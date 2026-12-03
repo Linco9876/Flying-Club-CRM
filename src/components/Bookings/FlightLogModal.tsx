@@ -147,8 +147,8 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   const defaultFlightTypeId = isVoucherBooking ? '' : (booking.flightTypeId || '');
   const hobbsStartEnabled = settings.some(setting => setting.field_name === 'hobbs_start' && setting.is_enabled);
   const tachStartEnabled = settings.some(setting => setting.field_name === 'start_tach' && setting.is_enabled);
-  const fieldClass = 'w-full px-2 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500';
-  const labelClass = 'block text-xs font-medium text-gray-700 mb-1';
+  const fieldClass = 'min-h-11 w-full min-w-0 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-slate-600 dark:bg-slate-900';
+  const labelClass = 'mb-1 block text-sm font-medium text-gray-700 dark:text-slate-300';
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [tachAutoFilled, setTachAutoFilled] = useState(false);
@@ -599,6 +599,29 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   const isTakeoffsLandingsEnabled = isFieldEnabled('takeoffs_landings') || isFieldEnabled('landings');
   const isTakeoffsLandingsMandatory = isFieldMandatory('takeoffs_landings') || isFieldMandatory('landings');
   const isPaymentSelectorEnabled = financialCaptureEnabled && isFieldEnabled('payment_type');
+  const showAirswitchStart = isFieldEnabled('hobbs_start');
+  const showAirswitchEnd = isFieldEnabled('hobbs_end');
+  const { hobbs_start: airswitchStart, hobbs_end: airswitchEnd } = formData;
+  const airswitchHours = airswitchStart != null && airswitchEnd != null && airswitchEnd >= airswitchStart
+    ? roundFlightDecimal(airswitchEnd - airswitchStart)
+    : null;
+  const airswitchOrderError = showAirswitchStart && showAirswitchEnd
+    && airswitchStart != null && airswitchEnd != null && airswitchEnd < airswitchStart;
+  const enabledNotes = ([
+    { name: 'comments', label: 'Comments', placeholder: 'Flight notes or debrief summary' },
+    { name: 'observations', label: 'Observations', placeholder: 'Anything worth recording about the flight' },
+    { name: 'maintenance_notes', label: 'Maintenance notes', placeholder: 'Aircraft items for maintenance to follow up' },
+  ] as const).filter(field => isFieldEnabled(field.name));
+  const aircraftReadings = ([
+    { name: 'fuel_start', label: 'Fuel before' },
+    { name: 'fuel_end', label: 'Fuel after' },
+    { name: 'fuel_added', label: 'Fuel added (gallons)' },
+    { name: 'oil_start', label: 'Oil before' },
+    { name: 'oil_end', label: 'Oil after' },
+    { name: 'oil_added', label: 'Oil added (quarts)' },
+    { name: 'passengers', label: 'Passengers' },
+  ] as const).filter(field => isFieldEnabled(field.name));
+  const showAircraftDetails = aircraftReadings.length > 0 || isFieldEnabled('fuel_type') || isFieldEnabled('aircraft_condition');
 
   const validateForm = (): string | null => {
     const privateError = privateAircraftValidationError({ aircraftId: booking.aircraftId, instructorId: booking.instructorId, privateAircraftType: formData.private_aircraft_type, privateAircraftRegistration: formData.private_aircraft_registration });
@@ -646,9 +669,9 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     if (isTakeoffsLandingsMandatory && (formData.takeoffs === undefined || formData.landings === undefined)) return 'Please enter takeoffs and landings';
     if (isFieldMandatory('comments') && !formData.comments.trim()) return 'Please enter debrief comments';
     if (isFieldMandatory('observations') && !formData.observations.trim()) return 'Please enter observations';
-    if (isFieldMandatory('hobbs_start') && formData.hobbs_start === undefined) return 'Please enter Hobbs start';
-    if (isFieldMandatory('hobbs_end') && formData.hobbs_end === undefined) return 'Please enter Hobbs end';
-    if (formData.hobbs_start !== undefined && formData.hobbs_end !== undefined && formData.hobbs_end < formData.hobbs_start) return 'Hobbs end must be greater than or equal to Hobbs start';
+    if (isFieldMandatory('hobbs_start') && formData.hobbs_start === undefined) return 'Please enter the Airswitch start reading';
+    if (isFieldMandatory('hobbs_end') && formData.hobbs_end === undefined) return 'Please enter the Airswitch end reading';
+    if (formData.hobbs_start !== undefined && formData.hobbs_end !== undefined && formData.hobbs_end < formData.hobbs_start) return 'The Airswitch end reading must be at least the start reading';
     if (isFieldMandatory('fuel_start') && formData.fuel_start === undefined) return 'Please enter fuel before flight';
     if (isFieldMandatory('fuel_end') && formData.fuel_end === undefined) return 'Please enter fuel after flight';
     if (isFieldMandatory('oil_added') && formData.oil_added === undefined) return 'Please enter oil added';
@@ -976,594 +999,526 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   return (
     <>
     <div {...keyboardDialog} className="keyboard-dialog-overlay fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="flight-log-title" className="keyboard-aware-dialog flex flex-col bg-white rounded-lg shadow-xl max-w-3xl w-full max-h-[94vh] overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 shrink-0 bg-white z-10">
+      <div role="dialog" aria-modal="true" aria-labelledby="flight-log-title" className="keyboard-aware-dialog flex min-h-0 w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-xl sm:rounded-2xl dark:bg-slate-900">
+        <div className="z-10 flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 py-2 dark:border-slate-700 dark:bg-slate-900">
           <h2 id="flight-log-title" className="text-lg font-semibold text-gray-900">{mode === 'edit' ? 'Edit Flight Log' : 'Log Flight'}</h2>
           <button
             onClick={onClose}
             disabled={isSubmitting}
             aria-label="Close flight log"
-            className="text-gray-400 hover:text-gray-600 transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+            className="grid h-11 w-11 place-items-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-slate-800"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 space-y-3">
-          {(financialProvidersError || flightLogSettingsError || billingSettingsError) && (
-            <div className="flex gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              {financialProvidersError
-                ? <FinancialStatusRetry />
-                : 'Flight log settings could not be loaded. This record cannot be saved until they are available.'}
-            </div>
-          )}
-          {financialCaptureEnabled && <StripeTestModeBanner compact />}
-          {isAdmin && !financialProvidersLoading && !financialProvidersError && !financialCaptureEnabled && (
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
-              This flight will be saved without payment details.
-            </div>
-          )}
-          {/* Flight Summary */}
-          <div className="bg-gray-50 rounded-lg p-3 grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-            <div>
-              <span className="text-xs font-medium text-gray-500 uppercase">Aircraft</span>
-              <p className="font-medium text-gray-900">
-                {isPrivateFlight ? `${formData.private_aircraft_registration} – ${formData.private_aircraft_type}` : aircraft ? `${aircraft.registration} – ${aircraft.make} ${aircraft.model}` : 'Unknown'}
-              </p>
-            </div>
-            <div>
-              <span className="text-xs font-medium text-gray-500 uppercase">Pilot / student</span>
-              <p className="font-medium text-gray-900">{pilotName}</p>
-            </div>
-            <div>
-              <span className="text-xs font-medium text-gray-500 uppercase">Instructor</span>
-              <p className="font-medium text-gray-900">{instructorName || 'No instructor assigned'}</p>
-            </div>
-            <div>
-              <span className="text-xs font-medium text-gray-500 uppercase">Flight Mode</span>
-              <p className="font-medium text-gray-900">{flightTimeAllocationLabel}</p>
-            </div>
-            {instructorName && <p className="col-span-full border-t border-slate-200 pt-2 text-slate-600 dark:border-slate-700 dark:text-slate-300">
-              Pilot in command <span className="font-semibold">{pilotInCommand}</span>
-            </p>}
-          </div>
-
-          {/* Times */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <label className={labelClass}>Start Time</label>
-              <input
-                type="datetime-local"
-                value={toLocalDateTimeInputValue(formData.start_time)}
-                onChange={(e) => setFormData({ ...formData, start_time: localDateTimeInputToIso(e.target.value) })}
-                className={fieldClass}
-                required
-              />
-            </div>
-            <div>
-              <label className={labelClass}>End Time</label>
-              <input
-                type="datetime-local"
-                value={toLocalDateTimeInputValue(formData.end_time)}
-                onChange={(e) => setFormData({ ...formData, end_time: localDateTimeInputToIso(e.target.value) })}
-                className={fieldClass}
-                required
-              />
-            </div>
-          </div>
-
-          {/* Tach / Duration */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-            <div hidden={isPrivateFlight}>
-              <label className={labelClass}>
-                {isPrivateFlight ? 'Start hours' : 'Start Tach'} <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                value={formData.start_tach}
-                onChange={(e) => handleTachChange('start_tach', e.target.value)}
-                className={fieldClass}
-                required
-              />
-              {tachAutoFilled && <p className="text-xs text-green-600 mt-1">Auto-filled from previous log</p>}
-            </div>
-            <div hidden={isPrivateFlight}>
-              <label className={labelClass}>
-                {isPrivateFlight ? 'End hours' : 'End Tach'} <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                value={formData.end_tach}
-                onChange={(e) => handleTachChange('end_tach', e.target.value)}
-                className={fieldClass}
-                required
-              />
-            </div>
-            <div>
-              <label className={labelClass}>
-                {isPrivateFlight ? 'Flying time (hours)' : 'Duration'} <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                value={formData.flight_duration}
-                onChange={(e) => handleDurationChange(e.target.value)}
-                className={fieldClass}
-                required
-              />
-            </div>
-            {isTakeoffsLandingsEnabled && (
-              <div>
-                <label className={labelClass}>
-                  T/O &amp; Landings {isTakeoffsLandingsMandatory && <span className="text-red-500">*</span>}
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  value={formData.takeoffs ?? ''}
-                  onChange={(e) => {
-                    const val = e.target.value ? parseInt(e.target.value) : undefined;
-                    setFormData({ ...formData, takeoffs: val, landings: val });
-                  }}
-                  className={fieldClass}
-                  required={isTakeoffsLandingsMandatory}
-                />
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 sm:space-y-4 sm:p-4">
+            {(financialProvidersError || flightLogSettingsError || billingSettingsError) && (
+              <div className="flex gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                {financialProvidersError
+                  ? <FinancialStatusRetry />
+                  : 'Flight log settings could not be loaded. This record cannot be saved until they are available.'}
               </div>
             )}
-          </div>
-
-          {/* Student flight-time allocation */}
-          {!isPrivateFlight && <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h3 className="text-xs font-semibold text-blue-950">Dual / solo split</h3>
-                <p className="truncate text-[11px] leading-4 text-blue-800">
-                  {isDualFlight ? 'Enter either value; the other adjusts automatically.' : 'Full flight recorded as solo/PIC.'}
+            {/* Flight Summary */}
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs md:grid-cols-4 dark:border-slate-700 dark:bg-slate-800">
+              <div>
+                <span className="text-xs font-medium text-gray-500 uppercase">Aircraft</span>
+                <p className="font-medium text-gray-900">
+                  {isPrivateFlight
+                    ? [formData.private_aircraft_registration, formData.private_aircraft_type].filter(Boolean).join(' · ') || 'Private aircraft'
+                    : aircraft ? `${aircraft.registration} – ${aircraft.make} ${aircraft.model}` : 'Unknown'}
                 </p>
               </div>
-              <span className="inline-flex shrink-0 rounded-full border border-blue-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-blue-800">
-                {flightTimeAllocationLabel}
-              </span>
-            </div>
-            <div className="mt-2 grid grid-cols-2 gap-2">
               <div>
-                <label className="mb-0.5 block text-[11px] font-medium text-gray-700">Dual (hours)</label>
-                <input
-                  type="number"
-                  min="0"
-                  max={formData.flight_duration === '' ? undefined : formData.flight_duration}
-                  step="0.1"
-                  inputMode="decimal"
-                  value={formData.dual_time}
-                  onChange={(event) => handleAllocatedTimeChange('dualTime', event.target.value)}
-                  className={`${fieldClass} bg-white disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500`}
-                  disabled={!isDualFlight}
-                />
+                <span className="text-xs font-medium text-gray-500 uppercase">Pilot / student</span>
+                <p className="font-medium text-gray-900">{pilotName}</p>
               </div>
               <div>
-                <label className="mb-0.5 block text-[11px] font-medium text-gray-700">Solo (hours)</label>
-                <input
-                  type="number"
-                  min="0"
-                  max={formData.flight_duration === '' ? undefined : formData.flight_duration}
-                  step="0.1"
-                  inputMode="decimal"
-                  value={formData.solo_time}
-                  onChange={(event) => handleAllocatedTimeChange('soloTime', event.target.value)}
-                  className={`${fieldClass} bg-white`}
-                  disabled={!isDualFlight}
-                />
+                <span className="text-xs font-medium text-gray-500 uppercase">Instructor</span>
+                <p className="font-medium text-gray-900">{instructorName || 'No instructor assigned'}</p>
               </div>
-            </div>
-            <p className="mt-1 text-[11px] font-medium leading-4 text-blue-900">
-              {(formData.dual_time + formData.solo_time).toFixed(1)} / {Number(formData.flight_duration || 0).toFixed(1)} hours allocated
-            </p>
-          </div>}
-
-          {financialCaptureEnabled && isVoucherBooking && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-              <p className="font-semibold">Covered by linked gift voucher</p>
-              <p className="mt-1 text-xs text-amber-800">
-                Payment Type and Payment Method are not required because this booking is already voucher-paid.
-              </p>
-            </div>
-          )}
-
-          {isPrivateFlight && (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <label className={labelClass}>Aircraft type *<input required maxLength={100} value={formData.private_aircraft_type} onChange={e => setFormData(prev => ({ ...prev, private_aircraft_type: e.target.value }))} className={fieldClass} /></label>
-              <label className={labelClass}>Registration *<input required maxLength={30} value={formData.private_aircraft_registration} onChange={e => setFormData(prev => ({ ...prev, private_aircraft_registration: normaliseAircraftRegistration(e.target.value) }))} className={fieldClass} /></label>
-              <p className="text-xs text-gray-500 md:col-span-2">Enter actual flying hours. The configured rate covers instruction only. Record separately charged ground briefing using a ground session.</p>
-            </div>
-          )}
-          {/* Payment Type + Payment Method */}
-          {financialCaptureEnabled && (
-          <div className={`${isVoucherBooking ? 'hidden' : 'grid'} grid-cols-1 md:grid-cols-2 gap-3`}>
-            <div>
-              <label className={labelClass}>
-                Payment Type <span className="text-red-500">*</span>
-              </label>
-              <SearchableSelect
-                value={formData.flight_type_id}
-                onChange={(e) => {
-                  if (!isVoucherBooking) {
-                    const nextFlightTypeId = e.target.value;
-                    setFormData(prev => ({
-                      ...prev,
-                      flight_type_id: nextFlightTypeId,
-                      payment_type: derivePaymentType(nextFlightTypeId),
-                    }));
-                  }
-                }}
-                className={`${fieldClass} ${
-                  isVoucherBooking
-                    ? 'border-amber-300 bg-amber-50 text-amber-900 cursor-not-allowed'
-                    : ''
-                }`}
-                required
-                disabled={isVoucherBooking}
-              >
-                <option value="">Select payment type</option>
-                {availableFlightTypes.map(ft => (
-                  <option key={ft.id} value={ft.id}>{ft.name}</option>
-                ))}
-              </SearchableSelect>
-              {isFree && formData.flight_type_id && (
-                <p className="mt-1.5 text-xs text-green-700 bg-green-50 border border-green-200 rounded px-2 py-0.5 inline-block">
-                  No charge — payment not required
-                </p>
-              )}
+              <div>
+                <span className="text-xs font-medium text-gray-500 uppercase">Flight Mode</span>
+                <p className="font-medium text-gray-900">{flightTimeAllocationLabel}</p>
+              </div>
+              {instructorName && <p className="col-span-full border-t border-slate-200 pt-2 text-slate-600 dark:border-slate-700 dark:text-slate-300">
+                Pilot in command <span className="font-semibold">{pilotInCommand}</span>
+              </p>}
             </div>
 
-            {!chargeSplit && !isFree && isPaymentSelectorEnabled && (
-              <div>
-                <label className={labelClass}>
-                  Payment Method {isFieldMandatory('payment_type') && <span className="text-red-500">*</span>}
-                </label>
-                <SearchableSelect
-                  value={formData.payment_type}
-                  onChange={(e) => {
-                    if (!isPaymentForced) setFormData(prev => ({ ...prev, payment_type: e.target.value }));
-                  }}
-                  className={`w-full px-2 py-1.5 text-sm border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                    isPaymentForced
-                      ? 'border-amber-300 bg-amber-50 text-amber-900 cursor-not-allowed'
-                      : 'border-gray-300'
-                  }`}
-                  required={isFieldMandatory('payment_type')}
-                  disabled={isPaymentForced}
-                >
-                  <option value="">Select payment method</option>
-                  {isVoucherBooking && (
-                    <option value={formData.payment_type || 'Gift Voucher'}>
-                      {formData.payment_type || 'Gift Voucher'}
-                    </option>
-                  )}
-                  {availablePaymentMethods.map(pm => (
-                    <option key={pm.id} value={pm.name}>{pm.name}</option>
-                  ))}
-                </SearchableSelect>
-                {isPaymentForced && (
-                  <p className="mt-1 inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs text-amber-700">
-                    <Lock className="h-3 w-3" />
-                    {isVoucherBooking ? 'Covered by voucher' : isPrepaidSelectedFlightType ? 'Pilot Account required' : 'Required by Payment Type'}
-                  </p>
-                )}
+            {isPrivateFlight && (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <label className={labelClass}>Aircraft type *<input required maxLength={100} value={formData.private_aircraft_type} onChange={e => setFormData(prev => ({ ...prev, private_aircraft_type: e.target.value }))} className={fieldClass} /></label>
+                <label className={labelClass}>Registration *<input required maxLength={30} value={formData.private_aircraft_registration} onChange={e => setFormData(prev => ({ ...prev, private_aircraft_registration: normaliseAircraftRegistration(e.target.value) }))} className={fieldClass} /></label>
+                <p className="text-xs text-gray-500 md:col-span-2">Enter actual flying hours. The configured rate covers instruction only. Record separately charged ground briefing using a ground session.</p>
               </div>
             )}
-          </div>
-          )}
+            <section aria-labelledby="flight-log-time-heading" className="space-y-3">
+            <h3 id="flight-log-time-heading" className="text-sm font-semibold text-slate-900">Flight times and readings</h3>
 
-          {financialCaptureEnabled && !chargeSplit && selectedFlightType?.name?.toLowerCase() === 'payg' && (
-            <label className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
-              <input type="checkbox" checked={usePaygCredit} onChange={e=>setUsePaygCredit(e.target.checked)} className="mt-1" />
-              <span><strong>Use my available prepaid credit</strong><span className="block text-gray-600">The whole flight is charged at PAYG rates. Verified credit reduces the invoice balance; the remainder stays payable. Untick to keep your credit.</span></span>
-            </label>
-          )}
-          {mode === 'create' && financialCaptureEnabled && !isVoucherBooking && !isFree && (
-            <FlightChargeSplitEditor value={chargeSplit} onChange={setChargeSplit} hours={Number(formData.flight_duration)} gross={finalCharge} methods={paymentMethods.filter(method => isPaymentMethodAvailable(method, flightPaymentCapabilities))} />
-          )}
-          {financialCaptureEnabled && !isVoucherBooking && formData.flight_type_id && formData.flight_duration !== '' && (
-            <div className="rounded-lg border border-gray-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
-              <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-                <div>
-                  {isVoucherBooking ? 'Voucher value used for this flight: ' : 'Estimated charge (incl. GST): '}
-                  <span className="font-semibold">${estimatedCost.toFixed(2)}</span>
-                  {quotedLevyAmount > 0 && <span className="mt-1 block text-xs">Includes temporary aircraft levies: ${quotedLevyAmount.toFixed(2)}. These are added to the base aircraft rate.</span>}
-                  {selectedRate && (
-                    <span className="ml-2 text-xs text-blue-700">
-                      {isPrivateFlight && selectedRate.chargeType === 'tach'
-                        ? 'Flying instruction rate'
-                        : selectedRate.chargeType === 'tach'
-                        ? flightTimeAllocationLabel === 'Mixed dual / solo'
-                          ? 'Mixed dual / solo tach rates'
-                          : `${flightTimeAllocationLabel} tach rate`
-                        : selectedRate.chargeType.replace('_', ' ')}
-                    </span>
-                  )}
-                </div>
-                {showAdminChargeOverride && (
-                  <div className="flex flex-col gap-1 md:min-w-[220px]">
-                    <label className="text-xs font-semibold text-blue-900">Admin final charge (incl. GST)</label>
-                    <div className="flex items-center gap-2">
-                      <div className="relative flex-1">
-                        <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-xs font-semibold text-blue-700">$</span>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={adminChargeOverride}
-                          onChange={(event) => {
-                            setAdminChargeTouched(true);
-                            const nextValue = event.target.value;
-                            if (nextValue === '') {
-                              setAdminChargeOverride('');
-                              return;
-                            }
-                            const parsedValue = Number(nextValue);
-                            setAdminChargeOverride(Number.isFinite(parsedValue) ? parsedValue : '');
-                          }}
-                          className="w-full rounded-md border border-blue-200 bg-white py-1.5 pl-6 pr-2 text-sm font-semibold text-blue-950 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAdminChargeOverride(Number(estimatedCost.toFixed(2)));
-                          setAdminChargeTouched(false);
-                        }}
-                        className="rounded-md border border-blue-200 bg-white px-2 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-                      >
-                        Use rate
-                      </button>
-                    </div>
-                    {Number(finalCharge.toFixed(2)) !== Number(estimatedCost.toFixed(2)) && (
-                      <p className="text-xs text-blue-700">This log will charge ${finalCharge.toFixed(2)} instead of the rate price.</p>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {isFieldEnabled('comments') && (
-            <div>
-              <label className={labelClass}>
-                Comments {isFieldMandatory('comments') && <span className="text-red-500">*</span>}
-              </label>
-              <textarea
-                value={formData.comments}
-                onChange={(e) => setFormData({ ...formData, comments: e.target.value })}
-                rows={2}
-                placeholder="Flight notes, debrief summary, areas to work on..."
-                className={fieldClass}
-                required={isFieldMandatory('comments')}
-              />
-            </div>
-          )}
-
-          {/* Optional settings-controlled fields */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {isFieldEnabled('hobbs_start') && (
-              <div>
-                <label className={labelClass}>
-                  Hobbs Start {isFieldMandatory('hobbs_start') && <span className="text-red-500">*</span>}
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={formData.hobbs_start ?? ''}
-                  onChange={(e) => setFormData({ ...formData, hobbs_start: e.target.value ? parseFloat(e.target.value) : undefined })}
-                  className={fieldClass}
-                  required={isFieldMandatory('hobbs_start')}
-                />
-                {hobbsAutoFilled && <p className="text-xs text-green-600 mt-1">Auto-filled from previous log</p>}
-              </div>
-            )}
-            {isFieldEnabled('hobbs_end') && (
-              <div>
-                <label className={labelClass}>
-                  Hobbs End {isFieldMandatory('hobbs_end') && <span className="text-red-500">*</span>}
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={formData.hobbs_end ?? ''}
-                  onChange={(e) => setFormData({ ...formData, hobbs_end: e.target.value ? parseFloat(e.target.value) : undefined })}
-                  className={fieldClass}
-                  required={isFieldMandatory('hobbs_end')}
-                />
-              </div>
-            )}
-            {isFieldEnabled('fuel_start') && (
-              <div>
-                <label className={labelClass}>
-                  Fuel Before {isFieldMandatory('fuel_start') && <span className="text-red-500">*</span>}
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={formData.fuel_start ?? ''}
-                  onChange={(e) => setFormData({ ...formData, fuel_start: e.target.value ? parseFloat(e.target.value) : undefined })}
-                  className={fieldClass}
-                  required={isFieldMandatory('fuel_start')}
-                />
-              </div>
-            )}
-            {isFieldEnabled('fuel_end') && (
-              <div>
-                <label className={labelClass}>
-                  Fuel After {isFieldMandatory('fuel_end') && <span className="text-red-500">*</span>}
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={formData.fuel_end ?? ''}
-                  onChange={(e) => setFormData({ ...formData, fuel_end: e.target.value ? parseFloat(e.target.value) : undefined })}
-                  className={fieldClass}
-                  required={isFieldMandatory('fuel_end')}
-                />
-              </div>
-            )}
-            {isFieldEnabled('oil_added') && (
-              <div>
-                <label className={labelClass}>
-                  Oil Added (quarts) {isFieldMandatory('oil_added') && <span className="text-red-500">*</span>}
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={formData.oil_added || ''}
-                  onChange={(e) => setFormData({ ...formData, oil_added: e.target.value ? parseFloat(e.target.value) : undefined })}
-                  className={fieldClass}
-                  required={isFieldMandatory('oil_added')}
-                />
-              </div>
-            )}
-            {isFieldEnabled('oil_start') && (
-              <div>
-                <label className={labelClass}>
-                  Oil Before {isFieldMandatory('oil_start') && <span className="text-red-500">*</span>}
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={formData.oil_start ?? ''}
-                  onChange={(e) => setFormData({ ...formData, oil_start: e.target.value ? parseFloat(e.target.value) : undefined })}
-                  className={fieldClass}
-                  required={isFieldMandatory('oil_start')}
-                />
-              </div>
-            )}
-            {isFieldEnabled('oil_end') && (
-              <div>
-                <label className={labelClass}>
-                  Oil After {isFieldMandatory('oil_end') && <span className="text-red-500">*</span>}
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={formData.oil_end ?? ''}
-                  onChange={(e) => setFormData({ ...formData, oil_end: e.target.value ? parseFloat(e.target.value) : undefined })}
-                  className={fieldClass}
-                  required={isFieldMandatory('oil_end')}
-                />
-              </div>
-            )}
-            {isFieldEnabled('fuel_added') && (
-              <div>
-                <label className={labelClass}>
-                  Fuel Added (gallons) {isFieldMandatory('fuel_added') && <span className="text-red-500">*</span>}
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={formData.fuel_added || ''}
-                  onChange={(e) => setFormData({ ...formData, fuel_added: e.target.value ? parseFloat(e.target.value) : undefined })}
-                  className={fieldClass}
-                  required={isFieldMandatory('fuel_added')}
-                />
-              </div>
-            )}
-            {isFieldEnabled('fuel_type') && (
-              <div>
-                <label className={labelClass}>
-                  Fuel Type {isFieldMandatory('fuel_type') && <span className="text-red-500">*</span>}
-                </label>
-                <SearchableSelect
-                  value={formData.fuel_type}
-                  onChange={(e) => setFormData({ ...formData, fuel_type: e.target.value })}
-                  className={fieldClass}
-                  required={isFieldMandatory('fuel_type')}
-                >
-                  <option value="">Select fuel type</option>
-                  <option value="Avgas">Avgas</option>
-                  <option value="Mogas">Mogas</option>
-                  <option value="Jet A-1">Jet A-1</option>
-                  <option value="Other">Other</option>
-                </SearchableSelect>
-              </div>
-            )}
-            {isFieldEnabled('passengers') && (
-              <div>
-                <label className={labelClass}>
-                  Passengers {isFieldMandatory('passengers') && <span className="text-red-500">*</span>}
-                </label>
-                <input
-                  type="number"
-                  value={formData.passengers || ''}
-                  onChange={(e) => setFormData({ ...formData, passengers: e.target.value ? parseInt(e.target.value) : undefined })}
-                  className={fieldClass}
-                  required={isFieldMandatory('passengers')}
-                />
-              </div>
-            )}
-          </div>
-
-          {(isFieldEnabled('aircraft_condition') || isFieldEnabled('maintenance_notes')) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {isFieldEnabled('aircraft_condition') && (
+              <div>
+                <label htmlFor="flight-log-start-time" className={labelClass}>Start time</label>
+                <input
+                  id="flight-log-start-time"
+                  type="datetime-local"
+                  value={toLocalDateTimeInputValue(formData.start_time)}
+                  onChange={(e) => setFormData({ ...formData, start_time: localDateTimeInputToIso(e.target.value) })}
+                  className={fieldClass}
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor="flight-log-end-time" className={labelClass}>End time</label>
+                <input
+                  id="flight-log-end-time"
+                  type="datetime-local"
+                  value={toLocalDateTimeInputValue(formData.end_time)}
+                  onChange={(e) => setFormData({ ...formData, end_time: localDateTimeInputToIso(e.target.value) })}
+                  className={fieldClass}
+                  required
+                />
+              </div>
+            </div>
+
+            {/* Tach / Duration */}
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <div hidden={isPrivateFlight}>
+                <label htmlFor="flight-log-start-tach" className={labelClass}>
+                  Start tach <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="flight-log-start-tach"
+                  type="number"
+                  inputMode="decimal"
+                  step="0.1"
+                  value={formData.start_tach}
+                  onChange={(e) => handleTachChange('start_tach', e.target.value)}
+                  className={fieldClass}
+                  required
+                />
+                {tachAutoFilled && <p className="text-xs text-green-600 mt-1">Auto-filled from previous log</p>}
+              </div>
+              <div hidden={isPrivateFlight}>
+                <label htmlFor="flight-log-end-tach" className={labelClass}>
+                  End tach <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="flight-log-end-tach"
+                  type="number"
+                  inputMode="decimal"
+                  step="0.1"
+                  value={formData.end_tach}
+                  onChange={(e) => handleTachChange('end_tach', e.target.value)}
+                  className={fieldClass}
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor="flight-log-duration" className={labelClass}>
+                  {isPrivateFlight ? 'Flying time (hours)' : 'Duration (hours)'} <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="flight-log-duration"
+                  type="number"
+                  inputMode="decimal"
+                  step="0.1"
+                  value={formData.flight_duration}
+                  onChange={(e) => handleDurationChange(e.target.value)}
+                  className={fieldClass}
+                  required
+                />
+              </div>
+              {isTakeoffsLandingsEnabled && (
                 <div>
-                  <label className={labelClass}>
-                    Aircraft Condition {isFieldMandatory('aircraft_condition') && <span className="text-red-500">*</span>}
+                  <label htmlFor="flight-log-takeoffs-landings" className={labelClass}>
+                    Take-offs &amp; landings {isTakeoffsLandingsMandatory && <span className="text-red-500">*</span>}
                   </label>
-                  <SearchableSelect
-                    value={formData.aircraft_condition}
-                    onChange={(e) => setFormData({ ...formData, aircraft_condition: e.target.value })}
+                  <input
+                    id="flight-log-takeoffs-landings"
+                    type="number"
+                    min="0"
+                    value={formData.takeoffs ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value ? parseInt(e.target.value) : undefined;
+                      setFormData({ ...formData, takeoffs: val, landings: val });
+                    }}
                     className={fieldClass}
-                    required={isFieldMandatory('aircraft_condition')}
-                  >
-                    <option value="">Select condition</option>
-                    <option value="Serviceable">Serviceable</option>
-                    <option value="Monitor">Monitor</option>
-                    <option value="Attention required">Attention required</option>
-                    <option value="Defect reported">Defect reported</option>
-                  </SearchableSelect>
-                </div>
-              )}
-              {isFieldEnabled('maintenance_notes') && (
-                <div>
-                  <label className={labelClass}>
-                    Maintenance Notes {isFieldMandatory('maintenance_notes') && <span className="text-red-500">*</span>}
-                  </label>
-                  <textarea
-                    value={formData.maintenance_notes}
-                    onChange={(e) => setFormData({ ...formData, maintenance_notes: e.target.value })}
-                    rows={2}
-                    className={fieldClass}
-                    required={isFieldMandatory('maintenance_notes')}
+                    required={isTakeoffsLandingsMandatory}
                   />
                 </div>
               )}
             </div>
-          )}
 
-          {isFieldEnabled('observations') && (
-            <div>
-              <label className={labelClass}>
-                Observations {isFieldMandatory('observations') && <span className="text-red-500">*</span>}
-              </label>
-              <textarea
-                value={formData.observations}
-                onChange={(e) => setFormData({ ...formData, observations: e.target.value })}
-                rows={2}
-                className={fieldClass}
-                required={isFieldMandatory('observations')}
-              />
+            {(showAirswitchStart || showAirswitchEnd) && (
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              {showAirswitchStart && (
+                <div>
+                  <label htmlFor="flight-log-airswitch-start" className={labelClass}>
+                    Airswitch start {isFieldMandatory('hobbs_start') && <span className="text-red-500">*</span>}
+                  </label>
+                  <input
+                    id="flight-log-airswitch-start"
+                    type="number"
+                    inputMode="decimal"
+                    step="0.1"
+                    value={formData.hobbs_start ?? ''}
+                    onChange={(e) => setFormData({ ...formData, hobbs_start: e.target.value ? parseFloat(e.target.value) : undefined })}
+                    className={fieldClass}
+                    required={isFieldMandatory('hobbs_start')}
+                  />
+                  {hobbsAutoFilled && <p className="text-xs text-green-600 mt-1">Auto-filled from previous log</p>}
+                </div>
+              )}
+              {showAirswitchEnd && (
+                <div>
+                  <label htmlFor="flight-log-airswitch-end" className={labelClass}>
+                    Airswitch end {isFieldMandatory('hobbs_end') && <span className="text-red-500">*</span>}
+                  </label>
+                  <input
+                    id="flight-log-airswitch-end"
+                    type="number"
+                    inputMode="decimal"
+                  aria-invalid={airswitchOrderError || undefined}
+                  aria-describedby={airswitchOrderError ? 'flight-log-airswitch-error' : undefined}
+                    step="0.1"
+                    value={formData.hobbs_end ?? ''}
+                    onChange={(e) => setFormData({ ...formData, hobbs_end: e.target.value ? parseFloat(e.target.value) : undefined })}
+                    className={fieldClass}
+                    required={isFieldMandatory('hobbs_end')}
+                  />
+                {airswitchOrderError && <p id="flight-log-airswitch-error" className="mt-1 text-xs text-red-700 dark:text-red-300">End must be at least the start reading.</p>}
+                </div>
+              )}
+                {showAirswitchStart && showAirswitchEnd && (
+                  <div className="col-span-2 md:col-span-1">
+                    <span id="flight-log-airswitch-total-label" className={labelClass}>Airswitch total (hours)</span>
+                    <output
+                      aria-labelledby="flight-log-airswitch-total-label"
+                      htmlFor="flight-log-airswitch-start flight-log-airswitch-end"
+                      className="flex min-h-11 items-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm font-semibold tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    >
+                      {airswitchHours == null ? '—' : airswitchHours.toFixed(1)}
+                    </output>
+                  </div>
+                )}
+              </div>
+            )}
+            </section>
+
+            {showAircraftDetails && (
+              <section aria-labelledby="flight-log-aircraft-heading" className="space-y-2.5 border-t border-slate-200 pt-3 dark:border-slate-700">
+                <h3 id="flight-log-aircraft-heading" className="text-sm font-semibold text-slate-900">Aircraft checks</h3>
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+                  {aircraftReadings.map(({name, label}) => {
+                    const isCount = name === 'passengers';
+                    return (
+                      <label key={name} className="min-w-0">
+                        <span className={labelClass}>{label} {isFieldMandatory(name) && <span className="text-red-500">*</span>}</span>
+                        <input
+                          type="number"
+                          step={isCount ? '1' : '0.1'}
+                          inputMode={isCount ? 'numeric' : 'decimal'}
+                          value={formData[name] ?? ''}
+                          onChange={event => setFormData(prev => ({
+                            ...prev,
+                            [name]: event.target.value === '' ? undefined : Number(event.target.value),
+                          }))}
+                          className={fieldClass}
+                          required={isFieldMandatory(name)}
+                        />
+                      </label>
+                    );
+                  })}
+                  {isFieldEnabled('fuel_type') && (
+                    <div className="min-w-0">
+                      <span className={labelClass}>Fuel type {isFieldMandatory('fuel_type') && <span className="text-red-500">*</span>}</span>
+                      <SearchableSelect
+                        aria-label="Fuel type"
+                        value={formData.fuel_type}
+                        onChange={event => setFormData(prev => ({ ...prev, fuel_type: event.target.value }))}
+                        className={fieldClass}
+                        required={isFieldMandatory('fuel_type')}
+                      >
+                        <option value="">Select fuel type</option>
+                        <option value="Avgas">Avgas</option>
+                        <option value="Mogas">Mogas</option>
+                        <option value="Jet A-1">Jet A-1</option>
+                        <option value="Other">Other</option>
+                      </SearchableSelect>
+                    </div>
+                  )}
+                  {isFieldEnabled('aircraft_condition') && (
+                    <div className="col-span-2 min-w-0 md:col-span-1">
+                      <span className={labelClass}>Aircraft condition {isFieldMandatory('aircraft_condition') && <span className="text-red-500">*</span>}</span>
+                      <SearchableSelect
+                        aria-label="Aircraft condition"
+                        value={formData.aircraft_condition}
+                        onChange={event => setFormData(prev => ({ ...prev, aircraft_condition: event.target.value }))}
+                        className={fieldClass}
+                        required={isFieldMandatory('aircraft_condition')}
+                      >
+                        <option value="">Select condition</option>
+                        <option value="Serviceable">Serviceable</option>
+                        <option value="Monitor">Monitor</option>
+                        <option value="Attention required">Attention required</option>
+                        <option value="Defect reported">Defect reported</option>
+                      </SearchableSelect>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {enabledNotes.length > 0 && (
+              <section aria-labelledby="flight-log-notes-heading" className="space-y-2.5 border-t border-slate-200 pt-3 dark:border-slate-700">
+                <h3 id="flight-log-notes-heading" className="text-sm font-semibold text-slate-900">Notes</h3>
+                <div className={`grid gap-3 ${enabledNotes.length === 3 ? 'md:grid-cols-3' : enabledNotes.length === 2 ? 'sm:grid-cols-2' : ''}`}>
+                  {enabledNotes.map(({ name, label, placeholder }) => (
+                    <label key={name} className="min-w-0">
+                      <span className={labelClass}>{label} {isFieldMandatory(name) && <span className="text-red-500">*</span>}</span>
+                      <textarea
+                        value={formData[name]}
+                        onChange={event => setFormData(prev => ({ ...prev, [name]: event.target.value }))}
+                        rows={3}
+                        placeholder={placeholder}
+                        className={fieldClass + ' block min-h-24 resize-y'}
+                        required={isFieldMandatory(name)}
+                      />
+                    </label>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {financialCaptureEnabled && <StripeTestModeBanner compact />}
+            {isAdmin && !financialProvidersLoading && !financialProvidersError && !financialCaptureEnabled && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                This flight will be saved without payment details.
+              </div>
+            )}
+            {financialCaptureEnabled && isVoucherBooking && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                <p className="font-semibold">Covered by linked gift voucher</p>
+                <p className="mt-1 text-xs text-amber-800">
+                  Payment Type and Payment Method are not required because this booking is already voucher-paid.
+                </p>
+              </div>
+            )}
+
+            {/* Payment Type + Payment Method */}
+            {financialCaptureEnabled && (
+            <div className={`${isVoucherBooking ? 'hidden' : 'grid'} grid-cols-1 md:grid-cols-2 gap-3`}>
+              <div>
+                <label className={labelClass}>
+                  Payment Type <span className="text-red-500">*</span>
+                </label>
+                <SearchableSelect
+                  value={formData.flight_type_id}
+                  onChange={(e) => {
+                    if (!isVoucherBooking) {
+                      const nextFlightTypeId = e.target.value;
+                      setFormData(prev => ({
+                        ...prev,
+                        flight_type_id: nextFlightTypeId,
+                        payment_type: derivePaymentType(nextFlightTypeId),
+                      }));
+                    }
+                  }}
+                  className={`${fieldClass} ${
+                    isVoucherBooking
+                      ? 'border-amber-300 bg-amber-50 text-amber-900 cursor-not-allowed'
+                      : ''
+                  }`}
+                  required
+                  disabled={isVoucherBooking}
+                >
+                  <option value="">Select payment type</option>
+                  {availableFlightTypes.map(ft => (
+                    <option key={ft.id} value={ft.id}>{ft.name}</option>
+                  ))}
+                </SearchableSelect>
+                {isFree && formData.flight_type_id && (
+                  <p className="mt-1.5 text-xs text-green-700 bg-green-50 border border-green-200 rounded px-2 py-0.5 inline-block">
+                    No charge — payment not required
+                  </p>
+                )}
+              </div>
+
+              {!chargeSplit && !isFree && isPaymentSelectorEnabled && (
+                <div>
+                  <label className={labelClass}>
+                    Payment Method {isFieldMandatory('payment_type') && <span className="text-red-500">*</span>}
+                  </label>
+                  <SearchableSelect
+                    value={formData.payment_type}
+                    onChange={(e) => {
+                      if (!isPaymentForced) setFormData(prev => ({ ...prev, payment_type: e.target.value }));
+                    }}
+                    className={`w-full px-2 py-1.5 text-sm border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                      isPaymentForced
+                        ? 'border-amber-300 bg-amber-50 text-amber-900 cursor-not-allowed'
+                        : 'border-gray-300'
+                    }`}
+                    required={isFieldMandatory('payment_type')}
+                    disabled={isPaymentForced}
+                  >
+                    <option value="">Select payment method</option>
+                    {isVoucherBooking && (
+                      <option value={formData.payment_type || 'Gift Voucher'}>
+                        {formData.payment_type || 'Gift Voucher'}
+                      </option>
+                    )}
+                    {availablePaymentMethods.map(pm => (
+                      <option key={pm.id} value={pm.name}>{pm.name}</option>
+                    ))}
+                  </SearchableSelect>
+                  {isPaymentForced && (
+                    <p className="mt-1 inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs text-amber-700">
+                      <Lock className="h-3 w-3" />
+                      {isVoucherBooking ? 'Covered by voucher' : isPrepaidSelectedFlightType ? 'Pilot Account required' : 'Required by Payment Type'}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
-          )}
+            )}
 
-          <div className="flex items-center gap-3 pt-4 border-t border-gray-200">
+            {financialCaptureEnabled && !chargeSplit && selectedFlightType?.name?.toLowerCase() === 'payg' && (
+              <label className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
+                <input type="checkbox" checked={usePaygCredit} onChange={e=>setUsePaygCredit(e.target.checked)} className="mt-1" />
+                <span><strong>Use my available prepaid credit</strong><span className="block text-gray-600">The whole flight is charged at PAYG rates. Verified credit reduces the invoice balance; the remainder stays payable. Untick to keep your credit.</span></span>
+              </label>
+            )}
+            {mode === 'create' && financialCaptureEnabled && !isVoucherBooking && !isFree && (
+              <FlightChargeSplitEditor value={chargeSplit} onChange={setChargeSplit} hours={Number(formData.flight_duration)} gross={finalCharge} methods={paymentMethods.filter(method => isPaymentMethodAvailable(method, flightPaymentCapabilities))} />
+            )}
+            {financialCaptureEnabled && !isVoucherBooking && formData.flight_type_id && formData.flight_duration !== '' && (
+              <div className="rounded-lg border border-gray-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+                <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+                  <div>
+                    {isVoucherBooking ? 'Voucher value used for this flight: ' : 'Estimated charge (incl. GST): '}
+                    <span className="font-semibold">${estimatedCost.toFixed(2)}</span>
+                    {quotedLevyAmount > 0 && <span className="mt-1 block text-xs">Includes temporary aircraft levies: ${quotedLevyAmount.toFixed(2)}. These are added to the base aircraft rate.</span>}
+                    {selectedRate && (
+                      <span className="ml-2 text-xs text-blue-700">
+                        {isPrivateFlight && selectedRate.chargeType === 'tach'
+                          ? 'Flying instruction rate'
+                          : selectedRate.chargeType === 'tach'
+                          ? flightTimeAllocationLabel === 'Mixed dual / solo'
+                            ? 'Mixed dual / solo tach rates'
+                            : `${flightTimeAllocationLabel} tach rate`
+                          : selectedRate.chargeType.replace('_', ' ')}
+                      </span>
+                    )}
+                  </div>
+                  {showAdminChargeOverride && (
+                    <div className="flex flex-col gap-1 md:min-w-[220px]">
+                      <label className="text-xs font-semibold text-blue-900">Admin final charge (incl. GST)</label>
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1">
+                          <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-xs font-semibold text-blue-700">$</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={adminChargeOverride}
+                            onChange={(event) => {
+                              setAdminChargeTouched(true);
+                              const nextValue = event.target.value;
+                              if (nextValue === '') {
+                                setAdminChargeOverride('');
+                                return;
+                              }
+                              const parsedValue = Number(nextValue);
+                              setAdminChargeOverride(Number.isFinite(parsedValue) ? parsedValue : '');
+                            }}
+                            className="w-full rounded-md border border-blue-200 bg-white py-1.5 pl-6 pr-2 text-sm font-semibold text-blue-950 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdminChargeOverride(Number(estimatedCost.toFixed(2)));
+                            setAdminChargeTouched(false);
+                          }}
+                          className="rounded-md border border-blue-200 bg-white px-2 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                        >
+                          Use rate
+                        </button>
+                      </div>
+                      {Number(finalCharge.toFixed(2)) !== Number(estimatedCost.toFixed(2)) && (
+                        <p className="text-xs text-blue-700">This log will charge ${finalCharge.toFixed(2)} instead of the rate price.</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Student flight-time allocation */}
+            {!isPrivateFlight && <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2.5 dark:border-blue-900 dark:bg-blue-950/40">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-blue-950 dark:text-blue-100">Dual / solo split</h3>
+                  <p className="text-xs leading-4 text-blue-800 dark:text-blue-200">
+                    {isDualFlight ? 'Changing either value updates the other.' : 'Full flight recorded as solo/PIC.'}
+                  </p>
+                </div>
+                <span className="inline-flex shrink-0 rounded-full border border-blue-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-blue-800">
+                  {flightTimeAllocationLabel}
+                </span>
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="flight-log-dual" className={labelClass}>Dual (hours)</label>
+                  <input
+                    id="flight-log-dual"
+                    type="number"
+                    min="0"
+                    max={formData.flight_duration === '' ? undefined : formData.flight_duration}
+                    step="0.1"
+                    inputMode="decimal"
+                    value={formData.dual_time}
+                    onChange={(event) => handleAllocatedTimeChange('dualTime', event.target.value)}
+                    className={fieldClass}
+                    disabled={!isDualFlight}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="flight-log-solo" className={labelClass}>Solo (hours)</label>
+                  <input
+                    id="flight-log-solo"
+                    type="number"
+                    min="0"
+                    max={formData.flight_duration === '' ? undefined : formData.flight_duration}
+                    step="0.1"
+                    inputMode="decimal"
+                    value={formData.solo_time}
+                    onChange={(event) => handleAllocatedTimeChange('soloTime', event.target.value)}
+                    className={fieldClass}
+                    disabled={!isDualFlight}
+                  />
+                </div>
+              </div>
+              <p className="mt-1 text-xs font-medium leading-4 text-blue-900 dark:text-blue-200">
+                {(formData.dual_time + formData.solo_time).toFixed(1)} / {Number(formData.flight_duration || 0).toFixed(1)} hours allocated
+              </p>
+            </div>}
+
+          </div>
+
+          <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-200 bg-white px-4 pt-2.5 pb-[max(0.625rem,var(--portal-safe-area-bottom))] dark:border-slate-700 dark:bg-slate-900">
             <div className="mr-auto">
               {mode === 'edit' && <BookingHistoryButton bookingId={booking.id} flightLogId={loadedFlightLogId || flightLogId} iconOnly />}
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="min-h-11 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500"
               disabled={isSubmitting || financialProvidersLoading || billingSettingsLoading}
             >
               Cancel
@@ -1571,12 +1526,12 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             <button
               type="submit"
               disabled={isSubmitting || financialProvidersLoading || billingSettingsLoading || Boolean(financialProvidersError) || Boolean(flightLogSettingsError) || Boolean(billingSettingsError)}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
               {isSubmitting ? (mode === 'edit' ? 'Saving...' : 'Logging...') : (mode === 'edit' ? 'Save Flight Log' : 'Log Flight')}
             </button>
-          </div>
+          </footer>
         </form>
       </div>
     </div>

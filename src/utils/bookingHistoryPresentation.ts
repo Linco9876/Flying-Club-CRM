@@ -20,7 +20,7 @@ const labels: Record<string, string> = {
   membership_override_reason: 'Membership override reason', duty_override_reason: 'Duty override reason',
   private_aircraft_registration: 'Private aircraft registration', private_aircraft_type: 'Private aircraft type',
   payment_type: 'Payment method', flight_type_name: 'Flight type',
-  start_tach: 'Starting tachometer', end_tach: 'Ending tachometer', start_hobbs: 'Starting Hobbs', end_hobbs: 'Ending Hobbs',
+  start_tach: 'Starting tachometer', end_tach: 'Ending tachometer', start_hobbs: 'Starting Airswitch', end_hobbs: 'Ending Airswitch',
   flight_duration: 'Flight duration', dual_time: 'Dual hours', solo_time: 'Solo hours',
   landings: 'Landings', training_record_status: 'Lesson record status',
   fuel_added: 'Fuel added', oil_added: 'Oil added', route: 'Route',

@@ -32,7 +32,7 @@ The import operation is atomic and subject to these controls:
 - the course ID, course version and competency-result count are retained in the student's visible import history;
 - imported lessons are locked historical records by default and do not create an acknowledgement task unless staff explicitly request one;
 - administrators can undo an entire batch with MFA, while retaining the batch's reversal history; and
-- CSV imports never create bookings or operational flight logs, change aircraft tach/Hobbs time, affect maintenance, create invoices, alter prepaid balances, or invoke Stripe/Xero.
+- CSV imports never create bookings or operational flight logs, change aircraft tach or Airswitch readings, affect maintenance, create invoices, alter prepaid balances, or invoke Stripe/Xero.
 
 Rows that fail browser or server validation can be downloaded as a corrected CSV with a `problem` column. File-level errors preserve every original data row and column instead of producing only headings. Spreadsheet-active leading characters are escaped in this error export.
 

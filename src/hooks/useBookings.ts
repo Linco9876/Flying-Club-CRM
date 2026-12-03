@@ -901,7 +901,9 @@ export const useBookings = (enabled = true, {
           p_student_id: resolvedStudentId,
           p_instructor_id: instructorId || null,
           p_aircraft_id: aircraftId || null,
-          p_medical_operation: bookingData.medicalOperation ?? currentBooking.medicalOperation ?? null,
+          p_medical_operation: bookingData.medicalOperation === undefined
+            ? currentBooking.medicalOperation ?? null
+            : bookingData.medicalOperation,
           p_private_aircraft_type: bookingData.privateAircraftType ?? currentBooking.privateAircraftType ?? null,
           p_private_aircraft_registration: bookingData.privateAircraftRegistration ?? currentBooking.privateAircraftRegistration ?? null,
           p_payment_type: bookingData.paymentType ?? currentBooking.paymentType ?? '',
@@ -977,6 +979,11 @@ export const useBookings = (enabled = true, {
       if (bookingData.privateAircraftType !== undefined) updateData.private_aircraft_type = bookingData.privateAircraftType.trim() || null;
       if (bookingData.privateAircraftRegistration !== undefined) updateData.private_aircraft_registration = normaliseAircraftRegistration(bookingData.privateAircraftRegistration) || null;
       const currentBooking = bookings.find(b => b.id === id);
+      if (bookingData.medicalOperation === undefined && currentBooking?.medicalOperation
+        && ((bookingData.aircraftId !== undefined && bookingData.aircraftId !== currentBooking.aircraftId)
+          || (bookingData.privateAircraftRegistration !== undefined && bookingData.privateAircraftRegistration !== currentBooking.privateAircraftRegistration))) {
+        updateData.medical_operation = null;
+      }
       if (currentBooking && hasPrivateRegistrationOverlap({ ...currentBooking, ...bookingData, id }, bookings)) {
         toast('Another booking uses this private aircraft registration at the same time. Check the aircraft arrangements.', { icon: '⚠️', duration: 8000 });
       }

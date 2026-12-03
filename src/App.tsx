@@ -33,6 +33,7 @@ import { syncExistingPwaPushSubscription } from './utils/pushNotifications';
 import { PwaNotificationPermissionPrompt } from './components/Layout/PwaNotificationPermissionPrompt';
 import { openOutstandingRecordPopup, OUTSTANDING_RECORD_POPUP_EVENT, type OutstandingRecordPopupRequest } from './utils/outstandingRecordPopup';
 import type { RecurringBookingEditScope } from './utils/recurringBookingEdits';
+import { CASA_CLASS_TWO_DUAL_LAST_DAY } from './utils/licenceMedicals';
 
 const MemberWelcomePage = lazy(() => import('./components/Auth/MemberWelcomePage').then(module => ({ default: module.MemberWelcomePage })));
 const ResetPasswordPage = lazy(() => import('./components/Auth/ResetPasswordPage').then(module => ({ default: module.ResetPasswordPage })));
@@ -71,6 +72,15 @@ const CalendarBookingPage = lazy(() => import('./components/Calendar/CalendarBoo
 const KIOSK_SESSION_KEY = 'bfc_kiosk_access_grant';
 const ScholarshipPage = lazy(() => import('./components/Scholarship/ScholarshipPage'));
 const ScholarshipAdminPage = lazy(() => import('./components/Scholarship/ScholarshipAdminPage'));
+
+const checkClass2DualBookingDates = (operation: Booking['medicalOperation'], starts: Date[], durationMs: number) => {
+  if (operation !== 'casa_dual_class2') return;
+  // The exemption ends at midnight in Bendigo, which is UTC+10 on 31 May.
+  const cutoff = Date.parse(`${CASA_CLASS_TWO_DUAL_LAST_DAY}T14:00:00Z`);
+  if (starts.some(start => start.getTime() + durationMs >= cutoff)) {
+    throw new Error('The CASA Class 2 dual lesson exemption ends on 31 May 2027. Shorten the series or confirm the medical required for later lessons.');
+  }
+};
 
 const buildCopiedBookingFormData = (booking: Booking) => ({
   bookingKind: booking.bookingKind || 'flight',
@@ -747,7 +757,7 @@ const KioskAuthenticatedRoute: React.FC<{
           studentId: bookingData.studentId,
           instructorId: bookingData.instructorId || '',
           aircraftId: bookingKind === 'ground' ? '' : bookingData.aircraftId,
-          medicalOperation: bookingData.medicalOperation || undefined,
+          medicalOperation: bookingData.medicalOperation,
           privateAircraftType: bookingData.privateAircraftType,
           privateAircraftRegistration: bookingData.privateAircraftRegistration,
           startTime,
@@ -780,6 +790,7 @@ const KioskAuthenticatedRoute: React.FC<{
       const occurrenceStarts = buildRecurringStartTimes(startTime, recurrence, recurrence?.enabled ? await loadRecurrenceLimit() : 12);
       const occurrenceCount = occurrenceStarts.length;
       const durationMs = endTime.getTime() - startTime.getTime();
+      checkClass2DualBookingDates(bookingData.medicalOperation, occurrenceStarts, durationMs);
       const recurrenceSeriesId = occurrenceCount > 1 ? crypto.randomUUID() : undefined;
       const acceptedBusyPeriods = recurrenceSeriesId
         ? await confirmRecurringInstructorAvailability(bookingData.instructorId, occurrenceStarts, durationMs)
@@ -791,7 +802,7 @@ const KioskAuthenticatedRoute: React.FC<{
             studentId: bookingData.studentId,
             instructorId: bookingData.instructorId || undefined,
             aircraftId: bookingKind === 'ground' ? undefined : bookingData.aircraftId,
-          medicalOperation: bookingData.medicalOperation || undefined,
+          medicalOperation: bookingData.medicalOperation,
           privateAircraftType: bookingData.privateAircraftType,
           privateAircraftRegistration: bookingData.privateAircraftRegistration,
             startTime: occurrenceStart,
@@ -1046,7 +1057,7 @@ const AuthenticatedApp: React.FC<{
           studentId: bookingData.studentId,
           instructorId: bookingData.instructorId || '',
           aircraftId: bookingKind === 'ground' ? '' : bookingData.aircraftId,
-          medicalOperation: bookingData.medicalOperation || undefined,
+          medicalOperation: bookingData.medicalOperation,
           privateAircraftType: bookingData.privateAircraftType,
           privateAircraftRegistration: bookingData.privateAircraftRegistration,
           startTime,
@@ -1079,6 +1090,7 @@ const AuthenticatedApp: React.FC<{
       const occurrenceStarts = buildRecurringStartTimes(startTime, recurrence, recurrence?.enabled ? await loadRecurrenceLimit() : 12);
       const occurrenceCount = occurrenceStarts.length;
       const durationMs = endTime.getTime() - startTime.getTime();
+      checkClass2DualBookingDates(bookingData.medicalOperation, occurrenceStarts, durationMs);
       const recurrenceSeriesId = occurrenceCount > 1 ? crypto.randomUUID() : undefined;
       const acceptedBusyPeriods = recurrenceSeriesId
         ? await confirmRecurringInstructorAvailability(bookingData.instructorId, occurrenceStarts, durationMs)
@@ -1090,7 +1102,7 @@ const AuthenticatedApp: React.FC<{
             studentId: bookingData.studentId,
             instructorId: bookingData.instructorId || undefined,
             aircraftId: bookingKind === 'ground' ? undefined : bookingData.aircraftId,
-          medicalOperation: bookingData.medicalOperation || undefined,
+          medicalOperation: bookingData.medicalOperation,
           privateAircraftType: bookingData.privateAircraftType,
           privateAircraftRegistration: bookingData.privateAircraftRegistration,
             startTime: occurrenceStart,

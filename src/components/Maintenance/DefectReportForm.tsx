@@ -399,7 +399,7 @@ export const DefectReportForm: React.FC<DefectReportFormProps> = ({
             </div>
           </div>
 
-          {/* Tach/Hobbs Hours */}
+          {/* Tach and Airswitch hours */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -418,7 +418,7 @@ export const DefectReportForm: React.FC<DefectReportFormProps> = ({
 
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Hobbs Hours (Optional)
+                Airswitch hours (optional)
               </label>
               <input
                 type="number"

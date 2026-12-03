@@ -13,7 +13,7 @@ export const portalSearchItems = [
   page('home', 'Home', 'Your overview and upcoming activity.', '/', 'dashboard', 'dashboard overview today'),
   page('book', 'Book a flight', 'Open Calendar, choose a time and create a booking.', '/calendar', 'calendar', 'booking reserve hire aircraft plane schedule availability'),
   page('change-booking', 'Change or cancel a booking', 'Open your booking in Calendar to see the available actions.', '/calendar', 'calendar', 'edit move reschedule delete cancel flight'),
-  page('log-flight', 'Log a flight', 'Open the finished booking in Calendar and choose the flight logging action.', '/calendar', 'calendar', 'logbook hours tach hobbs finish complete flown'),
+  page('log-flight', 'Log a flight', 'Open the finished booking in Calendar and choose the flight logging action.', '/calendar', 'calendar', 'logbook hours tach airswitch hobbs finish complete flown'),
   page('supervision', 'Assign a supervisor', 'Open the booking in Calendar. CFI/DCFI users can allocate supervision and record an override reason.', '/calendar', 'outstanding-records', 'supervisor supervise unavailable override pending blocked instructor'),
   page('records', 'Complete a lesson record', 'Find the logged flight or ground session in Outstanding Records.', '/training/outstanding-records', 'outstanding-records', 'training write submit lesson assessment grades ground record'),
   page('drafts', 'Find or recover a draft', 'In Outstanding Records, use Make Draft for saved drafts or Check this device for drafts on the original browser.', '/training/outstanding-records', 'outstanding-records', 'missing lost unsaved recover draft restore device'),
