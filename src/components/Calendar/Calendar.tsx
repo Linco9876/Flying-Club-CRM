@@ -216,6 +216,7 @@ type ViewMode = 'day' | 'week' | 'month' | 'list';
 type BookingCardDensity = 'full' | 'compact' | 'name-only';
 const BOOKING_DRAG_MOVE_THRESHOLD_PX = 4;
 const CALENDAR_RESOURCE_LAYOUT_KEY = 'calendar_resource_layout';
+const KIOSK_RESOURCE_LAYOUT_STORAGE_KEY = 'bfc_kiosk_calendar_resource_layout_v1';
 const MIN_CALENDAR_SLOT_HEIGHT = 18;
 const MAX_CALENDAR_SLOT_HEIGHT = 48;
 const MIN_CALENDAR_VISIBLE_SLOTS = 12;
@@ -522,7 +523,8 @@ export const Calendar: React.FC<CalendarProps> = ({
   const { settings: recurrenceSettings } = useBookingRulesSettings();
   const maxRecurrenceOccurrences = recurrenceSettings?.max_recurrence_occurrences ?? 12;
   const { settings: calendarSettings, loading: calendarSettingsLoading, refetch: refetchCalendarSettings } = useCalendarSettings();
-  const { preferences: userPreferences, loading: userPreferencesLoading, updatePreferencesSilent } = useUserPreferences(user?.id || '');
+  const preferencesUserId = isKioskMode ? '' : user?.id || '';
+  const { preferences: userPreferences, loading: userPreferencesLoading, updatePreferencesSilent } = useUserPreferences(preferencesUserId);
   const { settings: organisationSettings, loading: organisationSettingsLoading } = useOrganisationSettings();
   const {
     activeLocations,
@@ -575,7 +577,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     aircraftLoading ||
     usersLoading ||
     calendarSettingsLoading ||
-    userPreferencesLoading ||
+    (!isKioskMode && userPreferencesLoading) ||
     organisationSettingsLoading ||
     organisationLocationsLoading ||
     (!hasAvailabilityData && availabilityLoading);
@@ -584,8 +586,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     isKioskMode ? 'Loading kiosk calendar' : 'Loading calendar',
     'Preparing bookings, aircraft, instructors, availability and calendar preferences...'
   );
-  const preferredAircraftId = user?.preferredAircraftId;
-  // Per-resource visibility & ordering (loaded from/synced to DB)
+  const preferredAircraftId = isKioskMode ? undefined : user?.preferredAircraftId;
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
   const [orderedIds, setOrderedIds] = useState<string[]>([]);
   const [currentDate, setCurrentDate] = useState(() => parseCalendarDateParam(searchParams.get('date')) || new Date());
@@ -631,7 +632,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   const notificationFocusClearTimerRef = useRef<number | null>(null);
   const { filters, setFilter, ready: filtersReady } = useCalendarFilterPreferences({
     userId: user?.id || '', kiosk: isKioskMode,
-    preferences: userPreferences, loading: userPreferencesLoading || calendarSettingsLoading,
+    preferences: userPreferences, loading: (!isKioskMode && userPreferencesLoading) || calendarSettingsLoading,
     highlightDefault: calendarSettings?.highlight_unlogged_bookings ?? false,
   });
   const listPilotFilter = filters.listPilotFilter;
@@ -1022,10 +1023,9 @@ export const Calendar: React.FC<CalendarProps> = ({
   }, [displayAircraft, displayInstructors, preferredAircraftId, selectedAircraftId, selectedInstructorId, viewMode, filtersReady]);
 
 
-  const getResourceLayoutStorageKey = useCallback(
-    () => `bfc_calendar_resource_layout_${user?.id || 'guest'}`,
-    [user?.id]
-  );
+  const resourceLayoutStorageKey = isKioskMode
+    ? KIOSK_RESOURCE_LAYOUT_STORAGE_KEY
+    : `bfc_calendar_resource_layout_${preferencesUserId || 'guest'}`;
 
   const persistResourceLayout = useCallback((nextHiddenIds: Set<string>, nextOrderedIds: string[]) => {
     const layout: CalendarResourceLayoutPreference = {
@@ -1033,9 +1033,14 @@ export const Calendar: React.FC<CalendarProps> = ({
       orderedIds: nextOrderedIds,
     };
 
-    localStorage.setItem(getResourceLayoutStorageKey(), JSON.stringify(layout));
+    try {
+      localStorage.setItem(resourceLayoutStorageKey, JSON.stringify(layout));
+    } catch (error) {
+      console.error('Failed to save calendar resource layout in this browser:', error);
+      if (isKioskMode) toast.error('The resource layout could not be saved on this kiosk.');
+    }
 
-    if (user?.id) {
+    if (preferencesUserId) {
       updatePreferencesSilent({
         preferences: {
           [CALENDAR_RESOURCE_LAYOUT_KEY]: layout,
@@ -1044,35 +1049,37 @@ export const Calendar: React.FC<CalendarProps> = ({
         console.error('Failed to save calendar resource layout preference:', error);
       });
     }
-  }, [getResourceLayoutStorageKey, updatePreferencesSilent, user?.id]);
+  }, [resourceLayoutStorageKey, updatePreferencesSilent, preferencesUserId, isKioskMode]);
 
-  // Seed hidden/order from personal preferences first, then organisation defaults.
+  // Kiosk layout is tied to the browser where the calendar is displayed.
   useEffect(() => {
-    if (!calendarSettings) return;
-    const personalLayout = userPreferences?.preferences?.[CALENDAR_RESOURCE_LAYOUT_KEY] as CalendarResourceLayoutPreference | undefined;
+    if (calendarSettingsLoading) return;
+    const personalLayout = isKioskMode ? undefined :
+      userPreferences?.preferences?.[CALENDAR_RESOURCE_LAYOUT_KEY] as CalendarResourceLayoutPreference | undefined;
     let localLayout: CalendarResourceLayoutPreference | undefined;
     try {
-      const raw = localStorage.getItem(getResourceLayoutStorageKey());
-      localLayout = raw ? JSON.parse(raw) as CalendarResourceLayoutPreference : undefined;
+      const raw = localStorage.getItem(resourceLayoutStorageKey);
+      const saved = raw ? JSON.parse(raw) as CalendarResourceLayoutPreference | null : null;
+      if (Array.isArray(saved?.hiddenIds) || Array.isArray(saved?.orderedIds)) localLayout = saved ?? undefined;
     } catch {
       localLayout = undefined;
     }
 
     const aircraftIds = displayAircraft.map(a => a.id);
     const instructorIds = displayInstructors.map(i => i.id);
-    const defaultOrder = calendarSettings.resource_display_order === 'instructors-first'
+    const defaultOrder = calendarSettings?.resource_display_order === 'instructors-first'
       ? [...instructorIds, ...aircraftIds]
       : [...aircraftIds, ...instructorIds];
     const currentResourceIds = new Set(defaultOrder);
     const resourceLayout = personalLayout || localLayout;
-    const layoutHiddenIds = (resourceLayout?.hiddenIds ?? []).filter(id => currentResourceIds.has(id));
-    const layoutOrderedIds = (resourceLayout?.orderedIds ?? []).filter(id => currentResourceIds.has(id));
+    const layoutHiddenIds = Array.isArray(resourceLayout?.hiddenIds) ? resourceLayout.hiddenIds.filter(id => currentResourceIds.has(id)) : [];
+    const layoutOrderedIds = Array.isArray(resourceLayout?.orderedIds) ? resourceLayout.orderedIds.filter(id => currentResourceIds.has(id)) : [];
     const filteredLayoutHiddenIds = isLimitedCalendarUser
       ? layoutHiddenIds.filter(id => !instructorIds.includes(id))
       : layoutHiddenIds;
-    const hasPersonalLayout = filteredLayoutHiddenIds.length > 0 || layoutOrderedIds.length > 0;
+    const hasSavedLayout = isKioskMode ? Boolean(localLayout) : filteredLayoutHiddenIds.length > 0 || layoutOrderedIds.length > 0;
 
-    if (hasPersonalLayout) {
+    if (hasSavedLayout) {
       const orderWithNewResources = [
         ...layoutOrderedIds,
         ...defaultOrder.filter(id => !layoutOrderedIds.includes(id)),
@@ -1082,27 +1089,28 @@ export const Calendar: React.FC<CalendarProps> = ({
       return;
     }
 
-    const hiddenIdsFromSettings = (calendarSettings.hidden_resources ?? []).filter(id => currentResourceIds.has(id));
+    const hiddenIdsFromSettings = (calendarSettings?.hidden_resources ?? []).filter(id => currentResourceIds.has(id));
     setHiddenIds(new Set(
       isLimitedCalendarUser
         ? hiddenIdsFromSettings.filter(id => !instructorIds.includes(id))
         : hiddenIdsFromSettings
     ));
-    const savedOrder = (calendarSettings.resource_order ?? [])
+    const savedOrder = (calendarSettings?.resource_order ?? [])
       .map((r: { id: string }) => r.id)
       .filter(id => currentResourceIds.has(id));
     setOrderedIds(savedOrder.length > 0
       ? [...savedOrder, ...defaultOrder.filter(id => !savedOrder.includes(id))]
       : defaultOrder);
-  // Only run when settings first loads (id changes)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    calendarSettingsLoading,
     calendarSettings?.id,
     calendarSettings?.resource_order,
     calendarSettings?.hidden_resources,
     calendarSettings?.resource_display_order,
     userPreferences?.preferences,
-    getResourceLayoutStorageKey,
+    resourceLayoutStorageKey,
+    isKioskMode,
     displayAircraft.length,
     displayInstructors.length,
   ]);
@@ -6209,6 +6217,14 @@ export const Calendar: React.FC<CalendarProps> = ({
           aircraftDowntime={aircraftDowntime}
           instructors={displayInstructors}
           defaultAircraftId={preferredAircraftId}
+          resourcePreference={isKioskMode && filtersReady ? {
+            type: filters.monthResourceType,
+            id: filters.monthResourceId,
+            onChange: (type, id) => {
+              setFilter('monthResourceType', type);
+              setFilter('monthResourceId', id);
+            },
+          } : undefined}
           onDayClick={(date) => {
             setCurrentDate(date);
             handleViewModeChange('day', date);

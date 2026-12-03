@@ -7,40 +7,93 @@ import { readCalendarFilters, type CalendarFilters } from '../utils/calendarFilt
 // Serialise writes across calendar mounts so rapid changes cannot arrive out of order.
 const writes = new Map<string, Promise<unknown>>();
 const pendingFilters = new Map<string, CalendarFilters>();
+const ACCOUNT_FILTER_KEY = 'calendar_filters_v1';
+const KIOSK_FILTER_STORAGE_KEY = 'bfc_kiosk_calendar_filters_v1';
 
 export function useCalendarFilterPreferences({ userId, kiosk, preferences, loading, highlightDefault }: {
   userId: string; kiosk: boolean;
   preferences: { user_id: string; preferences?: unknown } | null;
   loading: boolean; highlightDefault: boolean;
 }) {
-  const key = kiosk ? 'calendar_kiosk_filters_v1' : 'calendar_filters_v1';
-  const identity = `${userId}:${key}`;
+  const identity = kiosk ? KIOSK_FILTER_STORAGE_KEY : `${userId}:${ACCOUNT_FILTER_KEY}`;
   const [state, setState] = useState<{ identity: string; filters: CalendarFilters }>({
     identity: '', filters: readCalendarFilters(null, highlightDefault),
   });
   const lastSaved = useRef('');
-  const ready = Boolean(userId && state.identity === identity);
+  const ready = (kiosk || Boolean(userId)) && state.identity === identity;
 
   useEffect(() => {
-    if (ready || loading || !userId || preferences?.user_id !== userId) return;
-    const saved = (preferences.preferences as Record<string, unknown> | undefined)?.[key];
-    const filters = pendingFilters.get(identity) || readCalendarFilters(saved, highlightDefault);
-    lastSaved.current = JSON.stringify(filters);
-    setState({ identity, filters });
-  }, [identity, ready, loading, userId, preferences, key, highlightDefault]);
+    if (ready || loading || (!kiosk && (!userId || preferences?.user_id !== userId))) return;
+    const initialize = (saved: unknown, writeToKiosk = false) => {
+      const filters = pendingFilters.get(identity) || readCalendarFilters(saved, highlightDefault);
+      lastSaved.current = writeToKiosk ? '' : JSON.stringify(filters);
+      setState({ identity, filters });
+    };
+    if (!kiosk) {
+      initialize((preferences?.preferences as Record<string, unknown> | undefined)?.[ACCOUNT_FILTER_KEY]);
+      return;
+    }
+
+    let saved: unknown;
+    try {
+      saved = JSON.parse(localStorage.getItem(KIOSK_FILTER_STORAGE_KEY) || 'null');
+    } catch {
+      saved = null;
+    }
+    if (saved !== null || !userId) {
+      initialize(saved, saved === null);
+      return;
+    }
+
+    // Carry over choices saved by the previous kiosk filter implementation.
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 2000);
+    let cancelled = false;
+    const importLegacyFilters = async () => {
+      let legacy: unknown;
+      try {
+        const { data } = await supabase.from('user_preferences')
+          .select('kiosk_filters:preferences->calendar_kiosk_filters_v1')
+          .eq('user_id', userId)
+          .abortSignal(controller.signal)
+          .maybeSingle();
+        legacy = data?.kiosk_filters;
+      } catch {
+        // An unavailable legacy value falls back to club defaults.
+      } finally {
+        window.clearTimeout(timeout);
+      }
+      if (!cancelled) initialize(legacy, true);
+    };
+    void importLegacyFilters();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [identity, ready, loading, userId, preferences, kiosk, highlightDefault]);
 
   useEffect(() => {
     if (!ready) return;
     const serialized = JSON.stringify(state.filters);
     if (serialized === lastSaved.current) return;
     lastSaved.current = serialized;
+    if (kiosk) {
+      try {
+        localStorage.setItem(KIOSK_FILTER_STORAGE_KEY, serialized);
+      } catch (error) {
+        console.error('Failed to save kiosk calendar filters:', error);
+        toast.error('Calendar filters could not be saved on this kiosk.');
+      }
+      return;
+    }
     pendingFilters.set(identity, state.filters);
     const previous = writes.get(identity) || Promise.resolve();
     const write = previous.catch(() => {}).then(async () => {
       // The RPC uses auth.uid(); never let a queued write target a different login.
       const { data: { session } } = await supabase.auth.getSession();
       if (session?.user.id !== userId) return;
-      const { error } = await supabase.rpc('merge_my_preferences', { p_preferences: { [key]: state.filters } });
+      const { error } = await supabase.rpc('merge_my_preferences', { p_preferences: { [ACCOUNT_FILTER_KEY]: state.filters } });
       if (error) throw error;
       notifyUserPreferencesUpdated(userId);
     }).catch(error => {
@@ -49,7 +102,7 @@ export function useCalendarFilterPreferences({ userId, kiosk, preferences, loadi
     });
     writes.set(identity, write);
     void write.finally(() => { if (writes.get(identity) === write) { writes.delete(identity); pendingFilters.delete(identity); } });
-  }, [identity, ready, state.filters, userId, key]);
+  }, [identity, ready, state.filters, userId, kiosk]);
 
   const setFilter = useCallback(<K extends keyof CalendarFilters>(key: K, value: SetStateAction<CalendarFilters[K]>) => {
     setState(current => {

@@ -5,12 +5,19 @@ import { Booking } from '../../types';
 import { Plane, User } from 'lucide-react';
 import type { AircraftDowntime } from '../../lib/aircraftDowntime';
 
+type MonthResourceType = 'aircraft' | 'instructor';
+
 interface MonthViewProps {
   currentDate: Date;
   bookings: Booking[];
   aircraft: Array<{ id: string; registration: string; make: string; model: string }>;
   instructors: Array<{ id: string; name: string }>;
   defaultAircraftId?: string;
+  resourcePreference?: {
+    type: MonthResourceType;
+    id: string;
+    onChange: (type: MonthResourceType, id: string) => void;
+  };
   aircraftDowntime?: AircraftDowntime[];
   onDayClick: (date: Date) => void;
   weekStartsOn: 0 | 1;
@@ -25,6 +32,7 @@ export const MonthView: React.FC<MonthViewProps> = ({
   aircraft,
   instructors,
   defaultAircraftId,
+  resourcePreference,
   aircraftDowntime = [],
   onDayClick,
   weekStartsOn,
@@ -32,19 +40,21 @@ export const MonthView: React.FC<MonthViewProps> = ({
   availableHours,
   getBookingColorClasses,
 }) => {
-  const [selectedResourceType, setSelectedResourceType] = useState<'aircraft' | 'instructor'>('aircraft');
-  const [selectedResourceId, setSelectedResourceId] = useState<string>('');
+  const [localResource, setLocalResource] = useState<{ type: MonthResourceType; id: string }>({ type: 'aircraft', id: '' });
+  const { type: selectedResourceType, id: selectedResourceId } = resourcePreference ?? localResource;
+  const onResourceChange = resourcePreference?.onChange;
+  const changeResource = React.useCallback((type: MonthResourceType, id: string) => {
+    if (onResourceChange) onResourceChange(type, id);
+    else setLocalResource({ type, id });
+  }, [onResourceChange]);
 
   React.useEffect(() => {
-    if (selectedResourceId) return;
+    const resources = selectedResourceType === 'aircraft' ? aircraft : instructors;
+    if (!resources.length || resources.some(resource => resource.id === selectedResourceId)) return;
 
-    if (selectedResourceType === 'aircraft' && aircraft.length > 0) {
-      const preferredAircraft = aircraft.find(a => a.id === defaultAircraftId);
-      setSelectedResourceId(preferredAircraft?.id || aircraft[0].id);
-    } else if (selectedResourceType === 'instructor' && instructors.length > 0) {
-      setSelectedResourceId(instructors[0].id);
-    }
-  }, [aircraft, defaultAircraftId, instructors, selectedResourceId, selectedResourceType]);
+    const preferred = selectedResourceType === 'aircraft' ? aircraft.find(a => a.id === defaultAircraftId) : undefined;
+    changeResource(selectedResourceType, preferred?.id || resources[0].id);
+  }, [aircraft, changeResource, defaultAircraftId, instructors, selectedResourceId, selectedResourceType]);
 
   const monthStart = startOfMonth(currentDate);
   const monthEnd = endOfMonth(currentDate);
@@ -114,10 +124,7 @@ export const MonthView: React.FC<MonthViewProps> = ({
             <label className="block text-sm font-medium text-gray-700 mb-2">Resource Type</label>
             <SearchableSelect
               value={selectedResourceType}
-              onChange={(e) => {
-                setSelectedResourceType(e.target.value as 'aircraft' | 'instructor');
-                setSelectedResourceId('');
-              }}
+              onChange={(e) => changeResource(e.target.value as MonthResourceType, '')}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="aircraft">Aircraft</option>
@@ -131,7 +138,7 @@ export const MonthView: React.FC<MonthViewProps> = ({
             </label>
             <SearchableSelect
               value={selectedResourceId}
-              onChange={(e) => setSelectedResourceId(e.target.value)}
+              onChange={(e) => changeResource(selectedResourceType, e.target.value)}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="">Select {selectedResourceType === 'aircraft' ? 'an aircraft' : 'an instructor'}</option>
