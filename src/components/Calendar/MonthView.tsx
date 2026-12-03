@@ -107,7 +107,7 @@ export const MonthView: React.FC<MonthViewProps> = ({
   const columnCount = showWeekends ? 7 : 5;
 
   return (
-    <div className="p-3 sm:p-6">
+    <div className="calendar-month-view p-3 sm:p-6">
       <div className="mb-4 rounded-lg border border-gray-200 bg-white p-3 sm:mb-6 sm:p-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
@@ -181,19 +181,19 @@ export const MonthView: React.FC<MonthViewProps> = ({
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
+        <div className="calendar-month-panel overflow-hidden rounded-lg border border-gray-200 bg-white">
           <div className="grid border-b border-gray-200 bg-gray-50" style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}>
             {visibleWeekDays.map(day => (
               <div
                 key={day}
-                className="border-r border-gray-200 p-2 text-center text-xs font-semibold text-gray-700 last:border-r-0 sm:p-3 sm:text-sm"
+                className="calendar-month-weekday border-r border-gray-200 p-2 text-center text-xs font-semibold text-gray-700 last:border-r-0 sm:p-3 sm:text-sm"
               >
                 {day}
               </div>
             ))}
           </div>
 
-          <div className="grid" style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}>
+          <div className="calendar-month-days grid" style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}>
             {calendarDays.map((day, index) => {
               const dayBookings = getBookingsForDay(day);
               const bookingCount = dayBookings.length;
@@ -226,7 +226,7 @@ export const MonthView: React.FC<MonthViewProps> = ({
                 >
                   <div className="flex justify-between items-start mb-1">
                     <span
-                      className={`text-sm font-medium ${
+                      className={`calendar-month-date text-sm font-medium ${
                         isTodayDate
                           ? 'bg-blue-600 text-white rounded-full w-6 h-6 flex items-center justify-center'
                           : isCurrentMonth
