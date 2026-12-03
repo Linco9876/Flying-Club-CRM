@@ -10,6 +10,7 @@ import { useCalendarLiveUpdates } from '../../hooks/useCalendarLiveUpdates';
 import { DEFAULT_AIRCRAFT_DOWNTIME_TYPES } from '../../lib/aircraftDowntime';
 import { useCalendarFilterPreferences } from '../../hooks/useCalendarFilterPreferences';
 import { CalendarFilterBar } from './CalendarFilterBar';
+import { DesktopCalendarFilterBar } from './DesktopCalendarFilterBar';
 import { clampCalendarSelection } from '../../utils/calendarSelection';
 import { isPrivateAircraft } from '../../utils/privateAircraft';
 import { getPortalLayoutRect, getPortalScale } from '../../utils/portalViewport';
@@ -221,6 +222,8 @@ const KIOSK_RESOURCE_LAYOUT_STORAGE_KEY = 'bfc_kiosk_calendar_resource_layout_v1
 const MIN_CALENDAR_SLOT_HEIGHT = 18;
 const MAX_CALENDAR_SLOT_HEIGHT = 48;
 const MIN_DESKTOP_CALENDAR_HOUR_HEIGHT = 40;
+const COMPACT_CALENDAR_MEDIA = '(max-width: 1120px), (max-aspect-ratio: 5/4), (min-aspect-ratio: 5/2) and (max-height: 1200px)';
+const CALENDAR_COLUMN_SCROLL_HEIGHT = 38;
 const MIN_CALENDAR_VISIBLE_SLOTS = 12;
 const TOUCH_HOLD_TO_DRAG_MS = 260;
 const TOUCH_TAP_MAX_MS = 160;
@@ -332,8 +335,13 @@ export const Calendar: React.FC<CalendarProps> = ({
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
-  const dayResourceWidth = isPhone ? 140 : isKioskMode ? 96 : hasTouchPointer ? 144 : 100;
-  const timeColumnWidth = isPhone ? PHONE_TIME_COLUMN_WIDTH : isKioskMode ? 88 : 64;
+  const [prefersCompactCalendar, setPrefersCompactCalendar] = useState(() => window.matchMedia(COMPACT_CALENDAR_MEDIA).matches);
+  useEffect(() => {
+    const media = window.matchMedia(COMPACT_CALENDAR_MEDIA);
+    const update = () => setPrefersCompactCalendar(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const ownsBrowserFullscreen = useRef(false);
   const fullscreenTrigger = useRef<HTMLButtonElement | null>(null);
@@ -638,6 +646,13 @@ export const Calendar: React.FC<CalendarProps> = ({
     preferences: userPreferences, loading: (!isKioskMode && userPreferencesLoading) || calendarSettingsLoading,
     highlightDefault: calendarSettings?.highlight_unlogged_bookings ?? false,
   });
+  const isDesktopFilterDialog = !isPhone && !isKioskMode;
+  const isCompactCalendar = isDesktopFilterDialog && (
+    filters.timeSpacing === 'compact' || (filters.timeSpacing === 'auto' && prefersCompactCalendar)
+  );
+  const dayResourceWidth = isPhone ? 140 : isCompactCalendar ? (hasTouchPointer ? 116 : 92) : isKioskMode ? 96 : hasTouchPointer ? 144 : 100;
+  const timeColumnWidth = isPhone ? PHONE_TIME_COLUMN_WIDTH : isCompactCalendar ? 56 : isKioskMode ? 88 : 64;
+  const weekResourceColumnWidth = isCompactCalendar ? 80 : isKioskMode && !isPhone ? 80 : 88;
   const listPilotFilter = filters.listPilotFilter;
   const setListPilotFilter = (value: React.SetStateAction<typeof listPilotFilter>) => setFilter('listPilotFilter', value);
   const listInstructorFilter = filters.listInstructorFilter;
@@ -657,6 +672,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     hiddenIds: Set<string>;
     orderedIds: string[];
   } | null>(null);
+  useEffect(() => setFilterDraft(null), [isPhone]);
   const selectedAircraftId = filters.selectedAircraftId;
   const setSelectedAircraftId = (value: React.SetStateAction<typeof selectedAircraftId>) => setFilter('selectedAircraftId', value);
   const selectedInstructorId = filters.selectedInstructorId;
@@ -792,13 +808,15 @@ export const Calendar: React.FC<CalendarProps> = ({
     const left = Math.max(0, Math.round(gridBounds.left));
     const right = Math.min(viewportWidth, Math.round(gridBounds.right));
     const phoneDay = isPhone && viewMode === 'day';
+    const maxScrollLeft = Math.max(0, grid.scrollWidth - grid.clientWidth);
+    const extraHeaderHeight = phoneDay ? PHONE_DAY_DATE_STRIP_HEIGHT : !isKioskMode && !isPhone && maxScrollLeft > 1 ? CALENDAR_COLUMN_SCROLL_HEIGHT : 0;
     const transition = getCalendarStickyHeaderTransition({
       viewportWidth,
       stickyTop,
       originalHeaderTop: headerBounds.top,
       originalHeaderHeight: headerBounds.height,
-      calendarBottom: gridBounds.bottom - (phoneDay ? PHONE_DAY_DATE_STRIP_HEIGHT : 0),
-      compactHeaderHeight: phoneDay ? PHONE_DAY_RESOURCE_HEADER_HEIGHT : COMPACT_CALENDAR_HEADER_HEIGHT,
+      calendarBottom: gridBounds.bottom - extraHeaderHeight,
+      compactHeaderHeight: phoneDay ? PHONE_DAY_RESOURCE_HEADER_HEIGHT : isCompactCalendar ? 44 : COMPACT_CALENDAR_HEADER_HEIGHT,
       shrinkDistance: CALENDAR_HEADER_SHRINK_DISTANCE,
       viewMode,
       isKioskMode: isKioskMode && !isPhone,
@@ -811,7 +829,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       width: Math.max(0, right - left),
       top: stickyTop,
       scrollLeft: grid.scrollLeft,
-      maxScrollLeft: Math.max(0, grid.scrollWidth - grid.clientWidth),
+      maxScrollLeft,
       contentWidth: grid.scrollWidth,
       gridLeft: gridBounds.left,
     };
@@ -830,7 +848,7 @@ export const Calendar: React.FC<CalendarProps> = ({
         ? current
         : next
     ));
-  }, [isPhone, isKioskMode, viewMode]);
+  }, [isPhone, isKioskMode, isCompactCalendar, viewMode]);
 
   useLayoutEffect(() => {
     const grid = resourceCalendarGridRef.current;
@@ -852,9 +870,16 @@ export const Calendar: React.FC<CalendarProps> = ({
       : null;
 
     const scrollSurface = isKioskMode ? grid.closest('.kiosk-app-surface') : window;
+    const scrollAcrossColumns = (event: WheelEvent) => {
+      if (!event.shiftKey || event.deltaX || !event.deltaY || grid.scrollWidth <= grid.clientWidth) return;
+      event.preventDefault();
+      const unit = event.deltaMode === 2 ? grid.clientWidth : event.deltaMode === 1 ? 16 : 1;
+      grid.scrollLeft += event.deltaY * unit;
+    };
     scrollSurface?.addEventListener('scroll', scheduleUpdate, { passive: true });
     window.addEventListener('resize', scheduleUpdate);
     grid.addEventListener('scroll', scheduleUpdate, { passive: true });
+    if (isDesktopFilterDialog) grid.addEventListener('wheel', scrollAcrossColumns, { passive: false });
     resizeObserver?.observe(grid);
     if (resourceCalendarHeaderRef.current) resizeObserver?.observe(resourceCalendarHeaderRef.current);
     scheduleUpdate();
@@ -863,6 +888,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       scrollSurface?.removeEventListener('scroll', scheduleUpdate);
       window.removeEventListener('resize', scheduleUpdate);
       grid.removeEventListener('scroll', scheduleUpdate);
+      grid.removeEventListener('wheel', scrollAcrossColumns);
       resizeObserver?.disconnect();
       if (floatingHeaderFrameRef.current !== null) {
         window.cancelAnimationFrame(floatingHeaderFrameRef.current);
@@ -874,6 +900,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     hiddenIds,
     isPhone,
     isKioskMode,
+    isDesktopFilterDialog,
     orderedIds,
     resourceFilter,
     selectedAircraftId,
@@ -1216,6 +1243,12 @@ export const Calendar: React.FC<CalendarProps> = ({
         setMeasuredSlotHeight(PHONE_DAY_HOUR_HEIGHT * snapDuration / 60);
         return;
       }
+      if (isCompactCalendar) {
+        const hourHeight = hasTouchPointer ? 48 : 36;
+        const nextHeight = hourHeight * snapDuration / 60;
+        setSlotHeight(current => Math.abs(current - nextHeight) < 0.05 ? current : nextHeight);
+        return;
+      }
       if (isKioskMode && !isPhone) {
         const header = resourceCalendarHeaderRef.current;
         const numSlots = availableCalendarHours * 60 / snapDuration;
@@ -1300,7 +1333,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       window.removeEventListener('resize', schedule);
     };
   }, [calendarSettings?.double_height_slots, calendarSettings?.snap_duration,
-    calendarStartHour, calendarEndHour, viewMode, initialCalendarLoading, isPhone, hasTouchPointer, isKioskMode, isFullscreen]);
+    calendarStartHour, calendarEndHour, viewMode, initialCalendarLoading, isPhone, hasTouchPointer, isCompactCalendar, isKioskMode, isFullscreen]);
 
   const navigateDate = (direction: 'prev' | 'next') => {
     if (viewMode === 'day') {
@@ -1690,14 +1723,14 @@ export const Calendar: React.FC<CalendarProps> = ({
   const getBookingCardDensity = (booking: Booking): BookingCardDensity => {
     const estimatedHeight = getBookingCardEstimatedHeight(booking);
 
-    if (estimatedHeight < (isPhone || isKioskMode ? 44 : 40)) return 'name-only';
+    if (estimatedHeight < (isCompactCalendar ? 34 : isPhone || isKioskMode ? 44 : 40)) return 'name-only';
     if (estimatedHeight < 76) return 'compact';
     return 'full';
   };
 
   const getBookingCardPadding = (density: BookingCardDensity) => {
     if (density === 'name-only') return 'px-1 py-0';
-    if (density === 'compact') return isPhone || isKioskMode ? 'p-1' : 'px-1 py-0.5';
+    if (density === 'compact') return isCompactCalendar ? 'px-1 py-px' : isPhone || isKioskMode ? 'p-1' : 'px-1 py-0.5';
     return 'p-2';
   };
 
@@ -3793,7 +3826,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     </div>
   );
 
-  const FilterSelect = isPhone ? 'select' : SearchableSelect;
+  const FilterSelect = isPhone || isDesktopFilterDialog ? 'select' : SearchableSelect;
 
   const renderResourceSelectors = (
     aircraftId: string, instructorId: string,
@@ -3844,8 +3877,27 @@ export const Calendar: React.FC<CalendarProps> = ({
   ) => {
     if (viewMode !== 'day' && viewMode !== 'week') return null;
     const showLocation = enabled && activeLocations.length > 1;
-    if (isPhone && !showLocation) return null;
     const currentDaylight = !isPhone && viewMode === 'day' ? getDaylightTimesForDate(currentDate) : null;
+    if (isDesktopFilterDialog) {
+      if (!showLocation && !(enabled && currentDaylight)) return null;
+      return (
+        <div className="space-y-2 px-2 py-1.5 pl-[3.25rem] text-xs text-slate-600 dark:text-slate-300">
+          {showLocation && (
+            <label className="block font-semibold">
+              Daylight location
+              <select value={location?.id || ''} onChange={event => changeLocation(event.target.value)}
+                className="mt-1 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm dark:border-slate-700 dark:bg-slate-800">
+                {activeLocations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+          )}
+          {enabled && currentDaylight && (
+            <p>Sunrise {formatCalendarMinute(currentDaylight.sunriseMinutes)} · Sunset {formatCalendarMinute(currentDaylight.sunsetMinutes)}</p>
+          )}
+        </div>
+      );
+    }
+    if (isPhone && !showLocation) return null;
     const inputSize = isKioskMode ? 'h-3.5 w-3.5' : 'h-4 w-4';
     const controlPadding = isKioskMode ? 'px-2.5 py-1.5 text-xs' : 'px-2.5 py-2 text-sm';
 
@@ -3904,7 +3956,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   };
 
   const renderFilterControls = () => {
-    const draft = isPhone ? filterDraft : null;
+    const draft = isPhone || isDesktopFilterDialog ? filterDraft : null;
     const shown = draft?.filters ?? filters;
     const shownHiddenIds = draft?.hiddenIds ?? hiddenIds;
     const shownOrder = draft?.orderedIds ?? orderedIds;
@@ -3965,6 +4017,9 @@ export const Calendar: React.FC<CalendarProps> = ({
       if (values.highlightUnlogged) chips.push({ label: 'Unlogged highlighted', clear: () => change('highlightUnlogged', false) });
       if (values.showDaylightOverlay) chips.push({ label: 'Daylight shading', clear: () => change('showDaylightOverlay', false) });
       if (isStaffCalendarUser && !values.showSupervisionBlocks) chips.push({ label: 'Supervision hidden', clear: () => change('showSupervisionBlocks', true) });
+      if (isDesktopFilterDialog && (viewMode === 'day' || viewMode === 'week') && values.timeSpacing !== 'auto') {
+        chips.push({ label: values.timeSpacing === 'compact' ? 'Compact spacing' : 'Comfortable spacing', clear: () => change('timeSpacing', 'auto') });
+      }
       return chips;
     };
     const chips = buildChips(shown, shownHiddenIds);
@@ -3980,17 +4035,10 @@ export const Calendar: React.FC<CalendarProps> = ({
       }
     };
 
-    return <CalendarFilterBar key={isPhone ? 'phone' : 'desktop'}
-      chips={chips}
-      onReset={() => chips.forEach(chip => chip.clear())}
-      onRefresh={onRefresh ? () => void handleCalendarRefresh() : undefined}
-      mobile={isPhone ? {
-        activeCount: buildChips(filters, hiddenIds).length,
-        onOpen: () => setFilterDraft({ filters, hiddenIds, orderedIds }),
-        onClose: () => setFilterDraft(null),
-        onApply: apply,
-      } : undefined}
-      resourceTabs={viewMode === 'day' ? {
+    const filterProps = {
+      onReset: () => chips.forEach(chip => chip.clear()),
+      onRefresh: onRefresh ? () => void handleCalendarRefresh() : undefined,
+      resourceTabs: viewMode === 'day' ? {
         selected: shown.resourceFilter,
         controls: <div className="flex rounded-lg bg-slate-100 p-1 dark:bg-slate-800" role="group" aria-label="Calendar resource type">
             {([['both', 'All'], ['aircraft', 'Aircraft'], ['instructors', 'Instructors']] as const).map(([value, label]) => <button
@@ -3998,24 +4046,24 @@ export const Calendar: React.FC<CalendarProps> = ({
               onClick={() => change('resourceFilter', value)} className={`min-h-11 flex-1 rounded-md px-2 text-xs font-semibold ${shown.resourceFilter === value || (value === 'both' && shown.resourceFilter === 'all') ? 'bg-white text-blue-700 shadow-sm dark:bg-slate-600 dark:text-white' : 'text-slate-500 dark:text-slate-300'}`}
             >{label}</button>)}
         </div>,
-      } : undefined}
-      resources={viewMode === 'week'
+      } : undefined,
+      resources: viewMode === 'week'
         ? renderResourceSelectors(shown.selectedAircraftId, shown.selectedInstructorId, id => change('selectedAircraftId', id), id => change('selectedInstructorId', id))
         : viewMode === 'day' ? <ResourceManagerPanel resources={managedResources} hiddenIds={shownHiddenIds} orderedIds={shownOrder}
             onHide={id => changeHidden(id, true)} onShow={id => changeHidden(id, false)} onShowAll={showManagedResources} onReorder={reorder}
-            compact={isKioskMode} inline={isPhone} /> : null}
-      bookingOptions={[
-        { icon: ListOrdered, label: 'Waitlisted bookings', description: 'Include bookings waiting for a place.', checked: shown.showWaitlistedBookings, onChange: value => change('showWaitlistedBookings', value) },
-        { icon: Hourglass, label: 'Pending bookings', description: 'Include bookings awaiting approval.', checked: shown.showPendingBookings, onChange: value => change('showPendingBookings', value) },
-        { icon: CalendarX, label: 'Cancelled bookings', description: 'Show cancelled bookings for reference.', checked: shown.showCancelledBookings, onChange: value => change('showCancelledBookings', value) },
-        { icon: ClipboardList, label: 'Highlight unlogged', description: 'Make flights awaiting a log easier to find.', checked: shown.highlightUnlogged, onChange: value => change('highlightUnlogged', value) },
-      ]}
-      displayOptions={[
-        { icon: Clock, label: 'Show 24 hours', description: 'Display midnight to midnight.', checked: shown.show24Hours, onChange: value => change('show24Hours', value) },
-        { icon: CalendarOff, label: 'Unavailable time', description: 'Show roster and downtime shading.', checked: shown.showUnavailableBlocks, onChange: value => change('showUnavailableBlocks', value) },
+            compact={isKioskMode} inline={isPhone || isDesktopFilterDialog} enableDrag={isDesktopFilterDialog || undefined} /> : null,
+      bookingOptions: [
+        { icon: ListOrdered, label: 'Waitlisted bookings', description: 'Include bookings waiting for a place.', checked: shown.showWaitlistedBookings, onChange: (value: boolean) => change('showWaitlistedBookings', value) },
+        { icon: Hourglass, label: 'Pending bookings', description: 'Include bookings awaiting approval.', checked: shown.showPendingBookings, onChange: (value: boolean) => change('showPendingBookings', value) },
+        { icon: CalendarX, label: 'Cancelled bookings', description: 'Show cancelled bookings for reference.', checked: shown.showCancelledBookings, onChange: (value: boolean) => change('showCancelledBookings', value) },
+        { icon: ClipboardList, label: 'Highlight unlogged', description: 'Make flights awaiting a log easier to find.', checked: shown.highlightUnlogged, onChange: (value: boolean) => change('highlightUnlogged', value) },
+      ],
+      displayOptions: [
+        { icon: Clock, label: 'Show 24 hours', description: 'Display midnight to midnight.', checked: shown.show24Hours, onChange: (value: boolean) => change('show24Hours', value) },
+        { icon: CalendarOff, label: 'Unavailable time', description: 'Show roster and downtime shading.', checked: shown.showUnavailableBlocks, onChange: (value: boolean) => change('showUnavailableBlocks', value) },
         ...(viewMode === 'day' ? [{ icon: EyeOff, label: 'Hide all-day unavailable', description: 'Hide resources unavailable for the entire day.', checked: shown.hideAllDayUnavailableResources, onChange: (value: boolean) => change('hideAllDayUnavailableResources', value) }] : []),
         ...(isStaffCalendarUser ? [{ icon: ShieldCheck, label: 'Supervision', description: 'Show assignments in instructor columns.', checked: shown.showSupervisionBlocks, onChange: (value: boolean) => change('showSupervisionBlocks', value) }] : []),
-        ...(isPhone && (viewMode === 'day' || viewMode === 'week') ? [{
+        ...((isPhone || isDesktopFilterDialog) && (viewMode === 'day' || viewMode === 'week') ? [{
           icon: Sun,
           label: 'Shade non-daylight',
           description: shownDaylightLocation ? 'Shade time before sunrise and after sunset.' : 'Set up a location with coordinates to use daylight shading.',
@@ -4023,9 +4071,34 @@ export const Calendar: React.FC<CalendarProps> = ({
           disabled: !shownDaylightLocation,
           onChange: (value: boolean) => change('showDaylightOverlay', value),
         }] : []),
-      ]}
-      daylight={renderDaylightControls(shown.showDaylightOverlay, shownDaylightLocation, value => change('showDaylightOverlay', value), id => change('daylightLocationId', id))}
-    />;
+      ],
+      daylight: renderDaylightControls(shown.showDaylightOverlay, shownDaylightLocation, value => change('showDaylightOverlay', value), id => change('daylightLocationId', id)),
+    };
+    const draftActions = {
+      onOpen: () => setFilterDraft({ filters, hiddenIds, orderedIds }),
+      onClose: () => setFilterDraft(null),
+      onApply: apply,
+    };
+    const activeChips = buildChips(filters, hiddenIds);
+    if (!isDesktopFilterDialog) return <CalendarFilterBar key={isPhone ? 'phone' : 'kiosk'} {...filterProps} chips={chips}
+      mobile={isPhone ? { ...draftActions, activeCount: activeChips.length } : undefined} />;
+
+    return <DesktopCalendarFilterBar {...filterProps} {...draftActions} chips={activeChips} canReset={chips.length > 0}
+      displayControls={(viewMode === 'day' || viewMode === 'week') && <fieldset className="mb-2 rounded-lg border border-slate-200 px-3 pb-3 dark:border-slate-700">
+        <legend className="px-1 text-sm font-semibold text-slate-800 dark:text-slate-100">Time spacing</legend>
+        <div className="mt-1 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+          {([['auto', 'Auto'], ['compact', 'Compact'], ['comfortable', 'Comfortable']] as const).map(([value, label]) => (
+            <label key={value} className="cursor-pointer">
+              <input type="radio" name="calendar-time-spacing" checked={shown.timeSpacing === value}
+                onChange={() => change('timeSpacing', value)} className="peer sr-only" />
+              <span className="grid min-h-9 place-items-center rounded-md px-1 text-xs font-semibold text-slate-600 peer-checked:bg-white peer-checked:text-blue-700 peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 dark:text-slate-300 dark:peer-checked:bg-slate-600 dark:peer-checked:text-white">
+                {label}
+              </span>
+            </label>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Auto uses compact spacing in split-screen windows.</p>
+      </fieldset>} />;
   };
 
   const selectMobileCalendarDate = (date: Date) => {
@@ -4037,34 +4110,49 @@ export const Calendar: React.FC<CalendarProps> = ({
 
   const phoneTimeHeading = <span className="calendar-time-heading text-[10px] font-medium text-gray-600 dark:text-slate-300 md:hidden">Time</span>;
 
-  const renderCalendarScrollButtons = (compact = false) => {
-    if (isKioskMode || isPhone || floatingHeader.maxScrollLeft <= 1 || (viewMode !== 'day' && viewMode !== 'week')) return null;
+  const renderCalendarColumnScroll = () => {
+    if (!isDesktopFilterDialog || floatingHeader.maxScrollLeft <= 1 || (viewMode !== 'day' && viewMode !== 'week')) return null;
+    const { scrollLeft, maxScrollLeft } = floatingHeader;
+    const position = Math.max(0, Math.min(Math.round(scrollLeft), maxScrollLeft));
+    const scrollByColumns = (direction: number, page: boolean) => {
+      const grid = resourceCalendarGridRef.current;
+      if (!grid) return;
+      const columnWidth = viewMode === 'day' ? dayResourceWidth : weekResourceColumnWidth;
+      const step = page ? Math.max(columnWidth, grid.clientWidth - timeColumnWidth - columnWidth) : columnWidth;
+      const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+      grid.scrollBy({ left: direction * step, behavior });
+    };
+    const updatePosition = (left: number) => {
+      const grid = resourceCalendarGridRef.current;
+      if (!grid) return;
+      grid.scrollLeft = left;
+      setFloatingHeader(current => current.scrollLeft === grid.scrollLeft ? current : { ...current, scrollLeft: grid.scrollLeft });
+    };
     return (
-      <div className={compact ? 'flex' : 'flex h-14 shrink-0 items-center rounded-xl border border-gray-200 bg-white px-0.5 shadow-sm dark:border-[#363b45] dark:bg-[#171a21]'} role="group" aria-label="Scroll calendar columns">
-        {([-1, 1] as const).map(direction => {
-          const previous = direction < 0;
-          const label = previous ? 'Scroll calendar left' : 'Scroll calendar right';
-          const Icon = previous ? ChevronLeft : ChevronRight;
-          return (
-            <button
-              type="button"
-              key={direction}
-              aria-label={label}
-              title={label}
-              disabled={previous ? floatingHeader.scrollLeft <= 1 : floatingHeader.scrollLeft >= floatingHeader.maxScrollLeft - 1}
-              className={`${compact ? 'h-8 w-7' : 'h-10 w-9'} grid place-items-center rounded-lg text-gray-700 transition-colors hover:bg-blue-50 hover:text-blue-700 disabled:opacity-40 dark:text-gray-200 dark:hover:bg-[#262b33]`}
-              onClick={() => {
-                const grid = resourceCalendarGridRef.current;
-                if (!grid) return;
-                const step = Math.max(100, grid.clientWidth - timeColumnWidth - dayResourceWidth);
-                const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-                grid.scrollBy({ left: direction * step, behavior });
-              }}
-            >
-              <Icon className="h-4 w-4" />
-            </button>
-          );
-        })}
+      <div data-calendar-column-scroll role="group" aria-label="Calendar column navigation"
+        className="flex shrink-0 items-center gap-2 border border-slate-200 bg-slate-50 px-2 dark:border-slate-700 dark:bg-[#20242c]"
+        style={{ height: CALENDAR_COLUMN_SCROLL_HEIGHT }}>
+        <span className="shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200">Scroll columns</span>
+        <button type="button" aria-label="Scroll calendar left" title="Scroll calendar left" disabled={position <= 1}
+          className="calendar-column-scroll-button" onClick={() => scrollByColumns(-1, true)}><ChevronLeft className="h-4 w-4" /></button>
+        <input
+          type="range"
+          aria-label="Scroll calendar columns"
+          aria-valuetext={`${Math.round(position / maxScrollLeft * 100)}% across the calendar`}
+          min={0}
+          max={maxScrollLeft}
+          value={position}
+          onChange={event => updatePosition(Number(event.target.value))}
+          onKeyDown={event => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            const columnWidth = viewMode === 'day' ? dayResourceWidth : weekResourceColumnWidth;
+            updatePosition(position + (event.key === 'ArrowLeft' ? -columnWidth : columnWidth));
+          }}
+          className="calendar-column-scroll-slider min-w-0 flex-1"
+        />
+        <button type="button" aria-label="Scroll calendar right" title="Scroll calendar right" disabled={position >= maxScrollLeft - 1}
+          className="calendar-column-scroll-button" onClick={() => scrollByColumns(1, true)}><ChevronRight className="h-4 w-4" /></button>
       </div>
     );
   };
@@ -4111,11 +4199,13 @@ export const Calendar: React.FC<CalendarProps> = ({
 
     const contentOffset = floatingHeader.gridLeft - floatingHeader.left - floatingHeader.scrollLeft;
     const transitionProgress = floatingHeader.progress;
+    const columnScroll = renderCalendarColumnScroll();
+    const stickyHeaderHeight = floatingHeader.height + (columnScroll ? CALENDAR_COLUMN_SCROLL_HEIGHT : 0);
     const shellStyle: React.CSSProperties = {
       left: floatingHeader.left,
       top: floatingHeader.top,
       width: floatingHeader.width,
-      height: floatingHeader.height,
+      height: stickyHeaderHeight,
       boxShadow: `0 8px 18px rgba(15, 23, 42, ${0.04 + transitionProgress * 0.12})`,
       transition: 'height 90ms ease-out, box-shadow 160ms ease-out',
       willChange: 'height',
@@ -4124,7 +4214,6 @@ export const Calendar: React.FC<CalendarProps> = ({
       width: floatingHeader.contentWidth,
       transform: `translate3d(${contentOffset}px, 0, 0)`,
     };
-    const scrollButtons = renderCalendarScrollButtons(true);
 
     if (viewMode === 'day') {
       const resources = getAllResources();
@@ -4134,8 +4223,9 @@ export const Calendar: React.FC<CalendarProps> = ({
           data-calendar-floating-resource-header="day"
           data-calendar-floating-resource-header-progress={transitionProgress.toFixed(3)}
           className="fixed z-[35] overflow-hidden border-x border-b border-gray-300 bg-white dark:border-[#363b45] dark:bg-[#171a21]"
-          style={{ ...shellStyle, height: floatingHeader.height + (isPhone ? PHONE_DAY_DATE_STRIP_HEIGHT : 0) }}
+          style={{ ...shellStyle, height: stickyHeaderHeight + (isPhone ? PHONE_DAY_DATE_STRIP_HEIGHT : 0) }}
         >
+          {columnScroll}
           {isPhone && <div className="flex items-center gap-1 border-b border-slate-200 px-1 dark:border-slate-700">
             <span className="shrink-0 px-1 text-xs font-semibold text-slate-600 dark:text-slate-300" aria-hidden="true">{format(currentDate, 'MMM')}</span>
             <MobileCalendarDateStrip date={currentDate} onDate={selectMobileCalendarDate} />
@@ -4152,9 +4242,8 @@ export const Calendar: React.FC<CalendarProps> = ({
             >
               <div
                 className="relative flex min-w-0 items-center justify-center overflow-hidden border-r border-gray-200 bg-gray-50 text-center dark:border-[#363b45] dark:bg-[#20242c]"
-                style={{ padding: isPhone || scrollButtons ? 0 : `${8 - transitionProgress * 4}px`, transform: `translateX(${-contentOffset}px)`, zIndex: 1 }}
+                style={{ padding: isPhone ? 0 : `${8 - transitionProgress * 4}px`, transform: `translateX(${-contentOffset}px)`, zIndex: 1 }}
               >
-                {scrollButtons ?? <>
                   <span
                     className="absolute left-1/2 top-1/2 hidden whitespace-nowrap text-xs font-medium text-gray-500 dark:text-gray-400 md:block"
                     style={{
@@ -4174,7 +4263,6 @@ export const Calendar: React.FC<CalendarProps> = ({
                     Local
                   </span>
                   {phoneTimeHeading}
-                </>}
               </div>
               {resources.map(resource => renderDayResourceHeading(resource, transitionProgress))}
             </div>
@@ -4193,9 +4281,9 @@ export const Calendar: React.FC<CalendarProps> = ({
         : undefined;
       const columnsPerDay = Number(Boolean(selectedAircraft)) + Number(Boolean(selectedInstructor));
       const totalColumns = weekDays.length * columnsPerDay;
-      const minWidth = timeColumnWidth + totalColumns * 88;
+      const minWidth = timeColumnWidth + totalColumns * weekResourceColumnWidth;
       if (totalColumns === 0) return null;
-      const dayBandHeight = 32 - transitionProgress * 14;
+      const dayBandHeight = (isCompactCalendar ? 24 : 32) - transitionProgress * 14;
       const resourceBandHeight = floatingHeader.height - dayBandHeight;
 
       return (
@@ -4205,11 +4293,12 @@ export const Calendar: React.FC<CalendarProps> = ({
           className="fixed z-[35] overflow-hidden border-x border-b border-gray-300 bg-white dark:border-[#363b45] dark:bg-[#171a21]"
           style={shellStyle}
         >
+          {columnScroll}
           <div style={contentStyle}>
             <div
               className="grid"
               style={{
-                gridTemplateColumns: `${timeColumnWidth}px repeat(${totalColumns}, minmax(88px, 1fr))`,
+                gridTemplateColumns: `${timeColumnWidth}px repeat(${totalColumns}, minmax(${weekResourceColumnWidth}px, 1fr))`,
                 gridTemplateRows: `${dayBandHeight}px ${resourceBandHeight}px`,
                 minWidth,
                 height: floatingHeader.height,
@@ -4220,7 +4309,6 @@ export const Calendar: React.FC<CalendarProps> = ({
                 className="relative flex items-center justify-center overflow-hidden border-r border-gray-200 bg-gray-50 text-gray-500 dark:border-[#363b45] dark:bg-[#20242c] dark:text-gray-400"
                 style={{ gridColumn: 1, gridRow: '1 / span 2', transform: `translateX(${-contentOffset}px)`, zIndex: 1 }}
               >
-                {scrollButtons ?? <>
                   <span
                     className="absolute left-1/2 top-1/2 hidden whitespace-nowrap text-xs font-medium md:block"
                     style={{ opacity: Math.max(0, 1 - transitionProgress * 2), transform: 'translate(-50%, -50%) rotate(-90deg)' }}
@@ -4234,7 +4322,6 @@ export const Calendar: React.FC<CalendarProps> = ({
                     Local
                   </span>
                   {phoneTimeHeading}
-                </>}
               </div>
               {weekDays.flatMap((day, dayIndex) => {
                 const firstColumn = dayIndex * columnsPerDay + 2;
@@ -4316,6 +4403,7 @@ export const Calendar: React.FC<CalendarProps> = ({
 
     return (
       <div className={isKioskMode ? 'kiosk-calendar-grid-wrap p-2' : 'p-2 xl:p-3'}>
+        {renderCalendarColumnScroll()}
         <div ref={resourceCalendarGridRef} role="region" aria-label="Booking calendar time grid" aria-description="Swipe to scroll. Hold a free time to select, a booking to move it, or a grip to resize it." data-calendar-day-grid tabIndex={0} className={`resource-calendar-grid relative overflow-x-auto overflow-y-hidden rounded-lg border border-gray-200 bg-white dark:border-[#2c2f36] dark:bg-[#171a21] ${isKioskMode ? 'calendar-grid-kiosk' : ''}`}>
           {/* Fixed header */}
           <div ref={resourceCalendarHeaderRef} className="sticky top-0 z-40 bg-white border-b border-gray-200">
@@ -4747,7 +4835,6 @@ export const Calendar: React.FC<CalendarProps> = ({
     const columnsPerDay =
       hasAircraft && hasInstructor ? 2 : 1;
     const totalColumns = weekDays.length * columnsPerDay;
-    const weekResourceColumnWidth = isKioskMode && !isPhone ? 80 : 88;
     const weekGridTemplateColumns = `${timeColumnWidth}px repeat(${totalColumns}, minmax(${weekResourceColumnWidth}px, 1fr))`;
     const selectedAircraft = hasAircraft
       ? aircraft.find((a) => a.id === selectedAircraftId)
@@ -4758,6 +4845,7 @@ export const Calendar: React.FC<CalendarProps> = ({
 
     return (
       <div className={isKioskMode ? 'kiosk-calendar-grid-wrap p-2' : 'p-3 sm:p-6 md:p-2 xl:p-3'}>
+        {renderCalendarColumnScroll()}
         <p className="mb-2 text-xs text-gray-500 md:hidden">Swipe across for days and resources. Times stay on the left.</p>
         <div ref={resourceCalendarGridRef} role="region" aria-label="Booking calendar time grid" tabIndex={0} className={`resource-calendar-grid relative overflow-x-auto overflow-y-hidden rounded-lg border border-gray-200 bg-white dark:border-[#2c2f36] dark:bg-[#171a21] ${isKioskMode ? 'calendar-grid-kiosk' : ''}`}>
           {/* Fixed header */}
@@ -6041,7 +6129,6 @@ export const Calendar: React.FC<CalendarProps> = ({
   const renderCalendarDisplayControls = () => (
     <div className="calendar-display-controls flex items-start justify-end gap-2">
       {viewMode !== 'list' && <div className="min-w-0 flex-1">{renderFilterControls()}</div>}
-      {renderCalendarScrollButtons()}
       {(!isPhone || isFullscreen) && <button
         ref={fullscreenTrigger}
         type="button"
@@ -6250,7 +6337,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   );
 
   return (
-    <div data-calendar-layout data-calendar-fullscreen={isFullscreen ? 'true' : undefined} className={isKioskMode ? 'kiosk-calendar-layout flex min-h-0 select-none flex-col overflow-visible bg-white dark:bg-[#0f1117]' : 'portal-calendar-layout select-none overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-[#2c2f36] dark:bg-[#171a21]'}>
+    <div data-calendar-layout data-calendar-density={isCompactCalendar ? 'compact' : undefined} data-calendar-fullscreen={isFullscreen ? 'true' : undefined} className={isKioskMode ? 'kiosk-calendar-layout flex min-h-0 select-none flex-col overflow-visible bg-white dark:bg-[#0f1117]' : 'portal-calendar-layout select-none overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-[#2c2f36] dark:bg-[#171a21]'}>
       <div className={isKioskMode ? 'relative z-10 shrink-0 border-b border-gray-200 bg-white px-4 py-2.5 dark:border-[#2c2f36] dark:bg-[#0f1117]' : 'border-b border-gray-200 bg-white p-3 dark:border-[#2c2f36] dark:bg-[#171a21] sm:p-4 md:px-3 md:py-2.5'}>
         {isKioskMode && !isPhone ? renderKioskControls() : renderStandardControls()}
       </div>
