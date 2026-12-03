@@ -125,7 +125,7 @@ export interface Aircraft {
 }
 
 export interface Booking {
-  medicalOperation?: 'raaus_pilot' | 'casa_private' | 'casa_class1';
+  medicalOperation?: 'raaus_pilot' | 'casa_private' | 'casa_class1' | 'casa_private_class2' | 'casa_dual_class2' | null;
   privateAircraftType?: string;
   privateAircraftRegistration?: string;
   id: string;

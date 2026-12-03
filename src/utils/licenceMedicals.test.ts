@@ -68,6 +68,15 @@ test("pending, suspended and untyped medicals cannot grant licence validity", ()
     false,
   );
 });
+
+test("a CPL accepts a current Class 2 only for an eligible booking operation", () => {
+  const cpl = { ...licence, type: "CASA Commercial Pilot Licence (CPL)" };
+  const class2 = record({ type_id: "casa-class-2", validity_mode: "expiry_date", expires_on: "2027-01-01" });
+  assert.equal(assessLicence(cpl, [class2], dob, {}, at).valid, false);
+  assert.equal(assessLicence(cpl, [class2], dob, {}, at, at, false, true).valid, true);
+  assert.equal(assessLicence(cpl, [class2], dob, {}, at, new Date(2027, 0, 2), false, true).valid, false);
+  assert.equal(assessLicence({ ...cpl, isActive: false }, [class2], dob, {}, at, at, false, true).valid, false);
+});
 test("expiry and birthday apply through flight end; old review dates are ignored", () => {
   assert.equal(
     assessLicence(licence, [record()], undefined, {}, at).valid,
