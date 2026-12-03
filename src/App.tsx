@@ -1201,7 +1201,7 @@ const AuthenticatedApp: React.FC<{
         return <ProfileDashboard />;
       case 'calendar':
         return (
-          <div className="bg-transparent p-3 sm:p-6">
+          <div className="bg-transparent p-3 sm:p-6 md:p-2 xl:p-4">
             <Calendar
               bookings={bookings}
               bookingsLoading={bookingsLoading}

@@ -6,6 +6,7 @@ export const defaultCalendarFilters = {
   hideAllDayUnavailableResources: false, showDaylightOverlay: false,
   showSupervisionBlocks: true, highlightUnlogged: false, daylightLocationId: '',
   selectedAircraftId: '', selectedInstructorId: '',
+  monthResourceType: 'aircraft' as 'aircraft' | 'instructor', monthResourceId: '',
   listPilotFilter: '', listInstructorFilter: '', listResourceFilter: '',
   listSearchQuery: '', listSort: 'ascending' as 'ascending' | 'descending',
   listBookingTypeFilter: 'all' as 'all' | 'flight' | 'ground' | 'guest',
@@ -19,6 +20,7 @@ export function readCalendarFilters(value: unknown, highlightDefault = false): C
   const enums: Record<string, string[]> = {
     lastView: ['', 'day', 'week', 'month', 'list'],
     resourceFilter: ['all', 'both', 'aircraft', 'instructors'],
+    monthResourceType: ['aircraft', 'instructor'],
     listSort: ['ascending', 'descending'],
     listBookingTypeFilter: ['all', 'flight', 'ground', 'guest'],
     listStatusFilter: ['all', 'confirmed', 'pending_approval', 'pending_supervision', 'waitlist', 'logged', 'not_logged', 'completed', 'no-show', 'cancelled'],

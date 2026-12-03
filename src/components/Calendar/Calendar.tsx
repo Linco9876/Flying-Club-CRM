@@ -178,6 +178,7 @@ interface FloatingCalendarHeaderState {
   width: number;
   top: number;
   scrollLeft: number;
+  maxScrollLeft: number;
   contentWidth: number;
   gridLeft: number;
 }
@@ -216,8 +217,10 @@ type ViewMode = 'day' | 'week' | 'month' | 'list';
 type BookingCardDensity = 'full' | 'compact' | 'name-only';
 const BOOKING_DRAG_MOVE_THRESHOLD_PX = 4;
 const CALENDAR_RESOURCE_LAYOUT_KEY = 'calendar_resource_layout';
+const KIOSK_RESOURCE_LAYOUT_STORAGE_KEY = 'bfc_kiosk_calendar_resource_layout_v1';
 const MIN_CALENDAR_SLOT_HEIGHT = 18;
 const MAX_CALENDAR_SLOT_HEIGHT = 48;
+const MIN_DESKTOP_CALENDAR_HOUR_HEIGHT = 40;
 const MIN_CALENDAR_VISIBLE_SLOTS = 12;
 const TOUCH_HOLD_TO_DRAG_MS = 260;
 const TOUCH_TAP_MAX_MS = 160;
@@ -329,7 +332,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
-  const dayResourceWidth = isPhone ? 140 : isKioskMode ? 96 : hasTouchPointer ? 144 : 104;
+  const dayResourceWidth = isPhone ? 140 : isKioskMode ? 96 : hasTouchPointer ? 144 : 100;
   const timeColumnWidth = isPhone ? PHONE_TIME_COLUMN_WIDTH : isKioskMode ? 88 : 64;
   const [isFullscreen, setIsFullscreen] = useState(false);
   const ownsBrowserFullscreen = useRef(false);
@@ -522,7 +525,8 @@ export const Calendar: React.FC<CalendarProps> = ({
   const { settings: recurrenceSettings } = useBookingRulesSettings();
   const maxRecurrenceOccurrences = recurrenceSettings?.max_recurrence_occurrences ?? 12;
   const { settings: calendarSettings, loading: calendarSettingsLoading, refetch: refetchCalendarSettings } = useCalendarSettings();
-  const { preferences: userPreferences, loading: userPreferencesLoading, updatePreferencesSilent } = useUserPreferences(user?.id || '');
+  const preferencesUserId = isKioskMode ? '' : user?.id || '';
+  const { preferences: userPreferences, loading: userPreferencesLoading, updatePreferencesSilent } = useUserPreferences(preferencesUserId);
   const { settings: organisationSettings, loading: organisationSettingsLoading } = useOrganisationSettings();
   const {
     activeLocations,
@@ -575,7 +579,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     aircraftLoading ||
     usersLoading ||
     calendarSettingsLoading ||
-    userPreferencesLoading ||
+    (!isKioskMode && userPreferencesLoading) ||
     organisationSettingsLoading ||
     organisationLocationsLoading ||
     (!hasAvailabilityData && availabilityLoading);
@@ -584,8 +588,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     isKioskMode ? 'Loading kiosk calendar' : 'Loading calendar',
     'Preparing bookings, aircraft, instructors, availability and calendar preferences...'
   );
-  const preferredAircraftId = user?.preferredAircraftId;
-  // Per-resource visibility & ordering (loaded from/synced to DB)
+  const preferredAircraftId = isKioskMode ? undefined : user?.preferredAircraftId;
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
   const [orderedIds, setOrderedIds] = useState<string[]>([]);
   const [currentDate, setCurrentDate] = useState(() => parseCalendarDateParam(searchParams.get('date')) || new Date());
@@ -621,6 +624,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     width: 0,
     top: 64,
     scrollLeft: 0,
+    maxScrollLeft: 0,
     contentWidth: 0,
     gridLeft: 0,
   });
@@ -631,7 +635,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   const notificationFocusClearTimerRef = useRef<number | null>(null);
   const { filters, setFilter, ready: filtersReady } = useCalendarFilterPreferences({
     userId: user?.id || '', kiosk: isKioskMode,
-    preferences: userPreferences, loading: userPreferencesLoading || calendarSettingsLoading,
+    preferences: userPreferences, loading: (!isKioskMode && userPreferencesLoading) || calendarSettingsLoading,
     highlightDefault: calendarSettings?.highlight_unlogged_bookings ?? false,
   });
   const listPilotFilter = filters.listPilotFilter;
@@ -774,7 +778,8 @@ export const Calendar: React.FC<CalendarProps> = ({
     const grid = resourceCalendarGridRef.current;
     const originalHeader = resourceCalendarHeaderRef.current;
     if (!grid || !originalHeader) {
-      setFloatingHeader(current => current.visible ? { ...current, visible: false } : current);
+      setFloatingHeader(current => current.visible || current.maxScrollLeft > 0
+        ? { ...current, visible: false, maxScrollLeft: 0 } : current);
       return;
     }
 
@@ -806,6 +811,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       width: Math.max(0, right - left),
       top: stickyTop,
       scrollLeft: grid.scrollLeft,
+      maxScrollLeft: Math.max(0, grid.scrollWidth - grid.clientWidth),
       contentWidth: grid.scrollWidth,
       gridLeft: gridBounds.left,
     };
@@ -818,6 +824,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       && current.width === next.width
       && current.top === next.top
       && current.scrollLeft === next.scrollLeft
+      && current.maxScrollLeft === next.maxScrollLeft
       && current.contentWidth === next.contentWidth
       && Math.abs(current.gridLeft - next.gridLeft) < 0.5
         ? current
@@ -828,7 +835,8 @@ export const Calendar: React.FC<CalendarProps> = ({
   useLayoutEffect(() => {
     const grid = resourceCalendarGridRef.current;
     if (!grid || (isKioskMode && !isPhone) || (viewMode !== 'day' && viewMode !== 'week')) {
-      setFloatingHeader(current => current.visible ? { ...current, visible: false } : current);
+      setFloatingHeader(current => current.visible || current.maxScrollLeft > 0
+        ? { ...current, visible: false, maxScrollLeft: 0 } : current);
       return undefined;
     }
 
@@ -1022,10 +1030,9 @@ export const Calendar: React.FC<CalendarProps> = ({
   }, [displayAircraft, displayInstructors, preferredAircraftId, selectedAircraftId, selectedInstructorId, viewMode, filtersReady]);
 
 
-  const getResourceLayoutStorageKey = useCallback(
-    () => `bfc_calendar_resource_layout_${user?.id || 'guest'}`,
-    [user?.id]
-  );
+  const resourceLayoutStorageKey = isKioskMode
+    ? KIOSK_RESOURCE_LAYOUT_STORAGE_KEY
+    : `bfc_calendar_resource_layout_${preferencesUserId || 'guest'}`;
 
   const persistResourceLayout = useCallback((nextHiddenIds: Set<string>, nextOrderedIds: string[]) => {
     const layout: CalendarResourceLayoutPreference = {
@@ -1033,9 +1040,14 @@ export const Calendar: React.FC<CalendarProps> = ({
       orderedIds: nextOrderedIds,
     };
 
-    localStorage.setItem(getResourceLayoutStorageKey(), JSON.stringify(layout));
+    try {
+      localStorage.setItem(resourceLayoutStorageKey, JSON.stringify(layout));
+    } catch (error) {
+      console.error('Failed to save calendar resource layout in this browser:', error);
+      if (isKioskMode) toast.error('The resource layout could not be saved on this kiosk.');
+    }
 
-    if (user?.id) {
+    if (preferencesUserId) {
       updatePreferencesSilent({
         preferences: {
           [CALENDAR_RESOURCE_LAYOUT_KEY]: layout,
@@ -1044,35 +1056,37 @@ export const Calendar: React.FC<CalendarProps> = ({
         console.error('Failed to save calendar resource layout preference:', error);
       });
     }
-  }, [getResourceLayoutStorageKey, updatePreferencesSilent, user?.id]);
+  }, [resourceLayoutStorageKey, updatePreferencesSilent, preferencesUserId, isKioskMode]);
 
-  // Seed hidden/order from personal preferences first, then organisation defaults.
+  // Kiosk layout is tied to the browser where the calendar is displayed.
   useEffect(() => {
-    if (!calendarSettings) return;
-    const personalLayout = userPreferences?.preferences?.[CALENDAR_RESOURCE_LAYOUT_KEY] as CalendarResourceLayoutPreference | undefined;
+    if (calendarSettingsLoading) return;
+    const personalLayout = isKioskMode ? undefined :
+      userPreferences?.preferences?.[CALENDAR_RESOURCE_LAYOUT_KEY] as CalendarResourceLayoutPreference | undefined;
     let localLayout: CalendarResourceLayoutPreference | undefined;
     try {
-      const raw = localStorage.getItem(getResourceLayoutStorageKey());
-      localLayout = raw ? JSON.parse(raw) as CalendarResourceLayoutPreference : undefined;
+      const raw = localStorage.getItem(resourceLayoutStorageKey);
+      const saved = raw ? JSON.parse(raw) as CalendarResourceLayoutPreference | null : null;
+      if (Array.isArray(saved?.hiddenIds) || Array.isArray(saved?.orderedIds)) localLayout = saved ?? undefined;
     } catch {
       localLayout = undefined;
     }
 
     const aircraftIds = displayAircraft.map(a => a.id);
     const instructorIds = displayInstructors.map(i => i.id);
-    const defaultOrder = calendarSettings.resource_display_order === 'instructors-first'
+    const defaultOrder = calendarSettings?.resource_display_order === 'instructors-first'
       ? [...instructorIds, ...aircraftIds]
       : [...aircraftIds, ...instructorIds];
     const currentResourceIds = new Set(defaultOrder);
     const resourceLayout = personalLayout || localLayout;
-    const layoutHiddenIds = (resourceLayout?.hiddenIds ?? []).filter(id => currentResourceIds.has(id));
-    const layoutOrderedIds = (resourceLayout?.orderedIds ?? []).filter(id => currentResourceIds.has(id));
+    const layoutHiddenIds = Array.isArray(resourceLayout?.hiddenIds) ? resourceLayout.hiddenIds.filter(id => currentResourceIds.has(id)) : [];
+    const layoutOrderedIds = Array.isArray(resourceLayout?.orderedIds) ? resourceLayout.orderedIds.filter(id => currentResourceIds.has(id)) : [];
     const filteredLayoutHiddenIds = isLimitedCalendarUser
       ? layoutHiddenIds.filter(id => !instructorIds.includes(id))
       : layoutHiddenIds;
-    const hasPersonalLayout = filteredLayoutHiddenIds.length > 0 || layoutOrderedIds.length > 0;
+    const hasSavedLayout = isKioskMode ? Boolean(localLayout) : filteredLayoutHiddenIds.length > 0 || layoutOrderedIds.length > 0;
 
-    if (hasPersonalLayout) {
+    if (hasSavedLayout) {
       const orderWithNewResources = [
         ...layoutOrderedIds,
         ...defaultOrder.filter(id => !layoutOrderedIds.includes(id)),
@@ -1082,27 +1096,28 @@ export const Calendar: React.FC<CalendarProps> = ({
       return;
     }
 
-    const hiddenIdsFromSettings = (calendarSettings.hidden_resources ?? []).filter(id => currentResourceIds.has(id));
+    const hiddenIdsFromSettings = (calendarSettings?.hidden_resources ?? []).filter(id => currentResourceIds.has(id));
     setHiddenIds(new Set(
       isLimitedCalendarUser
         ? hiddenIdsFromSettings.filter(id => !instructorIds.includes(id))
         : hiddenIdsFromSettings
     ));
-    const savedOrder = (calendarSettings.resource_order ?? [])
+    const savedOrder = (calendarSettings?.resource_order ?? [])
       .map((r: { id: string }) => r.id)
       .filter(id => currentResourceIds.has(id));
     setOrderedIds(savedOrder.length > 0
       ? [...savedOrder, ...defaultOrder.filter(id => !savedOrder.includes(id))]
       : defaultOrder);
-  // Only run when settings first loads (id changes)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    calendarSettingsLoading,
     calendarSettings?.id,
     calendarSettings?.resource_order,
     calendarSettings?.hidden_resources,
     calendarSettings?.resource_display_order,
     userPreferences?.preferences,
-    getResourceLayoutStorageKey,
+    resourceLayoutStorageKey,
+    isKioskMode,
     displayAircraft.length,
     displayInstructors.length,
   ]);
@@ -1215,6 +1230,27 @@ export const Calendar: React.FC<CalendarProps> = ({
       }
       const scale = getPortalScale();
       const viewportHeight = window.innerHeight / scale;
+      if (!isKioskMode && !isPhone && !isFullscreen && grid) {
+        const header = resourceCalendarHeaderRef.current;
+        const numSlots = availableCalendarHours * 60 / snapDuration;
+        if (!header || !Number.isFinite(numSlots) || numSlots < MIN_CALENDAR_VISIBLE_SLOTS) return;
+        const gridBounds = getPortalLayoutRect(grid, scale);
+        const legend = grid.closest('[data-calendar-layout]')?.querySelector('[aria-label="Calendar colour legend"]');
+        const footerHeight = (legend ? getPortalLayoutRect(legend, scale).bottom - gridBounds.bottom : 48) + 18;
+        const bottomNav = document.querySelector('.app-mobile-bottom-nav');
+        const bottomNavHeight = bottomNav ? getPortalLayoutRect(bottomNav, scale).height : 0;
+        // Use the grid's position at the top of the page so scrolling never changes the time scale.
+        const gridTop = gridBounds.top + window.scrollY / scale;
+        const scrollbarHeight = Math.max(0, grid.offsetHeight - grid.clientHeight);
+        const bodyHeight = viewportHeight - bottomNavHeight - gridTop - header.offsetHeight - footerHeight - scrollbarHeight;
+        const fittedSlotHeight = Math.floor(bodyHeight / numSlots * 100) / 100;
+        const minimumHourHeight = hasTouchPointer ? 72 : MIN_DESKTOP_CALENDAR_HOUR_HEIGHT;
+        const minimumSlotHeight = minimumHourHeight * snapDuration / 60;
+        const maximumSlotHeight = MAX_CALENDAR_SLOT_HEIGHT * snapDuration / 15;
+        const multiplier = calendarSettings?.double_height_slots ? 2 : 1;
+        setMeasuredSlotHeight(Math.min(maximumSlotHeight, Math.max(minimumSlotHeight, fittedSlotHeight)) * multiplier);
+        return;
+      }
       if (!isFullscreen) {
         const numSlots = availableCalendarHours * 60 / snapDuration;
         if (!Number.isFinite(numSlots) || numSlots < MIN_CALENDAR_VISIBLE_SLOTS) return;
@@ -1264,7 +1300,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       window.removeEventListener('resize', schedule);
     };
   }, [calendarSettings?.double_height_slots, calendarSettings?.snap_duration,
-    calendarStartHour, calendarEndHour, viewMode, initialCalendarLoading, isPhone, isKioskMode, isFullscreen]);
+    calendarStartHour, calendarEndHour, viewMode, initialCalendarLoading, isPhone, hasTouchPointer, isKioskMode, isFullscreen]);
 
   const navigateDate = (direction: 'prev' | 'next') => {
     if (viewMode === 'day') {
@@ -1654,14 +1690,14 @@ export const Calendar: React.FC<CalendarProps> = ({
   const getBookingCardDensity = (booking: Booking): BookingCardDensity => {
     const estimatedHeight = getBookingCardEstimatedHeight(booking);
 
-    if (estimatedHeight < 44) return 'name-only';
+    if (estimatedHeight < (isPhone || isKioskMode ? 44 : 40)) return 'name-only';
     if (estimatedHeight < 76) return 'compact';
     return 'full';
   };
 
   const getBookingCardPadding = (density: BookingCardDensity) => {
     if (density === 'name-only') return 'px-1 py-0';
-    if (density === 'compact') return 'p-1';
+    if (density === 'compact') return isPhone || isKioskMode ? 'p-1' : 'px-1 py-0.5';
     return 'p-2';
   };
 
@@ -1739,7 +1775,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       return (
         <div className="relative z-10 flex h-full min-h-0 min-w-0 items-center gap-1">
           {isPhone && viewMode === 'day' && !booking.hasConflict && <span className="shrink-0 text-[10px] leading-none tabular-nums">{format(booking.startTime, 'HH:mm')}</span>}
-          <div className="kiosk-booking-name truncate text-[11px] font-bold leading-none">
+          <div className="calendar-booking-name truncate text-[11px] font-bold leading-none">
             {renderHirerName(booking)}
           </div>
         </div>
@@ -1751,15 +1787,15 @@ export const Calendar: React.FC<CalendarProps> = ({
 
       return (
         <div className="relative z-10 flex h-full min-h-0 flex-col gap-0.5">
-          <div className="kiosk-booking-time text-[11px] font-semibold leading-tight opacity-95 truncate">
+          <div className="calendar-booking-time text-[11px] font-semibold leading-tight opacity-95 truncate">
             {formatBookingTimeRange(booking)}
           </div>
-          <div className="kiosk-booking-name text-sm font-bold leading-tight truncate">
+          <div className="calendar-booking-name text-sm font-bold leading-tight truncate">
             {renderHirerName(booking)}
           </div>
           {mobileStatus}
           {showSecondaryResource && instructorName && (
-            <div className="kiosk-booking-detail text-[11px] leading-tight opacity-90 truncate">
+            <div className="calendar-booking-detail text-[11px] leading-tight opacity-90 truncate">
               {instructorName}
             </div>
           )}
@@ -1767,7 +1803,7 @@ export const Calendar: React.FC<CalendarProps> = ({
             <div className="truncate text-[9px] leading-tight opacity-75">Supervised by {supervisingName}</div>
           )}
           {notes && (
-            <div className="kiosk-booking-detail mt-auto line-clamp-2 text-[10px] leading-tight opacity-90">
+            <div className="calendar-booking-detail mt-auto line-clamp-2 text-[10px] leading-tight opacity-90">
               {notes}
             </div>
           )}
@@ -1777,15 +1813,15 @@ export const Calendar: React.FC<CalendarProps> = ({
 
     return (
       <div className="relative z-10 flex h-full min-h-0 flex-col gap-0.5">
-        <div className="kiosk-booking-time text-[11px] font-semibold leading-tight opacity-95 truncate">
+        <div className="calendar-booking-time text-[11px] font-semibold leading-tight opacity-95 truncate">
           {formatBookingTimeRange(booking)}
         </div>
-        <div className="kiosk-booking-name text-xs font-bold leading-tight truncate">
+        <div className="calendar-booking-name text-xs font-bold leading-tight truncate">
           {renderHirerName(booking)}
         </div>
         {mobileStatus}
         {showSecondaryResource && (
-          <div className="kiosk-booking-detail text-[11px] leading-tight opacity-90 truncate">
+          <div className="calendar-booking-detail text-[11px] leading-tight opacity-90 truncate">
             {getAircraftName(booking)}
           </div>
         )}
@@ -1793,7 +1829,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           <div className="truncate text-[9px] leading-tight opacity-75">Supervised by {supervisingName}</div>
         )}
         {notes && (
-          <div className="kiosk-booking-detail mt-auto line-clamp-2 text-[10px] leading-tight opacity-90">
+          <div className="calendar-booking-detail mt-auto line-clamp-2 text-[10px] leading-tight opacity-90">
             {notes}
           </div>
         )}
@@ -4001,6 +4037,38 @@ export const Calendar: React.FC<CalendarProps> = ({
 
   const phoneTimeHeading = <span className="calendar-time-heading text-[10px] font-medium text-gray-600 dark:text-slate-300 md:hidden">Time</span>;
 
+  const renderCalendarScrollButtons = (compact = false) => {
+    if (isKioskMode || isPhone || floatingHeader.maxScrollLeft <= 1 || (viewMode !== 'day' && viewMode !== 'week')) return null;
+    return (
+      <div className={compact ? 'flex' : 'flex h-14 shrink-0 items-center rounded-xl border border-gray-200 bg-white px-0.5 shadow-sm dark:border-[#363b45] dark:bg-[#171a21]'} role="group" aria-label="Scroll calendar columns">
+        {([-1, 1] as const).map(direction => {
+          const previous = direction < 0;
+          const label = previous ? 'Scroll calendar left' : 'Scroll calendar right';
+          const Icon = previous ? ChevronLeft : ChevronRight;
+          return (
+            <button
+              type="button"
+              key={direction}
+              aria-label={label}
+              title={label}
+              disabled={previous ? floatingHeader.scrollLeft <= 1 : floatingHeader.scrollLeft >= floatingHeader.maxScrollLeft - 1}
+              className={`${compact ? 'h-8 w-7' : 'h-10 w-9'} grid place-items-center rounded-lg text-gray-700 transition-colors hover:bg-blue-50 hover:text-blue-700 disabled:opacity-40 dark:text-gray-200 dark:hover:bg-[#262b33]`}
+              onClick={() => {
+                const grid = resourceCalendarGridRef.current;
+                if (!grid) return;
+                const step = Math.max(100, grid.clientWidth - timeColumnWidth - dayResourceWidth);
+                const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+                grid.scrollBy({ left: direction * step, behavior });
+              }}
+            >
+              <Icon className="h-4 w-4" />
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
   const renderDayResourceHeading = (resource: Resource, progress?: number) => {
     const floating = progress !== undefined;
     const compactness = progress ?? 0;
@@ -4056,6 +4124,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       width: floatingHeader.contentWidth,
       transform: `translate3d(${contentOffset}px, 0, 0)`,
     };
+    const scrollButtons = renderCalendarScrollButtons(true);
 
     if (viewMode === 'day') {
       const resources = getAllResources();
@@ -4083,27 +4152,29 @@ export const Calendar: React.FC<CalendarProps> = ({
             >
               <div
                 className="relative flex min-w-0 items-center justify-center overflow-hidden border-r border-gray-200 bg-gray-50 text-center dark:border-[#363b45] dark:bg-[#20242c]"
-                style={{ padding: isPhone ? 0 : `${8 - transitionProgress * 4}px`, transform: `translateX(${-contentOffset}px)`, zIndex: 1 }}
+                style={{ padding: isPhone || scrollButtons ? 0 : `${8 - transitionProgress * 4}px`, transform: `translateX(${-contentOffset}px)`, zIndex: 1 }}
               >
-                <span
-                  className="absolute left-1/2 top-1/2 hidden whitespace-nowrap text-xs font-medium text-gray-500 dark:text-gray-400 md:block"
-                  style={{
-                    opacity: Math.max(0, 1 - transitionProgress * 2),
-                    transform: 'translate(-50%, -50%) rotate(-90deg)',
-                  }}
-                >
-                  Local time
-                </span>
-                <span
-                  className="absolute left-1/2 top-1/2 hidden whitespace-nowrap text-[11px] font-medium text-gray-500 dark:text-gray-400 md:block"
-                  style={{
-                    opacity: Math.max(0, (transitionProgress - 0.25) / 0.75),
-                    transform: 'translate(-50%, -50%) rotate(-90deg)',
-                  }}
-                >
-                  Local
-                </span>
-                {phoneTimeHeading}
+                {scrollButtons ?? <>
+                  <span
+                    className="absolute left-1/2 top-1/2 hidden whitespace-nowrap text-xs font-medium text-gray-500 dark:text-gray-400 md:block"
+                    style={{
+                      opacity: Math.max(0, 1 - transitionProgress * 2),
+                      transform: 'translate(-50%, -50%) rotate(-90deg)',
+                    }}
+                  >
+                    Local time
+                  </span>
+                  <span
+                    className="absolute left-1/2 top-1/2 hidden whitespace-nowrap text-[11px] font-medium text-gray-500 dark:text-gray-400 md:block"
+                    style={{
+                      opacity: Math.max(0, (transitionProgress - 0.25) / 0.75),
+                      transform: 'translate(-50%, -50%) rotate(-90deg)',
+                    }}
+                  >
+                    Local
+                  </span>
+                  {phoneTimeHeading}
+                </>}
               </div>
               {resources.map(resource => renderDayResourceHeading(resource, transitionProgress))}
             </div>
@@ -4149,19 +4220,21 @@ export const Calendar: React.FC<CalendarProps> = ({
                 className="relative flex items-center justify-center overflow-hidden border-r border-gray-200 bg-gray-50 text-gray-500 dark:border-[#363b45] dark:bg-[#20242c] dark:text-gray-400"
                 style={{ gridColumn: 1, gridRow: '1 / span 2', transform: `translateX(${-contentOffset}px)`, zIndex: 1 }}
               >
-                <span
-                  className="absolute left-1/2 top-1/2 hidden whitespace-nowrap text-xs font-medium md:block"
-                  style={{ opacity: Math.max(0, 1 - transitionProgress * 2), transform: 'translate(-50%, -50%) rotate(-90deg)' }}
-                >
-                  Local time
-                </span>
-                <span
-                  className="absolute left-1/2 top-1/2 hidden whitespace-nowrap text-[10px] font-medium md:block"
-                  style={{ opacity: Math.max(0, (transitionProgress - 0.25) / 0.75), transform: 'translate(-50%, -50%) rotate(-90deg)' }}
-                >
-                  Local
-                </span>
-                {phoneTimeHeading}
+                {scrollButtons ?? <>
+                  <span
+                    className="absolute left-1/2 top-1/2 hidden whitespace-nowrap text-xs font-medium md:block"
+                    style={{ opacity: Math.max(0, 1 - transitionProgress * 2), transform: 'translate(-50%, -50%) rotate(-90deg)' }}
+                  >
+                    Local time
+                  </span>
+                  <span
+                    className="absolute left-1/2 top-1/2 hidden whitespace-nowrap text-[10px] font-medium md:block"
+                    style={{ opacity: Math.max(0, (transitionProgress - 0.25) / 0.75), transform: 'translate(-50%, -50%) rotate(-90deg)' }}
+                  >
+                    Local
+                  </span>
+                  {phoneTimeHeading}
+                </>}
               </div>
               {weekDays.flatMap((day, dayIndex) => {
                 const firstColumn = dayIndex * columnsPerDay + 2;
@@ -4242,7 +4315,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     const resources = getAllResources();
 
     return (
-      <div className={isKioskMode ? 'kiosk-calendar-grid-wrap p-2' : 'p-2 md:p-3 lg:p-6'}>
+      <div className={isKioskMode ? 'kiosk-calendar-grid-wrap p-2' : 'p-2 xl:p-3'}>
         <div ref={resourceCalendarGridRef} role="region" aria-label="Booking calendar time grid" aria-description="Swipe to scroll. Hold a free time to select, a booking to move it, or a grip to resize it." data-calendar-day-grid tabIndex={0} className={`resource-calendar-grid relative overflow-x-auto overflow-y-hidden rounded-lg border border-gray-200 bg-white dark:border-[#2c2f36] dark:bg-[#171a21] ${isKioskMode ? 'calendar-grid-kiosk' : ''}`}>
           {/* Fixed header */}
           <div ref={resourceCalendarHeaderRef} className="sticky top-0 z-40 bg-white border-b border-gray-200">
@@ -4684,7 +4757,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       : undefined;
 
     return (
-      <div className={isKioskMode ? 'kiosk-calendar-grid-wrap p-2' : 'p-3 sm:p-6'}>
+      <div className={isKioskMode ? 'kiosk-calendar-grid-wrap p-2' : 'p-3 sm:p-6 md:p-2 xl:p-3'}>
         <p className="mb-2 text-xs text-gray-500 md:hidden">Swipe across for days and resources. Times stay on the left.</p>
         <div ref={resourceCalendarGridRef} role="region" aria-label="Booking calendar time grid" tabIndex={0} className={`resource-calendar-grid relative overflow-x-auto overflow-y-hidden rounded-lg border border-gray-200 bg-white dark:border-[#2c2f36] dark:bg-[#171a21] ${isKioskMode ? 'calendar-grid-kiosk' : ''}`}>
           {/* Fixed header */}
@@ -4693,7 +4766,7 @@ export const Calendar: React.FC<CalendarProps> = ({
               className="grid"
               style={{
                 gridTemplateColumns: weekGridTemplateColumns,
-                gridTemplateRows: '32px 72px',
+                gridTemplateRows: isKioskMode ? '32px 72px' : 'var(--portal-week-day-heading, 32px) var(--portal-week-resource-heading, 72px)',
                 minWidth: `${timeColumnWidth + totalColumns * weekResourceColumnWidth}px`,
               }}
             >
@@ -5968,6 +6041,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   const renderCalendarDisplayControls = () => (
     <div className="calendar-display-controls flex items-start justify-end gap-2">
       {viewMode !== 'list' && <div className="min-w-0 flex-1">{renderFilterControls()}</div>}
+      {renderCalendarScrollButtons()}
       {(!isPhone || isFullscreen) && <button
         ref={fullscreenTrigger}
         type="button"
@@ -5991,64 +6065,60 @@ export const Calendar: React.FC<CalendarProps> = ({
         onNewBooking={() => onNewBooking(currentDate)} onFindSlot={() => setShowNextAvailableSlot(true)} />
       <div className="relative md:hidden">{showDatePicker && isPhone && renderDatePicker()}</div>
       <div className="md:hidden">{renderViewModeGroup()}</div>
-      <div className="hidden md:grid min-w-0 items-center gap-2 sm:gap-3 xl:grid-cols-[310px_minmax(320px,1fr)_360px] 2xl:grid-cols-[350px_minmax(420px,1fr)_380px]">
-        <div className="grid min-w-0 gap-2 sm:flex sm:items-center">
-          <h2 className="hidden text-xl font-bold tracking-tight text-gray-950 dark:text-gray-100 2xl:block">
-            Calendar
-          </h2>
-          <button
-            onClick={() => onNewBooking(currentDate)}
-            className="inline-flex min-h-10 w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-blue-600 px-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-blue-700 sm:w-auto sm:gap-2 sm:px-4"
-          >
-            <Plus className="h-4 w-4 shrink-0" />
-            <span className="whitespace-nowrap">New Booking</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowNextAvailableSlot(true)}
-            className="inline-flex min-h-10 w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-blue-200 bg-white px-3 text-sm font-bold text-blue-700 shadow-sm transition-colors hover:bg-blue-50 dark:border-blue-800 dark:bg-[#171a21] dark:text-blue-200 dark:hover:bg-blue-950/40 sm:w-auto"
-          >
-            <Search className="h-4 w-4 shrink-0" />
-            <span className="whitespace-nowrap">Find next slot</span>
-          </button>
-          <div className="min-w-0 sm:hidden">
-            {renderViewModeGroup()}
-          </div>
-        </div>
-
-        <div className="flex min-w-0 items-center justify-center gap-1.5 sm:gap-2">
-          <button
-            onClick={() => navigateDate('prev')}
-            className="rounded-full p-2 text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-[#262b33] dark:hover:text-white"
-            aria-label="Previous date range"
-          >
-            <ChevronLeft className="h-5 w-5" />
-          </button>
-          <div className="relative min-w-0 flex-1 max-w-xl">
+      <div className="portal-calendar-toolbar-frame hidden md:block">
+        <div className="portal-calendar-toolbar grid min-w-0 items-center gap-x-3 gap-y-2">
+          <div className="portal-calendar-actions flex min-w-0 flex-wrap items-center gap-2">
+            <button
+              onClick={() => onNewBooking(currentDate)}
+              className="inline-flex min-h-10 w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-blue-600 px-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-blue-700 sm:w-auto sm:gap-2 sm:px-4"
+            >
+              <Plus className="h-4 w-4 shrink-0" />
+              <span className="whitespace-nowrap">New Booking</span>
+            </button>
             <button
               type="button"
-              onClick={() => setShowDatePicker((value) => !value)}
-              className="flex min-h-11 w-full min-w-0 items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white px-3 text-center text-sm font-bold text-gray-900 shadow-sm transition-colors hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-[#363b45] dark:bg-[#171a21] dark:text-gray-100 dark:hover:bg-[#262b33] sm:min-h-12 sm:text-base"
-              aria-expanded={showDatePicker}
-              aria-haspopup="dialog"
-              title="Choose date"
+              onClick={() => setShowNextAvailableSlot(true)}
+              className="inline-flex min-h-10 w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-blue-200 bg-white px-3 text-sm font-bold text-blue-700 shadow-sm transition-colors hover:bg-blue-50 dark:border-blue-800 dark:bg-[#171a21] dark:text-blue-200 dark:hover:bg-blue-950/40 sm:w-auto"
             >
-              <CalendarDays className="h-4 w-4 flex-shrink-0 text-blue-500" />
-              <span className="truncate">{getDateRangeText()}</span>
+              <Search className="h-4 w-4 shrink-0" />
+              <span className="whitespace-nowrap">Find next slot</span>
             </button>
-            {showDatePicker && !isPhone && renderDatePicker()}
           </div>
-          <button
-            onClick={() => navigateDate('next')}
-            className="rounded-full p-2 text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-[#262b33] dark:hover:text-white"
-            aria-label="Next date range"
-          >
-            <ChevronRight className="h-5 w-5" />
-          </button>
-        </div>
 
-        <div className="hidden min-w-0 justify-start sm:flex xl:justify-end">
-          {renderViewModeGroup()}
+          <div className="portal-calendar-date flex min-w-0 items-center justify-center gap-2">
+            <button
+              onClick={() => navigateDate('prev')}
+              className="rounded-full p-2 text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-[#262b33] dark:hover:text-white"
+              aria-label="Previous date range"
+            >
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            <div className="relative min-w-0 flex-1 max-w-xl">
+              <button
+                type="button"
+                onClick={() => setShowDatePicker((value) => !value)}
+                className="flex min-h-11 w-full min-w-0 items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white px-3 text-center text-sm font-bold text-gray-900 shadow-sm transition-colors hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-[#363b45] dark:bg-[#171a21] dark:text-gray-100 dark:hover:bg-[#262b33] sm:min-h-12 sm:text-base"
+                aria-expanded={showDatePicker}
+                aria-haspopup="dialog"
+                title="Choose date"
+              >
+                <CalendarDays className="h-4 w-4 flex-shrink-0 text-blue-500" />
+                <span className="truncate">{getDateRangeText()}</span>
+              </button>
+              {showDatePicker && !isPhone && renderDatePicker()}
+            </div>
+            <button
+              onClick={() => navigateDate('next')}
+              className="rounded-full p-2 text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-[#262b33] dark:hover:text-white"
+              aria-label="Next date range"
+            >
+              <ChevronRight className="h-5 w-5" />
+            </button>
+          </div>
+
+          <div className="portal-calendar-views flex min-w-0 justify-end">
+            {renderViewModeGroup()}
+          </div>
         </div>
       </div>
 
@@ -6180,8 +6250,8 @@ export const Calendar: React.FC<CalendarProps> = ({
   );
 
   return (
-    <div data-calendar-layout data-calendar-fullscreen={isFullscreen ? 'true' : undefined} className={isKioskMode ? 'kiosk-calendar-layout flex min-h-0 select-none flex-col overflow-visible bg-white dark:bg-[#0f1117]' : 'select-none overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-[#2c2f36] dark:bg-[#171a21]'}>
-      <div className={isKioskMode ? 'relative z-10 shrink-0 border-b border-gray-200 bg-white px-4 py-2.5 dark:border-[#2c2f36] dark:bg-[#0f1117]' : 'border-b border-gray-200 bg-white p-3 dark:border-[#2c2f36] dark:bg-[#171a21] sm:p-4'}>
+    <div data-calendar-layout data-calendar-fullscreen={isFullscreen ? 'true' : undefined} className={isKioskMode ? 'kiosk-calendar-layout flex min-h-0 select-none flex-col overflow-visible bg-white dark:bg-[#0f1117]' : 'portal-calendar-layout select-none overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-[#2c2f36] dark:bg-[#171a21]'}>
+      <div className={isKioskMode ? 'relative z-10 shrink-0 border-b border-gray-200 bg-white px-4 py-2.5 dark:border-[#2c2f36] dark:bg-[#0f1117]' : 'border-b border-gray-200 bg-white p-3 dark:border-[#2c2f36] dark:bg-[#171a21] sm:p-4 md:px-3 md:py-2.5'}>
         {isKioskMode && !isPhone ? renderKioskControls() : renderStandardControls()}
       </div>
 
@@ -6209,6 +6279,14 @@ export const Calendar: React.FC<CalendarProps> = ({
           aircraftDowntime={aircraftDowntime}
           instructors={displayInstructors}
           defaultAircraftId={preferredAircraftId}
+          resourcePreference={isKioskMode && filtersReady ? {
+            type: filters.monthResourceType,
+            id: filters.monthResourceId,
+            onChange: (type, id) => {
+              setFilter('monthResourceType', type);
+              setFilter('monthResourceId', id);
+            },
+          } : undefined}
           onDayClick={(date) => {
             setCurrentDate(date);
             handleViewModeChange('day', date);

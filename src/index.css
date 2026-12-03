@@ -337,6 +337,37 @@
   }
 
   @media (min-width: 768px) {
+    .portal-calendar-toolbar-frame {
+      container: portal-calendar-toolbar / inline-size;
+    }
+
+    .portal-calendar-toolbar {
+      grid-template-areas: "date date" "actions views";
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .portal-calendar-actions { grid-area: actions; }
+    .portal-calendar-date { grid-area: date; }
+    .portal-calendar-views { grid-area: views; }
+
+    .portal-calendar-layout {
+      --portal-week-day-heading: 1.75rem;
+      --portal-week-resource-heading: 4.25rem;
+    }
+
+    .portal-calendar-layout [data-calendar-day-grid] :is(.calendar-day-resource-heading, .calendar-time-corner) {
+      height: 4.75rem;
+      padding: 0.25rem 0.375rem;
+    }
+
+    .portal-calendar-layout .calendar-day-resource-name:has(> button.calendar-resource-title) > span:first-child {
+      display: none;
+    }
+
+    .portal-calendar-layout button.calendar-resource-title > span {
+      white-space: nowrap;
+    }
+
     .kiosk-app-surface {
       --kiosk-footer-height: 3rem;
       --kiosk-label-size: clamp(0.75rem, min(1.14vh, 1.05vw), 1.5rem);
@@ -395,15 +426,15 @@
     .kiosk-calendar-views { grid-area: views; }
 
     .kiosk-calendar-layout :is(.calendar-resource-title, .calendar-time-label > span,
-      .calendar-day-resource-date, .kiosk-booking-time) {
+      .calendar-day-resource-date, .calendar-booking-time) {
       font-size: var(--kiosk-label-size);
     }
 
-    .kiosk-calendar-layout .kiosk-booking-name {
+    .kiosk-calendar-layout .calendar-booking-name {
       font-size: max(0.875rem, var(--kiosk-label-size));
     }
 
-    .kiosk-calendar-layout .kiosk-booking-detail {
+    .kiosk-calendar-layout .calendar-booking-detail {
       font-size: max(0.625rem, calc(var(--kiosk-label-size) * 0.75));
     }
 
@@ -448,6 +479,31 @@
     .kiosk-calendar-content .calendar-list-view {
       max-width: 112rem;
       margin-inline: auto;
+    }
+  }
+
+  @container portal-calendar-toolbar (min-width: 65rem) {
+    .portal-calendar-toolbar {
+      grid-template-areas: "actions date views";
+      grid-template-columns: minmax(max-content, 1fr) minmax(0, 1.6fr) minmax(max-content, 1fr);
+    }
+  }
+
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .portal-calendar-layout {
+      --portal-calendar-label-size: clamp(0.875rem, min(0.95vh, 0.9vw), 1.25rem);
+    }
+
+    .portal-calendar-layout :is(.calendar-resource-title, .calendar-booking-name, .calendar-month-date, .calendar-list-booking) {
+      font-size: var(--portal-calendar-label-size);
+    }
+
+    .portal-calendar-layout :is(.calendar-time-label > span, .calendar-booking-time, .calendar-month-weekday) {
+      font-size: min(1.1rem, var(--portal-calendar-label-size));
+    }
+
+    .portal-calendar-layout .calendar-booking-detail {
+      font-size: max(0.625rem, calc(var(--portal-calendar-label-size) * 0.75));
     }
   }
 
