@@ -230,6 +230,8 @@ const TOUCH_CANCEL_MOVE_THRESHOLD_PX = 24;
 const TOUCH_BOOKING_EDGE_PX = 48;
 const PHONE_TIME_COLUMN_WIDTH = 16;
 const PHONE_DAY_HOUR_HEIGHT = 32;
+const KIOSK_SLOT_HEIGHT_SCALE = 0.5;
+const MIN_KIOSK_HOUR_HEIGHT = 32;
 
 const CALENDAR_BOOKING_COLOUR_CLASSES = {
   confirmed: 'bg-blue-100/90 border-blue-500 hover:bg-blue-100 text-blue-950',
@@ -1182,27 +1184,32 @@ export const Calendar: React.FC<CalendarProps> = ({
   useEffect(() => clearNotificationFocusTimers, [clearNotificationFocusTimers]);
 
 
-  // Compact phone timelines and fit full screen to the available grid space.
+  // Size the timeline for the active layout and display.
   useLatestEffect(() => {
     if (viewMode !== 'day' && viewMode !== 'week') return;
     const grid = resourceCalendarGridRef.current;
+    const snapDuration = calendarSettings?.snap_duration || 15;
     let frame = 0;
+    const setMeasuredSlotHeight = (height: number) => {
+      const nextHeight = isKioskMode
+        ? Math.max(MIN_KIOSK_HOUR_HEIGHT * snapDuration / 60, height * KIOSK_SLOT_HEIGHT_SCALE)
+        : height;
+      setSlotHeight(current => Math.abs(current - nextHeight) < 0.05 ? current : nextHeight);
+    };
     const computeSlotHeight = () => {
       if (isPhone && viewMode === 'day' && !isFullscreen) {
-        setSlotHeight(PHONE_DAY_HOUR_HEIGHT * (calendarSettings?.snap_duration || 15) / 60);
+        setMeasuredSlotHeight(PHONE_DAY_HOUR_HEIGHT * snapDuration / 60);
         return;
       }
       const scale = getPortalScale();
       const viewportHeight = window.innerHeight / scale;
       if (!isFullscreen) {
-        const snapDuration = calendarSettings?.snap_duration || 15;
         const numSlots = availableCalendarHours * 60 / snapDuration;
         if (!Number.isFinite(numSlots) || numSlots < MIN_CALENDAR_VISIBLE_SLOTS) return;
         const multiplier = calendarSettings?.double_height_slots ? 2 : 1;
         const regularHeight = Math.min(MAX_CALENDAR_SLOT_HEIGHT * multiplier,
           Math.max(MIN_CALENDAR_SLOT_HEIGHT, Math.max(420, viewportHeight - 200) / numSlots * multiplier));
-        const nextHeight = isPhone && viewMode === 'week' ? regularHeight / 2 : regularHeight;
-        setSlotHeight(current => Math.abs(current - nextHeight) < 0.05 ? current : nextHeight);
+        setMeasuredSlotHeight(isPhone && viewMode === 'week' ? regularHeight / 2 : regularHeight);
         return;
       }
       if (!grid) return;
@@ -1213,7 +1220,6 @@ export const Calendar: React.FC<CalendarProps> = ({
       const gridTop = getPortalLayoutRect(grid, scale).top
         - (calendar ? getPortalLayoutRect(calendar, scale).top - calendar.scrollTop : 0);
       const availableHeight = Math.max(240, viewportHeight - gridTop - footerHeight);
-      const snapDuration = calendarSettings?.snap_duration || 15;
       const numSlots = availableCalendarHours * 60 / snapDuration;
       if (!Number.isFinite(numSlots) || numSlots < MIN_CALENDAR_VISIBLE_SLOTS) return;
       const multiplier = calendarSettings?.double_height_slots ? 2 : 1;
@@ -1224,7 +1230,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       const bodyHeight = availableHeight - (header?.offsetHeight || 104) - Math.max(0, horizontalScrollbar) - 4;
       const nextHeight = Math.min(MAX_CALENDAR_SLOT_HEIGHT * multiplier,
         Math.max(minimumHeight, Math.floor(bodyHeight / numSlots * 100) / 100) * multiplier);
-      setSlotHeight(current => Math.abs(current - nextHeight) < 0.05 ? current : nextHeight);
+      setMeasuredSlotHeight(nextHeight);
     };
     const schedule = () => {
       cancelAnimationFrame(frame);

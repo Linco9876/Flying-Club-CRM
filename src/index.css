@@ -2320,6 +2320,10 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
   [data-calendar-layout] .calendar-booking-card { -webkit-touch-callout: none; user-select: none; }
 }
 
+.calendar-grid-kiosk .calendar-resize-handle {
+  max-height: 25%;
+}
+
 /* Compact controls and date navigation in the phone calendar. */
 @media (max-width: 767px) {
   [data-calendar-layout] button[data-calendar-compact-control] {
