@@ -117,3 +117,17 @@ test('ground sessions and not-logged bookings can be selected explicitly', () =>
     ['ground'],
   );
 });
+
+test('the kiosk Pending filter groups both pending states and keeps the original booking status', () => {
+  const fixtures = [
+    booking({ id: 'approval', startTime: new Date(2026, 7, 12, 9), status: 'pending_approval' }),
+    booking({ id: 'supervision', startTime: new Date(2026, 7, 12, 10), status: 'pending_supervision' }),
+  ];
+  const filters = { ...baseFilters, status: 'pending_approval' } as const;
+
+  assert.deepEqual(filterCalendarListBookings(fixtures, filters), [fixtures[0]]);
+  assert.deepEqual(filterCalendarListBookings(fixtures, {
+    ...filters,
+    includeSupervisionInPending: true,
+  }), fixtures);
+});

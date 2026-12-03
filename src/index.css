@@ -426,16 +426,8 @@
     .kiosk-calendar-views { grid-area: views; }
 
     .kiosk-calendar-layout :is(.calendar-resource-title, .calendar-time-label > span,
-      .calendar-day-resource-date, .calendar-booking-time) {
+      .calendar-day-resource-date) {
       font-size: var(--kiosk-label-size);
-    }
-
-    .kiosk-calendar-layout .calendar-booking-name {
-      font-size: max(0.875rem, var(--kiosk-label-size));
-    }
-
-    .kiosk-calendar-layout .calendar-booking-detail {
-      font-size: max(0.625rem, calc(var(--kiosk-label-size) * 0.75));
     }
 
     .kiosk-calendar-controls :is(.kiosk-calendar-actions, .kiosk-calendar-views) button,
@@ -2641,6 +2633,24 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
   .booking-action-menu button { min-height: 44px; min-width: 44px; touch-action: manipulation; }
   [data-calendar-layout] .calendar-resize-handle { height: 16px; }
   [data-calendar-layout] .calendar-booking-card { -webkit-touch-callout: none; user-select: none; }
+}
+
+.kiosk-booking-summary {
+  font-size: clamp(0.625rem, min(0.95vh, 1.1vw), 1rem);
+  line-height: 1.05;
+}
+
+.kiosk-booking-time {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.kiosk-booking-name {
+  overflow-wrap: anywhere;
+}
+
+.kiosk-booking-detail {
+  font-size: 0.875em;
 }
 
 .calendar-grid-kiosk .calendar-resize-handle {

@@ -27,11 +27,11 @@ function assignment({available=true,reason=null,availabilityError=null}={}) {
  });
  return {assign,calls,warnings,lock};
 }
-test('kiosk and normal calendar expose assigned supervision blocks to staff',()=>{
+test('only the normal staff calendar exposes assigned supervision blocks',()=>{
  for(const isKioskMode of [true,false]) for(const isStaffCalendarUser of [true,false]) {
   const item={...booking,supervisionRequired:true,supervisionStatus:'assigned'};
   const getBlocks=runInNewContext(blocksCode,{isKioskMode,isStaffCalendarUser,showSupervisionBlocks:true,bookings:[item],optimisticBookingUpdates:{},isCancelledBooking:()=>false,isSameDay:()=>true,passesCalendarFilters:()=>true,Date});
-  assert.equal(getBlocks('old',booking.startTime).length,isStaffCalendarUser?1:0);
+  assert.equal(getBlocks('old',booking.startTime).length,isStaffCalendarUser&&!isKioskMode?1:0);
  }
 });
 test('shared kiosk supervision assignment does not warn for rostered Busy',async()=>{

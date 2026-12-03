@@ -238,6 +238,7 @@ const PHONE_TIME_COLUMN_WIDTH = 16;
 const PHONE_DAY_HOUR_HEIGHT = 32;
 const KIOSK_SLOT_HEIGHT_SCALE = 0.5;
 const MIN_KIOSK_HOUR_HEIGHT = 32;
+const KIOSK_BOOKING_LABEL_HEIGHT = 36;
 
 const CALENDAR_BOOKING_COLOUR_CLASSES = {
   confirmed: 'bg-blue-100/90 border-blue-500 hover:bg-blue-100 text-blue-950',
@@ -472,6 +473,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   const isStaffCalendarUser = userRoles.some(role => ['admin', 'cfi', 'senior_instructor', 'instructor'].includes(role));
   const isStudentOrPilotCalendarUser = userRoles.some(role => role === 'student' || role === 'pilot');
   const isLimitedCalendarUser = isStudentOrPilotCalendarUser && !isStaffCalendarUser;
+  const showSupervisionDetails = isStaffCalendarUser && !isKioskMode;
   const isPhonePilotList = isPhone && isLimitedCalendarUser && userRoles.includes('pilot');
   useEffect(() => {
     let cancelled = false;
@@ -650,9 +652,9 @@ export const Calendar: React.FC<CalendarProps> = ({
   const isCompactCalendar = isDesktopFilterDialog && (
     filters.timeSpacing === 'compact' || (filters.timeSpacing === 'auto' && prefersCompactCalendar)
   );
-  const dayResourceWidth = isPhone ? 140 : isCompactCalendar ? (hasTouchPointer ? 116 : 92) : isKioskMode ? 96 : hasTouchPointer ? 144 : 100;
+  const dayResourceWidth = isPhone ? 140 : isCompactCalendar ? (hasTouchPointer ? 116 : 92) : isKioskMode ? 152 : hasTouchPointer ? 144 : 100;
   const timeColumnWidth = isPhone ? PHONE_TIME_COLUMN_WIDTH : isCompactCalendar ? 56 : isKioskMode ? 88 : 64;
-  const weekResourceColumnWidth = isCompactCalendar ? 80 : isKioskMode && !isPhone ? 80 : 88;
+  const weekResourceColumnWidth = isCompactCalendar ? 80 : isKioskMode ? 144 : 88;
   const listPilotFilter = filters.listPilotFilter;
   const setListPilotFilter = (value: React.SetStateAction<typeof listPilotFilter>) => setFilter('listPilotFilter', value);
   const listInstructorFilter = filters.listInstructorFilter;
@@ -661,7 +663,9 @@ export const Calendar: React.FC<CalendarProps> = ({
   const setListResourceFilter = (value: React.SetStateAction<typeof listResourceFilter>) => setFilter('listResourceFilter', value);
   const listBookingTypeFilter = filters.listBookingTypeFilter;
   const setListBookingTypeFilter = (value: React.SetStateAction<typeof listBookingTypeFilter>) => setFilter('listBookingTypeFilter', value);
-  const listStatusFilter = filters.listStatusFilter;
+  const listStatusFilter = isKioskMode && filters.listStatusFilter === 'pending_supervision'
+    ? 'all'
+    : filters.listStatusFilter;
   const setListStatusFilter = (value: React.SetStateAction<typeof listStatusFilter>) => setFilter('listStatusFilter', value);
   const listSearchQuery = filters.listSearchQuery;
   const setListSearchQuery = (value: React.SetStateAction<typeof listSearchQuery>) => setFilter('listSearchQuery', value);
@@ -1226,6 +1230,26 @@ export const Calendar: React.FC<CalendarProps> = ({
   useEffect(() => clearNotificationFocusTimers, [clearNotificationFocusTimers]);
 
 
+  const kioskMinimumSlotHeight = useMemo(() => {
+    const snapMinutes = calendarSettings?.snap_duration || 15;
+    const minimum = MIN_KIOSK_HOUR_HEIGHT * snapMinutes / 60;
+    if (!isKioskMode || (viewMode !== 'day' && viewMode !== 'week')) return minimum;
+
+    const firstDay = viewMode === 'week' ? startOfWeek(currentDate, { weekStartsOn }) : startOfDay(currentDate);
+    const afterLastDay = addDays(firstDay, viewMode === 'week' ? 7 : 1);
+    return bookings.reduce((height, booking) => {
+      const start = new Date(booking.startTime);
+      if (start < firstDay || start >= afterLastDay) return height;
+      if (isCancelledBooking(booking) && !showCancelledBookings) return height;
+      if (booking.hasConflict && !showWaitlistedBookings) return height;
+      const duration = (new Date(booking.endTime).getTime() - start.getTime()) / 60_000;
+      if (duration <= 0) return height;
+      // Only stretch the grid when a booking needs the space for its label.
+      const slots = Math.max(1, Math.ceil(duration / snapMinutes));
+      return Math.max(height, KIOSK_BOOKING_LABEL_HEIGHT / slots);
+    }, minimum);
+  }, [bookings, calendarSettings?.snap_duration, currentDate, isKioskMode, showCancelledBookings, showWaitlistedBookings, viewMode, weekStartsOn]);
+
   // Size the timeline for the active layout and display.
   useLatestEffect(() => {
     if (viewMode !== 'day' && viewMode !== 'week') return;
@@ -1234,7 +1258,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     let frame = 0;
     const setMeasuredSlotHeight = (height: number) => {
       const nextHeight = isKioskMode
-        ? Math.max(MIN_KIOSK_HOUR_HEIGHT * snapDuration / 60, height * KIOSK_SLOT_HEIGHT_SCALE)
+        ? Math.max(kioskMinimumSlotHeight, height * KIOSK_SLOT_HEIGHT_SCALE)
         : height;
       setSlotHeight(current => Math.abs(current - nextHeight) < 0.05 ? current : nextHeight);
     };
@@ -1255,9 +1279,8 @@ export const Calendar: React.FC<CalendarProps> = ({
         if (!grid || !header || !Number.isFinite(numSlots) || numSlots < MIN_CALENDAR_VISIBLE_SLOTS) return;
         const timelineHeight = grid.clientHeight - header.offsetHeight;
         const fittedSlotHeight = Math.floor(timelineHeight / numSlots * 100) / 100;
-        const minimumSlotHeight = MIN_KIOSK_HOUR_HEIGHT * snapDuration / 60;
         const multiplier = calendarSettings?.double_height_slots ? 2 : 1;
-        const nextHeight = Math.max(minimumSlotHeight, fittedSlotHeight) * multiplier;
+        const nextHeight = Math.max(kioskMinimumSlotHeight, fittedSlotHeight) * multiplier;
         setSlotHeight(current => Math.abs(current - nextHeight) < 0.05 ? current : nextHeight);
         return;
       }
@@ -1333,7 +1356,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       window.removeEventListener('resize', schedule);
     };
   }, [calendarSettings?.double_height_slots, calendarSettings?.snap_duration,
-    calendarStartHour, calendarEndHour, viewMode, initialCalendarLoading, isPhone, hasTouchPointer, isCompactCalendar, isKioskMode, isFullscreen]);
+    calendarStartHour, calendarEndHour, viewMode, initialCalendarLoading, isPhone, hasTouchPointer, isCompactCalendar, isKioskMode, isFullscreen, kioskMinimumSlotHeight]);
 
   const navigateDate = (direction: 'prev' | 'next') => {
     if (viewMode === 'day') {
@@ -1491,7 +1514,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   };
 
   const getSupervisingInstructorName = (booking: Booking) => {
-    if (!isStaffCalendarUser) return '';
+    if (!showSupervisionDetails) return '';
     if (!booking.supervisingInstructorId) return '';
     return displayUsers.find((u) => u.id === booking.supervisingInstructorId)?.name || booking.supervisingInstructorName || 'Senior instructor';
   };
@@ -1527,7 +1550,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     .sort((a, b) => a.name.localeCompare(b.name));
 
   const listDateRangeValid = isCalendarListDateRangeValid(listStartDate, listEndDate);
-  const privacySafeListBookings = isStaffCalendarUser
+  const privacySafeListBookings = isStaffCalendarUser || isKioskMode
     ? bookings
     : bookings.map(booking => booking.status === 'pending_supervision'
       ? { ...booking, status: 'confirmed' as const }
@@ -1542,6 +1565,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       resourceId: listResourceFilter,
       bookingType: isPhonePilotList ? 'all' : listBookingTypeFilter,
       status: isPhonePilotList ? 'all' : listStatusFilter,
+      includeSupervisionInPending: isKioskMode,
       query: listSearchQuery,
       sort: listSort,
     },
@@ -1606,6 +1630,11 @@ export const Calendar: React.FC<CalendarProps> = ({
 
   const formatBookingTimeRange = (booking: Booking) =>
     `${format(new Date(booking.startTime), 'HH:mm')} - ${format(new Date(booking.endTime), 'HH:mm')}`;
+
+  const getBookingCardTitle = (booking: Booking) => {
+    if (isKioskMode) return `${getHirerName(booking)} · ${formatBookingTimeRange(booking)}`;
+    return canSeePrivateBookingDetails(booking) ? booking.notes || 'Booking' : 'Booking';
+  };
 
   const refreshCalendarData = useCallback(() => {
     if (onRefresh) {
@@ -1723,32 +1752,46 @@ export const Calendar: React.FC<CalendarProps> = ({
   const getBookingCardDensity = (booking: Booking): BookingCardDensity => {
     const estimatedHeight = getBookingCardEstimatedHeight(booking);
 
-    if (estimatedHeight < (isCompactCalendar ? 34 : isPhone || isKioskMode ? 44 : 40)) return 'name-only';
+    if (estimatedHeight < (isCompactCalendar ? 34 : isPhone ? 44 : 40)) return 'name-only';
     if (estimatedHeight < 76) return 'compact';
     return 'full';
   };
 
   const getBookingCardPadding = (density: BookingCardDensity) => {
+    if (isKioskMode) return 'px-1 py-px';
     if (density === 'name-only') return 'px-1 py-0';
-    if (density === 'compact') return isCompactCalendar ? 'px-1 py-px' : isPhone || isKioskMode ? 'p-1' : 'px-1 py-0.5';
+    if (density === 'compact') return isCompactCalendar ? 'px-1 py-px' : isPhone ? 'p-1' : 'px-1 py-0.5';
     return 'p-2';
   };
 
-  const getBookingLaneStyle = (booking: Booking): React.CSSProperties => ({
-    width: booking.hasConflict ? '20%' : '80%',
-    justifySelf: booking.hasConflict ? 'end' : 'start',
-  });
+  const getBookingLaneStyle = (booking: Booking, resourceBookings: Booking[]): React.CSSProperties => {
+    if (isKioskMode) {
+      const sharesSlot = resourceBookings.some(other =>
+        Boolean(other.hasConflict) !== Boolean(booking.hasConflict)
+        && new Date(other.startTime) < new Date(booking.endTime)
+        && new Date(booking.startTime) < new Date(other.endTime)
+      );
+      return {
+        width: sharesSlot ? '50%' : '100%',
+        justifySelf: booking.hasConflict ? 'end' : 'start',
+      };
+    }
+    return {
+      width: booking.hasConflict ? '20%' : '80%',
+      justifySelf: booking.hasConflict ? 'end' : 'start',
+    };
+  };
 
   const getBookingColorClasses = (booking: Booking) => {
     if (booking.hasConflict) {
       return CALENDAR_BOOKING_COLOUR_CLASSES.attention;
     }
 
-    if (booking.status === 'pending_approval') {
+    if (booking.status === 'pending_approval' || (isKioskMode && booking.status === 'pending_supervision')) {
       return CALENDAR_BOOKING_COLOUR_CLASSES.pendingApproval;
     }
 
-    if (booking.status === 'pending_supervision' && isStaffCalendarUser) {
+    if (booking.status === 'pending_supervision' && showSupervisionDetails) {
       return `${CALENDAR_BOOKING_COLOUR_CLASSES.pendingSupervision} calendar-supervision-needed`;
     }
 
@@ -1792,6 +1835,19 @@ export const Calendar: React.FC<CalendarProps> = ({
     density: BookingCardDensity
   ) => {
     const estimatedHeight = getBookingCardEstimatedHeight(booking);
+    if (isKioskMode) {
+      const secondaryResource = estimatedHeight >= 76 && !booking.hasConflict
+        ? resourceType === 'aircraft' ? getInstructorName(booking) : getAircraftName(booking)
+        : '';
+      return (
+        <div className="kiosk-booking-summary relative z-10">
+          <div className="kiosk-booking-time tabular-nums">{formatBookingTimeRange(booking)}</div>
+          <div className="kiosk-booking-name font-bold">{getHirerName(booking)}</div>
+          {secondaryResource && <div className="kiosk-booking-detail truncate opacity-90">{secondaryResource}</div>}
+        </div>
+      );
+    }
+
     const showSecondaryResource = estimatedHeight >= 64;
     const showNotes = estimatedHeight >= 88;
     const notes = showNotes && canSeePrivateBookingDetails(booking)
@@ -2525,7 +2581,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     supervisorId: string,
     date: Date,
   ): Booking[] => {
-    if (!isStaffCalendarUser || !showSupervisionBlocks) return [];
+    if (isKioskMode || !isStaffCalendarUser || !showSupervisionBlocks) return [];
 
     return bookings
       .map(booking => ({ ...booking, ...optimisticBookingUpdates[booking.id] }))
@@ -4019,7 +4075,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       if (values.hideAllDayUnavailableResources && viewMode === 'day') chips.push({ label: 'All-day unavailable hidden', clear: () => change('hideAllDayUnavailableResources', false) });
       if (values.highlightUnlogged) chips.push({ label: 'Unlogged highlighted', clear: () => change('highlightUnlogged', false) });
       if (values.showDaylightOverlay) chips.push({ label: 'Daylight shading', clear: () => change('showDaylightOverlay', false) });
-      if (isStaffCalendarUser && !values.showSupervisionBlocks) chips.push({ label: 'Supervision hidden', clear: () => change('showSupervisionBlocks', true) });
+      if (showSupervisionDetails && !values.showSupervisionBlocks) chips.push({ label: 'Supervision hidden', clear: () => change('showSupervisionBlocks', true) });
       if (isDesktopFilterDialog && (viewMode === 'day' || viewMode === 'week') && values.timeSpacing !== 'auto') {
         chips.push({ label: values.timeSpacing === 'compact' ? 'Compact spacing' : 'Comfortable spacing', clear: () => change('timeSpacing', 'auto') });
       }
@@ -4065,7 +4121,7 @@ export const Calendar: React.FC<CalendarProps> = ({
         { icon: Clock, label: 'Show 24 hours', description: 'Display midnight to midnight.', checked: shown.show24Hours, onChange: (value: boolean) => change('show24Hours', value) },
         { icon: CalendarOff, label: 'Unavailable time', description: 'Show roster and downtime shading.', checked: shown.showUnavailableBlocks, onChange: (value: boolean) => change('showUnavailableBlocks', value) },
         ...(viewMode === 'day' ? [{ icon: EyeOff, label: 'Hide all-day unavailable', description: 'Hide resources unavailable for the entire day.', checked: shown.hideAllDayUnavailableResources, onChange: (value: boolean) => change('hideAllDayUnavailableResources', value) }] : []),
-        ...(isStaffCalendarUser ? [{ icon: ShieldCheck, label: 'Supervision', description: 'Show assignments in instructor columns.', checked: shown.showSupervisionBlocks, onChange: (value: boolean) => change('showSupervisionBlocks', value) }] : []),
+        ...(showSupervisionDetails ? [{ icon: ShieldCheck, label: 'Supervision', description: 'Show assignments in instructor columns.', checked: shown.showSupervisionBlocks, onChange: (value: boolean) => change('showSupervisionBlocks', value) }] : []),
         ...((isPhone || isDesktopFilterDialog) && (viewMode === 'day' || viewMode === 'week') ? [{
           icon: Sun,
           label: 'Shade non-daylight',
@@ -4639,7 +4695,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                 resource.id,
                 resource.type,
                 currentDate
-              ).map((booking) => {
+              ).map((booking, _index, resourceBookings) => {
                 const position = getBookingPosition(booking);
                 const isBeingDragged = draggedBooking?.id === booking.id || resizingBooking?.booking.id === booking.id;
                 const isBeingResized = resizingBooking?.booking.id === booking.id;
@@ -4649,7 +4705,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                     key={`${booking.id}-${resource.id}`}
                     data-booking-element
                     data-booking-id={booking.id}
-                    data-calendar-compact-booking={isPhone && bookingCardDensity === 'name-only' ? true : undefined}
+                    data-calendar-compact-booking={!isKioskMode && isPhone && bookingCardDensity === 'name-only' ? true : undefined}
                     aria-current={booking.id === notificationFocusBookingId ? 'true' : undefined}
                     className={`${getBookingColorClasses(booking)} ${getBookingAttentionClasses(booking)} ${getNotificationFocusClasses(booking)} calendar-booking-card relative text-xs ${getBookingCardPadding(bookingCardDensity)} rounded-md shadow-sm overflow-hidden cursor-move transition-colors z-10 border-2 ${
                       isBeingDragged
@@ -4661,10 +4717,10 @@ export const Calendar: React.FC<CalendarProps> = ({
                       gridRow: `${position.gridRowStart} / ${position.gridRowEnd}`,
                       marginTop: position.marginTop,
                       ...getBookingBlockStyle(position),
-                      ...getBookingLaneStyle(booking),
+                      ...getBookingLaneStyle(booking, resourceBookings),
                       touchAction: 'manipulation',
                     }}
-                    title={canSeePrivateBookingDetails(booking) ? `${booking.notes || 'Booking'}` : 'Booking'}
+                    title={getBookingCardTitle(booking)}
                     onMouseDown={(e) => {
                       e.stopPropagation();
                       if (canUseBookingActions(booking) && canDragOrResizeBooking(booking)) {
@@ -4705,7 +4761,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                       if (resource.type === 'instructor') handleSupervisionDrop(event, resource.id);
                     }}
                   >
-                    {isStaffCalendarUser
+                    {showSupervisionDetails
                       && booking.supervisionRequired
                       && booking.supervisionStatus === 'pending'
                       && canAssignManualSupervision(booking) && (
@@ -5332,7 +5388,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                   day
                 );
 
-                aircraftBookings.forEach((booking) => {
+                aircraftBookings.forEach((booking, _index, resourceBookings) => {
                   const position = getBookingPosition(booking);
                   const isBeingDragged = draggedBooking?.id === booking.id || resizingBooking?.booking.id === booking.id;
                   const isBeingResized = resizingBooking?.booking.id === booking.id;
@@ -5342,7 +5398,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                       key={`${booking.id}-${dayIndex}-aircraft`}
                       data-booking-element
                       data-booking-id={booking.id}
-                      data-calendar-compact-booking={isPhone && bookingCardDensity === 'name-only' ? true : undefined}
+                      data-calendar-compact-booking={!isKioskMode && isPhone && bookingCardDensity === 'name-only' ? true : undefined}
                       aria-current={booking.id === notificationFocusBookingId ? 'true' : undefined}
                       className={`${getBookingColorClasses(booking)} ${getBookingAttentionClasses(booking)} ${getNotificationFocusClasses(booking)} calendar-booking-card relative text-xs ${getBookingCardPadding(bookingCardDensity)} rounded-md shadow-sm overflow-hidden cursor-move transition-colors z-10 border-2 ${
                         isBeingDragged ? 'opacity-30 pointer-events-none' : ''
@@ -5352,10 +5408,10 @@ export const Calendar: React.FC<CalendarProps> = ({
                         gridRow: `${position.gridRowStart} / ${position.gridRowEnd}`,
                         marginTop: position.marginTop,
                         ...getBookingBlockStyle(position),
-                        ...getBookingLaneStyle(booking),
+                        ...getBookingLaneStyle(booking, resourceBookings),
                         touchAction: 'manipulation',
                       }}
-                    title={canSeePrivateBookingDetails(booking) ? `${booking.notes || 'Booking'}` : 'Booking'}
+                    title={getBookingCardTitle(booking)}
                       onMouseDown={(e) => {
                         e.stopPropagation();
                         if (canUseBookingActions(booking) && canDragOrResizeBooking(booking)) {
@@ -5383,7 +5439,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                         }
                       }}
                     >
-                      {isStaffCalendarUser
+                      {showSupervisionDetails
                         && booking.supervisionRequired
                         && booking.supervisionStatus === 'pending'
                         && canAssignManualSupervision(booking) && (
@@ -5454,7 +5510,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                   day
                 );
 
-                instructorBookings.forEach((booking) => {
+                instructorBookings.forEach((booking, _index, resourceBookings) => {
                   const position = getBookingPosition(booking);
                   const isBeingDragged = draggedBooking?.id === booking.id || resizingBooking?.booking.id === booking.id;
                   const isBeingResized = resizingBooking?.booking.id === booking.id;
@@ -5464,7 +5520,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                       key={`${booking.id}-${dayIndex}-instructor`}
                       data-booking-element
                       data-booking-id={booking.id}
-                      data-calendar-compact-booking={isPhone && bookingCardDensity === 'name-only' ? true : undefined}
+                      data-calendar-compact-booking={!isKioskMode && isPhone && bookingCardDensity === 'name-only' ? true : undefined}
                       aria-current={booking.id === notificationFocusBookingId ? 'true' : undefined}
                       className={`${getBookingColorClasses(booking)} ${getBookingAttentionClasses(booking)} ${getNotificationFocusClasses(booking)} calendar-booking-card relative text-xs ${getBookingCardPadding(bookingCardDensity)} rounded-md shadow-sm overflow-hidden cursor-move transition-colors z-10 border-2 ${
                         isBeingDragged ? 'opacity-30 pointer-events-none' : ''
@@ -5474,10 +5530,10 @@ export const Calendar: React.FC<CalendarProps> = ({
                         gridRow: `${position.gridRowStart} / ${position.gridRowEnd}`,
                         marginTop: position.marginTop,
                         ...getBookingBlockStyle(position),
-                        ...getBookingLaneStyle(booking),
+                        ...getBookingLaneStyle(booking, resourceBookings),
                         touchAction: 'manipulation',
                       }}
-                      title={canSeePrivateBookingDetails(booking) ? `${booking.notes || 'Booking'}` : 'Booking'}
+                      title={getBookingCardTitle(booking)}
                       onMouseDown={(e) => {
                         e.stopPropagation();
                         if (canUseBookingActions(booking) && canDragOrResizeBooking(booking)) {
@@ -5512,7 +5568,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                       }}
                       onDrop={(event) => handleSupervisionDrop(event, selectedInstructorId)}
                     >
-                      {isStaffCalendarUser
+                      {showSupervisionDetails
                         && booking.supervisionRequired
                         && booking.supervisionStatus === 'pending'
                         && canAssignManualSupervision(booking) && (
@@ -5814,8 +5870,8 @@ export const Calendar: React.FC<CalendarProps> = ({
                 >
                   <option value="all">All statuses</option>
                   <option value="confirmed">Confirmed</option>
-                  <option value="pending_approval">Pending approval</option>
-                  {isStaffCalendarUser && <option value="pending_supervision">Needs supervision</option>}
+                  <option value="pending_approval">{isKioskMode ? 'Pending' : 'Pending approval'}</option>
+                  {showSupervisionDetails && <option value="pending_supervision">Needs supervision</option>}
                   <option value="waitlist">Waitlist</option>
                   <option value="logged">Logged</option>
                   <option value="not_logged">Not logged</option>
@@ -5870,8 +5926,8 @@ export const Calendar: React.FC<CalendarProps> = ({
                 ? 'Logged'
                 : isPast
                   ? 'Unlogged'
-                  : booking.status === 'pending_supervision' && !isStaffCalendarUser
-                    ? 'confirmed'
+                  : isKioskMode && (booking.status === 'pending_approval' || booking.status === 'pending_supervision')
+                    ? 'Pending'
                     : booking.status.replaceAll('_', ' ');
 
           return (
@@ -5912,9 +5968,9 @@ export const Calendar: React.FC<CalendarProps> = ({
                 <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
                   booking.hasConflict
                     ? 'bg-red-100 text-red-700'
-                    : booking.status === 'pending_approval'
+                    : booking.status === 'pending_approval' || (booking.status === 'pending_supervision' && isKioskMode)
                       ? 'bg-amber-100 text-amber-700'
-                      : booking.status === 'pending_supervision' && isStaffCalendarUser
+                      : booking.status === 'pending_supervision' && showSupervisionDetails
                         ? 'bg-orange-100 text-orange-700'
                       : isCancelled
                         ? 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'
@@ -6292,10 +6348,10 @@ export const Calendar: React.FC<CalendarProps> = ({
           .map((item) => (
           <span key={item.label} className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <span className={`h-3.5 w-3.5 shrink-0 rounded border-2 ${item.classes}`} aria-hidden="true" />
-            {item.label}
+            {isKioskMode && item.label === 'Pending approval' ? 'Pending' : item.label}
           </span>
         ))}
-        {isStaffCalendarUser && !isKioskMode && (
+        {showSupervisionDetails && (
           <>
             <span className="hidden h-4 w-px bg-gray-300 dark:bg-gray-600 sm:block" aria-hidden="true" />
             <span className="font-extrabold uppercase tracking-wide text-gray-500 dark:text-gray-400">Supervision</span>
@@ -6323,9 +6379,9 @@ export const Calendar: React.FC<CalendarProps> = ({
           <span className="calendar-downtime-legend-swatch h-3.5 w-3.5 shrink-0 rounded border border-orange-500" aria-hidden="true" />
           Off duty
         </span>
-        <span className="inline-flex items-center gap-1.5" title="Booking with a Busy instructor requires confirmation. They can still supervise within their normal limits.">
+        <span className="inline-flex items-center gap-1.5" title={isKioskMode ? 'Booking with a Busy instructor requires confirmation.' : 'Booking with a Busy instructor requires confirmation. They can still supervise within their normal limits.'}>
           <span className="h-3.5 w-3.5 shrink-0 rounded border border-cyan-600" style={{ background: getCalendarUnavailabilityBackground('absence', true) }} aria-hidden="true" />
-          Busy · can supervise
+          {isKioskMode ? 'Busy' : 'Busy · can supervise'}
         </span>
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
           <span className="calendar-unavailable-legend-swatch h-3.5 w-3.5 shrink-0 rounded border border-gray-500" aria-hidden="true" />
@@ -6425,6 +6481,7 @@ export const Calendar: React.FC<CalendarProps> = ({
         <BookingActionMenu
           booking={actionMenuBooking}
           allowAddToCalendar={false}
+          bookingSummary={isKioskMode ? getBookingCardTitle(actionMenuBooking) : undefined}
           calendarAircraftLabel={(() => {
             const calendarAircraft = aircraft.find(item => item.id === actionMenuBooking.aircraftId);
             return isPrivateAircraft(actionMenuBooking.aircraftId) ? getAircraftName(actionMenuBooking) : calendarAircraft ? [calendarAircraft.registration, calendarAircraft.make, calendarAircraft.model].filter(Boolean).join(' ') : undefined;
@@ -6433,7 +6490,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           canDelete={canUseBookingActions(actionMenuBooking)}
           canEdit={canUseBookingActions(actionMenuBooking)}
           canLogFlight={canUseBookingActions(actionMenuBooking)}
-          onAcceptSupervision={canAcceptManualSupervision(actionMenuBooking)
+          onAcceptSupervision={showSupervisionDetails && canAcceptManualSupervision(actionMenuBooking)
             ? async () => {
                 try {
                   const result = await acceptManualSupervision(actionMenuBooking);
@@ -6450,7 +6507,7 @@ export const Calendar: React.FC<CalendarProps> = ({
               }
             : undefined}
           acceptingSupervision={acceptingBookingId === actionMenuBooking.id}
-          onAcknowledgeSupervision={canAcknowledgeManualSupervision(actionMenuBooking)
+          onAcknowledgeSupervision={showSupervisionDetails && canAcknowledgeManualSupervision(actionMenuBooking)
             ? async () => {
                 try {
                   await acknowledgeManualSupervision(actionMenuBooking);
@@ -6467,7 +6524,7 @@ export const Calendar: React.FC<CalendarProps> = ({
               }
             : undefined}
           acknowledgingSupervision={acknowledgingBookingId === actionMenuBooking.id}
-          onAssignSupervisor={canAssignManualSupervision(actionMenuBooking)
+          onAssignSupervisor={showSupervisionDetails && canAssignManualSupervision(actionMenuBooking)
             ? async (supervisorId, availabilityReason) => {
                 try {
                   const result = await assignManualSupervision(actionMenuBooking, supervisorId, availabilityReason);
@@ -6484,7 +6541,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                 }
               }
             : undefined}
-          supervisorOptions={getAssignableSupervisors(actionMenuBooking)}
+          supervisorOptions={showSupervisionDetails ? getAssignableSupervisors(actionMenuBooking) : undefined}
           assigningSupervisor={assigningBookingId === actionMenuBooking.id}
           currentSupervisorName={getSupervisingInstructorName(actionMenuBooking)}
           onEdit={() => {
