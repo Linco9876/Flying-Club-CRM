@@ -2679,7 +2679,9 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
                       </option>
                     ))}
                   </SearchableSelect>
-                  <p className="text-xs text-gray-500">Search by name, email or phone, then select the member to link their booking.</p>
+                  <p className="text-xs text-gray-500">{isKioskMode
+                    ? 'Search by name to find the member for this booking.'
+                    : 'Search by name, email or phone, then select the member to link their booking.'}</p>
                 </div>
 
               )}
@@ -2865,6 +2867,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
               <SearchableSelect
 
                 value={formData.aircraftId}
+                aria-label="Aircraft"
 
                 onChange={(e) => setFormData(prev => ({ ...prev, medicalOperation: '', aircraftId: e.target.value, bookingKind: e.target.value ? 'flight' : 'ground' }))}
 
@@ -2947,6 +2950,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
               <SearchableSelect
 
                 value={formData.instructorId}
+                aria-label="Instructor"
 
                 onChange={(e) => setFormData(prev => ({ ...prev, instructorId: e.target.value }))}
 
@@ -2993,6 +2997,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
               <SearchableSelect
 
                 value={formData.instructorId}
+                aria-label="Instructor"
 
                 onChange={(e) => setFormData(prev => ({ ...prev, instructorId: e.target.value }))}
 

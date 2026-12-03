@@ -4,6 +4,8 @@ import { hasRole } from '../../utils/rbac';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { FinancialStatusRetry } from '../common/FinancialStatusRetry';
 import { openOutstandingRecordPopup } from '../../utils/outstandingRecordPopup';
+import { useBookingParticipantNames } from '../../hooks/useBookingParticipantNames';
+import { useKeyboardDialog } from '../../hooks/useKeyboardDialog';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Loader2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -29,6 +31,7 @@ interface GroundSessionLogModalProps {
   onSuccess: () => void;
   mode?: 'create' | 'edit';
   groundSessionLogId?: string;
+  isKioskMode?: boolean;
 }
 
 const roundUpToQuarterHour = (hours: number) => {
@@ -48,7 +51,9 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
   onSuccess,
   mode = 'create',
   groundSessionLogId,
+  isKioskMode = false,
 }) => {
+  const keyboardDialog = useKeyboardDialog();
   const { user } = useAuth();
   const isAdmin = (user?.roles?.length ? user.roles : [user?.role]).includes('admin');
   const canAddLessonRecord = user?.id === booking.instructorId || hasRole(user, 'admin') || hasRole(user, 'cfi');
@@ -64,7 +69,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
     error: descriptionError,
   } = useGroundSessionDescriptions();
   const { logs, loading: logsLoading, createGroundSessionLog, updateGroundSessionLog } = useGroundSessionLogs(booking.id);
-  const { users } = useUsers();
+  const { users } = useUsers(!isKioskMode);
   const {
     capabilities: financialProviders,
     loading: financialProvidersLoading,
@@ -107,8 +112,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
   const pricingFlightType = activeFlightTypes.find(type =>
     type.id === (formData.flight_type_id || selectedDescription?.flightTypeId)
   );
-  const memberName = users.find(user => user.id === booking.studentId)?.name || booking.hirerName || 'Member';
-  const instructorName = users.find(user => user.id === booking.instructorId)?.name || booking.instructorName || 'Instructor';
+  const { pilotName, instructorName } = useBookingParticipantNames(booking, users, isKioskMode);
   const estimatedCost = useMemo(() => {
     if (selectedDescription?.pricingMode === 'fixed') {
       return Math.round((Number(selectedDescription.fixedRate || 0) + Number.EPSILON) * 100) / 100;
@@ -246,8 +250,8 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
   const isLoading = logsLoading || descriptionLoading || financialProvidersLoading || billingSettingsLoading;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="relative flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+    <div {...keyboardDialog} className="keyboard-dialog-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div role="dialog" aria-modal="true" aria-labelledby="ground-session-log-title" className="keyboard-aware-dialog relative flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
         {(isLoading || isSubmitting) && (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-white/85">
             <div className="flex flex-col items-center gap-3 rounded-xl border border-blue-100 bg-white px-5 py-4 shadow-lg">
@@ -261,16 +265,18 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
 
         <div className="flex items-center justify-between border-b border-gray-200 bg-gray-50 px-5 py-4">
           <div>
-            <h2 className="text-lg font-semibold text-gray-900">
+            <h2 id="ground-session-log-title" className="text-lg font-semibold text-gray-900">
               {mode === 'edit' ? 'Edit Ground Session Log' : 'Log Ground Session'}
             </h2>
             <p className="text-sm text-gray-500">
-              {memberName} with {instructorName}
+              {instructorName ? `${pilotName} with ${instructorName}` : pilotName}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
+            disabled={isSubmitting}
+            aria-label="Close ground session log"
             className="rounded-md p-2 text-gray-500 transition-colors hover:bg-gray-200 hover:text-gray-700"
           >
             <X className="h-5 w-5" />

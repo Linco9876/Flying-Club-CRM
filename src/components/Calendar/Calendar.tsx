@@ -6497,6 +6497,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       {showFlightLogModal && flightLogBooking && (
         <Suspense fallback={<LogFormLoading />}>
           <FlightLogModal
+            isKioskMode={isKioskMode}
             booking={{
               ...flightLogBooking,
               studentId: flightLogBooking.studentId || flightLogBooking.pilotId || '',
@@ -6523,6 +6524,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       {showGroundSessionLogModal && flightLogBooking && (
         <Suspense fallback={<LogFormLoading />}>
           <GroundSessionLogModal
+            isKioskMode={isKioskMode}
             booking={flightLogBooking}
             mode={flightLogBooking.groundSessionLog ? 'edit' : 'create'}
             groundSessionLogId={getBookingGroundSessionLogId(flightLogBooking)}

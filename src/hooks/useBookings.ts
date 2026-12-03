@@ -162,7 +162,7 @@ export const useBookings = (enabled = true, {
     id: row.id,
     studentId: row.student_id,
     pilotId: row.student_id,
-    instructorId: row.instructor_id,
+    instructorId: row.instructor_id || undefined,
     aircraftId: row.aircraft_id || undefined,
     medicalOperation: row.medical_operation || undefined,
     privateAircraftType: row.private_aircraft_type || undefined,
@@ -1004,9 +1004,11 @@ export const useBookings = (enabled = true, {
         }
         updateData.student_id = resolvedStudentId;
       }
-      if (bookingData.instructorId !== undefined) {
-        updateData.instructor_id = bookingData.instructorId && bookingData.instructorId.trim() !== '' ? bookingData.instructorId : null;
-      }
+      // An omitted field leaves the assignment alone. A blank selection clears it.
+      const effectiveInstructorId = bookingData.instructorId === undefined
+        ? currentBooking?.instructorId
+        : bookingData.instructorId?.trim() || undefined;
+      if (bookingData.instructorId !== undefined) updateData.instructor_id = effectiveInstructorId ?? null;
       const hasAircraftUpdate = bookingData.aircraftId !== undefined;
       const blankAircraftUpdate = hasAircraftUpdate && (!bookingData.aircraftId || bookingData.aircraftId.trim() === '');
       const effectiveKind = bookingData.bookingKind || (blankAircraftUpdate ? 'ground' : currentBooking?.bookingKind || 'flight');
@@ -1049,7 +1051,7 @@ export const useBookings = (enabled = true, {
 
       if (effectiveKind === 'ground') {
         updateData.aircraft_id = null;
-        if (!(bookingData.instructorId || currentBooking?.instructorId)) {
+        if (!effectiveInstructorId) {
           throw new Error('Instructor is required for ground sessions');
         }
       }
@@ -1061,7 +1063,7 @@ export const useBookings = (enabled = true, {
       }
 
       const candidateBooking = currentBooking
-        ? { ...currentBooking, ...bookingData, ...(resolvedStudentId !== undefined ? { studentId: resolvedStudentId } : {}) }
+        ? { ...currentBooking, ...bookingData, instructorId: effectiveInstructorId, ...(resolvedStudentId !== undefined ? { studentId: resolvedStudentId } : {}) }
         : null;
       const conflicts = candidateBooking ? findConfirmedConflicts(candidateBooking, id) : [];
       const isWaitlisted = conflicts.length > 0;
@@ -1100,12 +1102,16 @@ export const useBookings = (enabled = true, {
         }
       }
 
-      const previousBookings = bookings;
       setBookings(prev => prev.map(existing =>
         existing.id === id
           ? {
               ...existing,
               ...bookingData,
+              instructorId: bookingData.instructorId === undefined ? existing.instructorId : effectiveInstructorId,
+              instructorName: bookingData.instructorId !== undefined && existing.instructorId !== effectiveInstructorId
+                ? undefined : existing.instructorName,
+              hirerName: resolvedStudentId && existing.studentId !== resolvedStudentId ? undefined : existing.hirerName,
+              aircraftId: effectiveKind === 'ground' ? undefined : bookingData.aircraftId ?? existing.aircraftId,
               hasConflict: updateData.has_conflict ?? existing.hasConflict,
             }
           : existing
@@ -1115,19 +1121,26 @@ export const useBookings = (enabled = true, {
         .from('bookings')
         .update(payload)
         .eq('id', id)
-        .select('status')
+        .select('status,instructor_id,aircraft_id')
         .single();
 
       const { data: savedBooking, error } = await runBookingMutationWithOptionalColumnRetry(updateData, runUpdate);
 
       if (error) {
-        setBookings(previousBookings);
+        if (currentBooking) setBookings(previous => previous.map(booking => booking.id === id ? currentBooking : booking));
         throw error;
       }
 
       if (savedBooking) {
+        bookingFetchSequenceRef.current += 1;
         setBookings(previous => previous.map(booking => booking.id === id
-          ? { ...booking, status: savedBooking.status as Booking['status'] }
+          ? {
+            ...booking,
+            status: savedBooking.status as Booking['status'],
+            instructorId: savedBooking.instructor_id || undefined,
+            instructorName: booking.instructorId === (savedBooking.instructor_id || undefined) ? booking.instructorName : undefined,
+            aircraftId: savedBooking.aircraft_id || undefined,
+          }
           : booking));
         if (savedBooking.status === 'pending_approval' && !isStaffUser
           && currentBooking?.studentId === user?.id

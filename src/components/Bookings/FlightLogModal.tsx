@@ -22,6 +22,7 @@ import { FlightChargeSplitEditor } from './FlightChargeSplitEditor';
 import { priceFlightChargeSplit, type FlightChargeSplit } from '../../utils/flightChargeSplit';
 import { TachOverlapWarningModal } from './TachOverlapWarningModal';
 import { fetchUserPrepaidLedgerBalance } from '../../lib/prepaidLedger';
+import { useBookingParticipantNames } from '../../hooks/useBookingParticipantNames';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
 import { useLatestEffect } from '../../hooks/useLatestEffect';
 import { StripeTestModeBanner } from '../Billing/StripeTestModeBanner';
@@ -58,6 +59,7 @@ interface Booking {
   guestPhone?: string;
   bookingPurpose?: BookingPurpose;
   hirerName?: string;
+  instructorName?: string;
   supervisionRequired?: boolean;
   supervisionStatus?: 'not_required' | 'pending' | 'assigned' | 'acknowledged';
   supervisingInstructorId?: string;
@@ -71,6 +73,7 @@ interface FlightLogModalProps {
   onApproveBooking?: (bookingId: string) => Promise<void> | void;
   mode?: 'create' | 'edit';
   flightLogId?: string;
+  isKioskMode?: boolean;
 }
 
 const generateQrDataUrl = async (checkoutUrl: string) => {
@@ -95,6 +98,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   onApproveBooking,
   mode = 'create',
   flightLogId,
+  isKioskMode = false,
 }) => {
   const keyboardDialog = useKeyboardDialog();
   const { createFlightLog, updateFlightLog, checkTachOverlap } = useFlightLogs(undefined, { loadList: false });
@@ -105,7 +109,6 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     error: flightLogSettingsError,
   } = useFlightLogSettings(booking.aircraftId);
   const { aircraft: aircraftList } = useAircraft({ includePrivateOption: true });
-  const { users } = useUsers();
   const {
     flightTypes,
     paymentMethods,
@@ -119,6 +122,8 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     error: financialProvidersError,
   } = useFinancialProviders();
   const financialCaptureEnabled = shouldCaptureFlightFinancialDetails(financialProviders);
+  const { users } = useUsers(!isKioskMode || financialCaptureEnabled);
+  const { pilotName, instructorName } = useBookingParticipantNames(booking, users, isKioskMode);
   // This copy only controls choices in the flight form, never payment API permissions.
   const flightPaymentCapabilities = { ...financialProviders, billingActionsEnabled: financialProviders.billingActionsEnabled === true || financialProviders.flightInvoicingEnabled === true };
   const [usePaygCredit, setUsePaygCredit] = useState(false);
@@ -953,19 +958,10 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     setOverlappingLogs([]);
   };
 
-  const student = users.find((u) => u.id === booking.studentId);
-  const instructor = booking.instructorId ? users.find((u) => u.id === booking.instructorId) : null;
-  const guestLabel = booking.guestName || booking.hirerName || 'Guest';
-  const studentLabel = booking.isGuestBooking ? guestLabel : (student?.name || 'Unknown');
   const hasMixedAllocation = formData.dual_time > 0 && formData.solo_time > 0;
-  const pilotInCommand = instructor
-    ? hasMixedAllocation
-      ? `${instructor.name} (dual) / ${studentLabel} (solo)`
-      : formData.solo_time > 0
-        ? studentLabel
-        : instructor.name
-    : studentLabel;
-  const otherPilot = instructor ? studentLabel : (isDualFlight ? studentLabel : 'Self');
+  const pilotInCommand = instructorName && hasMixedAllocation
+    ? `${instructorName} (dual) / ${pilotName} (solo)`
+    : instructorName && formData.solo_time <= 0 ? instructorName : pilotName;
   const availablePaymentMethods = paymentMethods.filter((pm) => {
     if (!isPaymentMethodAvailable(pm, flightPaymentCapabilities)) return false;
     if (!booking.isGuestBooking) return true;
@@ -986,6 +982,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
           <button
             onClick={onClose}
             disabled={isSubmitting}
+            aria-label="Close flight log"
             className="text-gray-400 hover:text-gray-600 transition-colors disabled:cursor-not-allowed disabled:opacity-40"
           >
             <X className="h-5 w-5" />
@@ -1016,19 +1013,20 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
               </p>
             </div>
             <div>
-              <span className="text-xs font-medium text-gray-500 uppercase">Pilot in Command</span>
-              <p className="font-medium text-gray-900">{pilotInCommand}</p>
+              <span className="text-xs font-medium text-gray-500 uppercase">Pilot / student</span>
+              <p className="font-medium text-gray-900">{pilotName}</p>
             </div>
             <div>
-              <span className="text-xs font-medium text-gray-500 uppercase">
-                {instructor ? 'Student' : 'Other Crew'}
-              </span>
-              <p className="font-medium text-gray-900">{otherPilot}</p>
+              <span className="text-xs font-medium text-gray-500 uppercase">Instructor</span>
+              <p className="font-medium text-gray-900">{instructorName || 'No instructor assigned'}</p>
             </div>
             <div>
               <span className="text-xs font-medium text-gray-500 uppercase">Flight Mode</span>
               <p className="font-medium text-gray-900">{flightTimeAllocationLabel}</p>
             </div>
+            {instructorName && <p className="col-span-full border-t border-slate-200 pt-2 text-slate-600 dark:border-slate-700 dark:text-slate-300">
+              Pilot in command <span className="font-semibold">{pilotInCommand}</span>
+            </p>}
           </div>
 
           {/* Times */}
