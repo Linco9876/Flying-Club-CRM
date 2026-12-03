@@ -1703,14 +1703,17 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
       }
 
+      const automaticMedical = usesAutomaticClass2(data.aircraftId);
+      const eligibleOperation = class2OperationFor(data);
       await onSubmit({
 
         ...normalisedBookingData,
 
-        medicalOperation: !usesAutomaticClass2(data.aircraftId) && data.medicalOperation === class2OperationFor(data)
+        medicalOperation: !automaticMedical && data.medicalOperation === eligibleOperation
           ? data.medicalOperation
           : null,
 
+        preflightClass2Series: automaticMedical && eligibleOperation !== null,
         recurrence: !isEdit && !normalisedBookingData.isGuestBooking && recurrence.enabled ? recurrence : undefined,
 
         recurringEditScope: isRecurringSeriesEdit ? recurringEditScope : 'single',

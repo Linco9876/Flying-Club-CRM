@@ -181,6 +181,17 @@ begin
   b.student_id:=student;
   b.instructor_id:=pilot;
   assert (private.booking_licence_medical_results(b,starts,ends)->'instructor'->>'eligible')::boolean, 'VH-BIU accepts Class 2 for qualifying dual lessons';
+  assert public.check_vh_biu_series_medicals(archer,student,pilot,array[starts,starts+interval '7 days'],3600),
+    'Class 2 covers a series before the dual exemption ends';
+  assert not public.check_vh_biu_series_medicals(archer,student,pilot,array[starts,'2027-06-01 10:00+10'::timestamptz],3600),
+    'A Class 2 series crossing the exemption boundary is rejected before creating occurrences';
+  insert into member_medicals(user_id,type_id,medical_type,status,expires_on,validity_mode)
+  values(pilot,'casa-class-1','CASA Class 1','active','2035-01-01','expiry_date');
+  assert public.check_vh_biu_series_medicals(archer,student,pilot,array[starts,'2027-06-01 10:00+10'::timestamptz],3600),
+    'A series crossing the boundary can proceed with a valid Class 1';
+  delete from member_medicals where user_id=pilot and type_id='casa-class-1';
+  assert not has_function_privilege('anon','public.check_vh_biu_series_medicals(uuid,uuid,uuid,timestamptz[],integer)','EXECUTE'),
+    'Anonymous users cannot check a medical series';
   assert not (private.booking_licence_medical_results(b,'2027-06-01 10:00+10','2027-06-01 11:00+10')->'instructor'->>'eligible')::boolean,
     'Automatic dual selection still respects the exemption expiry';
   b.booking_purpose:='trial_flight';

@@ -82,6 +82,25 @@ const checkClass2DualBookingDates = (operation: Booking['medicalOperation'], sta
   }
 };
 
+const checkAutomaticClass2Series = async (
+  booking: { preflightClass2Series?: boolean; aircraftId: string; studentId: string; instructorId?: string },
+  starts: Date[],
+  durationMs: number,
+) => {
+  if (!booking.preflightClass2Series || starts.length < 2) return;
+  const { data, error } = await supabase.rpc('check_vh_biu_series_medicals', {
+    p_aircraft_id: booking.aircraftId,
+    p_student_id: booking.studentId,
+    p_instructor_id: booking.instructorId || null,
+    p_starts: starts.map(start => start.toISOString()),
+    p_duration_seconds: durationMs / 1000,
+  });
+  if (error) throw new Error('Could not check the licences and medicals for this series. Try again.');
+  if (data !== true) {
+    throw new Error('The required licences or medicals do not cover every flight in this series. Check the flight dates and the Class 2 dual lesson exemption end date of 31 May 2027.');
+  }
+};
+
 const buildCopiedBookingFormData = (booking: Booking) => ({
   bookingKind: booking.bookingKind || 'flight',
   date: format(new Date(booking.startTime), 'yyyy-MM-dd'),
@@ -791,6 +810,7 @@ const KioskAuthenticatedRoute: React.FC<{
       const occurrenceCount = occurrenceStarts.length;
       const durationMs = endTime.getTime() - startTime.getTime();
       checkClass2DualBookingDates(bookingData.medicalOperation, occurrenceStarts, durationMs);
+      await checkAutomaticClass2Series(bookingData, occurrenceStarts, durationMs);
       const recurrenceSeriesId = occurrenceCount > 1 ? crypto.randomUUID() : undefined;
       const acceptedBusyPeriods = recurrenceSeriesId
         ? await confirmRecurringInstructorAvailability(bookingData.instructorId, occurrenceStarts, durationMs)
@@ -1091,6 +1111,7 @@ const AuthenticatedApp: React.FC<{
       const occurrenceCount = occurrenceStarts.length;
       const durationMs = endTime.getTime() - startTime.getTime();
       checkClass2DualBookingDates(bookingData.medicalOperation, occurrenceStarts, durationMs);
+      await checkAutomaticClass2Series(bookingData, occurrenceStarts, durationMs);
       const recurrenceSeriesId = occurrenceCount > 1 ? crypto.randomUUID() : undefined;
       const acceptedBusyPeriods = recurrenceSeriesId
         ? await confirmRecurringInstructorAvailability(bookingData.instructorId, occurrenceStarts, durationMs)
