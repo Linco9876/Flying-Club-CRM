@@ -456,7 +456,7 @@
 
     .kiosk-calendar-content .calendar-month-days {
       flex: 1;
-      grid-auto-rows: minmax(5rem, 1fr);
+      grid-auto-rows: minmax(min-content, 1fr);
     }
 
     .kiosk-calendar-content :is(.calendar-month-weekday, .calendar-month-date, .calendar-list-booking) {
@@ -2643,6 +2643,10 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
 .kiosk-booking-time {
   font-weight: 600;
   white-space: nowrap;
+}
+
+.calendar-month-days .kiosk-booking-time {
+  white-space: normal;
 }
 
 .kiosk-booking-name {

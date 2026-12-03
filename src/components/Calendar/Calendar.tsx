@@ -1829,6 +1829,14 @@ export const Calendar: React.FC<CalendarProps> = ({
       ? 'calendar-booking-notification-focus'
       : '';
 
+  const renderKioskBookingSummary = (booking: Booking, secondaryResource?: string) => (
+    <div className="kiosk-booking-summary relative z-10">
+      <div className="kiosk-booking-time tabular-nums">{formatBookingTimeRange(booking)}</div>
+      <div className="kiosk-booking-name font-bold">{getHirerName(booking)}</div>
+      {secondaryResource && <div className="kiosk-booking-detail truncate opacity-90">{secondaryResource}</div>}
+    </div>
+  );
+
   const renderBookingContent = (
     booking: Booking,
     resourceType: 'aircraft' | 'instructor',
@@ -1838,14 +1846,8 @@ export const Calendar: React.FC<CalendarProps> = ({
     if (isKioskMode) {
       const secondaryResource = estimatedHeight >= 76 && !booking.hasConflict
         ? resourceType === 'aircraft' ? getInstructorName(booking) : getAircraftName(booking)
-        : '';
-      return (
-        <div className="kiosk-booking-summary relative z-10">
-          <div className="kiosk-booking-time tabular-nums">{formatBookingTimeRange(booking)}</div>
-          <div className="kiosk-booking-name font-bold">{getHirerName(booking)}</div>
-          {secondaryResource && <div className="kiosk-booking-detail truncate opacity-90">{secondaryResource}</div>}
-        </div>
-      );
+        : undefined;
+      return renderKioskBookingSummary(booking, secondaryResource);
     }
 
     const showSecondaryResource = estimatedHeight >= 64;
@@ -6441,6 +6443,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           showWeekends={calendarSettings?.show_weekends ?? true}
           availableHours={availableCalendarHours}
           getBookingColorClasses={getBookingColorClasses}
+          renderBookingSummary={isKioskMode ? renderKioskBookingSummary : undefined}
         />
         )}
       </div>

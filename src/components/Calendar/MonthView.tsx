@@ -24,6 +24,7 @@ interface MonthViewProps {
   showWeekends: boolean;
   availableHours: number;
   getBookingColorClasses: (booking: Booking) => string;
+  renderBookingSummary?: (booking: Booking) => React.ReactNode;
 }
 
 export const MonthView: React.FC<MonthViewProps> = ({
@@ -39,6 +40,7 @@ export const MonthView: React.FC<MonthViewProps> = ({
   showWeekends,
   availableHours,
   getBookingColorClasses,
+  renderBookingSummary,
 }) => {
   const [localResource, setLocalResource] = useState<{ type: MonthResourceType; id: string }>({ type: 'aircraft', id: '' });
   const { type: selectedResourceType, id: selectedResourceId } = resourcePreference ?? localResource;
@@ -260,10 +262,10 @@ export const MonthView: React.FC<MonthViewProps> = ({
                       {dayBookings.slice(0, 2).map(booking => (
                         <div
                           key={booking.id}
-                          className={`truncate rounded border-l-2 px-1 py-0.5 text-xs ${getBookingColorClasses(booking)}`}
+                          className={`rounded border-l-2 px-1 py-0.5 text-xs ${renderBookingSummary ? '' : 'truncate'} ${getBookingColorClasses(booking)}`}
                           title={`${format(new Date(booking.startTime), 'HH:mm')} - ${format(new Date(booking.endTime), 'HH:mm')}`}
                         >
-                          {format(new Date(booking.startTime), 'HH:mm')}
+                          {renderBookingSummary ? renderBookingSummary(booking) : format(new Date(booking.startTime), 'HH:mm')}
                         </div>
                       ))}
                       {bookingCount > 2 && (
