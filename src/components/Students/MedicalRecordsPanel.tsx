@@ -17,7 +17,10 @@ import {
   defaultMedicalOperations,
   type MedicalRecord,
 } from "../../utils/medicalRecords";
-import { studentDocumentValidationError } from "../../utils/studentDocumentUpload";
+import {
+  studentDocumentUploadFailureMessage,
+  studentDocumentValidationError,
+} from "../../utils/studentDocumentUpload";
 
 type Draft = Partial<MedicalRecord> & {
   user_id: string;
@@ -92,6 +95,9 @@ export function MedicalRecordsPanel({
     (r) => r.id === (draft?.id || draft?.replaces_id),
   );
   const type = settings.medicalTypes.find((item) => item.id === draft?.type_id);
+  const validUntilAge = (type?.validityMode ?? draft?.validity_mode) === "until_age"
+    ? type?.validUntilAge ?? draft?.valid_until_age
+    : null;
   const requirements = medicalEntryRequirements(
     type ||
       (draft
@@ -152,9 +158,14 @@ export function MedicalRecordsPanel({
         return;
       }
       if (requirements.documentRequired && !proof && !draft.document_id) {
-        toast.error(
-          "Upload or select a supporting document for this age-limited medical.",
-        );
+        toast.error("Upload or select a supporting document for this medical.");
+        return;
+      }
+    }
+    if (proof) {
+      const validation = studentDocumentValidationError(proof);
+      if (validation) {
+        toast.error(validation);
         return;
       }
     }
@@ -167,13 +178,11 @@ export function MedicalRecordsPanel({
     try {
       let documentId = draft.document_id;
       if (proof) {
-        const validation = studentDocumentValidationError(proof);
-        if (validation) throw new Error(validation);
         const path = `${userId}/${crypto.randomUUID()}-${proof.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
         const { error: uploadError } = await supabase.storage
           .from("student-documents")
           .upload(path, proof);
-        if (uploadError) throw uploadError;
+        if (uploadError) throw new Error(studentDocumentUploadFailureMessage(uploadError));
         const { data: document, error: documentError } = await supabase
           .from("student_documents")
           .insert({
@@ -189,7 +198,7 @@ export function MedicalRecordsPanel({
           .single();
         if (documentError) {
           await supabase.storage.from("student-documents").remove([path]);
-          throw documentError;
+          throw new Error(studentDocumentUploadFailureMessage(documentError));
         }
         documentId = document.id;
         setDocuments((previous) => [
@@ -607,35 +616,46 @@ export function MedicalRecordsPanel({
             </label>
             <p className="text-xs text-slate-600 dark:text-slate-300">
               {requirements.automaticExpiry
-                ? `Valid until age ${type?.validUntilAge || draft.valid_until_age}. This date is calculated from your date of birth. Correct your profile date of birth if it is wrong. No supporting document is required before that birthday.`
-                : requirements.documentRequired
-                  ? `From age ${type?.validUntilAge || draft.valid_until_age}, add a supporting document and its expiry date to keep using this medical type.`
+                ? `The portal calculates the expiry from the member’s date of birth. Evidence is optional before age ${validUntilAge}.`
+                : validUntilAge
+                  ? `From age ${validUntilAge}, enter the expiry date and attach a supporting document.`
                   : "Enter the expiry date shown on the medical and attach a supporting document."}
             </p>
-            <label className="block text-sm">
-              Existing evidence
-              <select
-                className={inputClass}
-                value={draft.document_id || ""}
-                onChange={(e) => set("document_id", e.target.value || null)}
-              >
-                <option value="">No existing document selected</option>
-                {documents.map((document) => (
-                  <option key={document.id} value={document.id}>
-                    {document.display_name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-sm">
-              Supporting document{" "}
-              {requirements.documentRequired ? "(required)" : "(optional)"}
-              <input
-                type="file"
-                className={inputClass}
-                onChange={(e) => setProof(e.target.files?.[0] || null)}
-              />
-            </label>
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900">
+              <p className="text-sm font-medium">
+                Supporting document{" "}
+                {requirements.documentRequired && draft.status === "active" ? "(required)" : "(optional)"}
+              </p>
+              <label className="block text-sm">
+                Upload a document
+                <input
+                  type="file"
+                  className={inputClass}
+                  onChange={(e) => setProof(e.target.files?.[0] || null)}
+                />
+              </label>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                {proof ? "The uploaded file will be attached when you save." : "Maximum file size is 25 MB."}
+              </p>
+              {documents.length > 0 && (
+                <label className="block text-sm">
+                  Or choose an existing document
+                  <select
+                    className={inputClass}
+                    value={draft.document_id || ""}
+                    disabled={Boolean(proof)}
+                    onChange={(e) => set("document_id", e.target.value || null)}
+                  >
+                    <option value="">Choose a document</option>
+                    {documents.map((document) => (
+                      <option key={document.id} value={document.id}>
+                        {document.display_name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
             <label className="block text-sm">
               Operating restrictions / notes
               <textarea
