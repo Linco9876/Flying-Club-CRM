@@ -240,7 +240,7 @@ const PHONE_DAY_HOUR_HEIGHT = 32;
 const KIOSK_SLOT_HEIGHT_SCALE = 0.5;
 const MIN_KIOSK_HOUR_HEIGHT = 32;
 const KIOSK_BOOKING_LABEL_HEIGHT = 34;
-const KIOSK_RESOURCE_MIN_WIDTH = 62;
+const KIOSK_RESOURCE_MIN_WIDTH = 58;
 
 const CALENDAR_BOOKING_COLOUR_CLASSES = {
   confirmed: 'bg-blue-100/90 border-blue-500 hover:bg-blue-100 text-blue-950',
