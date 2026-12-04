@@ -20,6 +20,53 @@ export const CASA_CLASS_TWO_DUAL_LAST_DAY = '2027-05-31';
 
 export const licenceKey = (name: string) => name.trim().toLowerCase();
 
+const RESTRICTED_CASA_MEDICALS = ['casa-basic-class-2', 'casa-class-5', 'casa-rampc'];
+const CASA_PRIVATE_LICENCES = ['casa recreational pilot licence (rpl)', 'casa private pilot licence (ppl)'];
+const CASA_COMMERCIAL_LICENCES = ['casa commercial pilot licence (cpl)', 'casa air transport pilot licence (atpl)'];
+const RAAUS_PILOT_MEDICALS = ['casa-basic-class-2', 'casa-rampc', 'raaus-pilot-medical-med001', 'driver-licence-medical'];
+
+export function restrictedCasaMedicalsForWeight(weight?: number) {
+  if (!weight) return RESTRICTED_CASA_MEDICALS;
+  if (weight < 0) return [];
+  return RESTRICTED_CASA_MEDICALS.filter(type => {
+    if (type === 'casa-class-5') return weight <= 2000;
+    if (type === 'casa-rampc') return weight <= 1500;
+    return weight < 8618;
+  });
+}
+
+function acceptedLicenceMedicalTypes(
+  name: string,
+  configured: string[],
+  instructing: boolean,
+  allowClass2ForCommercial: boolean,
+  privateCasaMedicalTypes?: string[],
+) {
+  const key = licenceKey(name);
+  const accepted = configured.filter(type => type !== 'casa-class-3');
+
+  if (key === 'raaus pilot certificate') {
+    const allowed = accepted.filter(type => type !== 'casa-class-5');
+    return instructing
+      ? allowed.filter(type => ![...RAAUS_PILOT_MEDICALS, 'raaus-medical-declaration'].includes(type))
+      : [...allowed, ...RAAUS_PILOT_MEDICALS];
+  }
+
+  if (!key.startsWith('casa ')) return accepted;
+  const casaMedicals = accepted.filter(type => !type.startsWith('raaus-') && type !== 'driver-licence-medical');
+  const unrestricted = casaMedicals.filter(type => !RESTRICTED_CASA_MEDICALS.includes(type));
+
+  if (CASA_COMMERCIAL_LICENCES.includes(key)) {
+    const commercial = unrestricted.filter(type => type !== 'casa-class-2');
+    return allowClass2ForCommercial ? [...commercial, 'casa-class-2'] : commercial;
+  }
+  if (instructing) return unrestricted;
+  if (CASA_PRIVATE_LICENCES.includes(key)) {
+    return [...unrestricted, ...(privateCasaMedicalTypes ?? RESTRICTED_CASA_MEDICALS)];
+  }
+  return casaMedicals;
+}
+
 export function defaultLicenceMedicalRule(name: string): LicenceMedicalRule {
 
   const key = licenceKey(name);
@@ -38,6 +85,8 @@ export function defaultLicenceMedicalRule(name: string): LicenceMedicalRule {
 
 
         "raaus-instructor-medical-med003",
+
+        ...RAAUS_PILOT_MEDICALS,
 
         ...casa,
 
@@ -63,7 +112,7 @@ export function defaultLicenceMedicalRule(name: string): LicenceMedicalRule {
 
       required: true,
 
-      acceptedMedicalTypeIds: casa,
+      acceptedMedicalTypeIds: [...casa, ...RESTRICTED_CASA_MEDICALS],
 
       instructorMedicalTypeIds: casa,
 
@@ -131,7 +180,9 @@ export function assessLicence(
 
   instructing = false,
 
-  allowClass2ForCpl = false,
+  allowClass2ForCommercial = false,
+
+  privateCasaMedicalTypes?: string[],
 
 ): { valid: boolean; reason: string } {
 
@@ -189,9 +240,9 @@ export function assessLicence(
 
     return { valid: false, reason: "Medical requirements need configuration" };
 
-  const accepted = allowClass2ForCpl && licenceKey(licence.type) === 'casa commercial pilot licence (cpl)'
-    ? [...configured, 'casa-class-2']
-    : configured;
+  const accepted = acceptedLicenceMedicalTypes(
+    licence.type, configured, instructing, allowClass2ForCommercial, privateCasaMedicalTypes,
+  );
 
   const current = (record: MedicalRecord, date: Date) =>
 

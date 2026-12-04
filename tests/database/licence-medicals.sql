@@ -211,4 +211,76 @@ begin
   update member_medicals set expires_on='2027-04-30' where user_id=pilot and type_id='casa-class-2';
   assert not (private.booking_licence_medical_results(b,starts,ends)->'instructor'->>'eligible')::boolean, 'An expired Class 2 still fails';
 end $$;
+
+\ir ../../supabase/migrations/20261204110000_automatic_fleet_medical_matching.sql
+do $$
+declare
+  pilot uuid:='00000000-0000-0000-0000-000000000004';
+  student uuid:='00000000-0000-0000-0000-000000000003';
+  vh uuid:='10000000-0000-0000-0000-000000000002';
+  raaus uuid:='10000000-0000-0000-0000-000000000001';
+  private_aircraft uuid:='00000000-0000-4000-8000-000000000001';
+  starts timestamptz:='2027-05-15 10:00+10';
+  ends timestamptz:='2027-05-15 11:00+10';
+  b bookings;
+  certificate uuid;
+begin
+  update aircraft set registration='VH-JHS',
+    required_licence_types=array['CASA Air Transport Pilot Licence (ATPL)'],max_weight=1157 where id=vh;
+  insert into licences(student_id,type)
+  values(pilot,'CASA Air Transport Pilot Licence (ATPL)'),(pilot,'CASA Private Pilot Licence (PPL)'),(pilot,'RAAus Pilot Certificate');
+  insert into member_medicals(user_id,type_id,medical_type,status,expires_on,validity_mode)
+  values(pilot,'casa-class-2','CASA Class 2','active','2035-01-01','expiry_date') returning id into certificate;
+
+  b.aircraft_id:=vh;
+  b.booking_kind:='flight';
+  b.booking_purpose:='standard';
+  b.student_id:=pilot;
+  assert private.casa_class2_booking_operation(b)='casa_private_class2', 'Another VH aircraft needs no selection';
+  assert (private.booking_licence_medical_results(b,starts,ends)->'pilot'->>'eligible')::boolean, 'ATPL with Class 2 can use private privileges';
+  b.student_id:=student;
+  b.instructor_id:=pilot;
+  -- The earlier fixture enrolled this student in a course with its own medical requirement.
+  delete from student_course_enrolments where student_id=student;
+  assert (private.booking_licence_medical_results(b,starts,ends)->'instructor'->>'eligible')::boolean, 'Qualifying dual training accepts ATPL with Class 2';
+  assert public.check_aircraft_series_medicals(vh,student,pilot,array[starts,starts+interval '7 days'],3600,null), 'Series preflight works on other aircraft';
+  assert not public.check_aircraft_series_medicals(vh,student,pilot,array[starts,'2027-06-01 10:00+10'::timestamptz],3600,null), 'The dual exemption end date applies fleet-wide';
+  b.aircraft_id:=private_aircraft;
+  b.private_aircraft_registration:='VH-XYZ';
+  assert private.casa_class2_booking_operation(b)='casa_dual_class2', 'A known private VH registration also needs no selection';
+  b.private_aircraft_registration:=null;
+  assert private.casa_class2_booking_operation(b) is null, 'Unknown aircraft registration is still deferred';
+  b.aircraft_id:=vh;
+  b.booking_purpose:='trial_flight';
+  assert private.casa_class2_booking_operation(b) is null, 'Trial flights do not acquire the training exemption';
+
+  b.booking_purpose:='standard';
+  b.instructor_id:=null;
+  b.student_id:=pilot;
+  update aircraft set required_licence_types=array['CASA Private Pilot Licence (PPL)'] where id=vh;
+  update member_medicals set type_id='casa-basic-class-2',medical_type='CASA Basic Class 2' where id=certificate;
+  assert (private.booking_licence_medical_results(b,starts,ends)->'pilot'->>'eligible')::boolean, 'Basic Class 2 is accepted for standard private VH';
+  b.aircraft_id:=raaus;
+  assert (private.booking_licence_medical_results(b,starts,ends)->'pilot'->>'eligible')::boolean, 'Basic Class 2 is accepted for RAAus pilots';
+  assert not (private.assess_aircraft_licences(pilot,raaus,starts::date,ends::date,true)->>'eligible')::boolean, 'Basic Class 2 cannot qualify an RAAus instructor';
+  update member_medicals set type_id='casa-rampc',medical_type='CASA RAMPC' where id=certificate;
+  assert (private.booking_licence_medical_results(b,starts,ends)->'pilot'->>'eligible')::boolean, 'RAMPC is accepted for RAAus pilots';
+  b.aircraft_id:=vh;
+  assert (private.booking_licence_medical_results(b,starts,ends)->'pilot'->>'eligible')::boolean, 'RAMPC is accepted for eligible VH weight';
+  update aircraft set max_weight=1501 where id=vh;
+  assert not (private.booking_licence_medical_results(b,starts,ends)->'pilot'->>'eligible')::boolean, 'RAMPC does not qualify a heavier VH aircraft';
+  update member_medicals set type_id='casa-class-5',medical_type='CASA Class 5' where id=certificate;
+  assert (private.booking_licence_medical_results(b,starts,ends)->'pilot'->>'eligible')::boolean, 'Class 5 is accepted for eligible private VH';
+  b.booking_purpose:='external_flight_test';
+  assert not (private.booking_licence_medical_results(b,starts,ends)->'pilot'->>'eligible')::boolean, 'Class 5 does not qualify an external flight test';
+  b.booking_purpose:='standard';
+  b.aircraft_id:=raaus;
+  update training_syllabus_settings set licence_medical_requirements=jsonb_set(licence_medical_requirements,
+    '{raaus pilot certificate,acceptedMedicalTypeIds}', '["casa-class-5","casa-class-3"]'::jsonb);
+  assert not (private.booking_licence_medical_results(b,starts,ends)->'pilot'->>'eligible')::boolean, 'Class 5 cannot qualify an RAAus booking even if selected in settings';
+  update member_medicals set type_id='casa-class-3',medical_type='CASA Class 3' where id=certificate;
+  assert not (private.booking_licence_medical_results(b,starts,ends)->'pilot'->>'eligible')::boolean, 'ATC Class 3 cannot qualify an RAAus booking';
+  assert not has_function_privilege('anon','public.check_aircraft_series_medicals(uuid,uuid,uuid,timestamptz[],integer,text)','EXECUTE'),
+    'Anonymous users cannot call the series preflight';
+end $$;
 rollback;

@@ -56,7 +56,10 @@ export const defaultMedicalOperations = (name: string): MedicalOperation[] => {
     clean === "driver licence medical"
   )
     return ["raaus_pilot"];
-  // Restricted CASA certificates need explicit club review of the intended activity.
+  if (clean === "raaus pilot medical (med001)") return ["raaus_pilot"];
+  if (clean === "casa basic class 2" || clean === "casa rampc")
+    return ["raaus_pilot", "casa_private"];
+  if (clean === "casa class 5") return ["casa_private"];
   return [];
 };
 export const dateOnly = (value: string | null | undefined) =>
