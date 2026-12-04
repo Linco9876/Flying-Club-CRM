@@ -46,6 +46,8 @@ export const DEFAULT_MEDICAL_TYPES: MedicalTypeDefinition[] = [
     isActive: true,
   },
   { id: 'raaus-instructor-medical-med003', name: 'RAAus Instructor Medical (MED003)', validityMode: 'expiry_date', isActive: true },
+  { id: 'raaus-pilot-medical-med001', name: 'RAAus Pilot Medical (MED001)', validityMode: 'expiry_date', isActive: true },
+  { id: 'casa-rampc', name: 'CASA RAMPC', validityMode: 'expiry_date', isActive: true },
   { id: 'casa-class-5', name: 'CASA Class 5', validityMode: 'expiry_date', isActive: true },
   { id: 'casa-basic-class-2', name: 'CASA Basic Class 2', validityMode: 'expiry_date', isActive: true },
   { id: 'casa-class-2', name: 'CASA Class 2', validityMode: 'expiry_date', isActive: true },

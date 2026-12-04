@@ -197,3 +197,27 @@ test('medical warnings distinguish missing declarations from missing licence val
   assert.match(assessLicence(licence, [record()], new Date(1940, 0, 1), {}, at).reason, /Supporting document required/);
   assert.match(assessLicence({ ...licence, isActive: false }, [], dob, {}, at).reason, /Licence is inactive/);
 });
+
+test('flight medical matching supports qualified pilots and keeps instructor and registration limits', () => {
+  const med = (type_id: string) => record({ type_id, validity_mode: 'expiry_date', expires_on: '2027-01-01' });
+  const ppl = { ...licence, type: 'CASA Private Pilot Licence (PPL)' };
+  const atpl = { ...licence, type: 'CASA Air Transport Pilot Licence (ATPL)' };
+  const configured = {
+    'raaus pilot certificate': {
+      required: true,
+      acceptedMedicalTypeIds: ['casa-class-5', 'casa-class-3'],
+      instructorMedicalTypeIds: ['casa-basic-class-2', 'casa-class-3'],
+    },
+  };
+  for (const id of ['casa-basic-class-2', 'casa-rampc', 'raaus-pilot-medical-med001']) {
+    assert.equal(assessLicence(licence, [med(id)], dob, configured, at).valid, true);
+    assert.equal(assessLicence(licence, [med(id)], dob, configured, at, at, true).valid, false);
+  }
+  for (const id of ['casa-class-5', 'casa-class-3']) {
+    assert.equal(assessLicence(licence, [med(id)], dob, configured, at).valid, false);
+  }
+  assert.equal(assessLicence(ppl, [med('casa-class-5')], dob, {}, at).valid, true);
+  assert.equal(assessLicence(ppl, [med('casa-class-5')], dob, {}, at, at, false, false, []).valid, false);
+  assert.equal(assessLicence(ppl, [med('raaus-medical-declaration')], dob, {}, at).valid, false);
+  assert.equal(assessLicence(atpl, [med('casa-class-2')], dob, {}, at, at, false, true).valid, true);
+});

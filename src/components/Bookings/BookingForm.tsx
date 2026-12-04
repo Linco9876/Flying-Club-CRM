@@ -4,7 +4,7 @@ import { bookingCredentialContext } from '../../utils/bookingCredentialContext';
 
 import { VisitorContactPicker } from './VisitorContactPicker';
 
-import { assessLicence, CASA_CLASS_TWO_DUAL_LAST_DAY } from '../../utils/licenceMedicals';
+import { assessLicence, CASA_CLASS_TWO_DUAL_LAST_DAY, restrictedCasaMedicalsForWeight } from '../../utils/licenceMedicals';
 
 import { FinancialStatusRetry } from '../common/FinancialStatusRetry';
 
@@ -114,7 +114,6 @@ interface BookingFormProps {
 
     aircraftId?: string;
 
-    medicalOperation?: Booking['medicalOperation'] | '';
 
     privateAircraftType?: string;
 
@@ -309,7 +308,6 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
         aircraftId: booking.aircraftId || '',
 
-        medicalOperation: booking.medicalOperation || '',
 
         privateAircraftType: booking.privateAircraftType || '',
 
@@ -373,7 +371,6 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
       aircraftId: prefilledData?.aircraftId || '',
 
-      medicalOperation: prefilledData?.copiedFromBookingId ? '' : prefilledData?.medicalOperation || '',
 
       privateAircraftType: prefilledData?.privateAircraftType || '',
 
@@ -433,7 +430,6 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
     prefilledData?.aircraftId,
 
-    prefilledData?.medicalOperation,
 
     prefilledData?.copiedFromBookingId,
 
@@ -685,23 +681,22 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
   const isPrivateBooking = isPrivateAircraft(formData.aircraftId);
 
-  const class2OperationFor = (data: typeof formData) => {
-    const selectedAircraft = aircraft.find(item => item.id === data.aircraftId);
-    const registration = isPrivateAircraft(data.aircraftId) ? data.privateAircraftRegistration : selectedAircraft?.registration;
-    if (data.bookingKind === 'ground' || !data.studentId || data.isGuestBooking || data.trialFlightVoucherId
-      || data.bookingPurpose !== 'standard' || !/^VH[- ]/i.test(registration?.trim() || '')) return null;
-    if (!data.instructorId) return 'casa_private_class2';
-    const maxWeight = selectedAircraft?.maxWeight || 0;
-    if (data.instructorId === data.studentId || maxWeight < 0 || maxWeight >= 8618
-      || (data.endDate || data.date) > CASA_CLASS_TWO_DUAL_LAST_DAY) return null;
-    return 'casa_dual_class2';
-  };
-  const usesAutomaticClass2 = (aircraftId: string) =>
-    !isPrivateAircraft(aircraftId) && aircraft.some(item =>
-      item.id === aircraftId && item.registration.trim().toUpperCase() === 'VH-BIU'
-    );
-  const class2Operation = class2OperationFor(formData);
-  const automaticClass2 = usesAutomaticClass2(formData.aircraftId);
+  const bookingRegistration = (data: typeof formData) =>
+    isPrivateAircraft(data.aircraftId)
+      ? data.privateAircraftRegistration
+      : aircraft.find(item => item.id === data.aircraftId)?.registration;
+
+  const isStandardAircraftBooking = (data: typeof formData) =>
+    data.bookingKind === 'flight' && Boolean(data.aircraftId && data.studentId)
+    && !data.isGuestBooking && !data.trialFlightVoucherId && data.bookingPurpose === 'standard';
+
+  const isStandardVhBooking = (data: typeof formData) =>
+    isStandardAircraftBooking(data) && /^VH[- ]/i.test(bookingRegistration(data)?.trim() || '');
+
+  const selectedAircraftWeight = aircraft.find(item => item.id === formData.aircraftId)?.maxWeight || 0;
+  const showClass2DualConditions = Boolean(formData.instructorId && formData.instructorId !== formData.studentId)
+    && selectedAircraftWeight >= 0 && selectedAircraftWeight < 8618
+    && (formData.endDate || formData.date) <= CASA_CLASS_TWO_DUAL_LAST_DAY;
 
   const displayUserRoles = user?.roles && user.roles.length > 0 ? user.roles : [userRole];
 
@@ -1703,17 +1698,12 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
       }
 
-      const automaticMedical = usesAutomaticClass2(data.aircraftId);
-      const eligibleOperation = class2OperationFor(data);
       await onSubmit({
 
         ...normalisedBookingData,
 
-        medicalOperation: !automaticMedical && data.medicalOperation === eligibleOperation
-          ? data.medicalOperation
-          : null,
-
-        preflightClass2Series: automaticMedical && eligibleOperation !== null,
+        preflightAircraftMedicalSeries: isStandardAircraftBooking(data)
+          && (!isPrivateAircraft(data.aircraftId) || /^(VH[- ]|\d{2}[- ]\d{3,4}$)/i.test(bookingRegistration(data)?.trim() || '')),
         recurrence: !isEdit && !normalisedBookingData.isGuestBooking && recurrence.enabled ? recurrence : undefined,
 
         recurringEditScope: isRecurringSeriesEdit ? recurringEditScope : 'single',
@@ -1800,8 +1790,8 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
       assessment: assessLicence(
         licence, selectedPerson?.medicalRecords, selectedPerson?.dateOfBirth, trainingSettings.licenceMedicalRequirements, now, through,
-        false, class2OperationFor(data) === 'casa_private_class2'
-          && (usesAutomaticClass2(data.aircraftId) || data.medicalOperation === 'casa_private_class2'),
+        false, isStandardVhBooking(data),
+        isStandardVhBooking(data) ? restrictedCasaMedicalsForWeight(selectedAircraft.maxWeight) : [],
       ),
 
     }));
@@ -2902,7 +2892,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
                 value={formData.aircraftId}
                 aria-label="Aircraft"
 
-                onChange={(e) => setFormData(prev => ({ ...prev, medicalOperation: '', aircraftId: e.target.value, bookingKind: e.target.value ? 'flight' : 'ground' }))}
+                onChange={(e) => setFormData(prev => ({ ...prev, aircraftId: e.target.value, bookingKind: e.target.value ? 'flight' : 'ground' }))}
 
                 className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
 
@@ -2960,7 +2950,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
                 <label className="text-xs font-medium text-gray-600">Registration (optional)
 
-                  <input maxLength={30} placeholder="e.g. VH-ABC or 24-1234" value={formData.privateAircraftRegistration} onChange={e => setFormData(prev => ({ ...prev, medicalOperation: '', privateAircraftRegistration: normaliseAircraftRegistration(e.target.value) }))} className="mt-1 w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm" />
+                  <input maxLength={30} placeholder="e.g. VH-ABC or 24-1234" value={formData.privateAircraftRegistration} onChange={e => setFormData(prev => ({ ...prev, privateAircraftRegistration: normaliseAircraftRegistration(e.target.value) }))} className="mt-1 w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm" />
 
                 </label>
 
@@ -2985,7 +2975,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
                 value={formData.instructorId}
                 aria-label="Instructor"
 
-                onChange={(e) => setFormData(prev => ({ ...prev, medicalOperation: '', instructorId: e.target.value }))}
+                onChange={(e) => setFormData(prev => ({ ...prev, instructorId: e.target.value }))}
 
                 className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
 
@@ -3017,31 +3007,12 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
 
 
-          {!isLoading && automaticClass2 && class2Operation && (
+          {!isLoading && isStandardVhBooking(formData) && (!formData.instructorId || showClass2DualConditions) && (
             <p className="text-xs text-slate-600 dark:text-slate-300">
-              {class2Operation === 'casa_dual_class2'
-                ? 'When using a Class 2 medical to instruct, this lesson must stay within Australia and carry no passengers.'
-                : 'When using a Class 2 medical with a CPL, fly within private pilot licence privileges.'}
+              {formData.instructorId
+                ? 'Class 2 instruction under the exemption must stay within Australia, use an aircraft under 8,618 kg MTOW and carry no passengers.'
+                : 'Fly within your licence privileges and medical certificate limits.'}
             </p>
-          )}
-
-          {!isLoading && !automaticClass2 && class2Operation && (
-            <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800">
-              <input
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-blue-600"
-                checked={formData.medicalOperation === class2Operation}
-                onChange={event => setFormData(prev => ({ ...prev, medicalOperation: event.target.checked ? class2Operation : '' }))}
-              />
-              <span>
-                <span className="block font-semibold">Use a CASA Class 2 medical with a CPL</span>
-                <span className="block text-xs text-slate-600 dark:text-slate-300">
-                  {class2Operation === 'casa_dual_class2'
-                    ? 'I confirm this is a dual lesson wholly within Australia, in an aircraft under 8,618 kg maximum take-off weight, with no passengers.'
-                    : 'I confirm this private flight is within private pilot licence privileges.'}
-                </span>
-              </span>
-            </label>
           )}
 
           {!isLoading && isGroundSessionBooking && shouldShowInstructorField && (

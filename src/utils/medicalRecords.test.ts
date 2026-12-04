@@ -231,3 +231,13 @@ test("certificate medicals require evidence regardless of age", () => {
   assert.equal(medicalEntryRequirements(undefined, dob, at).documentRequired, true);
   assert.equal(medicalEntryRequirements({ validityMode: "until_age", validUntilAge: 75 }, undefined, at).documentRequired, true);
 });
+
+test('recognised legacy restricted medicals show the applicable pilot standard', () => {
+  const rampc = record({ type_id: 'casa-rampc', medical_type: 'Recreational medical certificate', accepted_operations: [] });
+  assert.equal(assessMemberMedicals({ records: [rampc], operation: 'raaus_pilot', dateOfBirth: dob, at }).record, rampc);
+  assert.equal(assessMemberMedicals({ records: [rampc], operation: 'raaus_instructor', dateOfBirth: dob, at }).record, undefined);
+
+  const class5 = record({ type_id: 'casa-class-5', accepted_operations: ['raaus_pilot', 'casa_private'] });
+  assert.equal(assessMemberMedicals({ records: [class5], operation: 'casa_private', dateOfBirth: dob, at }).record, class5);
+  assert.equal(assessMemberMedicals({ records: [class5], operation: 'raaus_pilot', dateOfBirth: dob, at }).record, undefined);
+});
