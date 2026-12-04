@@ -23,6 +23,7 @@ interface StudentDocument {
   storagePath: string;
   mimeType: string | null;
   sizeBytes: number;
+  staffOnly: boolean;
   uploadedBy: string;
   uploadedByName: string;
   createdAt: Date;
@@ -57,9 +58,11 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({ studen
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [editingStaffOnly, setEditingStaffOnly] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const canManage = Boolean(user && (student.id === user.id || hasAnyRole(user, ['admin', 'instructor', 'senior_instructor'])));
+  const isStaff = hasAnyRole(user, ['admin', 'cfi', 'instructor', 'senior_instructor']);
+  const canManage = Boolean(user && (student.id === user.id || isStaff));
 
   const closeUploadForm = () => {
     setShowUploadForm(false);
@@ -86,6 +89,7 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({ studen
         storagePath: document.storage_path,
         mimeType: document.mime_type,
         sizeBytes: Number(document.size_bytes || 0),
+        staffOnly: document.staff_only === true,
         uploadedBy: document.uploaded_by,
         uploadedByName: document.uploader?.name || 'Unknown',
         createdAt: new Date(document.created_at),
@@ -119,6 +123,7 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({ studen
     const form = new FormData(event.currentTarget);
     const file = selectedFile || form.get('file') as File;
     const displayName = String(form.get('displayName') || '').trim();
+    const staffOnly = form.has('staffOnly');
 
     if (!displayName) {
       toast.error('Add a document name and choose a file');
@@ -145,6 +150,7 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({ studen
         mime_type: file.type || null,
         size_bytes: file.size,
         uploaded_by: user.id,
+        staff_only: staffOnly,
       });
 
       if (error) {
@@ -154,7 +160,7 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({ studen
 
       closeUploadForm();
       await fetchDocuments();
-      toast.success('Document uploaded');
+      toast.success(staffOnly ? 'Document uploaded for staff only' : 'Document uploaded');
     } catch (error) {
       console.error('Error uploading student document:', error);
       toast.error(studentDocumentUploadFailureMessage(error), { duration: 7000 });
@@ -163,7 +169,7 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({ studen
     }
   };
 
-  const handleRename = async (document: StudentDocument) => {
+  const handleSaveDetails = async (document: StudentDocument) => {
     const nextName = editingName.trim();
     if (!nextName) {
       toast.error('Document name cannot be blank');
@@ -173,17 +179,23 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({ studen
     try {
       const { error } = await supabase
         .from('student_documents')
-        .update({ display_name: nextName, updated_at: new Date().toISOString() })
-        .eq('id', document.id);
+        .update({
+          display_name: nextName,
+          updated_at: new Date().toISOString(),
+          ...(isStaff ? { staff_only: editingStaffOnly } : {}),
+        })
+        .eq('id', document.id)
+        .select('id')
+        .single();
 
       if (error) throw error;
       setEditingId(null);
       setEditingName('');
       await fetchDocuments();
-      toast.success('Document renamed');
+      toast.success('Document updated');
     } catch (error) {
-      console.error('Error renaming student document:', error);
-      toast.error('Failed to rename document');
+      console.error('Error updating student document:', error);
+      toast.error('Failed to update document');
     }
   };
 
@@ -262,14 +274,26 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({ studen
                   </div>
                   <div className="min-w-0">
                     {editingId === document.id ? (
-                      <input
-                        value={editingName}
-                        onChange={event => setEditingName(event.target.value)}
-                        className={`${inputClass} max-w-md`}
-                        autoFocus
-                      />
+                      <div className="space-y-2">
+                        <input
+                          aria-label="Document name"
+                          value={editingName}
+                          onChange={event => setEditingName(event.target.value)}
+                          className={`${inputClass} max-w-md`}
+                          autoFocus
+                        />
+                        {isStaff && (
+                          <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+                            <input type="checkbox" checked={editingStaffOnly} onChange={event => setEditingStaffOnly(event.target.checked)} />
+                            Staff only
+                          </label>
+                        )}
+                      </div>
                     ) : (
-                      <p className="text-sm font-semibold text-gray-900 truncate">{document.displayName}</p>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <p className="text-sm font-semibold text-gray-900 truncate">{document.displayName}</p>
+                        {document.staffOnly && <span className="text-xs font-medium text-slate-600">Staff only</span>}
+                      </div>
                     )}
                     <p className="text-xs text-gray-500 mt-1 truncate">{document.originalFilename}</p>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs text-gray-500">
@@ -283,7 +307,7 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({ studen
                 <div className="flex flex-wrap gap-2 lg:justify-end">
                   {editingId === document.id ? (
                     <>
-                      <button onClick={() => handleRename(document)} className="inline-flex items-center gap-2 px-3 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700">
+                      <button onClick={() => handleSaveDetails(document)} className="inline-flex items-center gap-2 px-3 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700">
                         <Save className="h-4 w-4" />
                         Save
                       </button>
@@ -304,11 +328,12 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({ studen
                             onClick={() => {
                               setEditingId(document.id);
                               setEditingName(document.displayName);
+                              setEditingStaffOnly(document.staffOnly);
                             }}
                             className="inline-flex items-center gap-2 px-3 py-2 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200"
                           >
                             <Edit3 className="h-4 w-4" />
-                            Rename
+                            {isStaff ? 'Edit' : 'Rename'}
                           </button>
                           <button onClick={() => handleDelete(document)} className="inline-flex items-center gap-2 px-3 py-2 text-sm bg-red-50 text-red-700 rounded-lg hover:bg-red-100">
                             <Trash2 className="h-4 w-4" />
@@ -384,6 +409,13 @@ export const StudentDocumentsTab: React.FC<StudentDocumentsTabProps> = ({ studen
                   </button>
                 )}
               </div>
+              <label className="flex items-start gap-3 rounded-lg border border-gray-200 p-3">
+                <input name="staffOnly" type="checkbox" disabled={uploading} className="mt-0.5 h-4 w-4 accent-blue-600" />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-gray-900">Staff only</span>
+                  <span className="mt-0.5 block text-xs text-gray-600">Check to limit access to instructors and admins. Leave unchecked to share with the pilot.</span>
+                </span>
+              </label>
               <div className="flex justify-end gap-3 pt-4 border-t border-gray-200">
                 <button type="button" onClick={closeUploadForm} disabled={uploading} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 disabled:opacity-50">
                   Cancel

@@ -50,6 +50,7 @@ export function MedicalRecordsPanel({
   const [documents, setDocuments] = useState<
     Array<{ id: string; display_name: string }>
   >([]);
+  const canOpenEvidence = (id?: string | null) => documents.some((document) => document.id === id);
   useEffect(() => {
     let cancelled = false;
     void supabase
@@ -349,7 +350,7 @@ export function MedicalRecordsPanel({
                       </p>
                     )}
                     <div className="mt-3 flex flex-wrap gap-4 text-sm font-semibold text-blue-700 dark:text-blue-300">
-                      {record.document_id && (
+                      {record.document_id && canOpenEvidence(record.document_id) && (
                         <button
                           type="button"
                           onClick={() => void openEvidence(record.document_id!)}
@@ -472,6 +473,7 @@ export function MedicalRecordsPanel({
                         </div>
                       ))}
                     {item.before_record?.document_id &&
+                      canOpenEvidence(item.before_record.document_id) &&
                       item.before_record.document_id !==
                         item.after_record.document_id && (
                         <button
@@ -484,7 +486,7 @@ export function MedicalRecordsPanel({
                           View previous document
                         </button>
                       )}
-                    {item.after_record?.document_id && (
+                    {item.after_record?.document_id && canOpenEvidence(item.after_record.document_id) && (
                       <button
                         type="button"
                         className="ml-2 text-blue-700"
