@@ -224,7 +224,21 @@ declare
   ends timestamptz:='2027-05-15 11:00+10';
   b bookings;
   certificate uuid;
+  saved_medical member_medicals;
 begin
+  -- A member's own upload stores the operations from the definition.
+  perform set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000003","role":"authenticated","aal":"aal1"}',true);
+  insert into student_documents(id,student_id) values('30000000-0000-0000-0000-000000000001',student);
+  saved_medical:=public.save_member_medical(jsonb_build_object('user_id',student,'type_id','casa-rampc',
+    'expires_on','2035-01-01','document_id','30000000-0000-0000-0000-000000000001',
+    'accepted_operations',array['casa_class1']));
+  assert saved_medical.accepted_operations=array['raaus_pilot','casa_private'], 'Self-service RAMPC saves the pilot operations';
+  saved_medical:=public.save_member_medical(jsonb_build_object('user_id',student,'type_id','raaus-pilot-medical-med001',
+    'expires_on','2035-01-01','document_id','30000000-0000-0000-0000-000000000001'));
+  assert saved_medical.accepted_operations=array['raaus_pilot'], 'MED001 saves only the RAAus pilot operation';
+  assert private.medical_operation_defaults('CASA Class 5')=array['casa_private'], 'New Class 5 uploads default to private CASA only';
+  perform set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000009","role":"authenticated","aal":"aal2"}',true);
+
   update aircraft set registration='VH-JHS',
     required_licence_types=array['CASA Air Transport Pilot Licence (ATPL)'],max_weight=1157 where id=vh;
   insert into licences(student_id,type)

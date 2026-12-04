@@ -5,8 +5,8 @@ update public.training_syllabus_settings
 set medical_types = medical_types || coalesce((
   select jsonb_agg(definition order by definition->>'id')
   from jsonb_array_elements('[
-    {"id":"casa-rampc","name":"CASA RAMPC","validityMode":"expiry_date","isActive":true},
-    {"id":"raaus-pilot-medical-med001","name":"RAAus Pilot Medical (MED001)","validityMode":"expiry_date","isActive":true}
+    {"id":"casa-rampc","name":"CASA RAMPC","validityMode":"expiry_date","isActive":true,"acceptedOperations":["raaus_pilot","casa_private"]},
+    {"id":"raaus-pilot-medical-med001","name":"RAAus Pilot Medical (MED001)","validityMode":"expiry_date","isActive":true,"acceptedOperations":["raaus_pilot"]}
   ]'::jsonb) as d(definition)
   where not exists (
     select 1 from jsonb_array_elements(medical_types) as m(medical)
@@ -14,6 +14,22 @@ set medical_types = medical_types || coalesce((
   )
 ),'[]'::jsonb)
 where jsonb_typeof(medical_types)='array';
+
+create or replace function private.medical_operation_defaults(p_name text) returns text[]
+language sql immutable set search_path=public as $$
+  select case lower(btrim(p_name))
+    when 'casa class 1' then array['raaus_pilot','raaus_instructor','casa_private','casa_class1']
+    when 'casa class 2' then array['raaus_pilot','raaus_instructor','casa_private']
+    when 'casa basic class 2' then array['raaus_pilot','casa_private']
+    when 'casa rampc' then array['raaus_pilot','casa_private']
+    when 'casa class 5' then array['casa_private']
+    when 'raaus instructor medical (med003)' then array['raaus_pilot','raaus_instructor']
+    when 'raaus pilot medical (med001)' then array['raaus_pilot']
+    when 'raaus medical declaration' then array['raaus_pilot']
+    when 'driver licence medical' then array['raaus_pilot']
+    else array[]::text[]
+  end;
+$$;
 
 create or replace function private.assess_licence_medical_for_operation(p_user uuid,p_type text,p_at date,p_through date,p_instructing boolean,p_class2_allowed boolean,p_restricted_casa_types text[]) returns jsonb
 language plpgsql stable set search_path=public,private as $$

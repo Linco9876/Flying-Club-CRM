@@ -43,6 +43,14 @@ export interface MedicalRecord {
   created_at: string;
   updated_at: string;
 }
+const restrictedMedicalOperationsByType: Record<string, MedicalOperation[]> = {
+  'casa-basic-class-2': ['raaus_pilot', 'casa_private'],
+  'casa-class-3': [],
+  'casa-class-5': ['casa_private'],
+  'casa-rampc': ['raaus_pilot', 'casa_private'],
+  'raaus-pilot-medical-med001': ['raaus_pilot'],
+};
+
 export const defaultMedicalOperations = (name: string): MedicalOperation[] => {
   const clean = name.toLowerCase().trim();
   if (clean === "casa class 1")
@@ -56,10 +64,10 @@ export const defaultMedicalOperations = (name: string): MedicalOperation[] => {
     clean === "driver licence medical"
   )
     return ["raaus_pilot"];
-  if (clean === "raaus pilot medical (med001)") return ["raaus_pilot"];
-  if (clean === "casa basic class 2" || clean === "casa rampc")
-    return ["raaus_pilot", "casa_private"];
-  if (clean === "casa class 5") return ["casa_private"];
+  if (clean === "raaus pilot medical (med001)") return restrictedMedicalOperationsByType['raaus-pilot-medical-med001'];
+  if (clean === "casa basic class 2") return restrictedMedicalOperationsByType['casa-basic-class-2'];
+  if (clean === "casa rampc") return restrictedMedicalOperationsByType['casa-rampc'];
+  if (clean === "casa class 5") return restrictedMedicalOperationsByType['casa-class-5'];
   return [];
 };
 export const dateOnly = (value: string | null | undefined) =>
@@ -189,13 +197,15 @@ export const assessMemberMedicals = ({
       needsReview: true,
       operation,
     };
-  const applicable = records.filter(
-    (record) =>
-      ["active", "verified", "legacy"].includes(record.status) &&
-      (operation
-        ? record.accepted_operations.includes(operation)
-        : record.accepted_operations.length > 0),
-  );
+  const applicable = records.filter(record => {
+    if (!["active", "verified", "legacy"].includes(record.status)) return false;
+    const type = record.type_id || '';
+    const defaults = Object.hasOwn(restrictedMedicalOperationsByType, type) ? restrictedMedicalOperationsByType[type] : undefined;
+    const accepted = record.accepted_operations.length > 0
+      ? record.accepted_operations.filter(value => !defaults || defaults.includes(value))
+      : defaults || [];
+    return operation ? accepted.includes(operation) : accepted.length > 0;
+  });
   const assessed = applicable.map((record) => ({
     ...medicalRecordCurrency(record, dateOfBirth, at, warningDays),
     record,
