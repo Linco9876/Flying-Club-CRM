@@ -413,7 +413,7 @@
       min-height: 0;
       overflow: auto;
       overscroll-behavior: contain;
-      scroll-padding-left: 88px;
+      scroll-padding-left: 64px;
     }
 
     .kiosk-calendar-toolbar {
@@ -2637,20 +2637,40 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
 
 .kiosk-booking-summary {
   font-size: clamp(0.625rem, min(0.95vh, 1.1vw), 0.875rem);
-  line-height: 1.2;
+  line-height: 1.125;
 }
 
 .kiosk-booking-time {
   font-weight: 600;
-  white-space: nowrap;
 }
 
-.calendar-month-days .kiosk-booking-time {
-  white-space: normal;
+.kiosk-booking-time span {
+  white-space: nowrap;
 }
 
 .kiosk-booking-name {
   overflow-wrap: anywhere;
+}
+
+.calendar-grid-kiosk .calendar-booking-card {
+  container-type: size;
+  padding-inline: clamp(1px, 0.22vw, 4px);
+  border-width: 1px;
+}
+
+.calendar-grid-kiosk .kiosk-booking-summary {
+  height: 100%;
+  font-size: clamp(8px, min(calc(5px + 5cqi), calc(5px + 14cqb)), 14px);
+}
+
+.calendar-grid-kiosk .kiosk-booking-time {
+  font-size: min(1em, 12px);
+}
+
+.calendar-grid-kiosk .kiosk-booking-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .kiosk-booking-detail {

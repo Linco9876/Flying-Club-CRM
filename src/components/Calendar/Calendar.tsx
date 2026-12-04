@@ -4,6 +4,7 @@ import { offsetDateInputValue, toLocalDateTimeInputValue } from '../../utils/log
 import { AircraftCalendarMenu } from './AircraftCalendarMenu';
 import { AircraftDowntimeDialog, type AircraftDowntimeSelection } from './AircraftDowntimeDialog';
 import { CalendarTimeSlotDialog } from './CalendarTimeSlotDialog';
+import { KioskBookingSummary } from './KioskBookingSummary';
 import { lazyWithRecovery as lazy } from '../../lib/lazyWithRecovery';
 import { useAircraftDowntime } from '../../hooks/useAircraftDowntime';
 import { useCalendarLiveUpdates } from '../../hooks/useCalendarLiveUpdates';
@@ -238,7 +239,8 @@ const PHONE_TIME_COLUMN_WIDTH = 16;
 const PHONE_DAY_HOUR_HEIGHT = 32;
 const KIOSK_SLOT_HEIGHT_SCALE = 0.5;
 const MIN_KIOSK_HOUR_HEIGHT = 32;
-const KIOSK_BOOKING_LABEL_HEIGHT = 44;
+const KIOSK_BOOKING_LABEL_HEIGHT = 34;
+const KIOSK_RESOURCE_MIN_WIDTH = 62;
 
 const CALENDAR_BOOKING_COLOUR_CLASSES = {
   confirmed: 'bg-blue-100/90 border-blue-500 hover:bg-blue-100 text-blue-950',
@@ -652,9 +654,9 @@ export const Calendar: React.FC<CalendarProps> = ({
   const isCompactCalendar = isDesktopFilterDialog && (
     filters.timeSpacing === 'compact' || (filters.timeSpacing === 'auto' && prefersCompactCalendar)
   );
-  const dayResourceWidth = isPhone ? 140 : isCompactCalendar ? (hasTouchPointer ? 116 : 92) : isKioskMode ? 152 : hasTouchPointer ? 144 : 100;
-  const timeColumnWidth = isPhone ? PHONE_TIME_COLUMN_WIDTH : isCompactCalendar ? 56 : isKioskMode ? 88 : 64;
-  const weekResourceColumnWidth = isCompactCalendar ? 80 : isKioskMode ? 144 : 88;
+  const dayResourceWidth = isPhone ? 140 : isKioskMode ? KIOSK_RESOURCE_MIN_WIDTH : isCompactCalendar ? (hasTouchPointer ? 116 : 92) : hasTouchPointer ? 144 : 100;
+  const timeColumnWidth = isPhone ? PHONE_TIME_COLUMN_WIDTH : isCompactCalendar ? 56 : 64;
+  const weekResourceColumnWidth = isKioskMode && !isPhone ? KIOSK_RESOURCE_MIN_WIDTH : isCompactCalendar ? 80 : 88;
   const listPilotFilter = filters.listPilotFilter;
   const setListPilotFilter = (value: React.SetStateAction<typeof listPilotFilter>) => setFilter('listPilotFilter', value);
   const listInstructorFilter = filters.listInstructorFilter;
@@ -1769,7 +1771,7 @@ export const Calendar: React.FC<CalendarProps> = ({
         && new Date(booking.startTime) < new Date(other.endTime)
       );
       return {
-        width: sharesSlot ? '50%' : '100%',
+        width: sharesSlot ? '50%' : '80%',
         justifySelf: booking.hasConflict ? 'end' : 'start',
       };
     }
@@ -1826,12 +1828,14 @@ export const Calendar: React.FC<CalendarProps> = ({
       ? 'calendar-booking-notification-focus'
       : '';
 
-  const renderKioskBookingSummary = (booking: Booking, secondaryResource?: string) => (
-    <div className="kiosk-booking-summary relative z-10">
-      <div className="kiosk-booking-time tabular-nums">{formatBookingTimeRange(booking)}</div>
-      <div className="kiosk-booking-name font-bold">{getHirerName(booking)}</div>
-      {secondaryResource && <div className="kiosk-booking-detail truncate opacity-90">{secondaryResource}</div>}
-    </div>
+  const renderKioskBookingSummary = (booking: Booking, fitHeight = false, secondaryResource?: string) => (
+    <KioskBookingSummary
+      name={getHirerName(booking)}
+      startTime={format(new Date(booking.startTime), 'HH:mm')}
+      endTime={format(new Date(booking.endTime), 'HH:mm')}
+      secondaryResource={secondaryResource}
+      fitHeight={fitHeight}
+    />
   );
 
   const renderBookingContent = (
@@ -1844,7 +1848,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       const secondaryResource = estimatedHeight >= 76 && !booking.hasConflict
         ? resourceType === 'aircraft' ? getInstructorName(booking) : getAircraftName(booking)
         : undefined;
-      return renderKioskBookingSummary(booking, secondaryResource);
+      return renderKioskBookingSummary(booking, true, secondaryResource);
     }
 
     const showSecondaryResource = estimatedHeight >= 64;
