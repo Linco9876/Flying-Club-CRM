@@ -2721,6 +2721,7 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
   font-size: max(8px, 0.8em);
+  line-height: 1.45;
 }
 
 .kiosk-booking-detail[hidden],
@@ -2733,7 +2734,7 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
   font-size: clamp(8px, min(0.8em, calc(4px + 8cqb)), 14px);
 }
 
-@container (min-height: 85px) {
+@container (min-height: 85px) and (min-width: 60px) {
   .calendar-grid-kiosk .kiosk-booking-detail,
   .calendar-grid-kiosk .kiosk-booking-comment {
     -webkit-line-clamp: 2;
