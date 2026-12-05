@@ -6,13 +6,12 @@ interface KioskBookingSummaryProps {
   name: string;
   startTime: string;
   endTime: string;
-  instructor?: string;
-  aircraft?: string;
+  secondaryResource?: string;
   comment?: string;
   fitHeight?: boolean;
 }
 
-export function KioskBookingSummary({ name, startTime, endTime, instructor, aircraft, comment, fitHeight }: KioskBookingSummaryProps) {
+export function KioskBookingSummary({ name, startTime, endTime, secondaryResource, comment, fitHeight }: KioskBookingSummaryProps) {
   const summaryRef = useRef<HTMLDivElement>(null);
   const timeRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLDivElement>(null);
@@ -62,7 +61,7 @@ export function KioskBookingSummary({ name, startTime, endTime, instructor, airc
     observer.observe(summary);
     fitName();
     return () => observer.disconnect();
-  }, [fitHeight, name, startTime, endTime, instructor, aircraft, comment]);
+  }, [fitHeight, name, startTime, endTime, secondaryResource, comment]);
 
   return (
     <div className="kiosk-booking-summary relative z-10" ref={summaryRef}>
@@ -71,8 +70,7 @@ export function KioskBookingSummary({ name, startTime, endTime, instructor, airc
       </div>
       <div className="kiosk-booking-middle">
         <div className="kiosk-booking-name" ref={nameRef} title={name}>{name}</div>
-        {instructor && <div className="kiosk-booking-detail" title={instructor}>{instructor}</div>}
-        {aircraft && <div className="kiosk-booking-detail" title={aircraft}>{aircraft}</div>}
+        {secondaryResource && <div className="kiosk-booking-detail" title={secondaryResource}>{secondaryResource}</div>}
       </div>
       {comment && <div className="kiosk-booking-comment" title={comment}>{comment}</div>}
     </div>

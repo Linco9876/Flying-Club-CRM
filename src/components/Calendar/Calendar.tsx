@@ -240,6 +240,7 @@ const PHONE_DAY_HOUR_HEIGHT = 32;
 const KIOSK_SLOT_HEIGHT_SCALE = 0.5;
 const MIN_KIOSK_HOUR_HEIGHT = 32;
 const KIOSK_BOOKING_LABEL_HEIGHT = 36;
+const KIOSK_BOOKING_DETAILS_HEIGHT = 60;
 const KIOSK_RESOURCE_MIN_WIDTH = 57;
 
 const CALENDAR_BOOKING_COLOUR_CLASSES = {
@@ -1253,9 +1254,11 @@ export const Calendar: React.FC<CalendarProps> = ({
       if (start < firstDay || start >= afterLastDay || !passesCalendarFilters(booking)) return height;
       const duration = (new Date(booking.endTime).getTime() - start.getTime()) / 60_000;
       if (!Number.isFinite(duration) || duration <= 0) return height;
-      // Only stretch the grid when a booking needs the space for its label.
       const slots = Math.max(1, Math.ceil(duration / snapMinutes));
-      return Math.max(height, KIOSK_BOOKING_LABEL_HEIGHT / slots);
+      const hasDetails = booking.instructorId || booking.instructorName || booking.notes?.trim();
+      const labelHeight = hasDetails ? KIOSK_BOOKING_DETAILS_HEIGHT : KIOSK_BOOKING_LABEL_HEIGHT;
+      // Keep the same per-slot limit for very short bookings.
+      return Math.max(height, Math.min(labelHeight / slots, KIOSK_BOOKING_LABEL_HEIGHT));
     }, minimum);
   }, [bookings, calendarSettings?.snap_duration, currentDate, isKioskMode, passesCalendarFilters, viewMode, weekStartsOn]);
 
@@ -1828,13 +1831,12 @@ export const Calendar: React.FC<CalendarProps> = ({
       ? 'calendar-booking-notification-focus'
       : '';
 
-  const renderKioskBookingSummary = (booking: Booking, fitHeight = false) => (
+  const renderKioskBookingSummary = (booking: Booking, resourceType: Resource['type'], fitHeight = false) => (
     <KioskBookingSummary
       name={getHirerName(booking)}
       startTime={format(new Date(booking.startTime), 'HH:mm')}
       endTime={format(new Date(booking.endTime), 'HH:mm')}
-      instructor={getInstructorName(booking)}
-      aircraft={getAircraftName(booking)}
+      secondaryResource={resourceType === 'aircraft' ? getInstructorName(booking) : getAircraftName(booking)}
       comment={canSeePrivateBookingDetails(booking) ? booking.notes?.trim() : undefined}
       fitHeight={fitHeight}
     />
@@ -1842,10 +1844,10 @@ export const Calendar: React.FC<CalendarProps> = ({
 
   const renderBookingContent = (
     booking: Booking,
-    resourceType: 'aircraft' | 'instructor',
+    resourceType: Resource['type'],
     density: BookingCardDensity
   ) => {
-    if (isKioskMode) return renderKioskBookingSummary(booking, true);
+    if (isKioskMode) return renderKioskBookingSummary(booking, resourceType, true);
 
     const estimatedHeight = getBookingCardEstimatedHeight(booking);
     const showSecondaryResource = estimatedHeight >= 64;
