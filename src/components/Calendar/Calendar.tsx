@@ -1828,12 +1828,14 @@ export const Calendar: React.FC<CalendarProps> = ({
       ? 'calendar-booking-notification-focus'
       : '';
 
-  const renderKioskBookingSummary = (booking: Booking, fitHeight = false, secondaryResource?: string) => (
+  const renderKioskBookingSummary = (booking: Booking, fitHeight = false) => (
     <KioskBookingSummary
       name={getHirerName(booking)}
       startTime={format(new Date(booking.startTime), 'HH:mm')}
       endTime={format(new Date(booking.endTime), 'HH:mm')}
-      secondaryResource={secondaryResource}
+      instructor={getInstructorName(booking)}
+      aircraft={getAircraftName(booking)}
+      comment={canSeePrivateBookingDetails(booking) ? booking.notes?.trim() : undefined}
       fitHeight={fitHeight}
     />
   );
@@ -1843,14 +1845,9 @@ export const Calendar: React.FC<CalendarProps> = ({
     resourceType: 'aircraft' | 'instructor',
     density: BookingCardDensity
   ) => {
-    const estimatedHeight = getBookingCardEstimatedHeight(booking);
-    if (isKioskMode) {
-      const secondaryResource = estimatedHeight >= 76 && !booking.hasConflict
-        ? resourceType === 'aircraft' ? getInstructorName(booking) : getAircraftName(booking)
-        : undefined;
-      return renderKioskBookingSummary(booking, true, secondaryResource);
-    }
+    if (isKioskMode) return renderKioskBookingSummary(booking, true);
 
+    const estimatedHeight = getBookingCardEstimatedHeight(booking);
     const showSecondaryResource = estimatedHeight >= 64;
     const showNotes = estimatedHeight >= 88;
     const notes = showNotes && canSeePrivateBookingDetails(booking)

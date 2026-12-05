@@ -2647,6 +2647,7 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
   font-size: clamp(0.6875rem, min(1.35vh, 1.4vw), 1.125rem);
   font-weight: 400;
   line-height: 1.15;
+  text-align: center;
   text-shadow: none;
 }
 
@@ -2656,6 +2657,16 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
 
 .kiosk-booking-time span {
   white-space: nowrap;
+}
+
+.kiosk-booking-time span:first-child::after {
+  content: '\2013';
+}
+
+@container (max-width: 25px) {
+  .calendar-grid-kiosk .kiosk-booking-time span:first-child::after {
+    content: none;
+  }
 }
 
 .kiosk-booking-name {
@@ -2669,8 +2680,26 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
 }
 
 .calendar-grid-kiosk .kiosk-booking-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
   height: 100%;
   font-size: clamp(8px, min(calc(8px + 9cqi), calc(7px + 30cqb)), 18px);
+}
+
+.calendar-grid-kiosk .kiosk-booking-time {
+  align-self: start;
+  font-size: clamp(8px, min(0.72em, calc(4px + 6cqb)), 13px);
+}
+
+.kiosk-booking-middle {
+  min-width: 0;
+  grid-row: 2;
+}
+
+.calendar-grid-kiosk .kiosk-booking-comment {
+  grid-row: 3;
+  align-self: end;
 }
 
 .kiosk-aircraft-model {
@@ -2684,8 +2713,31 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
   overflow: hidden;
 }
 
-.kiosk-booking-detail {
-  font-size: 0.8em;
+.kiosk-booking-detail,
+.kiosk-booking-comment {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  font-size: max(8px, 0.8em);
+}
+
+.kiosk-booking-detail[hidden],
+.kiosk-booking-comment[hidden] {
+  display: none;
+}
+
+.calendar-grid-kiosk .kiosk-booking-detail,
+.calendar-grid-kiosk .kiosk-booking-comment {
+  font-size: clamp(8px, min(0.8em, calc(4px + 8cqb)), 14px);
+}
+
+@container (min-height: 85px) {
+  .calendar-grid-kiosk .kiosk-booking-detail,
+  .calendar-grid-kiosk .kiosk-booking-comment {
+    -webkit-line-clamp: 2;
+  }
 }
 
 /* Keep the status colours legible behind black booking text at night. */
