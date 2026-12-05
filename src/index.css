@@ -2642,12 +2642,16 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
 }
 
 .kiosk-booking-summary {
-  font-size: clamp(0.6875rem, min(1.05vh, 1.2vw), 1rem);
-  line-height: 1.125;
+  color: #000;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: clamp(0.6875rem, min(1.35vh, 1.4vw), 1.125rem);
+  font-weight: 400;
+  line-height: 1.15;
+  text-shadow: none;
 }
 
 .kiosk-booking-time {
-  font-weight: 600;
+  font-size: clamp(8px, 0.72em, 13px);
 }
 
 .kiosk-booking-time span {
@@ -2666,11 +2670,7 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
 
 .calendar-grid-kiosk .kiosk-booking-summary {
   height: 100%;
-  font-size: clamp(8px, min(calc(6px + 5.4cqi), calc(6px + 16cqb)), 16px);
-}
-
-.calendar-grid-kiosk .kiosk-booking-time {
-  font-size: min(1em, 13px);
+  font-size: clamp(8px, min(calc(8px + 9cqi), calc(7px + 30cqb)), 18px);
 }
 
 .kiosk-aircraft-model {
@@ -2685,7 +2685,24 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
 }
 
 .kiosk-booking-detail {
-  font-size: 0.875em;
+  font-size: 0.8em;
+}
+
+/* Keep the status colours legible behind black booking text at night. */
+html[data-portal-theme='dark'] .kiosk-app-surface[data-kiosk-theme='dark'] .bg-blue-100\/90:has(> .kiosk-booking-summary) {
+  background-color: theme('colors.blue.100') !important;
+}
+html[data-portal-theme='dark'] .kiosk-app-surface[data-kiosk-theme='dark'] .bg-emerald-100\/90:has(> .kiosk-booking-summary) {
+  background-color: theme('colors.emerald.100') !important;
+}
+html[data-portal-theme='dark'] .kiosk-app-surface[data-kiosk-theme='dark'] .bg-amber-100\/90:has(> .kiosk-booking-summary) {
+  background-color: theme('colors.amber.100') !important;
+}
+html[data-portal-theme='dark'] .kiosk-app-surface[data-kiosk-theme='dark'] .bg-red-100\/90:has(> .kiosk-booking-summary) {
+  background-color: theme('colors.red.100') !important;
+}
+html[data-portal-theme='dark'] .kiosk-app-surface[data-kiosk-theme='dark'] .bg-gray-100\/90:has(> .kiosk-booking-summary) {
+  background-color: theme('colors.gray.100') !important;
 }
 
 .calendar-grid-kiosk .calendar-resize-handle {
