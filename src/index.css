@@ -237,12 +237,6 @@
     backface-visibility: hidden;
   }
 
-  /* The kiosk scrolls inside its grid. A root gutter would resize it on mouse-down. */
-  html.calendar-booking-interaction-active:not(:has(.kiosk-app-surface)),
-  body.calendar-booking-interaction-active {
-    scrollbar-gutter: stable;
-  }
-
   .app-tab-scroller {
     margin-bottom: 1rem;
     overflow-x: auto;
