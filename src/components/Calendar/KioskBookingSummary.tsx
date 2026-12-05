@@ -54,8 +54,8 @@ export function KioskBookingSummary({ name, startTime, endTime, secondaryResourc
       <div className="kiosk-booking-time tabular-nums" ref={timeRef}>
         <span>{startTime}–</span><wbr /><span>{endTime}</span>
       </div>
-      <div className="kiosk-booking-name font-bold" ref={nameRef} title={name}>{name}</div>
-      {secondaryResource && <div className="kiosk-booking-detail truncate opacity-90">{secondaryResource}</div>}
+      <div className="kiosk-booking-name" ref={nameRef} title={name}>{name}</div>
+      {secondaryResource && <div className="kiosk-booking-detail truncate">{secondaryResource}</div>}
     </div>
   );
 }
