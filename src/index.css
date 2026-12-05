@@ -2643,9 +2643,7 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
 
 .kiosk-booking-summary {
   color: #000;
-  font-family: Arial, Helvetica, sans-serif;
   font-size: clamp(0.6875rem, min(1.35vh, 1.4vw), 1.125rem);
-  font-weight: 400;
   line-height: 1.15;
   text-align: center;
   text-shadow: none;
@@ -2653,6 +2651,7 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
 
 .kiosk-booking-time {
   font-size: clamp(8px, 0.72em, 13px);
+  font-weight: 600;
 }
 
 .kiosk-booking-time span {
@@ -2670,6 +2669,7 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
 }
 
 .kiosk-booking-name {
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 
