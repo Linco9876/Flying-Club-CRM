@@ -324,6 +324,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   onRefresh,
   isKioskMode = false,
 }) => {
+  const refreshCalendarBookings = useCallback(() => onRefresh?.({ silent: true }), [onRefresh]);
   const [isPhone, setIsPhone] = useState(() => window.matchMedia('(max-width: 767px)').matches);
   useEffect(() => {
     const media = window.matchMedia('(max-width: 767px)');
@@ -619,7 +620,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     viewMode === 'list' ? undefined : user?.id, downtimeRangeStart.toISOString(), downtimeRangeEnd.toISOString(),
   );
   useCalendarLiveUpdates(user?.id, {
-    bookings: () => onRefresh?.({ silent: true }),
+    bookings: refreshCalendarBookings,
     availability: refetchAvailability,
     downtime: refreshAircraftDowntime,
     fleet: refetchAircraft,
@@ -1011,11 +1012,9 @@ export const Calendar: React.FC<CalendarProps> = ({
     if (!isInteractingWithBooking) return;
 
     document.documentElement.classList.add('calendar-booking-interaction-active');
-    document.body.classList.add('calendar-booking-interaction-active');
 
     return () => {
       document.documentElement.classList.remove('calendar-booking-interaction-active');
-      document.body.classList.remove('calendar-booking-interaction-active');
     };
   }, [isInteractingWithBooking]);
 
@@ -1638,12 +1637,6 @@ export const Calendar: React.FC<CalendarProps> = ({
     return canSeePrivateBookingDetails(booking) ? booking.notes || 'Booking' : 'Booking';
   };
 
-  const refreshCalendarData = useCallback(() => {
-    if (onRefresh) {
-      void onRefresh();
-    }
-  }, [onRefresh]);
-
   const openBookingActionMenu = useCallback((booking: Booking, position: { x: number; y: number }) => {
     const x = Math.min(position.x || window.innerWidth - 20, window.innerWidth - 20);
     const y = Math.min(position.y || 160, window.innerHeight - 20);
@@ -1669,12 +1662,12 @@ export const Calendar: React.FC<CalendarProps> = ({
     const existingLog = await findFlightLogForBooking(booking.id);
     if (existingLog.error) {
       toast.error('The CRM could not confirm whether this booking is already logged. Refresh the calendar and try again.');
-      await Promise.resolve(onRefresh?.());
+      await refreshCalendarBookings();
       return;
     }
     if (existingLog.data) {
       toast.error(FLIGHT_LOG_ALREADY_EXISTS_MESSAGE);
-      await Promise.resolve(onRefresh?.());
+      await refreshCalendarBookings();
       return;
     }
 
@@ -1732,7 +1725,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     }
 
     toast.success('Ground session log deleted');
-    refreshCalendarData();
+    void refreshCalendarBookings();
   };
 
   const truncateNotes = (notes?: string, maxLength = 84) => {
@@ -3279,7 +3272,7 @@ export const Calendar: React.FC<CalendarProps> = ({
         start_time: groundTime(updates.startTime || booking.startTime),
         [flight ? 'flight_instructor_id' : 'ground_instructor_id']: updates.instructorId,
         aircraft_id: flight ? updates.aircraftId : undefined,
-      }).then(refreshCalendarData).catch(e => toast.error(e.message || 'Could not move the interview.'));
+      }).then(refreshCalendarBookings).catch(e => toast.error(e.message || 'Could not move the interview.'));
       return;
     }
 
@@ -3318,7 +3311,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           return next;
         });
       });
-  }, [onUpdateBooking, refreshCalendarData]);
+  }, [onUpdateBooking, refreshCalendarBookings]);
 
   const handleBookingDrop = useCallback(() => {
     const booking = draggedBooking || resizingBooking?.booking;
@@ -6191,7 +6184,7 @@ export const Calendar: React.FC<CalendarProps> = ({
 
   const handleCalendarRefresh = async () => {
     await Promise.all([
-      onRefresh?.({ silent: true }),
+      refreshCalendarBookings(),
       refetchAvailability(),
       refreshAircraftDowntime(),
       refetchAircraft(),
@@ -6418,7 +6411,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       {renderFloatingResourceHeader()}
       {bookingsError && (
         <p role="alert" className="bg-amber-50 px-4 py-2 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
-          Latest bookings could not be loaded. <button type="button" className="font-semibold underline" onClick={() => void onRefresh?.()}>Retry</button>
+          Latest bookings could not be loaded. <button type="button" className="font-semibold underline" onClick={() => void refreshCalendarBookings()}>Retry</button>
         </p>
       )}
       {viewMode !== 'list' && aircraftDowntimeError && (
@@ -6513,7 +6506,6 @@ export const Calendar: React.FC<CalendarProps> = ({
                   bookingMenuOpenTokenRef.current += 1;
                   setActionMenuBooking(null);
                   setBookingMenuLoading(null);
-                  await Promise.resolve(onRefresh?.());
                 } catch (error) {
                   toast.error(error instanceof Error
                     ? error.message
@@ -6530,7 +6522,6 @@ export const Calendar: React.FC<CalendarProps> = ({
                   bookingMenuOpenTokenRef.current += 1;
                   setActionMenuBooking(null);
                   setBookingMenuLoading(null);
-                  await Promise.resolve(onRefresh?.());
                 } catch (error) {
                   toast.error(error instanceof Error
                     ? error.message
@@ -6547,7 +6538,6 @@ export const Calendar: React.FC<CalendarProps> = ({
                   bookingMenuOpenTokenRef.current += 1;
                   setActionMenuBooking(null);
                   setBookingMenuLoading(null);
-                  await Promise.resolve(onRefresh?.());
                 } catch (error) {
                   toast.error(error instanceof Error
                     ? error.message
@@ -6679,7 +6669,6 @@ export const Calendar: React.FC<CalendarProps> = ({
                 await acknowledgeManualSupervision(supervisionActionBooking);
                 toast.success('Supervision assignment acknowledged');
                 setSupervisionActionBooking(null);
-                await Promise.resolve(onRefresh?.());
               } catch (error) {
                 toast.error(error instanceof Error
                   ? error.message
@@ -6694,7 +6683,6 @@ export const Calendar: React.FC<CalendarProps> = ({
                 const result = await assignManualSupervision(supervisionActionBooking, supervisorId, availabilityReason);
                 toast.success(`${result.supervisingInstructorName} has been allocated and notified`);
                 setSupervisionActionBooking(null);
-                await Promise.resolve(onRefresh?.());
               } catch (error) {
                 toast.error(error instanceof Error
                   ? error.message
@@ -6723,7 +6711,6 @@ export const Calendar: React.FC<CalendarProps> = ({
               toast.success(`${result.supervisingInstructorName} has been allocated and notified`);
               setPendingSupervisionReassignment(null);
               setDraggedSupervisionBooking(null);
-              await Promise.resolve(onRefresh?.());
             } catch (error) {
               toast.error(error instanceof Error
                 ? error.message
@@ -6747,7 +6734,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           onClose={() => setGuestPromotionBooking(null)}
           onComplete={async (memberId) => {
             setGuestPromotionBooking(null);
-            await Promise.resolve(onRefresh?.());
+            await refreshCalendarBookings();
             navigate(`/students/${memberId}`);
           }}
         />
@@ -6765,7 +6752,7 @@ export const Calendar: React.FC<CalendarProps> = ({
             mode={flightLogMode}
             flightLogId={getBookingFlightLogId(flightLogBooking)}
             onApproveBooking={onApproveBooking}
-            onSaved={() => Promise.resolve(onRefresh?.())}
+            onSaved={refreshCalendarBookings}
             onClose={() => {
               setShowFlightLogModal(false);
               setFlightLogBooking(null);
@@ -6794,7 +6781,7 @@ export const Calendar: React.FC<CalendarProps> = ({
             onSuccess={() => {
               setShowGroundSessionLogModal(false);
               setFlightLogBooking(null);
-              void Promise.resolve(onRefresh?.());
+              void refreshCalendarBookings();
             }}
           />
         </Suspense>
@@ -6804,7 +6791,7 @@ export const Calendar: React.FC<CalendarProps> = ({
         <ScholarshipCalendarEditor bookingId={scholarshipEdit?.bookingId || cancellationBooking!.id}
           cancel={scholarshipEdit?.cancel ?? true}
           onClose={() => { setScholarshipEdit(null); setCancellationBooking(null); }}
-          onSaved={() => { setScholarshipEdit(null); setCancellationBooking(null); refreshCalendarData(); }} />
+          onSaved={() => { setScholarshipEdit(null); setCancellationBooking(null); void refreshCalendarBookings(); }} />
       )}
       {cancellationBooking && cancellationBooking.paymentType !== 'Scholarship' && onDeleteBooking && (
         <BookingCancellationModal
