@@ -248,6 +248,8 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   const isPrepaidSelectedFlightType = isPrepaidFlightType(selectedFlightType?.name);
   const isPaymentForced = isVoucherBooking || isPrepaidSelectedFlightType || (!isFree && !!selectedFlightType?.forcedPaymentMethodId);
   const isAdmin = currentUser?.role === 'admin' || currentUser?.roles?.includes('admin');
+  // Each segment needs at least one tenth of an hour at the form's precision.
+  const canSplitFlightTime = isDualFlight && !isPrivateFlight && roundFlightDecimal(Number(formData.flight_duration)) >= 0.2;
   const flightTimeAllocationLabel = getFlightTimeAllocationLabel({
     dualTime: formData.dual_time,
     soloTime: formData.solo_time,
@@ -1460,12 +1462,12 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             )}
 
             {/* Student flight-time allocation */}
-            {!isPrivateFlight && <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2.5 dark:border-blue-900 dark:bg-blue-950/40">
+            {canSplitFlightTime && <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2.5 dark:border-blue-900 dark:bg-blue-950/40">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <h3 className="text-sm font-semibold text-blue-950 dark:text-blue-100">Dual / solo split</h3>
                   <p className="text-xs leading-4 text-blue-800 dark:text-blue-200">
-                    {isDualFlight ? 'Changing either value updates the other.' : 'Full flight recorded as solo/PIC.'}
+                    Changing either value updates the other.
                   </p>
                 </div>
                 <span className="inline-flex shrink-0 rounded-full border border-blue-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-blue-800">
@@ -1485,7 +1487,6 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                     value={formData.dual_time}
                     onChange={(event) => handleAllocatedTimeChange('dualTime', event.target.value)}
                     className={fieldClass}
-                    disabled={!isDualFlight}
                   />
                 </div>
                 <div>
@@ -1500,7 +1501,6 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                     value={formData.solo_time}
                     onChange={(event) => handleAllocatedTimeChange('soloTime', event.target.value)}
                     className={fieldClass}
-                    disabled={!isDualFlight}
                   />
                 </div>
               </div>
