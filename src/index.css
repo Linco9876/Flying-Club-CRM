@@ -237,7 +237,8 @@
     backface-visibility: hidden;
   }
 
-  html.calendar-booking-interaction-active,
+  /* The kiosk scrolls inside its grid. A root gutter would resize it on mouse-down. */
+  html.calendar-booking-interaction-active:not(:has(.kiosk-app-surface)),
   body.calendar-booking-interaction-active {
     scrollbar-gutter: stable;
   }
@@ -370,7 +371,7 @@
 
     .kiosk-app-surface {
       --kiosk-footer-height: 3rem;
-      --kiosk-label-size: clamp(0.75rem, min(1.14vh, 1.05vw), 1.5rem);
+      --kiosk-label-size: clamp(0.8125rem, min(1.25vh, 1.12vw), 1.625rem);
       display: flex;
       flex-direction: column;
     }
@@ -643,6 +644,11 @@
       grid-template-rows: 2rem 1rem auto;
       align-content: center;
       row-gap: 2px;
+    }
+
+    .calendar-day-resource-heading.kiosk-day-aircraft-heading {
+      grid-template-rows: auto 1rem auto;
+      padding-inline: 0.1875rem;
     }
 
     .calendar-day-resource-date,
@@ -2636,7 +2642,7 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
 }
 
 .kiosk-booking-summary {
-  font-size: clamp(0.625rem, min(0.95vh, 1.1vw), 0.875rem);
+  font-size: clamp(0.6875rem, min(1.05vh, 1.2vw), 1rem);
   line-height: 1.125;
 }
 
@@ -2660,11 +2666,16 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
 
 .calendar-grid-kiosk .kiosk-booking-summary {
   height: 100%;
-  font-size: clamp(8px, min(calc(5px + 5cqi), calc(5px + 14cqb)), 14px);
+  font-size: clamp(8px, min(calc(6px + 5.4cqi), calc(6px + 16cqb)), 16px);
 }
 
 .calendar-grid-kiosk .kiosk-booking-time {
-  font-size: min(1em, 12px);
+  font-size: min(1em, 13px);
+}
+
+.kiosk-aircraft-model {
+  font-size: clamp(0.5625rem, calc(var(--kiosk-label-size, 0.75rem) * 0.8), 1.125rem);
+  overflow-wrap: anywhere;
 }
 
 .calendar-grid-kiosk .kiosk-booking-name {

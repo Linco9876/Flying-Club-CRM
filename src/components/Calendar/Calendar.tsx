@@ -239,8 +239,8 @@ const PHONE_TIME_COLUMN_WIDTH = 16;
 const PHONE_DAY_HOUR_HEIGHT = 32;
 const KIOSK_SLOT_HEIGHT_SCALE = 0.5;
 const MIN_KIOSK_HOUR_HEIGHT = 32;
-const KIOSK_BOOKING_LABEL_HEIGHT = 34;
-const KIOSK_RESOURCE_MIN_WIDTH = 58;
+const KIOSK_BOOKING_LABEL_HEIGHT = 36;
+const KIOSK_RESOURCE_MIN_WIDTH = 57;
 
 const CALENDAR_BOOKING_COLOUR_CLASSES = {
   confirmed: 'bg-blue-100/90 border-blue-500 hover:bg-blue-100 text-blue-950',
@@ -4219,26 +4219,40 @@ export const Calendar: React.FC<CalendarProps> = ({
     );
   };
 
+  const renderAircraftHeading = (id: string, registration: string, makeModel?: string) => {
+    if (!isKioskMode) return <AircraftCalendarMenu aircraftId={id} registration={registration} />;
+
+    return (
+      <span className="kiosk-aircraft-heading flex w-full min-w-0 flex-col leading-tight">
+        <span className="calendar-resource-title break-words text-xs font-semibold text-gray-900 dark:text-white">{registration}</span>
+        {makeModel && <span className="kiosk-aircraft-model text-gray-600 dark:text-gray-300">{makeModel}</span>}
+      </span>
+    );
+  };
+
   const renderDayResourceHeading = (resource: Resource, progress?: number) => {
     const floating = progress !== undefined;
     const compactness = progress ?? 0;
     const status = resource.status === 'serviceable' ? undefined : resource.status;
-    const name = resource.type === 'aircraft' && !isKioskMode
-      ? <AircraftCalendarMenu aircraftId={resource.id} registration={resource.name} />
+    const kioskAircraft = isKioskMode && resource.type === 'aircraft';
+    const name = resource.type === 'aircraft'
+      ? renderAircraftHeading(resource.id, resource.name, resource.subtitle)
       : <span title={resource.name} className="calendar-resource-title min-w-0 whitespace-normal break-words text-xs font-semibold text-gray-900 dark:text-white">{resource.name}</span>;
 
     return (
       <div
         key={resource.id}
-        className={`calendar-day-resource-heading flex min-w-0 md:grid flex-col justify-center border-r border-gray-200 bg-gray-50 text-center dark:border-[#363b45] dark:bg-[#171a21] ${floating ? '' : 'min-h-11 p-0.5 md:h-[88px] md:p-2'}`}
+        className={`calendar-day-resource-heading flex min-w-0 md:grid flex-col justify-center border-r border-gray-200 bg-gray-50 text-center dark:border-[#363b45] dark:bg-[#171a21] ${kioskAircraft ? 'kiosk-day-aircraft-heading' : ''} ${floating ? '' : 'min-h-11 p-0.5 md:h-[88px] md:p-2'}`}
         style={floating ? { padding: 8 - compactness * 4 } : undefined}
       >
         <div className="calendar-day-resource-name flex min-w-0 items-center justify-center gap-1"
           style={floating && isPhone ? { marginBottom: 4 - compactness * 2 } : undefined}>
-          <span className="shrink-0 text-gray-600 dark:text-gray-300"
-            style={floating ? { transform: `scale(${1 - compactness * 0.12})` } : undefined}>
-            {resource.icon}
-          </span>
+          {!kioskAircraft && (
+            <span className="shrink-0 text-gray-600 dark:text-gray-300"
+              style={floating ? { transform: `scale(${1 - compactness * 0.12})` } : undefined}>
+              {resource.icon}
+            </span>
+          )}
           {name}
           {floating && status && <span className="h-2 w-2 shrink-0 rounded-full bg-red-500" style={{ opacity: compactness }} />}
         </div>
@@ -4410,8 +4424,8 @@ export const Calendar: React.FC<CalendarProps> = ({
                       style={{ gridColumn: firstColumn + resourceColumnOffset, gridRow: 2 }}
                     >
                       <span className="flex w-full min-w-0 flex-col items-center justify-center gap-0.5">
-                        <Plane className="h-3.5 w-3.5 shrink-0" />
-                        {!isKioskMode ? <AircraftCalendarMenu aircraftId={selectedAircraft.id} registration={selectedAircraft.registration} /> : <span className="calendar-resource-title min-w-0 whitespace-normal break-words text-xs font-semibold text-gray-900 dark:text-white">{selectedAircraft.registration}</span>}
+                        {!isKioskMode && <Plane className="h-3.5 w-3.5 shrink-0" />}
+                        {renderAircraftHeading(selectedAircraft.id, selectedAircraft.registration, [selectedAircraft.make, selectedAircraft.model].filter(Boolean).join(' '))}
                         {selectedAircraft.status && selectedAircraft.status !== 'serviceable' && (
                           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500" />
                         )}
@@ -4958,10 +4972,8 @@ export const Calendar: React.FC<CalendarProps> = ({
                         }}
                       >
                         <div className="flex min-w-0 flex-col items-center justify-center gap-0.5 mb-1">
-                          <Plane className="h-3.5 w-3.5 flex-shrink-0" />
-                          {!isKioskMode ? <AircraftCalendarMenu aircraftId={selectedAircraft.id} registration={selectedAircraft.registration} /> : <span className="calendar-resource-title min-w-0 whitespace-normal break-words text-xs font-semibold text-gray-900">
-                            {selectedAircraft.registration}
-                          </span>}
+                          {!isKioskMode && <Plane className="h-3.5 w-3.5 flex-shrink-0" />}
+                          {renderAircraftHeading(selectedAircraft.id, selectedAircraft.registration, [selectedAircraft.make, selectedAircraft.model].filter(Boolean).join(' '))}
                         </div>
                         <div
                           className={`text-[10px] font-medium ${
