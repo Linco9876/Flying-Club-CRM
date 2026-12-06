@@ -182,6 +182,16 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
     return () => window.removeEventListener('resize', place);
   }, [position, menuVisible, booking.status, isFlightLogged, assigningSupervisor]);
 
+  const editBookingAction = canEdit && !isFlightLogged && (
+    <button
+      onClick={() => handleAction(onEdit)}
+      className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center space-x-2 transition-colors"
+    >
+      <Edit className="h-4 w-4" />
+      <span>Edit Booking</span>
+    </button>
+  );
+
   const menuContent = (
     <>
       {canSeeSupervision && booking.isGuestBooking && onConvertGuestToMember && (
@@ -195,13 +205,16 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
       )}
       {isCancelledBooking ? (
         onRestore ? (
-          <button
-            onClick={() => handleAction(onRestore)}
-            className="w-full px-4 py-2 text-left text-sm text-green-700 hover:bg-green-50 flex items-center space-x-2 transition-colors"
-          >
-            <RotateCcw className="h-4 w-4" />
-            <span>Reinstate Booking</span>
-          </button>
+          <>
+            {booking.status === 'cancelled' && booking.paymentType !== 'Scholarship' && editBookingAction}
+            <button
+              onClick={() => handleAction(onRestore)}
+              className="w-full px-4 py-2 text-left text-sm text-green-700 hover:bg-green-50 flex items-center space-x-2 transition-colors"
+            >
+              <RotateCcw className="h-4 w-4" />
+              <span>Reinstate Booking</span>
+            </button>
+          </>
         ) : (
           <div className="px-4 py-2 text-sm text-gray-500">
             This booking is cancelled.
@@ -231,15 +244,7 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
         </section>
       )}
 
-      {canEdit && !isFlightLogged && (
-        <button
-          onClick={() => handleAction(onEdit)}
-          className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 flex items-center space-x-2 transition-colors"
-        >
-          <Edit className="h-4 w-4" />
-          <span>Edit Booking</span>
-        </button>
-      )}
+      {editBookingAction}
 
       {allowAddToCalendar && !isGroundSession && !hasFlightCommenced && (
         <button
