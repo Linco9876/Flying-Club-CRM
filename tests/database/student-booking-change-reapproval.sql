@@ -51,6 +51,22 @@ begin
   perform set_config('request.jwt.claims',jsonb_build_object('sub',student,'role','authenticated','aal','aal1')::text,true);
   update change_fixture set instructor_id=(select id from public.users where role in ('instructor','senior_instructor') and id<>(select instructor_id from change_fixture) limit 1);
   if (select status from change_fixture)<>'pending_approval' then raise exception 'Instructor change not pending'; end if;
+  update change_fixture set status='cancelled',deleted_at=now();
+  failed:=false;
+  begin
+    update change_fixture set status='confirmed',deleted_at=null,instructor_id=null;
+  exception when raise_exception then
+    if sqlerrm not like 'Ask your instructor%' then raise; end if;
+    failed:=true;
+  end;
+  if not failed then raise exception 'Student removed instructor while reinstating'; end if;
+  perform set_config('request.jwt.claims','{"sub":"f0b05234-4be9-4791-86be-25a288fb54c3","role":"authenticated","aal":"aal2"}',true);
+  update change_fixture set status='confirmed',deleted_at=null,end_time=end_time+interval '15 minutes';
+  if (select status from change_fixture)<>'confirmed' then raise exception 'Staff reinstatement wrongly pending'; end if;
+  update change_fixture set status='cancelled',deleted_at=now();
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',student,'role','authenticated','aal','aal1')::text,true);
+  update change_fixture set status='confirmed',deleted_at=null,end_time=end_time+interval '15 minutes';
+  if (select status from change_fixture)<>'pending_approval' then raise exception 'Edited reinstatement not pending'; end if;
 end $$;
 
 -- Mirror the tested result into the isolated real row for the notification RPC.
@@ -58,7 +74,8 @@ set local session_replication_role=replica;
 update public.bookings b set status=f.status,start_time=f.start_time,end_time=f.end_time,instructor_id=f.instructor_id
 from change_fixture f where b.id=f.id;
 set local session_replication_role=origin;
-update notification_fixture n set status=f.status,start_time=f.start_time,end_time=f.end_time,instructor_id=f.instructor_id
+update notification_fixture set status='cancelled',deleted_at=now();
+update notification_fixture n set status=f.status,deleted_at=f.deleted_at,start_time=f.start_time,end_time=f.end_time,instructor_id=f.instructor_id
 from change_fixture f where n.id=f.id;
 do $$
 declare b public.bookings%rowtype; c public.bookings%rowtype; n integer;
@@ -82,5 +99,5 @@ begin
     if sqlerrm not like '%conflicts with an existing%' then raise; end if;
   end;
 end $$;
-select 'PASS: date/time/instructor changes, notes, staff approval, self-approval prevention, notification and reserved slot' as result;
+select 'PASS: date/time/instructor changes, notes, edited reinstatement, staff approval, self-approval prevention, notification and reserved slot' as result;
 rollback;

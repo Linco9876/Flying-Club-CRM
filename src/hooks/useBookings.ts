@@ -1166,7 +1166,13 @@ export const useBookings = (enabled = true, {
           instructorName: restored.instructorId === booking.instructorId ? booking.instructorName : undefined,
         }));
         requestBookingCalendarRefresh({ bookingId: id, reason: 'booking-restored' });
-        toast.success(restored.hasConflict ? 'Booking reinstated on the waiting list' : 'Booking reinstated');
+        if (restored.hasConflict) {
+          toast.success('Booking reinstated on the waiting list');
+        } else if (restored.status === 'pending_approval') {
+          toast.success('Booking reinstated and awaiting instructor approval');
+        } else {
+          toast.success('Booking reinstated');
+        }
         return;
       }
 
