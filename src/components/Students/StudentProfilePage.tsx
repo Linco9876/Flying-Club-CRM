@@ -1829,6 +1829,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     );
   }
 
+  const mobilePhone = student.mobilePhone?.trim();
+  const contactPhone = mobilePhone || student.phone?.trim();
   const totalDualTime = studentTrainingRecords.reduce((sum, record) => sum + record.dualTimeMin, 0);
   const totalSoloTime = studentTrainingRecords.reduce((sum, record) => sum + record.soloTimeMin, 0);
   const totalFlightTime = totalDualTime + totalSoloTime;
@@ -2202,12 +2204,12 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                   </div>
                 </div>
 
-                {student.phone && (
+                {contactPhone && (
                   <div>
-                    <label className="block text-xs font-medium text-gray-500 uppercase tracking-wide">Phone</label>
+                    <label className="block text-xs font-medium text-gray-500 uppercase tracking-wide">{mobilePhone ? 'Mobile' : 'Phone'}</label>
                     <div className="flex items-center space-x-2">
                       <Phone className="h-3 w-3 text-gray-400" />
-                      <p className="text-sm text-gray-900">{student.phone}</p>
+                      <p className="text-sm text-gray-900">{contactPhone}</p>
                     </div>
                   </div>
                 )}
