@@ -63,6 +63,8 @@ export interface BookingCancellationInput {
   recurringScope?: RecurringBookingEditScope;
 }
 
+type BookingUpdate = Partial<Omit<Booking, 'id' | 'flightLog'>>;
+
 export const useBookings = (enabled = true, {
   includeCalendarNames = false,
   listenForTableChanges = true,
@@ -972,13 +974,16 @@ export const useBookings = (enabled = true, {
     }
   };
 
-  const updateBooking = async (id: string, bookingData: Partial<Omit<Booking, 'id' | 'flightLog'>>, silent = false) => {
+  const updateBooking = async (id: string, bookingData: BookingUpdate, silent = false, { reinstate = false } = {}) => {
     try {
       const updateData: any = {};
       if (bookingData.medicalOperation !== undefined) updateData.medical_operation = bookingData.medicalOperation || null;
       if (bookingData.privateAircraftType !== undefined) updateData.private_aircraft_type = bookingData.privateAircraftType.trim() || null;
       if (bookingData.privateAircraftRegistration !== undefined) updateData.private_aircraft_registration = normaliseAircraftRegistration(bookingData.privateAircraftRegistration) || null;
       const currentBooking = bookings.find(b => b.id === id);
+      if (reinstate && (!currentBooking || currentBooking.status !== 'cancelled')) {
+        throw new Error('This booking is no longer cancelled. Refresh the calendar and try again.');
+      }
       if (bookingData.medicalOperation === undefined && currentBooking?.medicalOperation
         && ((bookingData.aircraftId !== undefined && bookingData.aircraftId !== currentBooking.aircraftId)
           || (bookingData.privateAircraftRegistration !== undefined && bookingData.privateAircraftRegistration !== currentBooking.privateAircraftRegistration))) {
@@ -1030,7 +1035,12 @@ export const useBookings = (enabled = true, {
       if (bookingData.endTime !== undefined) updateData.end_time = bookingData.endTime.toISOString();
       if (bookingData.paymentType !== undefined) updateData.payment_type = bookingData.paymentType;
       if (bookingData.notes !== undefined) updateData.notes = bookingData.notes || null;
-      if (bookingData.status !== undefined) updateData.status = bookingData.status;
+      if (reinstate) {
+        updateData.status = 'confirmed';
+        updateData.deleted_at = null;
+      } else if (bookingData.status !== undefined) {
+        updateData.status = bookingData.status;
+      }
       if ((bookingData.bookingKind !== undefined || effectiveKind === 'ground') && !missingOptionalBookingColumnsRef.current.has('booking_kind')) {
         updateData.booking_kind = effectiveKind;
       }
@@ -1083,7 +1093,7 @@ export const useBookings = (enabled = true, {
         });
       }
       if (candidateBooking && (
-        bookingData.instructorId !== undefined ||
+        reinstate || bookingData.instructorId !== undefined ||
         bookingData.startTime !== undefined ||
         bookingData.endTime !== undefined
       )) {
@@ -1099,7 +1109,7 @@ export const useBookings = (enabled = true, {
       }
 
       if (
-        bookingData.aircraftId !== undefined ||
+        reinstate || bookingData.aircraftId !== undefined ||
         bookingData.instructorId !== undefined ||
         bookingData.startTime !== undefined ||
         bookingData.endTime !== undefined
@@ -1109,36 +1119,64 @@ export const useBookings = (enabled = true, {
         }
       }
 
-      setBookings(prev => prev.map(existing =>
-        existing.id === id
-          ? {
-              ...existing,
-              ...bookingData,
-              instructorId: bookingData.instructorId === undefined ? existing.instructorId : effectiveInstructorId,
-              instructorName: bookingData.instructorId !== undefined && existing.instructorId !== effectiveInstructorId
-                ? undefined : existing.instructorName,
-              hirerName: resolvedStudentId && existing.studentId !== resolvedStudentId ? undefined : existing.hirerName,
-              aircraftId: effectiveKind === 'ground' ? undefined : bookingData.aircraftId ?? existing.aircraftId,
-              hasConflict: updateData.has_conflict ?? existing.hasConflict,
-            }
-          : existing
-      ));
+      if (!reinstate) {
+        setBookings(prev => prev.map(existing =>
+          existing.id === id
+            ? {
+                ...existing,
+                ...bookingData,
+                instructorId: bookingData.instructorId === undefined ? existing.instructorId : effectiveInstructorId,
+                instructorName: bookingData.instructorId !== undefined && existing.instructorId !== effectiveInstructorId
+                  ? undefined : existing.instructorName,
+                hirerName: resolvedStudentId && existing.studentId !== resolvedStudentId ? undefined : existing.hirerName,
+                aircraftId: effectiveKind === 'ground' ? undefined : bookingData.aircraftId ?? existing.aircraftId,
+                hasConflict: updateData.has_conflict ?? existing.hasConflict,
+              }
+            : existing
+        ));
+      }
 
-      const runUpdate = async (payload: any) => supabase
-        .from('bookings')
-        .update(payload)
-        .eq('id', id)
-        .select('status,instructor_id,aircraft_id')
-        .single();
+      const runUpdate = async (payload: any) => {
+        const query = supabase.from('bookings').update(payload).eq('id', id);
+        if (!reinstate) return query.select('status,instructor_id,aircraft_id').single();
+
+        query.or('status.eq.cancelled,and(deleted_at.not.is.null,status.neq.no-show)')
+          .not('flight_logged', 'is', true);
+        if (!missingOptionalBookingColumnsRef.current.has('ground_session_logged')) {
+          query.not('ground_session_logged', 'is', true);
+        }
+        return query.select(getBookingSelectFields()).maybeSingle();
+      };
 
       const { data: savedBooking, error } = await runBookingMutationWithOptionalColumnRetry(updateData, runUpdate);
 
       if (error) {
+        if (reinstate) throw new Error(getErrorMessage(error) || 'Failed to reinstate booking');
         if (currentBooking) setBookings(previous => previous.map(booking => booking.id === id ? currentBooking : booking));
         throw error;
       }
 
-      if (savedBooking) {
+      if (reinstate) {
+        if (!savedBooking) throw new Error('This booking could not be reinstated. Refresh the calendar to check its current status.');
+        const restored = mapBookingRow(savedBooking);
+        bookingFetchSequenceRef.current += 1;
+        setBookings(previous => previous.map(booking => booking.id !== id ? booking : {
+          ...restored,
+          hirerName: restored.hirerName ?? (restored.studentId === booking.studentId ? booking.hirerName : undefined),
+          instructorName: restored.instructorId === booking.instructorId ? booking.instructorName : undefined,
+        }));
+        requestBookingCalendarRefresh({ bookingId: id, reason: 'booking-restored' });
+        if (restored.hasConflict) {
+          toast.success('Booking reinstated on the waiting list');
+        } else if (restored.status === 'pending_approval') {
+          toast.success('Booking reinstated and awaiting instructor approval');
+        } else {
+          toast.success('Booking reinstated');
+        }
+        return;
+      }
+
+      if (savedBooking && 'status' in savedBooking) {
         bookingFetchSequenceRef.current += 1;
         setBookings(previous => previous.map(booking => booking.id === id
           ? {
@@ -1307,7 +1345,9 @@ export const useBookings = (enabled = true, {
     }
   };
 
-  const restoreBooking = async (id: string) => {
+  const restoreBooking = async (id: string, changes?: BookingUpdate) => {
+    if (changes) return updateBooking(id, changes, true, { reinstate: true });
+
     try {
       const booking = bookings.find(existing => existing.id === id);
       if (!booking) {

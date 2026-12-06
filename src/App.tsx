@@ -756,7 +756,7 @@ const KioskAuthenticatedRoute: React.FC<{
     setShowBookingForm(true);
   };
 
-  const handleBookingSubmit = async (bookingData: any) => {
+  const handleBookingSubmit = async (bookingData: any, reinstate = false) => {
     const startTime = new Date(`${bookingData.date}T${bookingData.startTime}:00`);
     const endTime = new Date(`${bookingData.endDate}T${bookingData.endTime}:00`);
     const bookingKind: 'ground' | 'flight' = bookingData.bookingKind === 'ground' || !bookingData.aircraftId ? 'ground' : 'flight';
@@ -788,7 +788,9 @@ const KioskAuthenticatedRoute: React.FC<{
           dutyOverrideReason: bookingData.dutyOverrideReason || undefined,
           membershipOverrideReason: bookingData.membershipOverrideReason || undefined,
         };
-        if (bookingData.recurringEditScope === 'future' && editingBooking.recurrenceSeriesId) {
+        if (reinstate) {
+          await restoreBooking(editingBooking.id, bookingUpdates);
+        } else if (bookingData.recurringEditScope === 'future' && editingBooking.recurrenceSeriesId) {
           await updateRecurringBookingSeries(editingBooking.id, bookingUpdates);
         } else {
           await updateBooking(editingBooking.id, bookingUpdates);
@@ -937,6 +939,7 @@ const KioskAuthenticatedRoute: React.FC<{
             }}
             prefilledData={bookingFormData}
             onSubmit={handleBookingSubmit}
+            onReinstate={editingBooking?.status === 'cancelled' ? data => handleBookingSubmit(data, true) : undefined}
             booking={editingBooking}
             isEdit={!!editingBooking}
             isKioskMode
@@ -1052,7 +1055,7 @@ const AuthenticatedApp: React.FC<{
     setShowBookingForm(true);
   };
 
-  const handleBookingSubmit = async (bookingData: any) => {
+  const handleBookingSubmit = async (bookingData: any, reinstate = false) => {
     try {
       // Parse as local time by appending seconds — avoids UTC date-shift
       const startTime = new Date(`${bookingData.date}T${bookingData.startTime}:00`);
@@ -1086,7 +1089,9 @@ const AuthenticatedApp: React.FC<{
           dutyOverrideReason: bookingData.dutyOverrideReason || undefined,
           membershipOverrideReason: bookingData.membershipOverrideReason || undefined,
         };
-        if (bookingData.recurringEditScope === 'future' && editingBooking.recurrenceSeriesId) {
+        if (reinstate) {
+          await restoreBooking(editingBooking.id, bookingUpdates);
+        } else if (bookingData.recurringEditScope === 'future' && editingBooking.recurrenceSeriesId) {
           await updateRecurringBookingSeries(editingBooking.id, bookingUpdates);
         } else {
           await updateBooking(editingBooking.id, bookingUpdates);
@@ -1347,6 +1352,7 @@ const AuthenticatedApp: React.FC<{
                   }}
                   prefilledData={bookingFormData}
                   onSubmit={handleBookingSubmit}
+                  onReinstate={editingBooking?.status === 'cancelled' ? data => handleBookingSubmit(data, true) : undefined}
                   booking={editingBooking}
                   isEdit={!!editingBooking}
                 />

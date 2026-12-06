@@ -92,6 +92,8 @@ interface BookingFormProps {
 
   onSubmit: (bookingData: any) => void | Promise<void>;
 
+  onReinstate?: BookingFormProps['onSubmit'];
+
   booking?: Booking | null;
 
   isEdit?: boolean;
@@ -197,7 +199,7 @@ interface PublicInstructorOption {
 
 
 
-const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, booking, isEdit, isKioskMode = false, prefilledData }) => {
+const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, onReinstate, booking, isEdit, isKioskMode = false, prefilledData }) => {
   const keyboardDialog = useKeyboardDialog(isOpen);
 
   const { user } = useAuth();
@@ -720,7 +722,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
   const showModalLoader = isLoading || isSubmitting;
 
-  const isRecurringSeriesEdit = Boolean(isEdit && booking?.recurrenceSeriesId);
+  const isRecurringSeriesEdit = Boolean(isEdit && booking?.recurrenceSeriesId && !onReinstate);
 
   const expectedFutureOccurrenceCount = getExpectedFutureOccurrenceCount(booking);
 
@@ -1698,7 +1700,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
       }
 
-      await onSubmit({
+      await (onReinstate ?? onSubmit)({
 
         ...normalisedBookingData,
 
@@ -3307,7 +3309,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, bo
 
             >
 
-              {isSubmitting
+              {onReinstate ? (isSubmitting ? 'Reinstating…' : 'Save & Reinstate') : isSubmitting
 
                 ? (isEdit
 
