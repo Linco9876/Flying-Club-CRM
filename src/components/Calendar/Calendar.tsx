@@ -1999,7 +1999,11 @@ export const Calendar: React.FC<CalendarProps> = ({
 
     if (!hideAllDayUnavailableResources) return ordered;
     const dates = viewMode === 'week' ? getWeekDays() : [currentDate];
-    return ordered.filter(resource => !dates.every(date => isResourceUnavailableAllDay(resource, date)));
+    return ordered.filter(resource => dates.some(date => {
+      if (!isResourceUnavailableAllDay(resource, date)) return true;
+      return resource.type === 'instructor'
+        && getBookingsForResource(resource.id, 'instructor', date).some(booking => !isCancelledBooking(booking));
+    }));
   };
 
   const getTimeSlots = () => {
@@ -4115,7 +4119,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       displayOptions: [
         { icon: Clock, label: 'Show 24 hours', description: 'Display midnight to midnight.', checked: shown.show24Hours, onChange: (value: boolean) => change('show24Hours', value) },
         { icon: CalendarOff, label: 'Unavailable time', description: 'Show roster and downtime shading.', checked: shown.showUnavailableBlocks, onChange: (value: boolean) => change('showUnavailableBlocks', value) },
-        ...(viewMode === 'day' ? [{ icon: EyeOff, label: 'Hide all-day unavailable', description: 'Hide resources unavailable for the entire day.', checked: shown.hideAllDayUnavailableResources, onChange: (value: boolean) => change('hideAllDayUnavailableResources', value) }] : []),
+        ...(viewMode === 'day' ? [{ icon: EyeOff, label: 'Hide all-day unavailable', description: 'Hide all-day unavailable resources. Keep instructors with bookings on the calendar.', checked: shown.hideAllDayUnavailableResources, onChange: (value: boolean) => change('hideAllDayUnavailableResources', value) }] : []),
         ...(showSupervisionDetails ? [{ icon: ShieldCheck, label: 'Supervision', description: 'Show assignments in instructor columns.', checked: shown.showSupervisionBlocks, onChange: (value: boolean) => change('showSupervisionBlocks', value) }] : []),
         ...((isPhone || isDesktopFilterDialog) && (viewMode === 'day' || viewMode === 'week') ? [{
           icon: Sun,
