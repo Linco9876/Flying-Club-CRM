@@ -1,12 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, MapPin, Plane, Ticket } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Ticket } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { TrialFlightVoucherAircraftMode } from '../../types';
 import { StripeTestModeBanner } from '../Billing/StripeTestModeBanner';
 import toast from 'react-hot-toast';
-import './TrialVoucherSalesPage.css';
-import { loadVoucherShopSettings } from '../../lib/voucherShopSettings';
-import { defaultVoucherShopContent } from '../../utils/voucherShopContent';
+import { useVoucherShopContent } from '../../hooks/useVoucherShopContent';
+import {
+  PublicVoucherPage,
+  VoucherPageIntro,
+  VoucherPagePhoto,
+  voucherPageActionClass,
+  voucherPageFieldClass as fieldClass,
+  voucherPagePanelClass,
+  voucherPagePrimaryClass as primaryButtonClass,
+} from './PublicVoucherPage';
 import {
   availabilityMonthKeys,
   isAvailabilityWindow,
@@ -135,11 +142,8 @@ const aircraftGroupsFor = (products: PublicVoucherProduct[]): VoucherAircraftGro
   }));
 };
 
-const fieldClass = 'input mt-1.5 min-h-12 text-base';
-const primaryButtonClass = 'inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-base font-bold text-white transition hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60';
-
 export const TrialVoucherSalesPage: React.FC = () => {
-  const [shop, setShop] = useState(defaultVoucherShopContent);
+  const shop = useVoucherShopContent();
   const [products, setProducts] = useState<PublicVoucherProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [productsError, setProductsError] = useState('');
@@ -233,14 +237,6 @@ export const TrialVoucherSalesPage: React.FC = () => {
   useEffect(() => {
     void loadProducts();
   }, [loadProducts]);
-
-  useEffect(() => {
-    let current = true;
-    void loadVoucherShopSettings()
-      .then(({ content }) => { if (current) setShop(content); })
-      .catch(() => { /* The catalogue can use its built-in copy if settings are unavailable. */ });
-    return () => { current = false; };
-  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -670,21 +666,11 @@ export const TrialVoucherSalesPage: React.FC = () => {
   const checkoutButtonLabel = isBookNow ? 'Continue to payment' : 'Continue to card payment';
 
   return (
-    <div className="trial-voucher-shop min-h-screen bg-slate-50 text-slate-950">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-3 sm:px-8">
-          <a href="https://www.bendigoflyingclub.com.au/" className="inline-flex items-center gap-3 rounded-lg text-sm font-bold sm:text-base">
-            <span className="grid h-10 w-10 place-items-center rounded-xl bg-blue-700 text-white"><Plane className="h-5 w-5" aria-hidden="true" /></span>
-            Bendigo Flying Club
-          </a>
-          <a href="/trial-flight-voucher" className="inline-flex min-h-12 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:underline sm:px-3 sm:text-base">
-            <Ticket className="h-5 w-5" aria-hidden="true" />
-            Redeem a voucher
-          </a>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-7xl px-5 pb-14 pt-7 sm:px-8 sm:pt-11">
+    <PublicVoucherPage actions={
+      <a href="/trial-flight-voucher" className={voucherPageActionClass}>
+        <Ticket className="h-5 w-5" aria-hidden="true" /> Redeem a voucher
+      </a>
+    }>
         <StripeTestModeBanner />
         {checkoutMessage && (
           <div role="status" className="mb-6 rounded-xl border border-blue-200 bg-blue-50 px-5 py-4 text-base leading-6 text-blue-950">
@@ -693,29 +679,13 @@ export const TrialVoucherSalesPage: React.FC = () => {
         )}
         <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:gap-12">
           <section aria-labelledby="voucher-title" className="min-w-0">
-            <p className="mb-3 inline-flex items-center gap-2 text-sm font-semibold text-blue-800">
-              <MapPin className="h-4 w-4" aria-hidden="true" /> {shop.location}
-            </p>
-            <h1 id="voucher-title" className="max-w-xl text-5xl font-bold leading-[1.04] tracking-tight text-slate-950 sm:text-6xl lg:text-7xl">
-              {shop.headline}
-            </h1>
-            <p className="mt-4 max-w-lg text-lg leading-relaxed text-slate-700 sm:text-xl">
-              {shop.introduction}
-            </p>
+            <VoucherPageIntro location={shop.location} title={shop.headline} description={shop.introduction} />
             {!selectedProduct && <a href="#purchase-heading" className="mt-2 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-800 hover:underline lg:hidden">
               See flights and prices <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </a>}
-            <figure className="relative mt-6 overflow-hidden rounded-2xl bg-slate-200">
-              <img
-                src={selectedMedia.photo}
-                referrerPolicy="no-referrer"
-                alt={selectedMedia.alt}
-                width={selectedMedia.width}
-                height={selectedMedia.height}
-                fetchPriority="high"
-                className="aspect-[2/1] w-full object-cover object-[center_68%] sm:aspect-[16/9] lg:aspect-[4/3]"
-              />
-            </figure>
+            <div className="mt-6">
+              <VoucherPagePhoto src={selectedMedia.photo} alt={selectedMedia.alt} width={selectedMedia.width} height={selectedMedia.height} />
+            </div>
 
             <section aria-labelledby="voucher-info" className="mt-8 hidden lg:block">
               <h2 id="voucher-info" className="text-xl font-bold">{shop.experienceHeading}</h2>
@@ -725,7 +695,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
             </section>
           </section>
 
-          <section aria-labelledby="purchase-heading" className="min-w-0 self-start rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
+          <section aria-labelledby="purchase-heading" className={voucherPagePanelClass}>
             {selectedProduct && (
               <button
                 type="button"
@@ -1114,8 +1084,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
           </div>
           <p className="mt-7 text-sm text-slate-600">{shop.contactText} <a href={mailtoHref} className="font-semibold text-blue-800 underline underline-offset-2">Email Bendigo Flying Club</a>.</p>
         </section>
-      </main>
-    </div>
+    </PublicVoucherPage>
   );
 };
 
