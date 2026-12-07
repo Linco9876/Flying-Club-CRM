@@ -15,6 +15,7 @@ const sections: { title: string; fields: VoucherShopField[] }[] = [
   { title: 'Flight choices', fields: ['flightHeading', 'aircraftHeading', 'durationHeading', 'flightSummary', 'flightDetailsLabel', 'upgradeNote', 'extrasHeading'] },
   { title: 'Aircraft names and images', fields: ['tecnamLabel', 'tecnamPhoto', 'tecnamPhotoAlt', 'tecnamIcon', 'archerLabel', 'archerPhoto', 'archerPhotoAlt', 'archerIcon'] },
   { title: 'Information and contact', fields: ['faqHeading', 'experienceHeading', 'experienceText', 'deliveryHeading', 'deliveryText', 'redemptionHeading', 'redemptionText', 'contactText'] },
+  { title: 'Redeem page', fields: ['redeemHeadline', 'redeemIntroduction', 'redeemBookingHelp'] },
   { title: 'Purchase and delivery', fields: ['buyButton', 'requestButton', 'bookButton', 'manualHelp', 'manualCheckoutHelp', 'bookingHelp', 'scheduleHelp', 'immediateDeliveryWarning'] },
 ];
 

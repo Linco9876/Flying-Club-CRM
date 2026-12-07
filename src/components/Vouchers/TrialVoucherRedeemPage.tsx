@@ -1,8 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CalendarDays, CheckCircle, ChevronLeft, ChevronRight, Gift, Loader2, Plane, Ticket } from 'lucide-react';
+import { CalendarDays, CheckCircle, ChevronLeft, ChevronRight, Gift, Loader2, Ticket } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
+import { useVoucherShopContent } from '../../hooks/useVoucherShopContent';
+import {
+  PublicVoucherPage,
+  VoucherPageIntro,
+  VoucherPagePhoto,
+  voucherPageActionClass,
+  voucherPageFieldClass,
+  voucherPagePanelClass,
+  voucherPagePrimaryClass,
+} from './PublicVoucherPage';
 import {
   availabilityMonthKeys,
   isAvailabilityWindow,
@@ -52,6 +62,7 @@ const getInitialCode = () => {
 
 export const TrialVoucherRedeemPage: React.FC = () => {
   const { user, logout } = useAuth();
+  const shop = useVoucherShopContent();
   const [code, setCode] = useState(getInitialCode);
   const [voucher, setVoucher] = useState<PublicVoucher | null>(null);
   const [loading, setLoading] = useState(false);
@@ -457,70 +468,47 @@ export const TrialVoucherRedeemPage: React.FC = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [availabilityAutoLoadedForCode, availabilityWindow, canChooseTime, code, rescheduling]);
 
+  const archer = voucher && /\barcher\b/i.test(`${voucher.product.aircraftMode} ${voucher.product.name}`);
+
   return (
-    <div className="min-h-screen bg-slate-950 text-white">
-      <div className="mx-auto flex min-h-screen max-w-6xl flex-col px-4 py-8 sm:px-6 lg:px-8">
-        <header className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500">
-              <Plane className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold uppercase tracking-[0.18em] text-blue-200">Bendigo Flying Club</p>
-              <h1 className="text-2xl font-bold">Trial Flight Voucher</h1>
-            </div>
-          </div>
-          {user && (
-            <div className="rounded-2xl border border-white/10 bg-white/10 p-3 text-sm text-blue-50 sm:text-right">
-              <p className="font-semibold">{user.name || user.email}</p>
-              <p className="mt-0.5 text-xs text-blue-100/80">{user.email}</p>
-              <button
-                type="button"
-                onClick={logout}
-                className="mt-2 rounded-lg border border-white/20 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/10"
-              >
-                Sign out
-              </button>
-            </div>
-          )}
-        </header>
+    <PublicVoucherPage actions={
+      <div className="flex flex-wrap items-center gap-x-2">
+        {!isVoucherAccountUser && (
+          <a href="/trial-flight-gift-vouchers" className={voucherPageActionClass}>
+            <Gift className="h-5 w-5" aria-hidden="true" /> Buy a voucher
+          </a>
+        )}
+        {user && <button type="button" onClick={logout} className={voucherPageActionClass}>Sign out</button>}
+      </div>
+    }>
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:grid-rows-[auto_1fr] lg:gap-x-12 lg:gap-y-6">
+        <section aria-labelledby="voucher-title" className="min-w-0 lg:col-start-1 lg:row-start-1">
+          <VoucherPageIntro location={shop.location} title={shop.redeemHeadline} description={shop.redeemIntroduction} />
+        </section>
 
-        <main className="grid flex-1 items-start gap-6 lg:grid-cols-[0.9fr_1.1fr]">
-          <section className="rounded-3xl bg-gradient-to-br from-blue-900 to-slate-900 p-6 shadow-2xl ring-1 ring-white/10 sm:p-8">
-            <div className="mb-6 inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10">
-              <Gift className="h-7 w-7 text-blue-100" />
-            </div>
-            <h2 className="text-3xl font-bold">Redeem your trial instructional flight</h2>
-            <p className="mt-4 leading-7 text-blue-100">
-              Enter the code from your voucher email, add your contact details, then choose a suitable flight time.
-            </p>
-            <div className="mt-3 rounded-2xl border border-amber-200/30 bg-amber-200/10 p-4 text-sm leading-6 text-amber-50">
-              Online voucher bookings are available from two days ahead. For today or tomorrow, please call Bendigo Flying Club so we can confirm availability directly.
-            </div>
-          </section>
-
-          <section className="rounded-3xl bg-white p-5 text-slate-950 shadow-2xl sm:p-6">
-            <form className="flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={event => { event.preventDefault(); void verifyVoucher(); }}>
-              <label className="min-w-0 flex-1">
-                <span className="mb-1.5 block text-sm font-semibold">Voucher code</span>
-                <input
-                  autoCapitalize="characters"
-                  spellCheck={false}
-                  value={code}
-                  onChange={event => setCode(event.target.value.toUpperCase())}
-                  placeholder="BFC-XXXX-XXXX-XXXX"
-                  className="w-full rounded-xl border border-slate-300 px-4 py-3 font-mono text-lg outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={loading}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
-              >
-                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ticket className="h-4 w-4" />}
-                Verify
-              </button>
-            </form>
+        <section aria-labelledby="redeem-heading" className={`${voucherPagePanelClass} lg:col-start-2 lg:row-start-1 lg:row-span-2`}>
+          <h2 id="redeem-heading" className="text-3xl font-bold tracking-tight">
+            {voucher ? 'Your trial flight voucher' : 'Find your voucher'}
+          </h2>
+          {user && <p className="mt-2 break-words text-sm text-slate-600">Signed in as <strong>{user.name || user.email}</strong></p>}
+          <form className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={event => { event.preventDefault(); void verifyVoucher(); }}>
+            <label className="min-w-0 flex-1 text-sm font-semibold">
+              Voucher code
+              <input
+                autoCapitalize="characters"
+                autoComplete="off"
+                spellCheck={false}
+                value={code}
+                onChange={event => setCode(event.target.value.toUpperCase())}
+                placeholder="BFC-XXXX-XXXX-XXXX"
+                className={`${voucherPageFieldClass} font-mono`}
+              />
+            </label>
+            <button type="submit" disabled={loading} className={`${voucherPagePrimaryClass} sm:w-auto`}>
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Ticket className="h-4 w-4" aria-hidden="true" />}
+              Check voucher
+            </button>
+          </form>
 
             {voucher && (
               <div className="mt-6 space-y-5">
@@ -539,29 +527,28 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                     </div>
                     <div className="rounded-xl bg-white p-3">
                       <p className="text-xs font-semibold uppercase text-slate-500">Location</p>
-                      <p className="font-bold">Bendigo Flying Club</p>
+                      <p className="font-bold">{shop.location}</p>
                     </div>
                   </div>
                 </div>
 
                 {!redeemed && voucher.status === 'issued' ? (
-                  <div className="grid gap-3">
+                  <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void redeemVoucher(); }}>
+                    <h3 className="font-bold">Your contact details</h3>
                     <label className="space-y-1.5">
                       <span className="block text-sm font-semibold">Full name</span>
-                      <input autoComplete="name" value={form.fullName} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
+                      <input autoComplete="name" value={form.fullName} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} className={voucherPageFieldClass} />
                     </label>
                     <label className="space-y-1.5">
                       <span className="block text-sm font-semibold">Email</span>
-                      <input type="email" autoComplete="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
+                      <input type="email" autoComplete="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} className={voucherPageFieldClass} />
                     </label>
                     <label className="space-y-1.5">
                       <span className="block text-sm font-semibold">Phone</span>
-                      <input type="tel" autoComplete="tel" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
+                      <input type="tel" autoComplete="tel" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} className={voucherPageFieldClass} />
                     </label>
-                    <button onClick={redeemVoucher} disabled={loading} className="rounded-xl bg-slate-950 px-5 py-3 font-semibold text-white hover:bg-slate-800 disabled:opacity-60">
-                      Continue
-                    </button>
-                  </div>
+                    <button type="submit" disabled={loading} className={voucherPagePrimaryClass}>Continue</button>
+                  </form>
                 ) : (
                   <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-950">
                     <h3 className="font-bold">Your voucher is linked.</h3>
@@ -601,7 +588,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                 )}
 
                 {canChooseTime && (
-                  <div className="rounded-2xl border border-slate-200 p-4">
+                  <div className="rounded-2xl border border-slate-200 p-3 sm:p-4">
                     <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                       <div>
                         <h3 className="font-bold text-slate-950">{rescheduling ? 'Choose a new time' : 'Available times'}</h3>
@@ -646,32 +633,29 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                       </a>.
                     </p>
                     {calendarMonth && availabilityWindow && (
-                      <div className="mb-4 rounded-2xl border border-slate-200 bg-slate-50 p-3">
-                        <div className="mb-3 flex items-center justify-between gap-3">
+                      <div className="mb-4 rounded-2xl border border-slate-200 bg-slate-50 p-2 sm:p-3">
+                        <div className="mb-3 flex items-center justify-between gap-2">
                           <button
                             type="button"
                             onClick={showPreviousCalendarMonth}
                             disabled={currentMonthIndex <= 0}
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
+                            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
                             aria-label="Previous available month"
                           >
                             <ChevronLeft className="h-4 w-4" />
                           </button>
-                          <div className="text-center">
-                            <p className="font-bold text-slate-950">{calendarMonth.label}</p>
-                            <p className="text-xs text-slate-500">Choose a day with available trial flight times</p>
-                          </div>
+                          <p className="text-center font-bold text-slate-950">{calendarMonth.label}</p>
                           <button
                             type="button"
                             onClick={showNextCalendarMonth}
                             disabled={currentMonthIndex < 0 || currentMonthIndex >= availableMonthKeys.length - 1}
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
+                            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
                             aria-label="Next available month"
                           >
                             <ChevronRight className="h-4 w-4" />
                           </button>
                         </div>
-                        <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                        <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold uppercase text-slate-500 sm:text-[11px] sm:tracking-wide">
                           {CALENDAR_WEEKDAYS.map(day => (
                             <div key={day} className="py-1">{day}</div>
                           ))}
@@ -680,13 +664,17 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                           {calendarMonth.days.map(day => {
                             const isSelected = selectedSlotDate === day.dateKey;
                             const hasSlots = day.slotsCount > 0;
+                            const dateLabel = formatSlotDateHeading(`${day.dateKey}T12:00:00Z`);
+                            const slotLabel = `${day.slotsCount} time${day.slotsCount === 1 ? '' : 's'}`;
                             return (
                               <button
                                 key={day.dateKey}
                                 type="button"
                                 onClick={() => day.isBookableDate && void loadAvailability(code, rescheduling ? 'reschedule' : 'booking', day.dateKey)}
                                 disabled={!day.isBookableDate || availabilityHydrating}
-                                className={`min-h-14 rounded-xl border p-1 text-center transition ${
+                                aria-label={hasSlots ? `${dateLabel}, ${slotLabel}` : dateLabel}
+                                aria-pressed={isSelected}
+                                className={`min-h-14 min-w-0 rounded-xl border py-1 text-center transition ${
                                   isSelected
                                     ? 'border-blue-600 bg-blue-600 text-white shadow-sm'
                                     : day.isBookableDate
@@ -697,7 +685,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                                 <span className="block text-sm font-black">{day.dayNumber}</span>
                                 {hasSlots && (
                                   <span className={`mt-0.5 block text-[10px] font-semibold ${isSelected ? 'text-blue-100' : 'text-blue-700'}`}>
-                                    {day.slotsCount} time{day.slotsCount === 1 ? '' : 's'}
+                                    {day.slotsCount}<span className="hidden sm:inline"> time{day.slotsCount === 1 ? '' : 's'}</span>
                                   </span>
                                 )}
                               </button>
@@ -813,10 +801,23 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                 )}
               </div>
             )}
-          </section>
-        </main>
+        </section>
+
+        <aside aria-labelledby="redeem-help" className="min-w-0 lg:col-start-1 lg:row-start-2">
+          <VoucherPagePhoto
+            src={archer ? shop.archerPhoto : shop.tecnamPhoto}
+            alt={archer ? shop.archerPhotoAlt : shop.tecnamPhotoAlt}
+            width={archer ? 500 : 1200}
+            height={archer ? 500 : 900}
+          />
+          <div className="mt-6">
+            <h2 id="redeem-help" className="text-xl font-bold">Booking help</h2>
+            <p className="mt-2 max-w-xl text-base leading-7 text-slate-700">{shop.redeemBookingHelp}</p>
+            <a href="tel:+61354438395" className={`${voucherPageActionClass} -ml-2 mt-1`}>Call (03) 5443 8395</a>
+          </div>
+        </aside>
       </div>
-    </div>
+    </PublicVoucherPage>
   );
 };
 

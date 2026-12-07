@@ -1,0 +1,5 @@
+/* Keep both public voucher pages at native scale independently of portal-wide zoom. */
+html:has(.public-voucher-page) {
+  --portal-scale: 1;
+  zoom: 1;
+}
