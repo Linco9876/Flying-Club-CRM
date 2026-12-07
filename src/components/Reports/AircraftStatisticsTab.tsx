@@ -3,18 +3,18 @@ import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState, useMemo } from 'react';
 import { Download, Search, ChevronUp, ChevronDown, ChevronsUpDown, Loader, CheckCircle, AlertTriangle } from 'lucide-react';
 import { useReportsData } from '../../hooks/useReportsData';
-import { aircraftDateRanges, calculateAircraftStatistics, type AircraftStats } from '../../utils/aircraftStatistics';
+import { reportDateRanges } from '../../utils/reportDateRanges';
+import { ReportDateInputs, ReportQuickDates } from './ReportDateFilters';
+import { calculateAircraftStatistics, type AircraftStats } from '../../utils/aircraftStatistics';
 import { logbookCsvCell } from '../../utils/flightLogPerson';
 
 type SortField = keyof Omit<AircraftStats, 'id' | 'makeModel' | 'status'>;
 
 export const AircraftStatisticsTab: React.FC = () => {
   const { flightLogs, bookings, users, aircraft, loading, error } = useReportsData();
-  const datePresets = aircraftDateRanges();
-  const [thisMonth] = datePresets;
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [dateRange, setDateRange] = useState(() => thisMonth);
+  const [dateRange, setDateRange] = useState(() => reportDateRanges()[0]);
   const [instructorFilter, setInstructorFilter] = useState('');
   const [pilotFilter, setPilotFilter] = useState('');
   const [sortField, setSortField] = useState<SortField>('registration');
@@ -105,32 +105,7 @@ export const AircraftStatisticsTab: React.FC = () => {
     <div className="space-y-5">
       {/* Filters */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
-        <fieldset className="mb-4">
-          <legend className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-600">Quick date ranges</legend>
-          <div className="flex flex-wrap gap-2">
-            {datePresets.map(({ label, start, end }) => {
-              const selected = dateRange.label === label && dateRange.start === start && dateRange.end === end;
-              return (
-                <button
-                  key={label}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setDateRange({ label, start, end })}
-                  className={`min-h-10 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${selected
-                    ? 'border-blue-600 bg-blue-600 text-white'
-                    : 'border-gray-300 bg-white text-gray-700 hover:border-blue-300 hover:bg-blue-50'}`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-            {(dateRange.start || dateRange.end) && (
-              <button type="button" onClick={() => setDateRange({ label: '', start: '', end: '' })} className="min-h-10 rounded-lg px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50">
-                Clear dates
-              </button>
-            )}
-          </div>
-        </fieldset>
+        <ReportQuickDates range={dateRange} onChange={setDateRange} />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <div>
             <label className="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">Search Aircraft</label>
@@ -146,27 +121,7 @@ export const AircraftStatisticsTab: React.FC = () => {
             </div>
           </div>
 
-          <div>
-            <label htmlFor="aircraft-statistics-from" className="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">From Date</label>
-            <input
-              id="aircraft-statistics-from"
-              type="date"
-              value={dateRange.start}
-              onChange={e => setDateRange(p => ({ ...p, label: '', start: e.target.value }))}
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="aircraft-statistics-to" className="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">To Date</label>
-            <input
-              id="aircraft-statistics-to"
-              type="date"
-              value={dateRange.end}
-              onChange={e => setDateRange(p => ({ ...p, label: '', end: e.target.value }))}
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
+          <ReportDateInputs range={dateRange} onChange={setDateRange} />
 
           <div>
             <label className="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">Instructor</label>
