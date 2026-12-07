@@ -232,10 +232,10 @@ export const AircraftStatisticsTab: React.FC = () => {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h3 className="truncate text-base font-semibold text-gray-900">{s.registration}</h3>
-                  <p className="truncate text-xs text-gray-500">{s.makeModel}</p>
+                  {s.makeModel && <p className="truncate text-xs text-gray-500">{s.makeModel}</p>}
                 </div>
                 {s.status === 'private' ? (
-                  <span className="inline-flex shrink-0 rounded-full bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">Private aircraft</span>
+                  <span className="inline-flex shrink-0 rounded-full bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">Private</span>
                 ) : s.status === 'serviceable' ? (
                   <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-green-100 px-2 py-1 text-xs font-medium text-green-700">
                     <CheckCircle className="h-3 w-3" />
@@ -289,11 +289,11 @@ export const AircraftStatisticsTab: React.FC = () => {
                 <tr key={s.id} className="hover:bg-gray-50 transition-colors">
                   <td className="px-5 py-3.5 whitespace-nowrap">
                     <div className="text-sm font-semibold text-gray-900">{s.registration}</div>
-                    <div className="text-xs text-gray-400">{s.makeModel}</div>
+                    {s.makeModel && <div className="text-xs text-gray-400">{s.makeModel}</div>}
                   </td>
                   <td className="px-5 py-3.5 whitespace-nowrap">
                     {s.status === 'private' ? (
-                      <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">Private aircraft</span>
+                      <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">Private</span>
                     ) : s.status === 'serviceable' ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700">
                         <CheckCircle className="h-3 w-3" />
