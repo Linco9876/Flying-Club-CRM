@@ -1,3 +1,4 @@
+import { maintenanceMeterLabel, type MaintenanceMeter } from '../../utils/maintenanceRules';
 import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
 import { verifyAircraftTracking, type XeroTrackingCategory, type XeroTrackingOption, type XeroTrackingVerification } from '../../utils/xeroAircraftTracking';
@@ -26,6 +27,7 @@ interface AircraftFormProps {
 }
 
 interface MaintenanceMilestone {
+  dueMeter?: MaintenanceMeter;
   id: string;
   title: string;
   dueCondition: 'hours' | 'date';
@@ -152,7 +154,7 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
     }
     supabase
       .from('maintenance_milestones')
-      .select('id, title, due_condition, due_value')
+      .select('id, title, due_condition, due_value, due_meter')
       .eq('aircraft_id', aircraft.id)
       .then(({ data }) => {
         if (data) {
@@ -161,6 +163,7 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
             title: m.title,
             dueCondition: (m.due_condition as 'hours' | 'date') || 'hours',
             dueValue: m.due_value || '',
+            dueMeter: m.due_meter || 'tach',
           })));
         }
       });
@@ -1196,7 +1199,7 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
                     <div>
                       <span className="text-sm font-medium text-blue-900">{milestone.title}</span>
                       <span className="text-xs text-blue-700 ml-2">
-                        Due: {milestone.dueCondition === 'hours' ? `${milestone.dueValue} hours` : milestone.dueValue}
+                        Due: {milestone.dueCondition === 'hours' ? `${milestone.dueValue} ${maintenanceMeterLabel(milestone.dueMeter)} hours` : milestone.dueValue}
                       </span>
                     </div>
                     <button

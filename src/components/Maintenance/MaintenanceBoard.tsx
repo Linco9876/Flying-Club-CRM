@@ -33,10 +33,12 @@ import { useAuth } from '../../context/AuthContext';
 import { useLatestEffect } from '../../hooks/useLatestEffect';
 import {
   addCalendarMonths,
+  awaitsAirswitchReading,
   calculateDaysRemaining,
   calculateHoursRemaining,
   formatLocalDateInput,
   getMaintenanceAlertLevel,
+  maintenanceMeterLabel,
   parseLocalDate
 } from '../../utils/maintenanceRules';
 import toast from 'react-hot-toast';
@@ -853,7 +855,7 @@ export const MaintenanceBoard: React.FC = () => {
 
     aircraft.forEach(ac => {
       milestones.filter(m => m.aircraftId === ac.id && m.status !== 'completed').forEach(milestone => {
-        const hoursRemaining = calculateHoursRemaining(milestone.nextDueHours, ac.totalHours);
+        const hoursRemaining = calculateHoursRemaining(milestone.nextDueHours, milestone.currentMeterHours);
         const daysRemaining = calculateDaysRemaining(milestone.nextDueDate);
 
         const alertLevel = getMaintenanceAlertLevel({
@@ -870,7 +872,7 @@ export const MaintenanceBoard: React.FC = () => {
             aircraft: ac.registration,
             milestone: milestone.title,
             type: 'overdue',
-            message: `${ac.registration} - ${milestone.title} is ${Math.abs(hoursRemaining).toFixed(1)} hours overdue`
+            message: `${ac.registration} - ${milestone.title} is ${Math.abs(hoursRemaining).toFixed(1)} ${maintenanceMeterLabel(milestone.dueMeter)} hours overdue`
           });
         } else if (daysRemaining !== null && daysRemaining < 0) {
           warnings.push({
@@ -884,7 +886,7 @@ export const MaintenanceBoard: React.FC = () => {
             aircraft: ac.registration,
             milestone: milestone.title,
             type: 'urgent',
-            message: `${ac.registration} - ${milestone.title} due in ${hoursRemaining.toFixed(1)} hours`
+            message: `${ac.registration} - ${milestone.title} due in ${hoursRemaining.toFixed(1)} ${maintenanceMeterLabel(milestone.dueMeter)} hours`
           });
         } else if (alertLevel === 'urgent' && daysRemaining !== null) {
           warnings.push({
@@ -898,7 +900,7 @@ export const MaintenanceBoard: React.FC = () => {
             aircraft: ac.registration,
             milestone: milestone.title,
             type: 'upcoming',
-            message: `${ac.registration} - ${milestone.title} due in ${hoursRemaining.toFixed(1)} hours`
+            message: `${ac.registration} - ${milestone.title} due in ${hoursRemaining.toFixed(1)} ${maintenanceMeterLabel(milestone.dueMeter)} hours`
           });
         } else if (alertLevel === 'upcoming' && daysRemaining !== null) {
           warnings.push({
@@ -1062,7 +1064,8 @@ export const MaintenanceBoard: React.FC = () => {
                 </div>
                 <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                   <div className="text-sm text-gray-700">
-                    {milestone.nextDueHours !== undefined && <p>Due at {milestone.nextDueHours.toFixed(1)} tach hours</p>}
+                    {milestone.nextDueHours !== undefined && <p>Due at {milestone.nextDueHours.toFixed(1)} {maintenanceMeterLabel(milestone.dueMeter)} hours</p>}
+                    {awaitsAirswitchReading(milestone) && <p>Awaiting Airswitch reading</p>}
                     {milestone.nextDueDate && <p>Due by {milestone.nextDueDate.toLocaleDateString()}</p>}
                   </div>
                   {canManageMaintenanceMilestones && (
@@ -1168,7 +1171,7 @@ export const MaintenanceBoard: React.FC = () => {
                     ) : (
                       aircraftMilestones.map(milestone => {
                         if (!milestone) return null;
-                        const hoursRemaining = calculateHoursRemaining(milestone.nextDueHours, ac.totalHours);
+                        const hoursRemaining = calculateHoursRemaining(milestone.nextDueHours, milestone.currentMeterHours);
                         const daysRemaining = calculateDaysRemaining(milestone.nextDueDate);
 
                         let statusClasses = 'bg-green-50 text-green-700 border-green-100';
@@ -1182,6 +1185,8 @@ export const MaintenanceBoard: React.FC = () => {
                           (daysRemaining !== null && daysRemaining < maintenanceSettings.upcomingReminderDays)
                         ) {
                           statusClasses = 'bg-yellow-50 text-yellow-700 border-yellow-100';
+                        } else if (awaitsAirswitchReading(milestone)) {
+                          statusClasses = 'bg-yellow-50 text-yellow-700 border-yellow-100';
                         }
 
                         return (
@@ -1191,8 +1196,9 @@ export const MaintenanceBoard: React.FC = () => {
                                 <p className="truncate text-sm font-semibold">{milestone.title}</p>
                                 <div className="mt-1 space-y-0.5 text-xs">
                                   {milestone.schedulingPending && <p className="text-xs font-medium text-amber-700">Due details not set</p>}
-                            {milestone.nextDueHours !== undefined && (
-                                    <p>Due: {milestone.nextDueHours.toFixed(1)} hrs{hoursRemaining !== null ? ` (${hoursRemaining.toFixed(1)} remaining)` : ''}</p>
+                                  {awaitsAirswitchReading(milestone) && <p>Awaiting Airswitch reading</p>}
+                                  {milestone.nextDueHours !== undefined && (
+                                    <p>Due: {milestone.nextDueHours.toFixed(1)} {maintenanceMeterLabel(milestone.dueMeter)} hrs{hoursRemaining !== null ? ` (${hoursRemaining.toFixed(1)} remaining)` : ''}</p>
                                   )}
                                   {milestone.nextDueDate && (
                                     <p>Due: {new Date(milestone.nextDueDate).toLocaleDateString()}{daysRemaining !== null ? ` (${daysRemaining} days)` : ''}</p>
@@ -1257,7 +1263,7 @@ export const MaintenanceBoard: React.FC = () => {
                         );
                       }
 
-                      const hoursRemaining = calculateHoursRemaining(milestone.nextDueHours, ac.totalHours);
+                      const hoursRemaining = calculateHoursRemaining(milestone.nextDueHours, milestone.currentMeterHours);
                       const daysRemaining = calculateDaysRemaining(milestone.nextDueDate);
 
                       let statusColor = 'text-green-600';
@@ -1274,15 +1280,19 @@ export const MaintenanceBoard: React.FC = () => {
                       } else if (daysRemaining !== null && daysRemaining < maintenanceSettings.upcomingReminderDays) {
                         statusColor = 'text-yellow-600';
                         bgColor = 'bg-yellow-50';
+                      } else if (awaitsAirswitchReading(milestone)) {
+                        statusColor = 'text-yellow-700';
+                        bgColor = 'bg-yellow-50';
                       }
 
                       return (
                         <td key={`${ac.id}-${milestoneTitle}`} className={`px-4 py-3 ${bgColor}`}>
                           <div className="space-y-2">
                             {milestone.schedulingPending && <p className="text-xs font-medium text-amber-700">Due details not set</p>}
+                            {awaitsAirswitchReading(milestone) && <p className="text-xs text-amber-700">Awaiting Airswitch reading</p>}
                             {milestone.nextDueHours !== undefined && (
                               <div className={`text-sm ${statusColor}`}>
-                                <span className="font-medium">Due: {milestone.nextDueHours.toFixed(1)} hrs</span>
+                                <span className="font-medium">Due: {milestone.nextDueHours.toFixed(1)} {maintenanceMeterLabel(milestone.dueMeter)} hrs</span>
                                 {hoursRemaining !== null && (
                                   <span className="block text-xs">({hoursRemaining.toFixed(1)} hrs remaining)</span>
                                 )}
@@ -1483,7 +1493,6 @@ export const MaintenanceBoard: React.FC = () => {
         <MaintenanceCompleteModal
           milestone={selectedMaintenance.milestone}
           aircraftRegistration={aircraft.find(a => a.id === selectedMaintenance.aircraftId)?.registration || 'Unknown'}
-          currentTach={aircraft.find(a => a.id === selectedMaintenance.aircraftId)?.totalHours || 0}
           mode={selectedMaintenance.mode}
           onClose={() => setSelectedMaintenance(null)}
           onComplete={handleMaintenanceComplete}
