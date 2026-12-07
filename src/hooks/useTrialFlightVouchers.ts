@@ -294,6 +294,20 @@ export const useTrialFlightVouchers = () => {
     await fetchAll();
   };
 
+  const saveProductDescription = async (product: TrialFlightVoucherProduct, description: string) => {
+    const { data, error } = await supabase
+      .from('trial_flight_voucher_products')
+      .update({ description: description.trim(), updated_at: new Date().toISOString() })
+      .eq('id', product.id)
+      .eq('description', product.description)
+      .select('id')
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error('Flight details changed since you opened them. Reload voucher products and try again.');
+    toast.success('Flight details saved');
+    await fetchAll();
+  };
+
   const saveAddon = async (addon: Omit<TrialFlightVoucherAddon, 'id' | 'createdAt' | 'updatedAt'>, id?: string) => {
     const payload = {
       name: addon.name.trim(),
@@ -648,6 +662,7 @@ export const useTrialFlightVouchers = () => {
     loading,
     refetch: fetchAll,
     saveProduct,
+    saveProductDescription,
     saveAddon,
     issueVoucher,
     sendVoucherPaymentLink,

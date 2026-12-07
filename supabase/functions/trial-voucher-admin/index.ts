@@ -590,15 +590,20 @@ Deno.serve(async (req: Request) => {
       }
 
       const stripePriceColumn = stripeMode.mode === "test" ? "stripe_test_price_id" : "stripe_live_price_id";
-      const { error: updateError } = await adminClient
+      const { data: linkedProduct, error: updateError } = await adminClient
         .from("trial_flight_voucher_products")
         .update({
           [stripePriceColumn]: stripePrice.id,
           updated_at: new Date().toISOString(),
         })
-        .eq("id", product.id);
+        .eq("id", product.id)
+        .eq("price", product.price)
+        .eq("is_active", true)
+        .select("id")
+        .maybeSingle();
 
       if (updateError) return json({ error: updateError.message }, 500);
+      if (!linkedProduct) return json({ error: "The voucher price or availability changed. Refresh the product before linking a Stripe price." }, 409);
 
       return json({
         created: true,
