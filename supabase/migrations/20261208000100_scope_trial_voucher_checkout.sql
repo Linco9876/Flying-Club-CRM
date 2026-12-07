@@ -30,6 +30,13 @@ alter table public.xero_sync_settings
   add column voucher_sync_enabled_at timestamptz,
   add column voucher_revenue_account_code text;
 
+alter table public.xero_sync_queue
+  drop constraint xero_sync_queue_action_check,
+  add constraint xero_sync_queue_action_check check (
+    action in ('upsert_contact', 'create_invoice', 'apply_payment', 'sync_transaction',
+      'sync_voucher', 'sync_voucher_redemption', 'sync_membership')
+  );
+
 -- Lease only live Stripe vouchers paid on or after this workflow's explicit activation.
 create function public.lease_scoped_voucher_sync(p_worker_id text)
 returns setof public.xero_sync_queue
@@ -45,12 +52,12 @@ begin
   set status = 'needs_review',
       last_error = 'Voucher sync timed out. Reconcile Xero before retrying.',
       updated_at = now()
-  where entity_type = 'voucher' and action = 'sync_voucher'
+  where entity_type = 'voucher' and action in ('sync_voucher', 'sync_voucher_redemption')
     and status = 'processing' and lease_expires_at < now();
 
   if exists (
     select 1 from public.xero_sync_queue
-    where entity_type = 'voucher' and action = 'sync_voucher' and status = 'processing'
+    where entity_type = 'voucher' and action in ('sync_voucher', 'sync_voucher_redemption') and status = 'processing'
   ) then
     return;
   end if;
@@ -60,7 +67,7 @@ begin
   join public.trial_flight_vouchers v on v.id = q.entity_id
   join public.xero_sync_settings s on s.id and s.sync_gift_vouchers
   join public.xero_connection_settings c on c.id and c.posting_enabled
-  where q.entity_type = 'voucher' and q.action = 'sync_voucher'
+  where q.entity_type = 'voucher' and q.action in ('sync_voucher', 'sync_voucher_redemption')
     and q.status = 'pending' and q.next_attempt_at <= now()
     and q.origin_verified and q.tenant_id_snapshot = c.tenant_id
     and c.tenant_id = c.expected_tenant_id
@@ -114,6 +121,7 @@ BEGIN
     AND (settings_row.voucher_sync_enabled_at IS NULL OR (
       v.payment_source = 'stripe' AND v.stripe_mode = 'live' AND NOT v.is_test_mode
       AND v.paid_at >= settings_row.voucher_sync_enabled_at
+      AND v.xero_redemption_journal_id IS NULL
     ));
 
   IF linked_voucher_id IS NULL OR voucher_payment_status <> 'paid' THEN
@@ -124,12 +132,12 @@ BEGIN
   VALUES (
     'voucher',
     linked_voucher_id,
-    'sync_voucher',
+    case when settings_row.voucher_sync_enabled_at is null then 'sync_voucher' else 'sync_voucher_redemption' end,
     'pending',
-    74,
+    76,
     jsonb_build_object('reason', 'flight_logged', 'flight_log_id', NEW.id)
   )
-  ON CONFLICT (entity_type, entity_id, action, status)
+  ON CONFLICT (entity_type, entity_id, action) WHERE status IN ('pending','processing')
   DO UPDATE SET
     payload = public.xero_sync_queue.payload || EXCLUDED.payload,
     updated_at = now(),
@@ -162,6 +170,7 @@ BEGIN
     OR NEW.is_test_mode IS DISTINCT FROM false
     OR NEW.paid_at IS NULL
     OR NEW.paid_at < settings_row.voucher_sync_enabled_at
+    OR NEW.xero_sale_bank_transaction_id IS NOT NULL
   ) THEN
     RETURN NEW;
   END IF;
@@ -193,7 +202,7 @@ BEGIN
       75,
       jsonb_build_object('reason', queue_reason, 'payment_source', NEW.payment_source)
     )
-    ON CONFLICT (entity_type, entity_id, action, status)
+    ON CONFLICT (entity_type, entity_id, action) WHERE status IN ('pending','processing')
     DO UPDATE SET
       payload = public.xero_sync_queue.payload || EXCLUDED.payload,
       updated_at = now(),
@@ -236,7 +245,7 @@ begin
   from public.xero_sync_queue queue
   where queue.status = 'pending'
     and not (
-      queue.entity_type = 'voucher' and queue.action = 'sync_voucher'
+      queue.entity_type = 'voucher' and queue.action in ('sync_voucher', 'sync_voucher_redemption')
       and exists (select 1 from public.xero_sync_settings s where s.id and s.voucher_sync_enabled_at is not null)
     )
     and queue.next_attempt_at <= now()

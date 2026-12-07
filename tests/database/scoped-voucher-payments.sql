@@ -14,7 +14,8 @@ create table public.xero_connection_settings (id boolean primary key, tenant_id 
 create table public.trial_flight_vouchers (
   id uuid primary key default gen_random_uuid(), payment_source text, payment_status text,
   stripe_mode text, is_test_mode boolean, paid_at timestamptz, payer_user_id uuid,
-  booked_booking_id uuid, status text, xero_sync_status text, xero_sync_error text
+  booked_booking_id uuid, status text, xero_sync_status text, xero_sync_error text,
+  xero_redemption_journal_id text, xero_sale_bank_transaction_id text
 );
 create table public.bookings (id uuid, trial_flight_voucher_id uuid);
 create table public.flight_logs (id uuid, booking_id uuid);
@@ -24,8 +25,11 @@ create table public.xero_sync_queue (
   tenant_id_snapshot text default 'BFC', origin_verified boolean default true,
   next_attempt_at timestamptz default now(), created_at timestamptz default now(), updated_at timestamptz default now(),
   lease_token uuid, leased_at timestamptz, lease_expires_at timestamptz,
-  unique(entity_type, entity_id, action, status)
+  constraint xero_sync_queue_action_check check (action in ('create_invoice', 'sync_voucher'))
 );
+
+create unique index xero_sync_queue_one_open_item on public.xero_sync_queue (entity_type, entity_id, action)
+  where status in ('pending','processing');
 
 \ir ../../supabase/migrations/20261208000100_scope_trial_voucher_checkout.sql
 
@@ -74,10 +78,15 @@ begin
   select entity_id into claimed from public.lease_scoped_voucher_sync('fixture');
   if claimed is distinct from live_id then raise exception 'Wrong scoped worker lease'; end if;
   if exists (select 1 from public.lease_scoped_voucher_sync('fixture')) then raise exception 'Lease repeated'; end if;
+  update public.trial_flight_vouchers set status = 'booked' where id = live_id;
+  if (select count(*) from public.xero_sync_queue where entity_id = live_id) <> 1 then
+    raise exception 'An update during sale processing duplicated the job';
+  end if;
+  update public.trial_flight_vouchers set xero_sale_bank_transaction_id = 'sale-confirmed' where id = live_id;
   update public.xero_sync_queue set status = 'synced' where entity_id = live_id;
   insert into public.bookings values (booking_id, live_id);
   insert into public.flight_logs values (gen_random_uuid(), booking_id);
-  if not exists (select 1 from public.xero_sync_queue where entity_id = live_id and status = 'pending' and payload->>'reason' = 'flight_logged') then
+  if not exists (select 1 from public.xero_sync_queue where entity_id = live_id and action = 'sync_voucher_redemption' and status = 'pending' and payload->>'reason' = 'flight_logged') then
     raise exception 'A logged voucher flight must queue redemption';
   end if;
   select entity_id into claimed from public.lease_next_xero_sync_job('fixture');

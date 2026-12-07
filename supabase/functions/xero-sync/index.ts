@@ -4743,7 +4743,7 @@ const processQueueRecord = async (
         item.entity_id,
         item.id,
       );
-    } else if (item.action === "sync_voucher") {
+    } else if (["sync_voucher", "sync_voucher_redemption"].includes(item.action)) {
       result = await syncVoucherLifecycle(
         adminClient,
         ctx,
