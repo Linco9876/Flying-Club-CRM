@@ -5,6 +5,8 @@ import { TrialFlightVoucherAircraftMode } from '../../types';
 import { StripeTestModeBanner } from '../Billing/StripeTestModeBanner';
 import toast from 'react-hot-toast';
 import './TrialVoucherSalesPage.css';
+import { loadVoucherShopSettings } from '../../lib/voucherShopSettings';
+import { defaultVoucherShopContent } from '../../utils/voucherShopContent';
 import {
   availabilityMonthKeys,
   isAvailabilityWindow,
@@ -43,7 +45,7 @@ interface VoucherAircraftGroup {
   key: string;
   label: string;
   model: string;
-  media?: AircraftMedia;
+  family?: 'tecnam' | 'archer';
   products: PublicVoucherProduct[];
 }
 
@@ -54,22 +56,6 @@ interface AircraftMedia {
   height: number;
   icon: string;
 }
-
-const tecnamMedia: AircraftMedia = {
-  photo: '/trial-flight-bendigo.webp',
-  alt: 'A Bendigo Flying Club Tecnam on the tarmac at sunset',
-  width: 1200,
-  height: 900,
-  icon: '/voucher-aircraft/tecnam-icon.webp',
-};
-
-const archerMedia: AircraftMedia = {
-  photo: '/voucher-aircraft/archer.webp',
-  alt: 'Bendigo Flying Club’s Piper Archer VH-BIU on the tarmac',
-  width: 500,
-  height: 500,
-  icon: '/voucher-aircraft/archer-icon.webp',
-};
 
 interface CheckoutStatus {
   status: string;
@@ -130,12 +116,12 @@ const aircraftGroupsFor = (products: PublicVoucherProduct[]): VoucherAircraftGro
       const label = aircraft?.make || aircraft?.label || product.name;
       const model = aircraft?.model || '';
       const aircraftName = `${label} ${model}`;
-      const media = /\barcher\b/i.test(aircraftName) ? archerMedia : /\btecnam\b/i.test(aircraftName) ? tecnamMedia : undefined;
+      const family = /\barcher\b/i.test(aircraftName) ? 'archer' : /\btecnam\b/i.test(aircraftName) ? 'tecnam' : undefined;
       group = {
         key,
         label,
         model,
-        media,
+        family,
         products: [],
       };
       groups.set(key, group);
@@ -152,6 +138,7 @@ const fieldClass = 'input mt-1.5 min-h-12 text-base';
 const primaryButtonClass = 'inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-base font-bold text-white transition hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60';
 
 export const TrialVoucherSalesPage: React.FC = () => {
+  const [shop, setShop] = useState(defaultVoucherShopContent);
   const [products, setProducts] = useState<PublicVoucherProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [productsError, setProductsError] = useState('');
@@ -188,7 +175,13 @@ export const TrialVoucherSalesPage: React.FC = () => {
   const minimumDeliveryAt = useMemo(() => toDateTimeLocalValue(new Date(Date.now() + 5 * 60_000)), []);
   const aircraftGroups = useMemo(() => aircraftGroupsFor(products), [products]);
   const selectedAircraft = aircraftGroups.find(group => group.key === selectedAircraftKey) || aircraftGroups[0];
-  const selectedMedia = selectedAircraft?.media || tecnamMedia;
+  const media: Record<'tecnam' | 'archer', AircraftMedia> = {
+    tecnam: { photo: shop.tecnamPhoto, alt: shop.tecnamPhotoAlt, width: 1200, height: 900, icon: shop.tecnamIcon },
+    archer: { photo: shop.archerPhoto, alt: shop.archerPhotoAlt, width: 500, height: 500, icon: shop.archerIcon },
+  };
+  const selectedMedia = media[selectedAircraft?.family || 'tecnam'];
+  const publicAircraftLabel = (group: VoucherAircraftGroup) =>
+    (group.family === 'archer' ? shop.archerLabel : group.family === 'tecnam' ? shop.tecnamLabel : '') || group.label;
   const selectedCatalogProduct = selectedAircraft?.products.find(product => product.id === selectedCatalogProductId)
     || selectedAircraft?.products[0];
   const selectAircraft = (group: VoucherAircraftGroup) => {
@@ -235,6 +228,14 @@ export const TrialVoucherSalesPage: React.FC = () => {
   useEffect(() => {
     void loadProducts();
   }, [loadProducts]);
+
+  useEffect(() => {
+    let current = true;
+    void loadVoucherShopSettings()
+      .then(({ content }) => { if (current) setShop(content); })
+      .catch(() => { /* The catalogue can use its built-in copy if settings are unavailable. */ });
+    return () => { current = false; };
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -657,7 +658,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
   };
 
   const stepTitle = !selectedProduct
-    ? 'Choose a flight'
+    ? shop.flightHeading
     : purchaseMode === 'manual'
       ? 'Request your gift voucher'
       : isBookNow ? 'Book your trial flight' : 'Buy your gift voucher';
@@ -688,13 +689,13 @@ export const TrialVoucherSalesPage: React.FC = () => {
         <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:gap-12">
           <section aria-labelledby="voucher-title" className="min-w-0">
             <p className="mb-3 inline-flex items-center gap-2 text-sm font-semibold text-blue-800">
-              <MapPin className="h-4 w-4" aria-hidden="true" /> Bendigo Airport, Victoria
+              <MapPin className="h-4 w-4" aria-hidden="true" /> {shop.location}
             </p>
             <h1 id="voucher-title" className="max-w-xl text-5xl font-bold leading-[1.04] tracking-tight text-slate-950 sm:text-6xl lg:text-7xl">
-              Give them the<br className="hidden sm:block" /> pilot’s seat.
+              {shop.headline}
             </h1>
             <p className="mt-4 max-w-lg text-lg leading-relaxed text-slate-700 sm:text-xl">
-              A trial flight gift voucher is a first flying lesson with a qualified Bendigo Flying Club instructor. No flying experience needed.
+              {shop.introduction}
             </p>
             {!selectedProduct && <a href="#purchase-heading" className="mt-2 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-800 hover:underline lg:hidden">
               See flights and prices <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -702,6 +703,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
             <figure className="relative mt-6 overflow-hidden rounded-2xl bg-slate-200">
               <img
                 src={selectedMedia.photo}
+                referrerPolicy="no-referrer"
                 alt={selectedMedia.alt}
                 width={selectedMedia.width}
                 height={selectedMedia.height}
@@ -711,9 +713,9 @@ export const TrialVoucherSalesPage: React.FC = () => {
             </figure>
 
             <section aria-labelledby="voucher-info" className="mt-8 hidden lg:block">
-              <h2 id="voucher-info" className="text-xl font-bold">What happens on the day?</h2>
+              <h2 id="voucher-info" className="text-xl font-bold">{shop.experienceHeading}</h2>
               <p className="mt-2 max-w-xl text-base leading-7 text-slate-700">
-                Meet your instructor for a safety briefing, then take the pilot’s seat for your flight. Your instructor may let you follow through on the controls when conditions allow. Afterwards, ask us anything about learning to fly.
+                {shop.experienceText}
               </p>
             </section>
           </section>
@@ -746,7 +748,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
             ) : selectedCatalogProduct && selectedAircraft ? (
               <div className="mt-6 space-y-6">
                 <fieldset>
-                  <legend className="mb-2 text-base font-semibold">Aircraft</legend>
+                  <legend className="mb-2 text-base font-semibold"> {shop.aircraftHeading}</legend>
                   <div className="grid grid-cols-2 gap-3">
                     {aircraftGroups.map(group => {
                       const active = group.key === selectedAircraft.key;
@@ -758,9 +760,9 @@ export const TrialVoucherSalesPage: React.FC = () => {
                           onClick={() => selectAircraft(group)}
                           className={`relative flex min-h-16 min-w-0 items-center gap-2 rounded-xl border px-2.5 py-3 text-left transition sm:p-3 sm:pr-8 ${active ? 'border-blue-700 bg-blue-50 ring-1 ring-blue-700' : 'border-slate-200 bg-white hover:border-slate-400'}`}
                         >
-                          {group.media && <img src={group.media.icon} alt="" width="32" height="24" className="h-6 w-8 shrink-0 object-contain" />}
+                          {group.family && <img src={media[group.family].icon} referrerPolicy="no-referrer" alt="" width="32" height="24" className="h-6 w-8 shrink-0 object-contain" />}
                           <span className="min-w-0">
-                            <span className="block break-words font-bold">{group.label}</span>
+                            <span className="block break-words font-bold">{publicAircraftLabel(group)}</span>
                             {group.model && <span className="mt-0.5 block text-sm text-slate-600">{group.model}</span>}
                           </span>
                           {active && <Check className="absolute right-3 top-3 hidden h-4 w-4 text-blue-800 sm:block" aria-hidden="true" />}
@@ -771,7 +773,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
                 </fieldset>
 
                 <fieldset>
-                  <legend className="mb-2 text-base font-semibold">Time in the air</legend>
+                  <legend className="mb-2 text-base font-semibold">{shop.durationHeading}</legend>
                   <div className="grid grid-cols-3 gap-2 sm:gap-3">
                     {selectedAircraft.products.map(product => {
                       const active = product.id === selectedCatalogProduct.id;
@@ -796,8 +798,8 @@ export const TrialVoucherSalesPage: React.FC = () => {
                 <div className="border-t border-slate-200 pt-4">
                   <div className="flex items-start justify-between gap-3" aria-live="polite">
                     <div className="min-w-0">
-                      <p className="font-semibold">{selectedAircraft.label} · {selectedCatalogProduct.durationMinutes} min</p>
-                      <p className="mt-1 text-sm text-slate-600">One participant with an instructor</p>
+                      <p className="font-semibold">{publicAircraftLabel(selectedAircraft)} · {selectedCatalogProduct.durationMinutes} min</p>
+                      <p className="mt-1 text-sm text-slate-600">{shop.flightSummary}</p>
                     </div>
                     <div className="shrink-0 text-right">
                       <p className="text-2xl font-bold tabular-nums">{formatPrice(selectedCatalogProduct.price)}</p>
@@ -806,7 +808,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
                   </div>
                   {selectedCatalogProduct.description && <details className="group mt-2 text-sm text-slate-700">
                     <summary className="inline-flex min-h-11 cursor-pointer list-none items-center gap-2 font-medium text-blue-800">
-                      Flight details <ChevronDown className="h-4 w-4 group-open:rotate-180" aria-hidden="true" />
+                      {shop.flightDetailsLabel} <ChevronDown className="h-4 w-4 group-open:rotate-180" aria-hidden="true" />
                     </summary>
                     <p className="leading-6">{selectedCatalogProduct.description}</p>
                   </details>}
@@ -814,14 +816,14 @@ export const TrialVoucherSalesPage: React.FC = () => {
 
                 <div className="space-y-3">
                   <button type="button" className={primaryButtonClass} onClick={() => changePurchaseStep(selectedCatalogProduct, allowsOnlineCheckout ? 'checkout' : 'manual')}>
-                    {allowsOnlineCheckout ? 'Buy a gift voucher' : 'Request a gift voucher'} <ArrowRight className="h-5 w-5" aria-hidden="true" />
+                    {allowsOnlineCheckout ? shop.buyButton : shop.requestButton} <ArrowRight className="h-5 w-5" aria-hidden="true" />
                   </button>
                   {allowsOnlineCheckout ? (
                     <button type="button" onClick={() => changePurchaseStep(selectedCatalogProduct, 'book-now')} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg font-semibold text-blue-800 hover:underline">
-                      <CalendarDays className="h-5 w-5" aria-hidden="true" /> Book a flight time instead
+                      <CalendarDays className="h-5 w-5" aria-hidden="true" /> {shop.bookButton}
                     </button>
                   ) : (
-                    <p className="text-center text-sm leading-5 text-slate-600">The club will help arrange payment and email delivery.</p>
+                    <p className="text-center text-sm leading-5 text-slate-600">{shop.manualHelp}</p>
                   )}
                 </div>
               </div>
@@ -840,7 +842,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
               >
                 <p className="text-sm leading-6 text-slate-700">
                   <strong>{selectedProduct.name}</strong> · {selectedProduct.durationMinutes} min
-                  {purchaseMode === 'manual' && <span className="mt-1 block">The club will confirm payment and issue your voucher. Sending this request does not charge you.</span>}
+                  {purchaseMode === 'manual' && <span className="mt-1 block">{shop.manualCheckoutHelp}</span>}
                 </p>
                 <fieldset className="space-y-6" disabled={checkoutLoading}>
               {isBookNow && (
@@ -849,7 +851,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
                     <div>
                       <h3 className="font-bold text-slate-900">Choose your flight time</h3>
                       <p className="mt-1 text-xs leading-5 text-slate-600">
-                        The selected time is held for 10 minutes once checkout opens. Your booking is created after payment succeeds.
+                        {shop.bookingHelp}
                       </p>
                     </div>
                     <button
@@ -1034,7 +1036,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
                           <input type="datetime-local" min={minimumDeliveryAt} value={purchaseForm.recipientDeliveryAt}
                             onChange={event => setPurchaseForm(form => ({ ...form, recipientDeliveryAt: event.target.value }))}
                             aria-describedby="delivery-date-help" className={fieldClass} />
-                          <span id="delivery-date-help" className="mt-1 block font-normal leading-5 text-slate-600">Leave blank to send the voucher once payment is confirmed.</span>
+                          <span id="delivery-date-help" className="mt-1 block font-normal leading-5 text-slate-600">{shop.scheduleHelp}</span>
                         </label>}
                       </div>
                     )}
@@ -1042,7 +1044,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
 
                   {selectedProductAddons.length > 0 && (
                     <fieldset>
-                      <legend className="mb-2 font-bold">Optional extras</legend>
+                      <legend className="mb-2 font-bold">{shop.extrasHeading}</legend>
                       <div className="grid gap-2">
                         {selectedProductAddons.map(addon => (
                           <label key={addon.id} className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3">
@@ -1070,7 +1072,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
                     {showImmediateRecipientWarning ? (
                       <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
                         <p role="status" className="text-sm leading-6 text-amber-950">
-                          The recipient will receive the voucher as soon as payment is confirmed. Set a delivery date if it’s a surprise for later.
+                          {shop.immediateDeliveryWarning}
                         </p>
                         <button type="button" className={primaryButtonClass} onClick={() => void proceedToCheckout()}>Continue to payment</button>
                         <button type="button" className="min-h-11 w-full text-sm font-semibold text-blue-800 hover:underline" onClick={() => setShowImmediateRecipientWarning(false)}>Back to delivery details</button>
@@ -1089,22 +1091,22 @@ export const TrialVoucherSalesPage: React.FC = () => {
         </div>
 
         <section aria-labelledby="voucher-faq" className="mt-10 border-t border-slate-200 pt-7">
-          <h2 id="voucher-faq" className="text-2xl font-bold tracking-tight">Good to know</h2>
+          <h2 id="voucher-faq" className="text-2xl font-bold tracking-tight">{shop.faqHeading}</h2>
           <div className="mt-4 grid gap-5 text-base leading-7 text-slate-700 sm:grid-cols-2">
             <div className="lg:hidden sm:col-span-2">
-              <h3 className="font-bold text-slate-950">What happens on the day?</h3>
-              <p className="mt-1">Meet your instructor for a safety briefing, then take the pilot’s seat. Your instructor may let you follow through on the controls when conditions allow. Afterwards, ask us anything about learning to fly.</p>
+              <h3 className="font-bold text-slate-950">{shop.experienceHeading}</h3>
+              <p className="mt-1">{shop.experienceText}</p>
             </div>
             <div>
-              <h3 className="font-bold text-slate-950">How is the gift delivered?</h3>
-              <p className="mt-1">Get the voucher by email to print or forward. You can also email it directly to the recipient and pick when it should arrive.</p>
+              <h3 className="font-bold text-slate-950">{shop.deliveryHeading}</h3>
+              <p className="mt-1">{shop.deliveryText}</p>
             </div>
             <div>
-              <h3 className="font-bold text-slate-950">How does the recipient book?</h3>
-              <p className="mt-1">They can use the code in their email to <a href="/trial-flight-voucher" className="font-semibold text-blue-800 underline underline-offset-2">redeem the voucher</a> and choose an available flight time.</p>
+              <h3 className="font-bold text-slate-950">{shop.redemptionHeading}</h3>
+              <p className="mt-1">{shop.redemptionText}{' '}<a href="/trial-flight-voucher" className="font-semibold text-blue-800 underline underline-offset-2">Redeem a voucher</a></p>
             </div>
           </div>
-          <p className="mt-7 text-sm text-slate-600">Questions about a flight or a voucher? <a href={mailtoHref} className="font-semibold text-blue-800 underline underline-offset-2">Email Bendigo Flying Club</a>.</p>
+          <p className="mt-7 text-sm text-slate-600">{shop.contactText} <a href={mailtoHref} className="font-semibold text-blue-800 underline underline-offset-2">Email Bendigo Flying Club</a>.</p>
         </section>
       </main>
     </div>

@@ -13,6 +13,8 @@ import { supabase } from '../../lib/supabase';
 import { StripeTestModeBanner } from '../Billing/StripeTestModeBanner';
 import { StudentFileLink } from '../Students/StudentFileLink';
 import { useFinancialProviders } from '../../context/financialProviderState';
+import { hasRole } from '../../utils/rbac';
+import { VoucherShopSettings } from './VoucherShopSettings';
 
 const defaultEmailBody =
   'This voucher includes a pre-flight welcome, a trial instructional flight with a qualified instructor, and time to ask questions about learning to fly at Bendigo Flying Club.';
@@ -155,7 +157,7 @@ interface StripePriceCreationResult {
   };
 }
 
-type VoucherAdminTab = 'products' | 'issue' | 'recent';
+type VoucherAdminTab = 'products' | 'public-page' | 'issue' | 'recent';
 type VoucherIssuePaymentHandling = 'paid' | 'stripe_link' | 'prepaid' | 'waived';
 const SHOW_LEGACY_VOUCHER_CONTROLS = false;
 
@@ -164,7 +166,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
   const { aircraft } = useAircraft();
   const { students: members } = useStudents();
   const { getInstructors } = useUsers();
-  const { products, addons, vouchers, loading, refetch, saveProduct, saveAddon, issueVoucher, sendVoucherPaymentLink, issueVoucherUsingPrepaid, sendVoucherEmail, markVoucherReady, processDueVoucherEmails, releaseVoucherBooking, cancelVoucher } = useTrialFlightVouchers();
+  const { products, addons, vouchers, loading, refetch, saveProduct, saveProductDescription, saveAddon, issueVoucher, sendVoucherPaymentLink, issueVoucherUsingPrepaid, sendVoucherEmail, markVoucherReady, processDueVoucherEmails, releaseVoucherBooking, cancelVoucher } = useTrialFlightVouchers();
   const [productForm, setProductForm] = useState(emptyProduct);
   const [addonForm, setAddonForm] = useState<Omit<TrialFlightVoucherAddon, 'id' | 'createdAt' | 'updatedAt'>>({
     name: '',
@@ -175,6 +177,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
   const [editingAddonId, setEditingAddonId] = useState<string | undefined>();
   const [editingProductId, setEditingProductId] = useState<string | undefined>();
   const [showProductForm, setShowProductForm] = useState(false);
+  const [flightDetailsDraft, setFlightDetailsDraft] = useState<{ product: TrialFlightVoucherProduct; description: string } | null>(null);
   const [instructorEndorsements, setInstructorEndorsements] = useState<InstructorEndorsementRow[]>([]);
   const [issueForm, setIssueForm] = useState(emptyIssueForm);
   const [saving, setSaving] = useState(false);
@@ -417,6 +420,8 @@ export const TrialFlightVouchersPage: React.FC = () => {
   };
 
   const handleSaveProduct = async () => {
+    const existingProduct = products.find(product => product.id === editingProductId);
+    const priceChanged = existingProduct && existingProduct.price !== productForm.price;
     if (!productForm.name.trim()) {
       toast.error('Voucher name is required');
       return;
@@ -464,11 +469,11 @@ export const TrialFlightVouchersPage: React.FC = () => {
       toast.error('This product has an invalid Stripe checkout link. Create a new Stripe price from the voucher setup.');
       return;
     }
-    if (productForm.stripePriceId?.trim() && Number(productForm.price || 0) <= 0) {
+    if (!priceChanged && productForm.stripePriceId?.trim() && Number(productForm.price || 0) <= 0) {
       toast.error('Enter the CRM sale price before enabling online checkout');
       return;
     }
-    if (productForm.isActive && Number(productForm.price || 0) > 0 && !productForm.stripePriceId?.trim()) {
+    if (productForm.isActive && Number(productForm.price || 0) > 0 && (priceChanged || !productForm.stripePriceId?.trim())) {
       toast('Product will be saved for manual issue only. Create the Stripe checkout price when online sales are ready.');
     }
 
@@ -478,6 +483,22 @@ export const TrialFlightVouchersPage: React.FC = () => {
       setProductForm(emptyProduct());
       setEditingProductId(undefined);
       setShowProductForm(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save the voucher product');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveFlightDetails = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!flightDetailsDraft || saving) return;
+    setSaving(true);
+    try {
+      await saveProductDescription(flightDetailsDraft.product, flightDetailsDraft.description);
+      setFlightDetailsDraft(null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save flight details');
     } finally {
       setSaving(false);
     }
@@ -1825,6 +1846,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
         <div className="inline-flex min-w-full rounded-2xl border border-gray-200 bg-white p-1 shadow-sm dark:border-[#2c2f36] dark:bg-[#171a21] sm:min-w-0">
           {[
             { id: 'products' as const, label: 'Voucher products', count: products.length },
+            ...(hasRole(user, 'admin') ? [{ id: 'public-page' as const, label: 'Public page' }] : []),
             { id: 'issue' as const, label: 'Issue voucher', count: activeProducts.length },
             { id: 'recent' as const, label: 'Recent vouchers', count: vouchers.length },
           ].map(tab => (
@@ -1839,19 +1861,20 @@ export const TrialFlightVouchersPage: React.FC = () => {
               }`}
             >
               {tab.label}
-              <span className={`rounded-full px-2 py-0.5 text-xs ${
+              {'count' in tab && <span className={`rounded-full px-2 py-0.5 text-xs ${
                 activeVoucherTab === tab.id
                   ? 'bg-white/20 text-white'
                   : 'bg-gray-100 text-gray-600 dark:bg-[#20242b] dark:text-gray-300'
               }`}>
                 {tab.count}
-              </span>
+              </span>}
             </button>
           ))}
         </div>
       </div>
 
       <div className="space-y-6">
+        {activeVoucherTab === 'public-page' && hasRole(user, 'admin') && <VoucherShopSettings />}
         {activeVoucherTab === 'products' && (
         <section className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-[#2c2f36] dark:bg-[#171a21] sm:p-5">
           <div className="mb-4 flex items-center justify-between gap-3">
@@ -1863,6 +1886,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
               type="button"
               onClick={() => {
                 setEditingProductId(undefined);
+                setFlightDetailsDraft(null);
                 setProductForm(emptyProduct());
                 setShowProductForm(true);
               }}
@@ -1911,11 +1935,23 @@ export const TrialFlightVouchersPage: React.FC = () => {
                       <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                         {booking.aircraftCount} selected aircraft - {product.durationMinutes} min flight - {formatMoney(product.price)}
                       </p>
+                      {product.description && <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">{product.description}</p>}
                     </div>
                     <div className="flex shrink-0 flex-wrap gap-2">
+                      {hasRole(user, 'admin') && <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => {
+                          setShowProductForm(false);
+                          setFlightDetailsDraft({ product, description: product.description });
+                        }}
+                        className="inline-flex items-center justify-center rounded-lg border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50 dark:border-[#363b45] dark:text-gray-200 dark:hover:bg-[#20242b]"
+                      >
+                        Edit flight details
+                      </button>}
                       <button
                         type="button"
-                        onClick={() => startEdit(product)}
+                        onClick={() => { setFlightDetailsDraft(null); startEdit(product); }}
                         className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-50 dark:border-[#363b45] dark:text-gray-200 dark:hover:bg-[#20242b]"
                       >
                         <Pencil className="h-3.5 w-3.5" />
@@ -1935,6 +1971,18 @@ export const TrialFlightVouchersPage: React.FC = () => {
                       </button>
                     </div>
                   </div>
+                  {flightDetailsDraft?.product.id === product.id && <form onSubmit={handleSaveFlightDetails} className="mt-3 space-y-2 border-t border-gray-200 pt-3 dark:border-[#2c2f36]">
+                    <label className="block text-sm font-semibold text-gray-900 dark:text-gray-100">
+                      Public flight details
+                      <textarea rows={3} value={flightDetailsDraft.description} disabled={saving}
+                        onChange={event => setFlightDetailsDraft({ product: flightDetailsDraft.product, description: event.target.value })}
+                        className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-950 dark:border-[#363b45] dark:bg-[#111827] dark:text-gray-100" />
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="submit" disabled={saving} className="min-h-10 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">Save flight details</button>
+                      <button type="button" disabled={saving} onClick={() => setFlightDetailsDraft(null)} className="min-h-10 rounded-lg border border-gray-200 px-3 text-sm font-semibold text-gray-700 dark:border-[#363b45] dark:text-gray-200">Cancel</button>
+                    </div>
+                  </form>}
                 </div>
               );
             })}
@@ -2001,6 +2049,9 @@ export const TrialFlightVouchersPage: React.FC = () => {
             <label>
               <span className="text-xs font-semibold uppercase text-gray-500">Price (incl. GST)</span>
               <input type="number" min={0} step="0.01" value={productForm.price} onChange={e => setProductForm(f => ({ ...f, price: Number(e.target.value) }))} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 dark:border-[#2c2f36] dark:bg-[#111827] dark:text-gray-100" />
+              {productFormStripeId && products.some(product => product.id === editingProductId && product.price !== productForm.price) && (
+                <span className="mt-1 block text-xs text-amber-800 dark:text-amber-200">After saving a new amount, use Create checkout price to resume online sales for this voucher.</span>
+              )}
             </label>
             <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm dark:border-[#2c2f36] dark:bg-[#111827]">
               <span className="text-xs font-semibold uppercase text-gray-500 dark:text-gray-400">Stripe checkout</span>
@@ -2080,7 +2131,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
               </div>
             </div>
             <label className="sm:col-span-2">
-              <span className="text-xs font-semibold uppercase text-gray-500">Description</span>
+              <span className="text-xs font-semibold uppercase text-gray-500">Public flight details</span>
               <textarea rows={3} value={productForm.description} onChange={e => setProductForm(f => ({ ...f, description: e.target.value }))} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 dark:border-[#2c2f36] dark:bg-[#111827] dark:text-gray-100" />
             </label>
             <label className="sm:col-span-2">
