@@ -16,6 +16,7 @@ import { assertNoPaymentReconciliationHold } from '../_shared/paymentReconciliat
 import { verifyExistingAllocation } from '../_shared/creditAllocationRecovery.ts';
 import { resolveReceiptAccount } from '../_shared/paymentAccountMapping.ts';
 import { splitPaymentLimit } from '../_shared/flightChargeSplit.ts';
+import { flightInvoiceAmounts } from '../_shared/xeroFlightInvoiceAmounts.ts';
 import { membershipLocalDate, membershipFeeIsCovered } from "../_shared/membershipRenewal.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -3009,6 +3010,24 @@ const createOrUpdateFlightInvoice = async (
     );
   }
 
+  const approvedSplit = flight.charge_split_status === "approved";
+  const splitHours = approvedSplit && flight.charge_split?.basis === "hours"
+    ? flight.charge_split.allocations.filter((r: any) => r.destination === "payment").reduce((sum: number, r: any) => sum + Number(r.value), 0)
+    : null;
+  let amounts;
+  try {
+    amounts = flightInvoiceAmounts({
+      cost,
+      quantity: approvedSplit ? quantityValue(splitHours) : quantityValue(flight.flight_duration),
+      flightHours: Number(flight.flight_duration ?? 0),
+      levyAmount: Number(flight.aircraft_levy_amount ?? 0),
+      levySnapshot: flight.aircraft_levy_snapshot,
+      splitGross: approvedSplit ? Number(flight.charge_split_gross) : null,
+    });
+  } catch (error) {
+    throw makeXeroNeedsReviewError(getErrorMessage(error));
+  }
+
   let newTracking: any[] | undefined;
   if (!flight.xero_invoice_id) {
     try {
@@ -3034,8 +3053,6 @@ const createOrUpdateFlightInvoice = async (
   const instructor = Array.isArray(flight.instructor)
     ? flight.instructor[0]
     : flight.instructor;
-  const splitHours = flight.charge_split_status === "approved" && flight.charge_split?.basis === "hours"
-    ? flight.charge_split.allocations.filter((r: any) => r.destination === "payment").reduce((sum: number, r: any) => sum + Number(r.value), 0) : null;
   const description = [
     flightType?.name || "Flight",
     aircraft?.registration ? `Aircraft ${aircraft.registration}` : null,
@@ -3043,18 +3060,8 @@ const createOrUpdateFlightInvoice = async (
       ? `${Number(flight.flight_duration).toFixed(1)} hr`
       : null,
     instructor?.name ? `Instructor ${instructor.name}` : null,
-    Number(flight.aircraft_levy_amount) > 0
-      ? `${flight.charge_split_status === "approved" ? "Includes allocated share of" : "Includes"} aircraft levies: ${(flight.aircraft_levy_snapshot || []).map((levy: any) => clean(levy.name)).filter(Boolean).join(", ")}${flight.charge_split_status === "approved" ? "" : ` ($${money(flight.aircraft_levy_amount).toFixed(2)})`}`
-      : null,
-    flight.charge_split_status === "approved" ? `Approved member portion${splitHours === null ? "" : ` ${splitHours.toFixed(1)} hr`}; club-funded allowance $${money(Number(flight.charge_split_gross) - cost).toFixed(2)}` : null,
+    approvedSplit ? `Approved member portion${splitHours === null ? "" : ` ${splitHours.toFixed(1)} hr`}; club-funded allowance $${money(Number(flight.charge_split_gross) - cost).toFixed(2)}` : null,
   ].filter(Boolean).join(" - ");
-  const durationHours = flight.charge_split_status === "approved" ? (splitHours === null ? 0 : quantityValue(splitHours)) : quantityValue(flight.flight_duration);
-  const hasDurationQuantity = durationHours > 0;
-  const invoiceQuantity = hasDurationQuantity ? durationHours : 1;
-  const unitAmount = hasDurationQuantity
-    ? unitRateValue(cost / durationHours)
-    : cost;
-
 
   let existingInvoice: any = null;
   if (clean(flight.xero_invoice_id)) {
@@ -3082,6 +3089,18 @@ const createOrUpdateFlightInvoice = async (
     }
   }
 
+  const taxType = clean(ctx.settings.tax_type);
+  const accounting = {
+    AccountCode: revenueAccountCode,
+    ...(taxType ? { TaxType: taxType } : {}),
+    Tracking: existingInvoice ? (existingInvoice.LineItems?.[0]?.Tracking || []) : newTracking,
+  };
+  const levyLines = amounts.levies.map(levy => ({
+    ...accounting,
+    Description: [levy.name, aircraft?.registration && `Aircraft ${aircraft.registration}`, approvedSplit && "Member share"].filter(Boolean).join(" - "),
+    Quantity: levy.quantity,
+    UnitAmount: levy.unitAmount,
+  }));
   const invoicePayload: Record<string, unknown> = {
     Type: "ACCREC",
     Contact: { ContactID: contactResult.contactId },
@@ -3091,18 +3110,14 @@ const createOrUpdateFlightInvoice = async (
     Status: ctx.flightOnlyBilling ? "AUTHORISED" : ctx.settings?.default_invoice_status || "DRAFT",
     Reference: buildFlightReference(flight),
     LineItems: [{
+      ...accounting,
       Description: description,
-      Quantity: invoiceQuantity,
-      UnitAmount: unitAmount,
+      Quantity: amounts.hire.quantity,
+      UnitAmount: amounts.hire.unitAmount,
       ...(clean(flightType?.xero_item_code)
         ? { ItemCode: clean(flightType.xero_item_code) }
         : {}),
-      AccountCode: revenueAccountCode,
-      ...(clean(ctx.settings.tax_type)
-        ? { TaxType: clean(ctx.settings.tax_type) }
-        : {}),
-      Tracking: existingInvoice ? (existingInvoice.LineItems?.[0]?.Tracking || []) : newTracking,
-    }],
+    }, ...levyLines],
   };
   if (flight.xero_invoice_id) invoicePayload.InvoiceID = flight.xero_invoice_id;
 
@@ -3110,7 +3125,7 @@ const createOrUpdateFlightInvoice = async (
   const result = await xeroRequest({
     idempotencyKey: flight.xero_invoice_id ? `flight-invoice-update-${flight.xero_invoice_id}-${invoiceFingerprint}` : `flight-invoice-create-${flightLogId}`,
     method: "POST",
-    path: "Invoices",
+    path: "Invoices?unitdp=4",
     tenantId: ctx.connection.tenant_id,
     accessToken: ctx.connection.access_token,
     body: { Invoices: [invoicePayload] },
@@ -3120,19 +3135,30 @@ const createOrUpdateFlightInvoice = async (
   if (!invoiceId) throw new Error("Xero did not return an invoice ID.");
   if (invoice?.HasValidationErrors || invoice?.Contact?.ContactID !== contactResult.contactId || invoice?.Type !== 'ACCREC') throw makeXeroNeedsReviewError('Xero did not confirm the expected flight invoice. Reconcile before retrying.');
 
-  const invoicePriceMismatch = invoice?.Total != null && Math.abs(money(invoice.Total) - cost) > 0.01;
+  let invoiceSyncError: string | null = null;
+  if (levyLines.length && (invoice.Total == null || money(invoice.Total) !== cost)) {
+    invoiceSyncError = "Xero did not confirm the saved flight total for the itemised levy. Reconcile it before collecting payment.";
+  } else if (levyLines.some((line, index) => {
+    const actual = invoice.LineItems?.[index + 1];
+    return actual?.Description !== line.Description ||
+      money(Number(actual.Quantity) * Number(actual.UnitAmount)) !== money(line.Quantity * line.UnitAmount);
+  })) {
+    invoiceSyncError = "Xero did not confirm the aircraft levy lines. Review the linked invoice before collecting payment.";
+  } else if (invoice.Total != null && Math.abs(money(invoice.Total) - cost) > 0.01) {
+    invoiceSyncError = "The existing Xero invoice total differs from the current flight charge. Reconcile it before collecting payment.";
+  }
   const invoiceUpdate = {
     xero_invoice_id: invoiceId,
     xero_invoice_number: clean(invoice?.InvoiceNumber) || null,
     xero_invoice_status: clean(invoice?.Status) || null,
     xero_invoice_synced_at: new Date().toISOString(),
-    xero_sync_status: invoicePriceMismatch ? "needs_review" : "synced",
-    xero_sync_error: invoicePriceMismatch ? "The existing Xero invoice total differs from the current flight charge. Reconcile it before collecting payment." : null,
+    xero_sync_status: invoiceSyncError ? "needs_review" : "synced",
+    xero_sync_error: invoiceSyncError,
   };
   const { error } = await adminClient.from("flight_logs").update(invoiceUpdate)
     .eq("id", flightLogId);
   if (error) throw error;
-  if (invoicePriceMismatch) throw makeXeroNeedsReviewError(invoiceUpdate.xero_sync_error!);
+  if (invoiceSyncError) throw makeXeroNeedsReviewError(invoiceSyncError);
 
   await markQueue(adminClient, queueId, {
     status: "synced",
