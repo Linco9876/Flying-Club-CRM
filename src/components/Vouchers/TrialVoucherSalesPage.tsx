@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ChevronLeft, ChevronRight, Gift, Loader2, Mail, Plane, Ticket } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, MapPin, Plane, Ticket } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { TrialFlightVoucherAircraftMode } from '../../types';
 import { StripeTestModeBanner } from '../Billing/StripeTestModeBanner';
 import toast from 'react-hot-toast';
+import './TrialVoucherSalesPage.css';
 import {
   availabilityMonthKeys,
   isAvailabilityWindow,
@@ -38,12 +39,11 @@ interface PublicVoucherProduct {
   }>;
 }
 
-interface PublicAircraftChoice {
+interface VoucherAircraftGroup {
   key: string;
-  product: PublicVoucherProduct;
   label: string;
   model: string;
-  iconKey?: string;
+  products: PublicVoucherProduct[];
 }
 
 interface CheckoutStatus {
@@ -89,17 +89,37 @@ const toDateTimeLocalValue = (date: Date) => {
   return new Date(date.getTime() - offsetMs).toISOString().slice(0, 16);
 };
 
-const buildAircraftChoiceKey = (option: { label?: string; make?: string; model?: string; iconKey?: string }) => {
-  const label = (option.make || option.label || 'Aircraft').trim().toLowerCase();
-  const model = String(option.model || '').trim().toLowerCase();
-  const fallbackType = String(option.iconKey || '').trim().toLowerCase();
-
-  if (label || model) {
-    return `${label}|${model}`;
+const aircraftGroupsFor = (products: PublicVoucherProduct[]): VoucherAircraftGroup[] => {
+  const groups = new Map<string, VoucherAircraftGroup>();
+  for (const product of products) {
+    const variants = new Map((product.aircraftOptions || []).map(option => [
+      `${option.make || option.label}|${option.model}`.toLowerCase(),
+      option,
+    ]));
+    const aircraft = variants.size === 1 ? variants.values().next().value : undefined;
+    const key = aircraft
+      ? `${aircraft.make || aircraft.label}|${aircraft.model}`.toLowerCase()
+      : product.name.toLowerCase();
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        key,
+        label: aircraft?.make || aircraft?.label || product.name,
+        model: aircraft?.model || '',
+        products: [],
+      };
+      groups.set(key, group);
+    }
+    group.products.push(product);
   }
-
-  return fallbackType || 'aircraft';
+  return Array.from(groups.values(), group => ({
+    ...group,
+    products: group.products.sort((a, b) => a.durationMinutes - b.durationMinutes || a.price - b.price),
+  }));
 };
+
+const fieldClass = 'input mt-1.5 min-h-12 text-base';
+const primaryButtonClass = 'inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-base font-bold text-white transition hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60';
 
 export const TrialVoucherSalesPage: React.FC = () => {
   const [products, setProducts] = useState<PublicVoucherProduct[]>([]);
@@ -110,7 +130,12 @@ export const TrialVoucherSalesPage: React.FC = () => {
   const [checkoutStatus, setCheckoutStatus] = useState<CheckoutStatus | null>(null);
   const [checkoutStatusLoading, setCheckoutStatusLoading] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<PublicVoucherProduct | null>(null);
-  const [selectedCatalogProductId, setSelectedCatalogProductId] = useState<string>('');
+  const [selectedCatalogProductId, setSelectedCatalogProductId] = useState('');
+  const [selectedAircraftKey, setSelectedAircraftKey] = useState('');
+  const [checkoutError, setCheckoutError] = useState('');
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const bookNowRequest = useRef(0);
+  const checkoutInProgress = useRef(false);
   const [selectedAddonIds, setSelectedAddonIds] = useState<string[]>([]);
   const [showImmediateRecipientWarning, setShowImmediateRecipientWarning] = useState(false);
   const [purchaseMode, setPurchaseMode] = useState<'checkout' | 'manual' | 'book-now'>('checkout');
@@ -131,90 +156,27 @@ export const TrialVoucherSalesPage: React.FC = () => {
     recipientDeliveryAt: '',
   });
   const minimumDeliveryAt = useMemo(() => toDateTimeLocalValue(new Date(Date.now() + 5 * 60_000)), []);
-  const selectedCatalogProduct = useMemo(
-    () => products.find(product => product.id === selectedCatalogProductId) || products[0] || null,
-    [products, selectedCatalogProductId]
-  );
+  const aircraftGroups = useMemo(() => aircraftGroupsFor(products), [products]);
+  const selectedAircraft = aircraftGroups.find(group => group.key === selectedAircraftKey) || aircraftGroups[0];
+  const selectedCatalogProduct = selectedAircraft?.products.find(product => product.id === selectedCatalogProductId)
+    || selectedAircraft?.products[0];
+  const selectAircraft = (group: VoucherAircraftGroup) => {
+    const sameDuration = group.products.find(product => product.durationMinutes === selectedCatalogProduct?.durationMinutes);
+    setSelectedAircraftKey(group.key);
+    setSelectedCatalogProductId((sameDuration || group.products[0]).id);
+  };
   const selectedProductAddons = selectedProduct?.addons || [];
   const selectedAddons = selectedProductAddons.filter(addon => selectedAddonIds.includes(addon.id));
-  const selectedAddonsTotal = selectedAddons.reduce((total, addon) => total + Number(addon.price || 0), 0);
-  const selectedCheckoutTotal = selectedProduct ? Number(selectedProduct.price || 0) + selectedAddonsTotal : 0;
-  const groupedDurations = useMemo(
-    () => Array.from(new Set(products.map(product => product.durationMinutes))).sort((a, b) => a - b),
-    [products]
-  );
-  const productAircraftChoices = useMemo<PublicAircraftChoice[]>(() => {
-    if (!selectedCatalogProduct) return [];
-    const choicesByType = new Map<string, PublicAircraftChoice>();
-    const productsForDuration = products.filter(product => product.durationMinutes === selectedCatalogProduct.durationMinutes);
+  const selectedCheckoutTotal = Number(selectedProduct?.price || 0)
+    + selectedAddons.reduce((total, addon) => total + Number(addon.price || 0), 0);
+  const allowsOnlineCheckout = Boolean(selectedCatalogProduct?.checkoutAvailable && selectedCatalogProduct?.bookingAvailable);
+  const isBookNow = purchaseMode === 'book-now';
 
-    productsForDuration.forEach(product => {
-      const options = product.aircraftOptions || [];
-      if (options.length === 0) {
-        const key = `product:${product.id}`;
-        if (!choicesByType.has(key)) {
-          choicesByType.set(key, {
-            key,
-            product,
-            label: product.name,
-            model: '',
-            iconKey: 'tecnam',
-          });
-        }
-        return;
-      }
-
-      options.forEach(option => {
-        const label = option.make || option.label || 'Aircraft';
-        const model = option.model || '';
-        const key = buildAircraftChoiceKey(option);
-        const existing = choicesByType.get(key);
-        if (existing) {
-          if (!existing.iconKey && option.iconKey) {
-            choicesByType.set(key, {
-              ...existing,
-              iconKey: option.iconKey,
-            });
-          }
-          return;
-        }
-        choicesByType.set(key, {
-          key,
-          product,
-          label,
-          model,
-          iconKey: option.iconKey,
-        });
-      });
+  const focusStep = () => {
+    requestAnimationFrame(() => {
+      headingRef.current?.focus({ preventScroll: true });
+      headingRef.current?.scrollIntoView({ block: 'start' });
     });
-
-    return Array.from(choicesByType.values()).sort((a, b) =>
-      `${a.label} ${a.model}`.localeCompare(`${b.label} ${b.model}`)
-    );
-  }, [products, selectedCatalogProduct]);
-  const selectedAircraftChoiceKey = useMemo(() => {
-    if (!selectedCatalogProduct) return '';
-    const option = selectedCatalogProduct.aircraftOptions?.[0];
-    return option ? buildAircraftChoiceKey(option) : `product:${selectedCatalogProduct.id}`;
-  }, [selectedCatalogProduct]);
-  const handleDurationSelect = (duration: number) => {
-    const currentChoice = productAircraftChoices.find(choice => choice.key === selectedAircraftChoiceKey);
-    const candidates = products.filter(product => product.durationMinutes === duration);
-    const matchingChoice = currentChoice
-      ? candidates.find(product =>
-          (product.aircraftOptions || []).some(option => {
-            return buildAircraftChoiceKey(option) === currentChoice.key;
-          })
-        )
-      : null;
-    setSelectedCatalogProductId((matchingChoice || candidates[0])?.id || '');
-  };
-  const iconSrcFor = (key?: string) => {
-    const normalised = String(key || '').toLowerCase();
-    if (['tecnam', 'piper', 'cessna', 'sling', 'twin'].includes(normalised)) {
-      return `/aircraft-icons/${normalised}.png`;
-    }
-    return '/aircraft-icons/tecnam.png';
   };
 
   const loadProducts = useCallback(async () => {
@@ -228,7 +190,6 @@ export const TrialVoucherSalesPage: React.FC = () => {
       if (data?.error) throw new Error(data.error);
       const nextProducts = data?.products || [];
       setProducts(nextProducts);
-      setSelectedCatalogProductId(current => current || nextProducts[0]?.id || '');
       setAdminContactEmails(Array.isArray(data?.contactEmails) ? data.contactEmails : []);
     } catch (error) {
       console.error('Failed to load trial flight voucher products:', error);
@@ -325,7 +286,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
   ) => {
     const recipients = adminContactEmails.length > 0
       ? adminContactEmails.join(',')
-      : 'info@bendigoflyingclub.com.au';
+      : 'bfc@bendigoflyingclub.com.au';
     const subject = encodeURIComponent('Trial flight gift voucher purchase');
     const voucherLines = product
       ? [
@@ -386,34 +347,35 @@ export const TrialVoucherSalesPage: React.FC = () => {
   };
   const mailtoHref = buildMailtoHref();
 
-  const resetPurchaseForm = (
-    product?: PublicVoucherProduct | null,
+  const changePurchaseStep = (
+    product: PublicVoucherProduct | null,
     mode: 'checkout' | 'manual' | 'book-now' = 'checkout'
   ) => {
-    setSelectedProduct(product || null);
-    setSelectedAddonIds([]);
+    bookNowRequest.current += 1;
+    setSelectedProduct(product);
+    if (product) {
+      setSelectedAddonIds(ids => ids.filter(id => product.addons?.some(addon => addon.id === id)));
+    }
+    setCheckoutError('');
     setShowImmediateRecipientWarning(false);
     setPurchaseMode(mode);
     setBookNowSlots([]);
+    setBookNowSlotsLoading(false);
     setBookNowAvailabilityWindow(null);
     setBookNowSlotsError('');
     setSelectedBookNowSlot(null);
     setSelectedBookNowSlotDate('');
     setBookNowCalendarMonthKey('');
-    setPurchaseForm({
-      purchaserName: '',
-      purchaserEmail: '',
-      purchaserPhone: '',
-      recipientName: '',
-      recipientEmail: '',
-      sendToRecipient: false,
-      recipientDeliveryAt: '',
-    });
+    if (mode === 'book-now' && product) void loadBookNowSlots(product.id);
+    focusStep();
   };
 
   const loadBookNowSlots = async (productId: string, date?: string) => {
+    const request = ++bookNowRequest.current;
     setBookNowSlotsLoading(true);
     setBookNowSlotsError('');
+    setCheckoutError('');
+    setShowImmediateRecipientWarning(false);
     setSelectedBookNowSlot(null);
     if (date) {
       setSelectedBookNowSlotDate(date);
@@ -427,15 +389,17 @@ export const TrialVoucherSalesPage: React.FC = () => {
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
+      if (request !== bookNowRequest.current) return;
       const slots = Array.isArray(data?.slots) ? data.slots : [];
       setBookNowSlots(slots);
       setBookNowAvailabilityWindow(isAvailabilityWindow(data?.availabilityWindow) ? data.availabilityWindow : null);
     } catch (error) {
+      if (request !== bookNowRequest.current) return;
       console.error('Failed to load book-now trial flight slots:', error);
       setBookNowSlots([]);
       setBookNowSlotsError('Could not load flight times. Please try again.');
     } finally {
-      setBookNowSlotsLoading(false);
+      if (request === bookNowRequest.current) setBookNowSlotsLoading(false);
     }
   };
 
@@ -547,29 +511,29 @@ export const TrialVoucherSalesPage: React.FC = () => {
 
   const validatePurchaseForm = () => {
     if (!purchaseForm.purchaserName.trim() || !purchaseForm.purchaserEmail.trim()) {
-      toast.error('Purchaser name and email are required');
+      setCheckoutError('Purchaser name and email are required');
       return false;
     }
     if (!isValidEmail(purchaseForm.purchaserEmail)) {
-      toast.error('Enter a valid purchaser email address');
+      setCheckoutError('Enter a valid purchaser email address');
       return false;
     }
     if (purchaseForm.sendToRecipient && !purchaseForm.recipientEmail.trim()) {
-      toast.error('Recipient email is required when sending direct to recipient');
+      setCheckoutError('Recipient email is required when sending direct to recipient');
       return false;
     }
     if (purchaseForm.sendToRecipient && !isValidEmail(purchaseForm.recipientEmail)) {
-      toast.error('Enter a valid recipient email address');
+      setCheckoutError('Enter a valid recipient email address');
       return false;
     }
-    if (purchaseForm.sendToRecipient && purchaseForm.recipientDeliveryAt) {
+    if (!isBookNow && purchaseForm.sendToRecipient && purchaseForm.recipientDeliveryAt) {
       const deliveryAt = new Date(purchaseForm.recipientDeliveryAt);
       if (!Number.isFinite(deliveryAt.getTime())) {
-        toast.error('Choose a valid recipient send date/time');
+        setCheckoutError('Choose a valid recipient send date/time');
         return false;
       }
       if (deliveryAt.getTime() < Date.now()) {
-        toast.error('Recipient send date/time must be in the future');
+        setCheckoutError('Recipient send date/time must be in the future');
         return false;
       }
     }
@@ -586,7 +550,10 @@ export const TrialVoucherSalesPage: React.FC = () => {
   };
 
   const proceedToCheckout = async () => {
-    if (!selectedProduct) return;
+    if (!selectedProduct || checkoutInProgress.current || (isBookNow && !selectedBookNowSlot)) return;
+
+    checkoutInProgress.current = true;
+    setCheckoutError('');
 
     setShowImmediateRecipientWarning(false);
     setCheckoutLoading(true);
@@ -597,7 +564,9 @@ export const TrialVoucherSalesPage: React.FC = () => {
           productId: selectedProduct.id,
           addonIds: selectedAddonIds,
           ...purchaseForm,
-          recipientDeliveryAt: purchaseForm.recipientDeliveryAt
+          recipientName: purchaseForm.sendToRecipient ? purchaseForm.recipientName : undefined,
+          recipientEmail: purchaseForm.sendToRecipient ? purchaseForm.recipientEmail : undefined,
+          recipientDeliveryAt: !isBookNow && purchaseForm.sendToRecipient && purchaseForm.recipientDeliveryAt
             ? new Date(purchaseForm.recipientDeliveryAt).toISOString()
             : undefined,
           checkoutIntent: purchaseMode === 'book-now' ? 'book_now' : 'gift_certificate',
@@ -618,24 +587,20 @@ export const TrialVoucherSalesPage: React.FC = () => {
       window.location.href = data.checkoutUrl;
     } catch (error) {
       console.error('Failed to start voucher checkout:', error);
-      toast.error('Could not open checkout. Please try again.');
-    } finally {
+      setCheckoutError('Could not open checkout. Please try again.');
+      checkoutInProgress.current = false;
       setCheckoutLoading(false);
     }
   };
 
   const startCheckout = async () => {
-    if (!selectedProduct) return;
+    if (!selectedProduct || checkoutInProgress.current) return;
+    setCheckoutError('');
     if (!selectedProduct.bookingAvailable || !selectedProduct.checkoutAvailable) {
       setPurchaseMode('manual');
       return;
     }
     if (!validatePurchaseForm()) return;
-
-    if (purchaseForm.sendToRecipient && !purchaseForm.recipientDeliveryAt) {
-      setShowImmediateRecipientWarning(true);
-      return;
-    }
 
     if (purchaseMode === 'book-now') {
       if (!bookNowAvailabilityWindow) {
@@ -643,279 +608,212 @@ export const TrialVoucherSalesPage: React.FC = () => {
         return;
       }
       if (!selectedBookNowSlotDate) {
-        toast.error('Choose a day before selecting a trial flight time');
+        setCheckoutError('Choose a day before selecting a trial flight time');
         return;
       }
       if (!selectedBookNowSlot) {
-        toast.error('Choose an available trial flight time before checkout');
+        setCheckoutError('Choose an available trial flight time before checkout');
         return;
       }
+    }
+
+    if (!isBookNow && purchaseForm.sendToRecipient && !purchaseForm.recipientDeliveryAt) {
+      setShowImmediateRecipientWarning(true);
+      return;
     }
 
     await proceedToCheckout();
   };
 
+  const stepTitle = !selectedProduct
+    ? 'Choose a flight'
+    : purchaseMode === 'manual'
+      ? 'Request your gift voucher'
+      : isBookNow ? 'Book your trial flight' : 'Buy your gift voucher';
+  const checkoutButtonLabel = isBookNow ? 'Continue to payment' : 'Continue to card payment';
+
   return (
-    <div className="min-h-screen bg-slate-950 text-white">
-      <div className="mx-auto flex min-h-screen max-w-6xl flex-col px-4 py-8 sm:px-6 lg:px-8">
-        <header className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <a href="/" className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500">
-              <Plane className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold uppercase tracking-[0.18em] text-blue-200">Bendigo Flying Club</p>
-              <h1 className="text-2xl font-bold">Trial Flight Gift Vouchers</h1>
-            </div>
+    <div className="trial-voucher-shop min-h-screen bg-slate-50 text-slate-950">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-3 sm:px-8">
+          <a href="https://www.bendigoflyingclub.com.au/" className="inline-flex items-center gap-3 rounded-lg text-sm font-bold sm:text-base">
+            <span className="grid h-10 w-10 place-items-center rounded-xl bg-blue-700 text-white"><Plane className="h-5 w-5" aria-hidden="true" /></span>
+            Bendigo Flying Club
           </a>
-          <a
-            href="/trial-flight-voucher"
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 px-4 py-2 text-sm font-semibold text-blue-50 transition hover:bg-white/10"
-          >
-            <Ticket className="h-4 w-4" />
+          <a href="/trial-flight-voucher" className="inline-flex min-h-12 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:underline sm:px-3 sm:text-base">
+            <Ticket className="h-5 w-5" aria-hidden="true" />
             Redeem a voucher
           </a>
-        </header>
+        </div>
+      </header>
 
+      <main className="mx-auto max-w-7xl px-5 pb-14 pt-7 sm:px-8 sm:pt-11">
         <StripeTestModeBanner />
-
-        <main className="grid flex-1 gap-6 lg:grid-cols-[0.85fr_1.15fr]">
-          <section className="rounded-3xl bg-gradient-to-br from-blue-900 via-slate-900 to-slate-950 p-6 shadow-2xl ring-1 ring-white/10 sm:p-8">
-            <div className="mb-6 inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10">
-              <Gift className="h-7 w-7 text-blue-100" />
-            </div>
-            <h2 className="text-3xl font-bold leading-tight">What is a trial flight?</h2>
-            <p className="mt-4 leading-7 text-blue-100">
-              A trial instructional flight is a hands-on first lesson with a qualified Bendigo Flying Club instructor. The participant sits in the pilot seat, learns the basics, and gets a real feel for what flying training is like.
+        {checkoutMessage && (
+          <div role="status" className="mb-6 rounded-xl border border-blue-200 bg-blue-50 px-5 py-4 text-base leading-6 text-blue-950">
+            {checkoutMessage}
+          </div>
+        )}
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:gap-12">
+          <section aria-labelledby="voucher-title" className="min-w-0">
+            <p className="mb-3 inline-flex items-center gap-2 text-sm font-semibold text-blue-800">
+              <MapPin className="h-4 w-4" aria-hidden="true" /> Bendigo Airport, Victoria
             </p>
-            <div className="mt-6 grid gap-3 text-sm text-blue-50">
-              <div className="rounded-2xl bg-white/10 p-4">
-                <p className="font-bold">Before the flight</p>
-                <p className="mt-1 text-blue-100">A short welcome, safety briefing, and explanation of what will happen in the aircraft.</p>
-              </div>
-              <div className="rounded-2xl bg-white/10 p-4">
-                <p className="font-bold">During the flight</p>
-                <p className="mt-1 text-blue-100">The instructor guides the experience and may let the participant follow through on the controls when suitable.</p>
-              </div>
-              <div className="rounded-2xl bg-white/10 p-4">
-                <p className="font-bold">Afterwards</p>
-                <p className="mt-1 text-blue-100">Time to ask questions about learning to fly, club membership, and next steps.</p>
-              </div>
-            </div>
-            {checkoutMessage && (
-              <div className="mt-6 rounded-2xl border border-white/15 bg-white/10 p-4 text-sm leading-6 text-blue-50">
-                {checkoutMessage}
-              </div>
-            )}
+            <h1 id="voucher-title" className="max-w-xl text-5xl font-bold leading-[1.04] tracking-tight text-slate-950 sm:text-6xl lg:text-7xl">
+              Give them the<br className="hidden sm:block" /> pilot’s seat.
+            </h1>
+            <p className="mt-4 max-w-lg text-lg leading-relaxed text-slate-700 sm:text-xl">
+              A trial flight gift voucher is a first flying lesson with a qualified Bendigo Flying Club instructor. No flying experience needed.
+            </p>
+            {!selectedProduct && <a href="#purchase-heading" className="mt-2 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-800 hover:underline lg:hidden">
+              See flights and prices <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </a>}
+            <figure className="relative mt-6 overflow-hidden rounded-2xl bg-slate-200">
+              <img
+                src="/trial-flight-bendigo.webp"
+                alt="A Bendigo Flying Club light aircraft on the tarmac at sunset"
+                width="1200"
+                height="900"
+                fetchPriority="high"
+                className="aspect-[2/1] w-full object-cover object-[center_68%] sm:aspect-[16/9] lg:aspect-[4/3]"
+              />
+            </figure>
+
+            <section aria-labelledby="voucher-info" className="mt-8 hidden lg:block">
+              <h2 id="voucher-info" className="text-xl font-bold">What happens on the day?</h2>
+              <p className="mt-2 max-w-xl text-base leading-7 text-slate-700">
+                Meet your instructor for a safety briefing, then take the pilot’s seat for your flight. Your instructor may let you follow through on the controls when conditions allow. Afterwards, ask us anything about learning to fly.
+              </p>
+            </section>
           </section>
 
-          <section className="rounded-3xl bg-white p-5 text-slate-950 shadow-2xl sm:p-6">
-            <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-600">Choose your voucher</p>
-                <h3 className="mt-1 text-2xl font-bold">Select a flight length and aircraft style</h3>
-              </div>
-              <a href={mailtoHref} className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50">
-                <Mail className="h-4 w-4" />
-                Ask a question
-              </a>
-            </div>
+          <section aria-labelledby="purchase-heading" className="min-w-0 self-start rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
+            {selectedProduct && (
+              <button
+                type="button"
+                disabled={checkoutLoading}
+                onClick={() => changePurchaseStep(null)}
+                className="-ml-2 mb-2 inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:underline disabled:opacity-60"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Change flight
+              </button>
+            )}
+            <h2 id="purchase-heading" ref={headingRef} tabIndex={-1} className="scroll-mt-5 text-3xl font-bold tracking-tight outline-none">
+              {stepTitle}
+            </h2>
 
-            {loading ? (
-              <div className="flex min-h-48 items-center justify-center rounded-2xl bg-slate-50 text-slate-600">
-                <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                Loading voucher options...
-              </div>
+            {!selectedProduct ? loading ? (
+              <p role="status" className="flex min-h-44 items-center justify-center gap-2 text-slate-600">
+                <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> Loading flight options…
+              </p>
             ) : productsError ? (
-              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center text-amber-950">
-                <h4 className="text-lg font-bold">Voucher options could not load</h4>
-                <p className="mt-2 rounded-xl bg-white/70 px-3 py-2 text-xs leading-5 text-amber-800">{productsError}</p>
-                <button type="button" onClick={() => void loadProducts()} className="mt-4 rounded-xl bg-amber-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-700">Try again</button>
+              <div role="alert" className="mt-5 rounded-xl bg-amber-50 p-4 text-amber-950">
+                <p className="font-semibold">We couldn’t load the flight options.</p>
+                <p className="mt-1 text-sm">{productsError}</p>
+                <button type="button" onClick={() => void loadProducts()} className="mt-2 min-h-11 text-sm font-bold text-blue-800 underline">Try again</button>
               </div>
-            ) : selectedCatalogProduct ? (
-              <div className="space-y-5">
-                <div>
-                  <p className="mb-2 text-sm font-bold text-slate-700">1. Flight length</p>
-                  <div className="flex flex-wrap gap-2">
-                    {groupedDurations.map(duration => {
-                      const active = selectedCatalogProduct.durationMinutes === duration;
+            ) : selectedCatalogProduct && selectedAircraft ? (
+              <div className="mt-6 space-y-6">
+                <fieldset>
+                  <legend className="mb-2 text-base font-semibold">Aircraft</legend>
+                  <div className="grid grid-cols-2 gap-3">
+                    {aircraftGroups.map(group => {
+                      const active = group.key === selectedAircraft.key;
                       return (
                         <button
-                          key={duration}
+                          key={group.key}
                           type="button"
-                          onClick={() => handleDurationSelect(duration)}
-                          className={`rounded-2xl border px-5 py-3 text-left transition ${active ? 'border-blue-500 bg-blue-50 text-blue-900 ring-2 ring-blue-100' : 'border-slate-200 bg-white text-slate-700 hover:border-blue-200 hover:bg-blue-50/50'}`}
+                          aria-pressed={active}
+                          onClick={() => selectAircraft(group)}
+                          className={`relative min-h-16 min-w-0 rounded-xl border p-3 pr-8 text-left transition ${active ? 'border-blue-700 bg-blue-50 ring-1 ring-blue-700' : 'border-slate-200 bg-white hover:border-slate-400'}`}
                         >
-                          <span className="block text-lg font-black">{duration} min</span>
-                          <span className="text-xs font-semibold text-slate-500">Select aircraft for price</span>
+                          <span className="block break-words font-bold">{group.label}</span>
+                          {group.model && <span className="mt-0.5 block text-sm text-slate-600">{group.model}</span>}
+                          {active && <Check className="absolute right-3 top-3 h-4 w-4 text-blue-800" aria-hidden="true" />}
                         </button>
                       );
                     })}
                   </div>
-                </div>
+                </fieldset>
 
-                <div>
-                  <p className="mb-2 text-sm font-bold text-slate-700">2. Aircraft for this flight</p>
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    {productAircraftChoices.map(choice => (
-                      <button
-                        key={choice.key}
-                        type="button"
-                        onClick={() => setSelectedCatalogProductId(choice.product.id)}
-                        className={`rounded-2xl border p-3 text-center transition ${
-                          choice.key === selectedAircraftChoiceKey
-                            ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-100'
-                            : 'border-slate-200 bg-slate-50 hover:border-blue-200 hover:bg-blue-50/50'
-                        }`}
-                      >
-                        <span className="mx-auto flex h-24 w-full items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white/85 p-1 shadow-sm">
-                          <img src={iconSrcFor(choice.iconKey)} alt="" className="h-full w-full scale-110 object-contain drop-shadow-sm" />
-                        </span>
-                        <p className="mt-2 text-sm font-black text-slate-900">{choice.label}</p>
-                        {choice.model && <p className="text-xs font-semibold text-slate-500">{choice.model}</p>}
-                      </button>
-                    ))}
-                    {productAircraftChoices.length === 0 && (
-                      <div className="col-span-full rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-                        Aircraft are being finalised for this voucher. Contact the club before purchasing.
-                      </div>
-                    )}
+                <fieldset>
+                  <legend className="mb-2 text-base font-semibold">Time in the air</legend>
+                  <div className="grid grid-cols-3 gap-2 sm:gap-3">
+                    {selectedAircraft.products.map(product => {
+                      const active = product.id === selectedCatalogProduct.id;
+                      const sharedDuration = selectedAircraft.products.some(other => other.id !== product.id && other.durationMinutes === product.durationMinutes);
+                      return (
+                        <button
+                          key={product.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setSelectedCatalogProductId(product.id)}
+                          className={`min-h-16 min-w-0 rounded-xl border px-2 py-2.5 text-center transition ${active ? 'border-blue-700 bg-blue-50 text-blue-950 ring-1 ring-blue-700' : 'border-slate-200 hover:border-slate-400'}`}
+                        >
+                          <span className="block font-bold">{product.durationMinutes} min</span>
+                          <span className="mt-0.5 block break-words text-sm text-slate-600">{formatPrice(product.price)}</span>
+                          {sharedDuration && <span className="mt-0.5 block break-words text-xs">{product.name}</span>}
+                        </button>
+                      );
+                    })}
                   </div>
-                </div>
+                </fieldset>
 
-                <div className="rounded-2xl border border-blue-100 bg-blue-50 p-4">
-                  <p className="text-xs font-bold uppercase tracking-wide text-blue-700">Price (GST inclusive)</p>
-                  <p className="mt-1 text-3xl font-black text-blue-950">{formatPrice(selectedCatalogProduct.price)}</p>
-                  <p className="mt-2 text-sm leading-6 text-blue-900">{selectedCatalogProduct.description}</p>
-                </div>
-
-                {selectedCatalogProduct.addons && selectedCatalogProduct.addons.length > 0 && (
-                  <div>
-                    <p className="mb-2 text-sm font-bold text-slate-700">Optional extras</p>
-                    <div className="grid gap-2">
-                      {selectedCatalogProduct.addons.map(addon => (
-                        <div key={addon.id} className="rounded-2xl border border-slate-200 p-3">
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <p className="font-bold text-slate-950">{addon.name}</p>
-                              <p className="mt-1 text-sm leading-5 text-slate-600">{addon.description}</p>
-                            </div>
-                            <p className="shrink-0 font-black text-slate-950">{formatPrice(addon.price)}</p>
-                          </div>
-                        </div>
-                      ))}
+                <div className="border-t border-slate-200 pt-4">
+                  <div className="flex items-start justify-between gap-3" aria-live="polite">
+                    <div className="min-w-0">
+                      <p className="font-semibold">{selectedAircraft.label} · {selectedCatalogProduct.durationMinutes} min</p>
+                      <p className="mt-1 text-sm text-slate-600">One participant with an instructor</p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-2xl font-bold tabular-nums">{formatPrice(selectedCatalogProduct.price)}</p>
+                      {selectedCatalogProduct.price > 0 && <p className="text-xs text-slate-600">AUD, GST included</p>}
                     </div>
                   </div>
-                )}
+                  {selectedCatalogProduct.description && <details className="group mt-2 text-sm text-slate-700">
+                    <summary className="inline-flex min-h-11 cursor-pointer list-none items-center gap-2 font-medium text-blue-800">
+                      Flight details <ChevronDown className="h-4 w-4 group-open:rotate-180" aria-hidden="true" />
+                    </summary>
+                    <p className="leading-6">{selectedCatalogProduct.description}</p>
+                  </details>}
+                </div>
 
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {selectedCatalogProduct.checkoutAvailable && <button
-                    type="button"
-                    onClick={() => resetPurchaseForm(selectedCatalogProduct, 'book-now')}
-                    className="inline-flex items-center justify-center gap-2 rounded-2xl bg-blue-600 px-5 py-4 text-sm font-black text-white transition hover:bg-blue-700"
-                  >
-                    Choose a time and book
-                    <ArrowRight className="h-4 w-4" />
-                  </button>}
-                  <button
-                    type="button"
-                    onClick={() => resetPurchaseForm(selectedCatalogProduct, selectedCatalogProduct.checkoutAvailable ? 'checkout' : 'manual')}
-                    className="inline-flex items-center justify-center gap-2 rounded-2xl border border-slate-200 px-5 py-4 text-sm font-black text-slate-800 transition hover:bg-slate-50"
-                  >
-                    {selectedCatalogProduct.checkoutAvailable ? 'Buy gift certificate' : 'Request gift certificate'}
-                    <Gift className="h-4 w-4" />
+                <div className="space-y-3">
+                  <button type="button" className={primaryButtonClass} onClick={() => changePurchaseStep(selectedCatalogProduct, allowsOnlineCheckout ? 'checkout' : 'manual')}>
+                    {allowsOnlineCheckout ? 'Buy a gift voucher' : 'Request a gift voucher'} <ArrowRight className="h-5 w-5" aria-hidden="true" />
                   </button>
+                  {allowsOnlineCheckout ? (
+                    <button type="button" onClick={() => changePurchaseStep(selectedCatalogProduct, 'book-now')} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg font-semibold text-blue-800 hover:underline">
+                      <CalendarDays className="h-5 w-5" aria-hidden="true" /> Book a flight time instead
+                    </button>
+                  ) : (
+                    <p className="text-center text-sm leading-5 text-slate-600">The club will help arrange payment and email delivery.</p>
+                  )}
                 </div>
               </div>
             ) : (
-              <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-slate-600">
-                Contact Bendigo Flying Club to arrange a trial instructional flight voucher.
-              </div>
-            )}
-          </section>
-        </main>
-      </div>
-      {selectedProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 px-4 py-6">
-          <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-5 text-slate-950 shadow-2xl sm:p-6">
-            <div className="mb-4 flex items-start justify-between gap-4">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-600">
-                  {purchaseMode === 'manual' ? 'Manual voucher request' : purchaseMode === 'book-now' ? 'Choose time and pay' : 'Gift certificate checkout'}
-                </p>
-                <h3 className="mt-1 text-2xl font-bold">{selectedProduct.name}</h3>
-                <p className="mt-1 text-sm text-slate-600">{formatPrice(selectedCheckoutTotal)} · GST included</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => resetPurchaseForm(null)}
-                className="rounded-full border border-slate-200 px-3 py-1.5 text-sm font-bold text-slate-500 hover:bg-slate-50"
+              <p className="mt-5 rounded-xl bg-slate-50 p-4 text-slate-700">
+                <a href={mailtoHref} className="font-semibold text-blue-800 underline">Contact the club</a> to arrange a trial flight voucher.
+              </p>
+            ) : (
+              <form className="mt-5 space-y-6"
+                onChange={() => { setCheckoutError(''); setShowImmediateRecipientWarning(false); }}
+                onSubmit={event => {
+                  event.preventDefault();
+                  if (purchaseMode === 'manual') startManualPurchaseRequest();
+                  else void startCheckout();
+                }}
               >
-                Close
-              </button>
-            </div>
-
-            <div className="grid gap-3">
-              <div className="rounded-2xl border border-blue-100 bg-blue-50 p-3 text-sm leading-6 text-blue-900">
-                {purchaseMode === 'checkout'
-                  ? 'By default the voucher email goes to the purchaser, so you can forward it or print it when you are ready. Tick direct recipient delivery if you want the voucher emailed to the recipient after payment, either immediately or at the date and time you choose.'
-                  : purchaseMode === 'book-now'
-                    ? 'Enter the participant details, choose an available trial flight time, then pay securely. The time is held while checkout is in progress and the booking is only confirmed after payment succeeds.'
-                  : 'Enter your details to prepare an email to the club. Staff will arrange payment, issue the voucher and schedule delivery if needed.'}
-              </div>
-              {selectedProductAddons.length > 0 && (
-                <div className="rounded-2xl border border-slate-200 p-3">
-                  <p className="mb-2 text-sm font-bold text-slate-800">Optional extras</p>
-                  <div className="grid gap-2">
-                    {selectedProductAddons.map(addon => (
-                      <label key={addon.id} className="flex items-start gap-3 rounded-xl bg-slate-50 p-3">
-                        <input
-                          type="checkbox"
-                          checked={selectedAddonIds.includes(addon.id)}
-                          onChange={event => setSelectedAddonIds(ids => event.target.checked ? [...ids, addon.id] : ids.filter(id => id !== addon.id))}
-                          className="mt-1"
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="block font-bold text-slate-900">{addon.name}</span>
-                          <span className="block text-xs leading-5 text-slate-600">{addon.description}</span>
-                        </span>
-                        <span className="shrink-0 text-sm font-black text-slate-950">{formatPrice(addon.price)}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <div className="rounded-2xl bg-slate-50 p-3 text-sm">
-                <div className="flex justify-between"><span>Flight voucher</span><strong>{formatPrice(selectedProduct.price)}</strong></div>
-                {selectedAddons.map(addon => (
-                  <div key={addon.id} className="mt-1 flex justify-between text-slate-600"><span>{addon.name}</span><strong>{formatPrice(addon.price)}</strong></div>
-                ))}
-                <div className="mt-3 flex justify-between border-t border-slate-200 pt-3 text-base font-black"><span>Total</span><span>{formatPrice(selectedCheckoutTotal)}</span></div>
-                <p className="mt-1 text-right text-xs text-slate-500">GST included</p>
-              </div>
-              <input value={purchaseForm.purchaserName} onChange={e => setPurchaseForm(f => ({ ...f, purchaserName: e.target.value }))} placeholder="Purchaser full name" className="rounded-xl border border-slate-300 px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
-              <input type="email" value={purchaseForm.purchaserEmail} onChange={e => setPurchaseForm(f => ({ ...f, purchaserEmail: e.target.value }))} placeholder="Purchaser email" className="rounded-xl border border-slate-300 px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
-              <input value={purchaseForm.purchaserPhone} onChange={e => setPurchaseForm(f => ({ ...f, purchaserPhone: e.target.value }))} placeholder="Purchaser phone" className="rounded-xl border border-slate-300 px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
-              <label className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700">
-                <input type="checkbox" checked={purchaseForm.sendToRecipient} onChange={e => setPurchaseForm(f => ({ ...f, sendToRecipient: e.target.checked }))} />
-                Send voucher direct to recipient
-              </label>
-              {purchaseForm.sendToRecipient && (
-                <div className="grid gap-3 rounded-2xl border border-blue-100 bg-blue-50 p-3">
-                  <input value={purchaseForm.recipientName} onChange={e => setPurchaseForm(f => ({ ...f, recipientName: e.target.value }))} placeholder="Recipient name" className="rounded-xl border border-blue-200 bg-white px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
-                  <input type="email" value={purchaseForm.recipientEmail} onChange={e => setPurchaseForm(f => ({ ...f, recipientEmail: e.target.value }))} placeholder="Recipient email" className="rounded-xl border border-blue-200 bg-white px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
-                  <label className="text-sm font-semibold text-blue-900">
-                    Send date/time
-                    <input type="datetime-local" min={minimumDeliveryAt} value={purchaseForm.recipientDeliveryAt} onChange={e => setPurchaseForm(f => ({ ...f, recipientDeliveryAt: e.target.value }))} className="mt-1 w-full rounded-xl border border-blue-200 bg-white px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500" />
-                  </label>
-                  <p className="text-xs leading-5 text-blue-800">Leave blank to send the recipient email after payment is confirmed.</p>
-                </div>
-              )}
-              {purchaseMode === 'book-now' && (
-                <div className="rounded-2xl border border-blue-100 bg-slate-50 p-3">
+                <p className="text-sm leading-6 text-slate-700">
+                  <strong>{selectedProduct.name}</strong> · {selectedProduct.durationMinutes} min
+                  {purchaseMode === 'manual' && <span className="mt-1 block">The club will confirm payment and issue your voucher. Sending this request does not charge you.</span>}
+                </p>
+                <fieldset className="space-y-6" disabled={checkoutLoading}>
+              {isBookNow && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                   <div className="mb-3 flex items-start justify-between gap-3">
                     <div>
-                      <p className="text-sm font-bold text-slate-900">Choose your flight time</p>
+                      <h3 className="font-bold text-slate-900">Choose your flight time</h3>
                       <p className="mt-1 text-xs leading-5 text-slate-600">
                         The selected time is held for 10 minutes once checkout opens. Your booking is created after payment succeeds.
                       </p>
@@ -984,6 +882,8 @@ export const TrialVoucherSalesPage: React.FC = () => {
                                     void loadBookNowSlots(selectedProduct.id, day.dateKey);
                                   }}
                                   disabled={!day.isBookableDate || bookNowSlotsLoading}
+                                  aria-label={formatBookNowDateHeading(`${day.dateKey}T12:00:00Z`)}
+                                  aria-pressed={isSelected}
                                   className={`min-h-14 rounded-xl border p-1 text-center transition ${
                                     isSelected
                                       ? 'border-blue-600 bg-blue-600 text-white shadow-sm'
@@ -1023,7 +923,8 @@ export const TrialVoucherSalesPage: React.FC = () => {
                               <button
                                 key={`${slot.startTime}-${slot.aircraftId}-${slot.instructorId}`}
                                 type="button"
-                                onClick={() => setSelectedBookNowSlot(slot)}
+                                onClick={() => { setSelectedBookNowSlot(slot); setCheckoutError(''); }}
+                                aria-pressed={active}
                                 className={`w-full rounded-xl border p-3 text-left transition ${
                                   active
                                     ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-100'
@@ -1045,74 +946,133 @@ export const TrialVoucherSalesPage: React.FC = () => {
                     </div>
                   ) : (
                     <p className="rounded-xl bg-white px-4 py-4 text-sm leading-6 text-slate-600">
-                      Enter the details above, then show available times.
+                      Show the calendar to see when you can fly.
                     </p>
                   )}
                 </div>
               )}
-              {purchaseMode === 'checkout' || purchaseMode === 'book-now' ? (
-                <button
-                  type="button"
-                  onClick={startCheckout}
-                  disabled={checkoutLoading || bookNowSlotsLoading}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
-                >
-                  {checkoutLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ticket className="h-4 w-4" />}
-                  {purchaseMode === 'book-now' && !bookNowAvailabilityWindow
-                    ? 'Show booking calendar'
-                    : purchaseMode === 'book-now'
-                      ? 'Continue to secure checkout'
-                      : 'Continue to card payment'}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={startManualPurchaseRequest}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-700 px-5 py-3 font-semibold text-white transition hover:bg-amber-800"
-                >
-                  <Mail className="h-4 w-4" />
-                  Email voucher request
-                </button>
-              )}
+                  <div>
+                    <h3 className="font-bold">Your details</h3>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <label className="text-sm font-semibold">
+                        Full name
+                        <input required autoComplete="name" value={purchaseForm.purchaserName} onChange={event => setPurchaseForm(form => ({ ...form, purchaserName: event.target.value }))} className={fieldClass} />
+                      </label>
+                      <label className="text-sm font-semibold">
+                        Email address
+                        <input required type="email" autoComplete="email" value={purchaseForm.purchaserEmail} onChange={event => setPurchaseForm(form => ({ ...form, purchaserEmail: event.target.value }))} className={fieldClass} />
+                      </label>
+                      <label className="text-sm font-semibold">
+                        Phone <span className="font-normal text-slate-600">(optional)</span>
+                        <input type="tel" autoComplete="tel" value={purchaseForm.purchaserPhone} onChange={event => setPurchaseForm(form => ({ ...form, purchaserPhone: event.target.value }))} className={fieldClass} />
+                      </label>
+                    </div>
+                  </div>
+
+                  <fieldset>
+                    <legend className="mb-2 font-bold">{isBookNow ? 'Booking confirmation' : 'Voucher delivery'}</legend>
+                    <div className="grid grid-cols-2 gap-3">
+                      {[
+                        { direct: false, label: 'Email me' },
+                        { direct: true, label: isBookNow ? 'Also email the participant' : 'Email the recipient' },
+                      ].map(option => (
+                        <label key={option.label} className="flex min-h-14 cursor-pointer items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold has-[:checked]:border-blue-700 has-[:checked]:bg-blue-50">
+                          <input type="radio" name="voucher-delivery" checked={purchaseForm.sendToRecipient === option.direct}
+                            onChange={() => setPurchaseForm(form => ({ ...form, sendToRecipient: option.direct }))} className="shrink-0 accent-blue-700" />
+                          {option.label}
+                        </label>
+                      ))}
+                    </div>
+                    {purchaseForm.sendToRecipient && (
+                      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                        <label className="text-sm font-semibold">
+                          {isBookNow ? 'Participant name' : 'Recipient name'} <span className="font-normal text-slate-600">(optional)</span>
+                          <input autoComplete="section-recipient name" value={purchaseForm.recipientName}
+                            onChange={event => setPurchaseForm(form => ({ ...form, recipientName: event.target.value }))} className={fieldClass} />
+                        </label>
+                        <label className="text-sm font-semibold">
+                          {isBookNow ? 'Participant email' : 'Recipient email'}
+                          <input type="email" required autoComplete="section-recipient email" value={purchaseForm.recipientEmail}
+                            onChange={event => setPurchaseForm(form => ({ ...form, recipientEmail: event.target.value }))} className={fieldClass} />
+                        </label>
+                        {!isBookNow && <label className="min-w-0 text-sm font-semibold sm:col-span-2">
+                          Schedule delivery <span className="font-normal text-slate-600">(optional)</span>
+                          <input type="datetime-local" min={minimumDeliveryAt} value={purchaseForm.recipientDeliveryAt}
+                            onChange={event => setPurchaseForm(form => ({ ...form, recipientDeliveryAt: event.target.value }))}
+                            aria-describedby="delivery-date-help" className={fieldClass} />
+                          <span id="delivery-date-help" className="mt-1 block font-normal leading-5 text-slate-600">Leave blank to send the voucher once payment is confirmed.</span>
+                        </label>}
+                      </div>
+                    )}
+                  </fieldset>
+
+                  {selectedProductAddons.length > 0 && (
+                    <fieldset>
+                      <legend className="mb-2 font-bold">Optional extras</legend>
+                      <div className="grid gap-2">
+                        {selectedProductAddons.map(addon => (
+                          <label key={addon.id} className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3">
+                            <input type="checkbox" checked={selectedAddonIds.includes(addon.id)}
+                              onChange={event => setSelectedAddonIds(ids => event.target.checked ? [...ids, addon.id] : ids.filter(id => id !== addon.id))}
+                              className="mt-1 shrink-0 accent-blue-700" />
+                            <span className="min-w-0 flex-1"><strong className="block text-sm">{addon.name}</strong><span className="text-sm text-slate-600">{addon.description}</span></span>
+                            <span className="shrink-0 text-sm font-bold">{formatPrice(addon.price)}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                  )}
+
+                  <div className="space-y-3 border-t border-slate-200 pt-4">
+                    {selectedAddons.length > 0 && <dl className="space-y-1 text-sm text-slate-700">
+                      <div className="flex justify-between gap-3"><dt>Trial flight</dt><dd>{formatPrice(selectedProduct.price)}</dd></div>
+                      {selectedAddons.map(addon => <div key={addon.id} className="flex justify-between gap-3"><dt>{addon.name}</dt><dd>{formatPrice(addon.price)}</dd></div>)}
+                    </dl>}
+                    <div className="flex items-start justify-between gap-3" aria-live="polite">
+                      <p className="font-bold">Total <span className="text-sm font-normal text-slate-600">(incl. GST)</span></p>
+                      <p className="text-right text-2xl font-bold tabular-nums">{formatPrice(selectedCheckoutTotal)}</p>
+                    </div>
+                    {checkoutError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-800">{checkoutError}</p>}
+                    {showImmediateRecipientWarning ? (
+                      <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                        <p role="status" className="text-sm leading-6 text-amber-950">
+                          The recipient will receive the voucher as soon as payment is confirmed. Set a delivery date if it’s a surprise for later.
+                        </p>
+                        <button type="button" className={primaryButtonClass} onClick={() => void proceedToCheckout()}>Continue to payment</button>
+                        <button type="button" className="min-h-11 w-full text-sm font-semibold text-blue-800 hover:underline" onClick={() => setShowImmediateRecipientWarning(false)}>Back to delivery details</button>
+                      </div>
+                    ) : (
+                      <button type="submit" disabled={bookNowSlotsLoading} className={primaryButtonClass}>
+                        {checkoutLoading ? 'Opening checkout…' : purchaseMode === 'manual' ? 'Open email to request voucher' : checkoutButtonLabel}
+                        {checkoutLoading ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <ArrowRight className="h-5 w-5" aria-hidden="true" />}
+                      </button>
+                    )}
+                  </div>
+                </fieldset>
+              </form>
+            )}
+          </section>
+        </div>
+
+        <section aria-labelledby="voucher-faq" className="mt-10 border-t border-slate-200 pt-7">
+          <h2 id="voucher-faq" className="text-2xl font-bold tracking-tight">Good to know</h2>
+          <div className="mt-4 grid gap-5 text-base leading-7 text-slate-700 sm:grid-cols-2">
+            <div className="lg:hidden sm:col-span-2">
+              <h3 className="font-bold text-slate-950">What happens on the day?</h3>
+              <p className="mt-1">Meet your instructor for a safety briefing, then take the pilot’s seat. Your instructor may let you follow through on the controls when conditions allow. Afterwards, ask us anything about learning to fly.</p>
+            </div>
+            <div>
+              <h3 className="font-bold text-slate-950">How is the gift delivered?</h3>
+              <p className="mt-1">Get the voucher by email to print or forward. You can also email it directly to the recipient and pick when it should arrive.</p>
+            </div>
+            <div>
+              <h3 className="font-bold text-slate-950">How does the recipient book?</h3>
+              <p className="mt-1">They can use the code in their email to <a href="/trial-flight-voucher" className="font-semibold text-blue-800 underline underline-offset-2">redeem the voucher</a> and choose an available flight time.</p>
             </div>
           </div>
-        </div>
-      )}
-      {selectedProduct && showImmediateRecipientWarning && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/80 px-4 py-6">
-          <div className="w-full max-w-md rounded-3xl bg-white p-5 text-slate-950 shadow-2xl sm:p-6">
-            <div className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
-              <Mail className="h-6 w-6" />
-            </div>
-            <h3 className="text-xl font-bold">Send voucher immediately?</h3>
-            <p className="mt-3 text-sm leading-6 text-slate-600">
-              You selected <strong>Send voucher direct to recipient</strong>, but did not choose a send date/time.
-              If you continue to card payment and payment succeeds, the recipient will receive the voucher immediately.
-            </p>
-            <p className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
-              Go back if this is meant to be a surprise for a birthday, Christmas, or another future date.
-            </p>
-            <div className="mt-5 grid gap-3 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={() => setShowImmediateRecipientWarning(false)}
-                className="inline-flex items-center justify-center rounded-xl border border-slate-300 px-4 py-3 text-sm font-bold text-slate-700 transition hover:bg-slate-50"
-              >
-                Go back and choose time
-              </button>
-              <button
-                type="button"
-                onClick={() => void proceedToCheckout()}
-                disabled={checkoutLoading}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-blue-700 disabled:opacity-60"
-              >
-                {checkoutLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ticket className="h-4 w-4" />}
-                Continue now
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          <p className="mt-7 text-sm text-slate-600">Questions about a flight or a voucher? <a href={mailtoHref} className="font-semibold text-blue-800 underline underline-offset-2">Email Bendigo Flying Club</a>.</p>
+        </section>
+      </main>
     </div>
   );
 };
