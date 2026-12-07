@@ -57,6 +57,13 @@ begin
     raise exception 'Expected one prorated levy from the Bendigo start date';
   end if;
 
+  insert into flight_logs (aircraft_id, flight_type_id, start_time, flight_duration)
+  values (aircraft_key, payg, '2026-12-06 12:59:59+00', 1.5)
+  returning aircraft_levy_amount into levy;
+  if levy is distinct from 0 then
+    raise exception 'A flight before the Bendigo start date received the new levy';
+  end if;
+
   insert into bookings values (voucher_booking, gen_random_uuid());
   insert into flight_logs (aircraft_id, flight_type_id, start_time, flight_duration, booking_id)
   values (aircraft_key, payg, '2026-12-07 00:00:00+00', 1.5, voucher_booking)

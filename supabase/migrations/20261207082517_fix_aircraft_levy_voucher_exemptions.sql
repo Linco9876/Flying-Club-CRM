@@ -37,6 +37,8 @@ end $$;
 
 -- Itemise the fuel levy in the rates configured on 7 December. Convert only
 -- when the entire reviewed set still matches. Preserve later admin changes.
+-- The fuel levy starts on 7 December in Bendigo. Backdated flights before that
+-- date use the base hire rate without the new fuel levy.
 with plan(registration, payg_solo, payg_dual, prepaid_solo, prepaid_dual, levy) as (
   values
     ('24-4851', 205, 385, 205, 370, 10),
