@@ -420,6 +420,8 @@ export const TrialFlightVouchersPage: React.FC = () => {
   };
 
   const handleSaveProduct = async () => {
+    const existingProduct = products.find(product => product.id === editingProductId);
+    const priceChanged = existingProduct && existingProduct.price !== productForm.price;
     if (!productForm.name.trim()) {
       toast.error('Voucher name is required');
       return;
@@ -467,11 +469,11 @@ export const TrialFlightVouchersPage: React.FC = () => {
       toast.error('This product has an invalid Stripe checkout link. Create a new Stripe price from the voucher setup.');
       return;
     }
-    if (productForm.stripePriceId?.trim() && Number(productForm.price || 0) <= 0) {
+    if (!priceChanged && productForm.stripePriceId?.trim() && Number(productForm.price || 0) <= 0) {
       toast.error('Enter the CRM sale price before enabling online checkout');
       return;
     }
-    if (productForm.isActive && Number(productForm.price || 0) > 0 && !productForm.stripePriceId?.trim()) {
+    if (productForm.isActive && Number(productForm.price || 0) > 0 && (priceChanged || !productForm.stripePriceId?.trim())) {
       toast('Product will be saved for manual issue only. Create the Stripe checkout price when online sales are ready.');
     }
 
