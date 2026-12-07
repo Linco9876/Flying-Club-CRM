@@ -128,11 +128,13 @@ const aircraftGroupsFor = (products: PublicVoucherProduct[]): VoucherAircraftGro
     let group = groups.get(key);
     if (!group) {
       const label = aircraft?.make || aircraft?.label || product.name;
-      const media = /\barcher\b/i.test(label) ? archerMedia : /\btecnam\b/i.test(label) ? tecnamMedia : undefined;
+      const model = aircraft?.model || '';
+      const aircraftName = `${label} ${model}`;
+      const media = /\barcher\b/i.test(aircraftName) ? archerMedia : /\btecnam\b/i.test(aircraftName) ? tecnamMedia : undefined;
       group = {
         key,
         label,
-        model: aircraft?.model || '',
+        model,
         media,
         products: [],
       };
