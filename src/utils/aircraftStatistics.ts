@@ -1,6 +1,6 @@
 import type { ReportAircraft, ReportBooking, ReportFlightLog } from '../hooks/useReportsData';
 import { clubDate } from './aircraftLevies.ts';
-import { isPrivateAircraft, normaliseAircraftRegistration } from './privateAircraft.ts';
+import { isPrivateAircraft } from './privateAircraft.ts';
 
 export interface AircraftStats {
   id: string;
@@ -56,21 +56,17 @@ export function calculateAircraftStatistics(
     return Boolean(day && (!dateRange.start || day >= dateRange.start) && (!dateRange.end || day <= dateRange.end));
   };
 
-  const privateLogsByBooking = new Map(flightLogs.filter(log => log.booking_id && isPrivateAircraft(log.aircraft_id))
-    .map(log => [log.booking_id, log]));
-  const statsFor = (record: ReportFlightLog | ReportBooking, linkedLog?: ReportFlightLog) => {
-    if (!isPrivateAircraft(record.aircraft_id)) return rows.get(record.aircraft_id);
-    const registration = normaliseAircraftRegistration(linkedLog?.private_aircraft_registration || record.private_aircraft_registration);
-    const makeModel = (linkedLog?.private_aircraft_type || record.private_aircraft_type || '').trim();
-    const id = `private:${registration.replace(/[^A-Z0-9]/g, '')}`;
-    const row = rows.get(id) ?? addAircraft(id, registration || 'Private aircraft', makeModel, 'private');
-    if (!row.makeModel) row.makeModel = makeModel;
-    return row;
+  const statsFor = (aircraftId: string) => {
+    const existing = rows.get(aircraftId);
+    if (existing || !isPrivateAircraft(aircraftId)) return existing;
+    return addAircraft(aircraftId, 'Private aircraft', '', 'private');
   };
 
+  const privateLoggedBookingIds = new Set<string>();
   for (const log of flightLogs) {
+    if (log.booking_id && isPrivateAircraft(log.aircraft_id)) privateLoggedBookingIds.add(log.booking_id);
     if (!matches(log)) continue;
-    const row = statsFor(log);
+    const row = statsFor(log.aircraft_id);
     if (!row) continue;
     const dual = Number(log.dual_time) || 0;
     const solo = Number(log.solo_time) || 0;
@@ -83,11 +79,10 @@ export function calculateAircraftStatistics(
 
   for (const booking of bookings) {
     if (booking.booking_kind === 'ground' || !matches(booking)) continue;
-    const linkedLog = privateLogsByBooking.get(booking.id);
-    const row = statsFor(booking, linkedLog);
+    const row = statsFor(booking.aircraft_id);
     if (!row) continue;
     row.totalBookings++;
-    if (booking.flight_logged || booking.status === 'completed' || linkedLog) row.completedFlights++;
+    if (booking.flight_logged || booking.status === 'completed' || privateLoggedBookingIds.has(booking.id)) row.completedFlights++;
   }
 
   return [...rows.values()];
