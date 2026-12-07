@@ -28,6 +28,61 @@ const DAYS_OF_WEEK = [
 ];
 
 type DayDraft = Omit<WeeklySchedule, 'id' | 'userId'>;
+
+type RosterHoursField = 'daylightHours' | 'startTime' | 'endTime' | 'afternoonStartTime' | 'afternoonEndTime';
+
+const RosterHoursFields = ({ schedule, disabled, onChange }: {
+  schedule: DayDraft;
+  disabled?: boolean;
+  onChange: <Field extends RosterHoursField>(field: Field, value: DayDraft[Field]) => void;
+}) => (
+  <>
+    <div>
+      <label className="inline-flex items-center gap-2 text-sm text-gray-700">
+        <input
+          type="checkbox"
+          checked={schedule.daylightHours}
+          disabled={disabled}
+          onChange={event => onChange('daylightHours', event.target.checked)}
+          className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:opacity-50"
+        />
+        Available during daylight hours
+      </label>
+      {schedule.daylightHours && (
+        <p className="ml-6 text-xs text-gray-600">Sunrise to sunset at the working location.</p>
+      )}
+    </div>
+    {!schedule.daylightHours && (
+      <>
+        <div className="flex items-center space-x-2">
+          <Clock className="h-4 w-4 shrink-0 text-gray-400" />
+          <span className="w-16 shrink-0 text-xs text-gray-600">Morning:</span>
+          <TimeSelect value={schedule.startTime} onChange={value => onChange('startTime', value)} disabled={disabled} />
+          <span className="text-gray-500">to</span>
+          <TimeSelect value={schedule.endTime} onChange={value => onChange('endTime', value)} disabled={disabled} />
+        </div>
+        <div className="flex items-center space-x-2">
+          <Clock className="h-4 w-4 shrink-0 text-gray-400" />
+          <span className="w-16 shrink-0 text-xs text-gray-600">Afternoon:</span>
+          <TimeSelect
+            value={schedule.afternoonStartTime || ''}
+            onChange={value => onChange('afternoonStartTime', value)}
+            disabled={disabled}
+            placeholder="Optional"
+          />
+          <span className="text-gray-500">to</span>
+          <TimeSelect
+            value={schedule.afternoonEndTime || ''}
+            onChange={value => onChange('afternoonEndTime', value)}
+            disabled={disabled}
+            placeholder="Optional"
+          />
+        </div>
+      </>
+    )}
+  </>
+);
+
 type AbsenceDraft = {
   startDate: string;
   endDate: string;
@@ -76,7 +131,8 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
   const [absenceDraft, setAbsenceDraft] = useState<AbsenceDraft>(EMPTY_ABSENCE_DRAFT);
   const [showScheduleChangeForm, setShowScheduleChangeForm] = useState(false);
   const [newScheduleEffectiveDate, setNewScheduleEffectiveDate] = useState('');
-  const [newSchedule, setNewSchedule] = useState<{[key: number]: Omit<WeeklySchedule, 'id' | 'userId'>}>({});
+  const [newSchedule, setNewSchedule] = useState<Record<number, DayDraft>>({});
+  const [savingScheduleChange, setSavingScheduleChange] = useState(false);
   const [authorisedSupervisorIds, setAuthorisedSupervisorIds] = useState<Set<string>>(new Set());
   const [supervisorsLoading, setSupervisorsLoading] = useState(true);
   const [supervisorsError, setSupervisorsError] = useState<string | null>(null);
@@ -94,7 +150,7 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
     upsertWeeklySchedules,
     addAbsence,
     deleteAbsence,
-    addScheduleChange,
+    addScheduleChanges,
     deleteScheduleChange,
     refetch: refetchAvailability,
   } = useInstructorAvailability(selectedInstructorId);
@@ -141,6 +197,7 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
   useEffect(() => {
     setShowAbsenceForm(false);
     setAbsenceDraft(EMPTY_ABSENCE_DRAFT);
+    setShowScheduleChangeForm(false);
   }, [selectedInstructorId]);
 
   const getScheduleForDay = (dayOfWeek: number) => {
@@ -158,6 +215,7 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
       afternoonStartTime: saved?.afternoonStartTime,
       afternoonEndTime: saved?.afternoonEndTime,
       isAvailable: saved?.isAvailable ?? false,
+      daylightHours: saved?.daylightHours ?? false,
       locationId: saved?.locationId || primaryLocation?.id,
       supervisionLocationIds: saved?.supervisionLocationIds || [],
     };
@@ -167,7 +225,7 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
     return !!drafts[dayOfWeek];
   };
 
-  const handleDraftChange = (dayOfWeek: number, field: string, value: any) => {
+  const handleDraftChange = <Field extends keyof DayDraft>(dayOfWeek: number, field: Field, value: DayDraft[Field]) => {
     if (!canManageSelectedInstructor || !selectedInstructorId) return;
     const current = getDraftForDay(dayOfWeek);
     setDrafts(prev => ({
@@ -176,29 +234,38 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
     }));
   };
 
+  const validateDayDraft = (schedule: DayDraft): string | undefined => {
+    if (!schedule.isAvailable) return;
+    const dayName = DAYS_OF_WEEK.find(day => day.value === schedule.dayOfWeek)?.label || 'Day';
+    if (activeLocations.length > 1 && !schedule.locationId) {
+      return `${dayName}: choose a working location`;
+    }
+    if (schedule.daylightHours) {
+      const location = schedule.locationId
+        ? activeLocations.find(item => item.id === schedule.locationId)
+        : primaryLocation;
+      if (!location) return `${dayName}: choose an active working location for daylight hours`;
+      return;
+    }
+    if (schedule.startTime >= schedule.endTime) {
+      return `${dayName}: morning end time must be later than the start time`;
+    }
+    if (Boolean(schedule.afternoonStartTime) !== Boolean(schedule.afternoonEndTime)) {
+      return `${dayName}: select both afternoon times or leave both blank`;
+    }
+    if (schedule.afternoonStartTime && schedule.afternoonEndTime && schedule.afternoonStartTime >= schedule.afternoonEndTime) {
+      return `${dayName}: afternoon end time must be later than the start time`;
+    }
+  };
+
   const handleSaveSchedule = async () => {
     if (!canManageSelectedInstructor || !selectedInstructorId) return;
     const schedules = DAYS_OF_WEEK.map(day => getDraftForDay(day.value));
 
     for (const schedule of schedules) {
-      if (!schedule.isAvailable) continue;
-      const dayName = DAYS_OF_WEEK.find(day => day.value === schedule.dayOfWeek)?.label || 'Day';
-      if (activeLocations.length > 1 && !schedule.locationId) {
-        toast.error(`${dayName}: choose a working location`);
-        return;
-      }
-      if (schedule.startTime >= schedule.endTime) {
-        toast.error(`${dayName}: morning end time must be later than the start time`);
-        return;
-      }
-      const hasAfternoonStart = Boolean(schedule.afternoonStartTime);
-      const hasAfternoonEnd = Boolean(schedule.afternoonEndTime);
-      if (hasAfternoonStart !== hasAfternoonEnd) {
-        toast.error(`${dayName}: select both afternoon times or leave both blank`);
-        return;
-      }
-      if (hasAfternoonStart && schedule.afternoonStartTime! >= schedule.afternoonEndTime!) {
-        toast.error(`${dayName}: afternoon end time must be later than the start time`);
+      const error = validateDayDraft(schedule);
+      if (error) {
+        toast.error(error);
         return;
       }
     }
@@ -208,8 +275,9 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
       await upsertWeeklySchedules(
         schedules.map(schedule => ({ userId: selectedInstructorId, ...schedule }))
       );
-      // Clear draft for this day — the effect on weeklySchedules will reset it
       setDrafts({});
+    } catch {
+      // The availability hook reports the save error.
     } finally {
       setSavingSchedule(false);
     }
@@ -248,7 +316,7 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
   };
 
   const handleStartNewSchedule = () => {
-    const currentSchedule: {[key: number]: Omit<WeeklySchedule, 'id' | 'userId'>} = {};
+    const currentSchedule: Record<number, DayDraft> = {};
     DAYS_OF_WEEK.forEach(day => {
       const existing = getScheduleForDay(day.value);
       currentSchedule[day.value] = {
@@ -258,6 +326,7 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
         afternoonStartTime: existing?.afternoonStartTime,
         afternoonEndTime: existing?.afternoonEndTime,
         isAvailable: existing?.isAvailable ?? true,
+        daylightHours: existing?.daylightHours ?? false,
         locationId: existing?.locationId || primaryLocation?.id,
         supervisionLocationIds: existing?.supervisionLocationIds || [],
       };
@@ -267,7 +336,7 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
     setShowScheduleChangeForm(true);
   };
 
-  const handleNewScheduleChange = (dayOfWeek: number, field: string, value: any) => {
+  const handleNewScheduleChange = <Field extends keyof DayDraft>(dayOfWeek: number, field: Field, value: DayDraft[Field]) => {
     setNewSchedule(prev => ({
       ...prev,
       [dayOfWeek]: {
@@ -283,32 +352,30 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
       return;
     }
 
-    try {
-      for (const dayOfWeek in newSchedule) {
-        const schedule = newSchedule[dayOfWeek];
-        if (schedule.isAvailable && activeLocations.length > 1 && !schedule.locationId) {
-          const dayName = DAYS_OF_WEEK.find((day) => day.value === Number(dayOfWeek))?.label || 'Day';
-          throw new Error(`${dayName}: choose a working location`);
-        }
-        await addScheduleChange({
-          userId: selectedInstructorId,
-          effectiveFrom: newScheduleEffectiveDate,
-          dayOfWeek: parseInt(dayOfWeek),
-          startTime: schedule.startTime,
-          endTime: schedule.endTime,
-          afternoonStartTime: schedule.afternoonStartTime,
-          afternoonEndTime: schedule.afternoonEndTime,
-          isAvailable: schedule.isAvailable,
-          locationId: schedule.locationId || primaryLocation?.id,
-          supervisionLocationIds: schedule.supervisionLocationIds,
-        });
+    const schedules = Object.values(newSchedule);
+    for (const schedule of schedules) {
+      const error = validateDayDraft(schedule);
+      if (error) {
+        toast.error(error);
+        return;
       }
-      toast.success('Schedule change saved for all days');
+    }
+
+    setSavingScheduleChange(true);
+    try {
+      await addScheduleChanges(schedules.map(schedule => ({
+        ...schedule,
+        userId: selectedInstructorId,
+        effectiveFrom: newScheduleEffectiveDate,
+        locationId: schedule.locationId || primaryLocation?.id,
+      })));
       setShowScheduleChangeForm(false);
       setNewSchedule({});
       setNewScheduleEffectiveDate('');
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to save schedule changes');
+    } catch {
+      // The availability hook reports the save error.
+    } finally {
+      setSavingScheduleChange(false);
     }
   };
 
@@ -423,7 +490,7 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
                           <span className="font-medium text-gray-900">{day.label}</span>
                         </div>
 
-                        <div className="flex items-center space-x-2">
+                        <label className="flex items-center space-x-2 text-sm text-gray-700">
                           <input
                             type="checkbox"
                             checked={draft.isAvailable}
@@ -431,8 +498,8 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
                             disabled={!canManageSelectedInstructor}
                             className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded disabled:opacity-50"
                           />
-                          <label className="text-sm text-gray-700">Available</label>
-                        </div>
+                          <span>Available</span>
+                        </label>
 
                         {draft.isAvailable && (
                           <div className="flex flex-col space-y-2 flex-1 min-w-0">
@@ -486,38 +553,11 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
                                 </p>
                               </fieldset>
                             )}
-                            <div className="flex items-center space-x-2">
-                              <Clock className="h-4 w-4 text-gray-400 shrink-0" />
-                              <span className="text-xs text-gray-600 w-16 shrink-0">Morning:</span>
-                              <TimeSelect
-                                value={draft.startTime}
-                                onChange={(value) => handleDraftChange(day.value, 'startTime', value)}
-                                disabled={!canManageSelectedInstructor}
-                              />
-                              <span className="text-gray-500">to</span>
-                              <TimeSelect
-                                value={draft.endTime}
-                                onChange={(value) => handleDraftChange(day.value, 'endTime', value)}
-                                disabled={!canManageSelectedInstructor}
-                              />
-                            </div>
-                            <div className="flex items-center space-x-2">
-                              <Clock className="h-4 w-4 text-gray-400 shrink-0" />
-                              <span className="text-xs text-gray-600 w-16 shrink-0">Afternoon:</span>
-                              <TimeSelect
-                                value={draft.afternoonStartTime || ''}
-                                onChange={(value) => handleDraftChange(day.value, 'afternoonStartTime', value)}
-                                disabled={!canManageSelectedInstructor}
-                                placeholder="Optional"
-                              />
-                              <span className="text-gray-500">to</span>
-                              <TimeSelect
-                                value={draft.afternoonEndTime || ''}
-                                onChange={(value) => handleDraftChange(day.value, 'afternoonEndTime', value)}
-                                disabled={!canManageSelectedInstructor}
-                                placeholder="Optional"
-                              />
-                            </div>
+                            <RosterHoursFields
+                              schedule={draft}
+                              disabled={!canManageSelectedInstructor}
+                              onChange={(field, value) => handleDraftChange(day.value, field, value)}
+                            />
                           </div>
                         )}
                       </div>
@@ -696,11 +736,12 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
             {showScheduleChangeForm && (
               <div className="bg-green-50 p-4 rounded-lg border border-green-200 mb-4">
                 <div className="mb-4">
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                  <label htmlFor="roster-effective-date" className="block text-sm font-medium text-gray-700 mb-2">
                     Effective From Date
                   </label>
                   <input
                     type="date"
+                    id="roster-effective-date"
                     value={newScheduleEffectiveDate}
                     onChange={(e) => setNewScheduleEffectiveDate(e.target.value)}
                     required
@@ -722,15 +763,15 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
                               <span className="font-medium text-gray-900">{day.label}</span>
                             </div>
 
-                            <div className="flex items-center space-x-2">
+                            <label className="flex items-center space-x-2 text-sm text-gray-700">
                               <input
                                 type="checkbox"
                                 checked={schedule.isAvailable ?? false}
                                 onChange={(e) => handleNewScheduleChange(day.value, 'isAvailable', e.target.checked)}
                                 className="h-4 w-4 text-green-600 focus:ring-green-500 border-gray-300 rounded"
                               />
-                              <label className="text-sm text-gray-700">Available</label>
-                            </div>
+                              <span>Available</span>
+                            </label>
 
                             {schedule.isAvailable && (
                               <div className="flex flex-col space-y-2 flex-1">
@@ -779,34 +820,10 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
                                     </div>
                                   </fieldset>
                                 )}
-                                <div className="flex items-center space-x-2">
-                                  <Clock className="h-4 w-4 text-gray-400" />
-                                  <span className="text-xs text-gray-600 w-16">Morning:</span>
-                                  <TimeSelect
-                                    value={schedule.startTime}
-                                    onChange={(value) => handleNewScheduleChange(day.value, 'startTime', value)}
-                                  />
-                                  <span className="text-gray-500">to</span>
-                                  <TimeSelect
-                                    value={schedule.endTime}
-                                    onChange={(value) => handleNewScheduleChange(day.value, 'endTime', value)}
-                                  />
-                                </div>
-                                <div className="flex items-center space-x-2">
-                                  <Clock className="h-4 w-4 text-gray-400" />
-                                  <span className="text-xs text-gray-600 w-16">Afternoon:</span>
-                                  <TimeSelect
-                                    value={schedule.afternoonStartTime || ''}
-                                    onChange={(value) => handleNewScheduleChange(day.value, 'afternoonStartTime', value)}
-                                    placeholder="Optional"
-                                  />
-                                  <span className="text-gray-500">to</span>
-                                  <TimeSelect
-                                    value={schedule.afternoonEndTime || ''}
-                                    onChange={(value) => handleNewScheduleChange(day.value, 'afternoonEndTime', value)}
-                                    placeholder="Optional"
-                                  />
-                                </div>
+                                <RosterHoursFields
+                                  schedule={schedule}
+                                  onChange={(field, value) => handleNewScheduleChange(day.value, field, value)}
+                                />
                               </div>
                             )}
                           </div>
@@ -820,9 +837,10 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
                   <button
                     type="button"
                     onClick={handleSaveNewSchedule}
-                    className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700"
+                    disabled={savingScheduleChange}
+                    className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 disabled:opacity-50"
                   >
-                    Save Schedule Change
+                    {savingScheduleChange ? 'Saving…' : 'Save Schedule Change'}
                   </button>
                   <button
                     type="button"
@@ -886,8 +904,10 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
                             <span className="font-medium text-gray-700 w-24">{day.label}</span>
                             {change.isAvailable ? (
                               <div className="flex-1 text-gray-600">
-                                {formatRosterTime(change.startTime)} - {formatRosterTime(change.endTime)}
-                                {change.afternoonStartTime && change.afternoonEndTime && (
+                                {change.daylightHours
+                                  ? 'Daylight hours'
+                                  : `${formatRosterTime(change.startTime)} - ${formatRosterTime(change.endTime)}`}
+                                {!change.daylightHours && change.afternoonStartTime && change.afternoonEndTime && (
                                   <span className="ml-2 text-gray-500">
                                     | {formatRosterTime(change.afternoonStartTime)} - {formatRosterTime(change.afternoonEndTime)}
                                   </span>

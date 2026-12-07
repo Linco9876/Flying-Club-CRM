@@ -66,6 +66,7 @@ export interface WeeklySchedule {
   afternoonStartTime?: string;
   afternoonEndTime?: string;
   isAvailable: boolean;
+  daylightHours: boolean;
   locationId?: string;
   supervisionLocationIds: string[];
 }
@@ -93,6 +94,7 @@ export interface ScheduleChange {
   afternoonStartTime?: string;
   afternoonEndTime?: string;
   isAvailable: boolean;
+  daylightHours: boolean;
   locationId?: string;
   supervisionLocationIds: string[];
 }
@@ -106,6 +108,7 @@ const mapWeeklyScheduleRow = (s: any): WeeklySchedule => ({
   afternoonStartTime: normalizeTime(s.afternoon_start_time || s.start_time_2),
   afternoonEndTime: normalizeTime(s.afternoon_end_time || s.end_time_2),
   isAvailable: s.is_available,
+  daylightHours: s.daylight_hours === true,
   locationId: s.location_id || undefined,
   supervisionLocationIds: Array.isArray(s.supervision_location_ids) ? s.supervision_location_ids : [],
 });
@@ -133,6 +136,7 @@ const mapScheduleChangeRow = (c: any): ScheduleChange => ({
   afternoonStartTime: normalizeTime(c.afternoon_start_time || c.start_time_2),
   afternoonEndTime: normalizeTime(c.afternoon_end_time || c.end_time_2),
   isAvailable: c.is_available,
+  daylightHours: c.daylight_hours === true,
   locationId: c.location_id || undefined,
   supervisionLocationIds: Array.isArray(c.supervision_location_ids) ? c.supervision_location_ids : [],
 });
@@ -328,6 +332,7 @@ export const useInstructorAvailability = (instructorId?: string, { listenForTabl
           location_id: schedule.locationId || null,
           supervision_location_ids: schedule.supervisionLocationIds,
           is_available: schedule.isAvailable,
+          daylight_hours: schedule.daylightHours,
           updated_at: new Date().toISOString()
         }, {
           onConflict: 'instructor_id,day_of_week'
@@ -364,6 +369,7 @@ export const useInstructorAvailability = (instructorId?: string, { listenForTabl
         location_id: schedule.locationId || null,
         supervision_location_ids: schedule.supervisionLocationIds,
         is_available: schedule.isAvailable,
+        daylight_hours: schedule.daylightHours,
         updated_at: new Date().toISOString()
       }));
 
@@ -550,12 +556,14 @@ export const useInstructorAvailability = (instructorId?: string, { listenForTabl
     }
   };
 
-  const addScheduleChange = async (change: Omit<ScheduleChange, 'id'>) => {
+  const addScheduleChanges = async (changes: Omit<ScheduleChange, 'id'>[]) => {
+    if (changes.length === 0) return;
     try {
-      if (!change.isAvailable) await confirmSupervisionImpact(change.userId, 'This schedule change');
+      const unavailable = changes.find(change => !change.isAvailable);
+      if (unavailable) await confirmSupervisionImpact(unavailable.userId, 'This schedule change');
       const { error } = await supabase
         .from('instructor_schedule_changes')
-        .insert({
+        .insert(changes.map(change => ({
           user_id: change.userId,
           instructor_id: change.userId,
           change_date: change.effectiveFrom,
@@ -569,8 +577,9 @@ export const useInstructorAvailability = (instructorId?: string, { listenForTabl
           afternoon_end_time: change.afternoonEndTime || null,
           location_id: change.locationId || null,
           supervision_location_ids: change.supervisionLocationIds,
-          is_available: change.isAvailable
-        });
+          is_available: change.isAvailable,
+          daylight_hours: change.daylightHours,
+        })));
 
       if (error) throw error;
 
@@ -759,7 +768,7 @@ export const useInstructorAvailability = (instructorId?: string, { listenForTabl
     saveDowntimeSeries,
     updateAbsence,
     deleteAbsence,
-    addScheduleChange,
+    addScheduleChanges,
     deleteScheduleChange,
     refetch
   };

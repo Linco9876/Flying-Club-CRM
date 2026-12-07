@@ -116,6 +116,10 @@ jobs:
         run: |
           createdb aircraft_fuel_levies
           psql -d aircraft_fuel_levies -v ON_ERROR_STOP=1 -f tests/database/aircraft-fuel-levies.sql
+      - name: Keep instructor availability within rostered daylight hours
+        run: |
+          createdb daylight_instructor_rosters
+          psql -d daylight_instructor_rosters -v ON_ERROR_STOP=1 -f tests/database/daylight-instructor-rosters.sql
       - name: Protect voucher shop editing and remove stale checkout prices
         run: |
           createdb voucher_shop_admin_content
