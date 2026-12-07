@@ -7,6 +7,7 @@ import { can, getUserRoles, hasRole } from '../../utils/rbac';
 import { isPrivateAircraft } from '../../utils/privateAircraft';
 import { supabase } from '../../lib/supabase';
 import { loadRecordPages } from '../../utils/trainingRecordQueries';
+import { levyCharge, type AircraftLevy } from '../../utils/aircraftLevies';
 
 const AircraftFlightLogs = lazy(() => import('../Aircraft/AircraftFlightLogs').then(module => ({ default: module.AircraftFlightLogs })));
 
@@ -25,7 +26,7 @@ interface AircraftCalendarMenuProps {
   registration: string;
   onFlightLogSaved?: () => void;
 }
-type Price = { id: string; name: string; charge_type: string; solo_rate: number; dual_rate: number; flat_surcharge: number; weekend_surcharge: number };
+type Price = { id: string; name: string; flight_type_id: string; charge_type: string; solo_rate: number; dual_rate: number; flat_surcharge: number; weekend_surcharge: number };
 type PricingFlightType = { id: string; name: string; active: boolean; allowed_roles?: string[] };
 type Document = { id: string; filename: string; document_type: string; file_path: string; url?: string };
 const currency = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
@@ -46,6 +47,7 @@ export const AircraftCalendarMenu = ({ aircraftId, registration, onFlightLogSave
   const [loadedSection, setLoadedSection] = useState<SummarySection>();
   const [error, setError] = useState('');
   const [prices, setPrices] = useState<Price[]>([]);
+  const [levies, setLevies] = useState<AircraftLevy[]>([]);
   const [documents, setDocuments] = useState<Document[]>([]);
   const [revision, setRevision] = useState(0);
   const permitted = can(user, 'view-aircraft') && !isPrivateAircraft(aircraftId);
@@ -59,15 +61,17 @@ export const AircraftCalendarMenu = ({ aircraftId, registration, onFlightLogSave
     setLoading(true); setError(''); setPrices([]); setDocuments([]);
     const load = async () => {
       if (section === 'pricing') {
-        const [rates, types] = await Promise.all([
+        const [rates, types, aircraftLevies] = await Promise.all([
           loadRecordPages((from, to) => supabase.from('aircraft_rates').select('id,flight_type_id,charge_type,solo_rate,dual_rate,flat_surcharge,weekend_surcharge').eq('aircraft_id', aircraftId).order('id').range(from, to)),
           loadRecordPages<PricingFlightType>((from, to) => supabase.from('flight_types').select('id,name,active,allowed_roles').eq('active', true).order('display_order').order('id').range(from, to)),
+          loadRecordPages<AircraftLevy>((from, to) => supabase.from('aircraft_levies').select('*').eq('aircraft_id', aircraftId).order('starts_on', { ascending: false }).order('id').range(from, to)),
         ]);
         const visible = types.filter(t => admin || !t.allowed_roles?.length || t.allowed_roles.some((role: string) => rolesKey.split(',').includes(role)));
         const result = visible.flatMap(t => rates.filter(r => r.flight_type_id === t.id && r.charge_type !== 'not_used').map(r => ({ ...r, name: t.name })));
         if (!cancelled) {
-          setFlightTypes(types);
+          setFlightTypes(visible);
           setPrices(result);
+          setLevies(aircraftLevies.filter(levy => visible.some(type => levy.flight_type_ids.includes(type.id))));
         }
       } else {
         const rows = await loadRecordPages((from, to) => supabase.from('aircraft_documents').select('id,filename,document_type,file_path').eq('aircraft_id', aircraftId).order('document_type').order('filename').order('id').range(from, to));
@@ -153,12 +157,33 @@ export const AircraftCalendarMenu = ({ aircraftId, registration, onFlightLogSave
         ) : error ? <div role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">{error}<button type="button" className="ml-2 font-bold underline" onClick={() => setRevision(r => r + 1)}>Try again</button></div> : section === 'pricing' ? <>
           <p className="text-sm text-slate-600 dark:text-slate-300">Standard rates in AUD, including GST.</p>
           {!prices.length && <p className="rounded-xl bg-slate-50 p-5 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">No applicable pricing is published for this aircraft. Please contact the club for a quote.</p>}
-          {prices.map(rate => <section key={rate.id} className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
-            <div className="bg-slate-50 px-4 py-3 dark:bg-slate-800"><h3 className="font-semibold">{rate.name}</h3><p className="text-xs text-slate-600 dark:text-slate-300">{rate.charge_type === 'tach' ? 'Per tach hour' : rate.charge_type === 'per_pax' ? 'Per passenger' : rate.charge_type === 'free' ? 'No charge' : 'Flat rate'}</p></div>
-            {rate.charge_type !== 'free' && <dl className="grid grid-cols-2 gap-3 p-4"><div><dt className="text-xs text-slate-600 dark:text-slate-300">Solo</dt><dd className="mt-1 text-base font-semibold tabular-nums">{money(rate.solo_rate)}</dd></div><div><dt className="text-xs text-slate-600 dark:text-slate-300">Dual</dt><dd className="mt-1 text-base font-semibold tabular-nums">{money(rate.dual_rate)}</dd></div></dl>}
-            {rate.charge_type !== 'free' && (Number(rate.flat_surcharge) > 0 || Number(rate.weekend_surcharge) > 0) && <div className="space-y-1 border-t border-slate-200 px-4 py-3 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300">{Number(rate.flat_surcharge) > 0 && <p>Flat surcharge: {money(rate.flat_surcharge)}</p>}{Number(rate.weekend_surcharge) > 0 && <p>Weekend surcharge: {money(rate.weekend_surcharge)}</p>}</div>}
-          </section>)}
-          <AircraftLeviesPanel aircraftId={aircraftId} canEdit={false} flightTypes={flightTypes} compact />
+          {prices.map(rate => {
+            const hourlyLevy = rate.charge_type === 'tach'
+              ? levyCharge(levies.filter(levy => levy.basis === 'hour' && levy.flight_type_ids.includes(rate.flight_type_id)), new Date(), 1)
+              : 0;
+            return (
+              <section key={rate.id} className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
+                <div className="bg-slate-50 px-4 py-3 dark:bg-slate-800">
+                  <h3 className="font-semibold">{rate.name}</h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    {rate.charge_type === 'tach' ? 'Per tach hour' : rate.charge_type === 'per_pax' ? 'Per passenger' : rate.charge_type === 'free' ? 'No charge' : 'Flat rate'}
+                  </p>
+                </div>
+                {rate.charge_type !== 'free' && <dl className="grid grid-cols-2 gap-3 p-4">
+                  <div><dt className="text-xs text-slate-600 dark:text-slate-300">Solo</dt><dd className="mt-1 text-base font-semibold tabular-nums">{money(Number(rate.solo_rate) + hourlyLevy)}</dd></div>
+                  <div><dt className="text-xs text-slate-600 dark:text-slate-300">Dual</dt><dd className="mt-1 text-base font-semibold tabular-nums">{money(Number(rate.dual_rate) + hourlyLevy)}</dd></div>
+                </dl>}
+                {hourlyLevy > 0 && <p className="px-4 pb-3 text-xs text-slate-600 dark:text-slate-300">Includes {money(hourlyLevy)} per hour in active levies.</p>}
+                {rate.charge_type !== 'free' && (Number(rate.flat_surcharge) > 0 || Number(rate.weekend_surcharge) > 0) && (
+                  <div className="space-y-1 border-t border-slate-200 px-4 py-3 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300">
+                    {Number(rate.flat_surcharge) > 0 && <p>Flat surcharge: {money(rate.flat_surcharge)}</p>}
+                    {Number(rate.weekend_surcharge) > 0 && <p>Weekend surcharge: {money(rate.weekend_surcharge)}</p>}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+          <AircraftLeviesPanel aircraftId={aircraftId} canEdit={false} flightTypes={flightTypes} compact levies={levies} />
         </> : <>
           <p className="text-sm text-slate-600 dark:text-slate-300">Open a document in a new tab.</p>
           {!documents.length && <p className="rounded-xl bg-slate-50 p-5 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">No documents have been added to this aircraft yet.</p>}
