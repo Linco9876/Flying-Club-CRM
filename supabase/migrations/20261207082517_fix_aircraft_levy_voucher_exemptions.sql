@@ -1,3 +1,10 @@
+-- Levy creation is audited by the existing aircraft_levies trigger.
+alter table public.admin_audit_log
+  drop constraint admin_audit_log_action_check,
+  add constraint admin_audit_log_action_check check (
+    action in ('UPDATE', 'DELETE') or (action = 'INSERT' and table_name = 'aircraft_levies')
+  );
+
 -- Voucher products have no flight_type_id. Use the flight type name and the
 -- booking voucher link, which the flight log already checks.
 create or replace function private.validate_aircraft_levy() returns trigger language plpgsql security definer set search_path=public,pg_temp as $$

@@ -49,7 +49,7 @@ const exportTables: ExportTable[] = [
   { table: 'aircraft_rates', label: 'Aircraft rates', description: 'Aircraft billing rates' },
   { table: 'bookings', label: 'Bookings', description: 'Calendar bookings and waitlist records' },
   { table: 'flight_logs', label: 'Flight logs', description: 'Logged aircraft flights' },
-  { table: 'admin_audit_log', label: 'Admin audit log', description: 'Admin-only edits and deletes audit trail' },
+  { table: 'admin_audit_log', label: 'Admin audit log', description: 'Admin-only audit trail for edits, deletions and levy creation' },
   { table: 'training_records', label: 'Training records', description: 'Student training records and embedded audit history' },
   { table: 'training_sequence_results', label: 'Training results', description: 'Training criteria/result rows' },
   { table: 'training_courses', label: 'Training courses', description: 'Course and lesson library records' },
@@ -154,6 +154,7 @@ const summarizeChanges = (entry: any) => {
   const changedFields = Array.isArray(entry.changed_fields) ? entry.changed_fields : [];
 
   if (entry.action === 'DELETE') return 'Record deleted';
+  if (entry.action === 'INSERT') return 'Record created';
   if (changedFields.length === 0) return 'Record updated';
 
   const oldData = entry.old_data || {};
@@ -256,7 +257,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
         timestamp: new Date(row.occurred_at),
         userName: row.actor_id ? userMap.get(row.actor_id) || row.actor_id : 'System / service role',
         userId: row.actor_id || undefined,
-        action: row.action === 'DELETE' ? 'DELETE' : 'UPDATE',
+        action: row.action,
         resource: row.record_label || `${row.table_name} ${row.record_id}`,
         details: summarizeChanges(row),
         source: row.area || 'Admin Audit',
@@ -668,7 +669,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
       <section className="min-w-0 space-y-4">
         <div>
           <h3 className="text-lg font-medium text-gray-900">Recent Audit Log</h3>
-          <p className="text-sm text-gray-500 mt-1">Admin-only audit trail for booking, flight log, billing, training, and member profile edits/deletes.</p>
+          <p className="text-sm text-gray-500 mt-1">Admin-only audit trail for booking, flight log, billing, training and member profile changes, including aircraft levy creation.</p>
         </div>
 
         <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-4">
