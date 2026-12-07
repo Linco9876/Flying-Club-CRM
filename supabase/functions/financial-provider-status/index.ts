@@ -50,7 +50,7 @@ Deno.serve(async (req: Request) => {
     ] = await Promise.all([
       adminClient
         .from("stripe_connect_settings")
-        .select("stripe_user_id")
+        .select("stripe_user_id,voucher_checkout_enabled")
         .eq("id", true)
         .maybeSingle(),
       adminClient
@@ -76,6 +76,7 @@ Deno.serve(async (req: Request) => {
     return json({ ...deriveFinancialProviderCapabilities({
       billingActionsEnabled: await billingActionsEnabled(adminClient),
       stripeAccountId: stripeConnection?.stripe_user_id,
+      voucherCheckoutEnabled: stripeConnection?.voucher_checkout_enabled,
       stripeConfigured: Boolean(
         activeStripeSecrets.secretKey &&
           activeStripeSecrets.webhookSecret,

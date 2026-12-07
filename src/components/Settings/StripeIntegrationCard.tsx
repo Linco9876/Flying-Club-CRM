@@ -11,6 +11,7 @@ interface StripeIntegrationCardProps {
 
 interface StripeConnectStatus {
   connected: boolean;
+  voucherCheckoutEnabled?: boolean;
   accountId: string | null;
   scope: string | null;
   livemode: boolean;
@@ -36,6 +37,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
   const [stripeLoaded, setStripeLoaded] = useState(false);
   const [statusLoadError, setStatusLoadError] = useState<string | null>(null);
   const [savingMode, setSavingMode] = useState(false);
+  const [savingVoucherCheckout, setSavingVoucherCheckout] = useState(false);
 
   const loadStripeStatus = useCallback(async () => {
     setStripeLoading(true);
@@ -173,6 +175,31 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
     }
   };
 
+  const setVoucherCheckout = async (enabled: boolean) => {
+    if (!canEdit || !stripeStatus) return;
+    if (enabled && stripeStatus.stripeMode === 'live' && !window.confirm('Open live voucher checkout so customers can pay the club for trial flight vouchers?')) return;
+
+    setSavingVoucherCheckout(true);
+    try {
+      const { data, error } = await supabase.functions.invoke<StripeConnectStatus>('stripe-connect', {
+        body: {
+          action: 'set-voucher-checkout',
+          enabled,
+          expectedAccountId: stripeStatus.accountId,
+          expectedMode: stripeStatus.stripeMode,
+        },
+      });
+      if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to save voucher checkout'));
+      setStripeStatus(data ?? null);
+      requestFinancialProviderRefresh();
+      toast.success(enabled ? 'Voucher checkout enabled' : 'Voucher checkout paused');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to save voucher checkout');
+    } finally {
+      setSavingVoucherCheckout(false);
+    }
+  };
+
   const connected = Boolean(stripeStatus?.connected);
   const configured = Boolean(stripeStatus?.configured);
   const stripeMode = stripeStatus?.stripeMode || 'test';
@@ -275,7 +302,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
           <ol className="mt-2 list-decimal space-y-1 pl-5">
             <li>Start in test mode and connect the club’s existing Stripe account.</li>
             <li>Test a payment, a refund and the matching Xero entries before accepting real money.</li>
-            <li>Review the accounting mappings, then enable billing separately when ready.</li>
+            <li>Review the accounting mappings, then enable voucher checkout when ready.</li>
           </ol>
           <p className="mt-2">Connecting or changing mode does not switch billing on.</p>
           <details className="mt-3">
@@ -294,6 +321,17 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
               Vouchers
             </p>
             <p className="mt-1 text-xs text-gray-500">Take trial flight voucher payments online.</p>
+            <label className="mt-3 flex items-center gap-2 text-sm text-gray-800">
+              <input
+                type="checkbox"
+                checked={stripeStatus?.voucherCheckoutEnabled === true}
+                disabled={!canEdit || savingVoucherCheckout || stripeLoading || savingMode ||
+                  (!stripeStatus?.voucherCheckoutEnabled && (!connected || !stripeStatus?.paymentsConfigured))}
+                onChange={event => void setVoucherCheckout(event.target.checked)}
+                className="h-4 w-4 rounded border-gray-300 text-blue-600 disabled:opacity-50"
+              />
+              Enable voucher checkout
+            </label>
           </div>
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
             <p className="flex items-center gap-2 text-sm font-semibold text-gray-900">

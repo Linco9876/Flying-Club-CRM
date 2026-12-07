@@ -1,4 +1,4 @@
-import { assertBillingActionsEnabled } from '../_shared/billingActions.ts';
+import { assertVoucherCheckoutEnabled } from '../_shared/voucherCheckout.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { trialVoucherProductBookingSetup } from "../_shared/trialVoucherReadiness.ts";
@@ -61,7 +61,7 @@ Deno.serve(async (req: Request) => {
     const adminClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
-    await assertBillingActionsEnabled(adminClient);
+    await assertVoucherCheckoutEnabled(adminClient);
     const stripeMode = await getActiveStripeMode(adminClient);
     const stripeSecretKey = stripeMode.secretKey;
     const connectedAccountId = await getConnectedStripeAccountId(adminClient);
@@ -158,9 +158,11 @@ Deno.serve(async (req: Request) => {
     }
 
     let holdFields: Record<string, unknown> = {};
+    let checkoutExpiresAt: Date | undefined;
     if (checkoutIntent === "book_now") {
       const heldEndTime = addMinutes(heldStartTime!, Number(product.duration_minutes || 0) + 30);
-      const holdExpiresAt = addMinutes(new Date(), 10);
+      // Stripe requires a session expiry at least 30 minutes in the future.
+      checkoutExpiresAt = addMinutes(new Date(), 35);
       const productAircraftIds = new Set<string>(product.aircraft_ids || []);
       const productInstructorIds = new Set<string>(product.instructor_ids || []);
       const aircraft = (aircraftRows || []).find((row: any) => row.id === heldAircraftId);
@@ -218,7 +220,7 @@ Deno.serve(async (req: Request) => {
         held_instructor_id: heldInstructorId,
         held_start_time: heldStartTime!.toISOString(),
         held_end_time: heldEndTime.toISOString(),
-        hold_expires_at: holdExpiresAt.toISOString(),
+        hold_expires_at: checkoutExpiresAt.toISOString(),
       };
     }
 
@@ -291,6 +293,11 @@ Deno.serve(async (req: Request) => {
 
     const form = new URLSearchParams();
     form.set("mode", "payment");
+    if (checkoutExpiresAt) {
+      form.set("expires_at", String(Math.floor(checkoutExpiresAt.getTime() / 1000)));
+      // A direct debit may complete after the aircraft and instructor hold expires.
+      form.append("excluded_payment_method_types[]", "au_becs_debit");
+    }
     form.set("line_items[0][price]", stripePriceId);
     form.set("line_items[0][quantity]", "1");
     selectedAddons.forEach((addon, index) => {

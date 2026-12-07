@@ -7,3 +7,30 @@ Deno.test('unrelated flight changes do not hold membership invoices',()=>{const 
 Deno.test('account, item, tax and archived-account changes hold relevant invoices',()=>{for(const change of [(f:any)=>f.classes[0].xero_account_code='280',(f:any)=>f.classes[0].xero_item_code='Changed',(f:any)=>f.accounts[0].taxType='EXEMPTOUTPUT',(f:any)=>f.accounts[0].status='ARCHIVED']){const f=fixture();const approved=entries(buildAccountingReview(f));change(f);let held=false;try{assertReviewRows(buildAccountingReview(f),approved,['membership:full']);}catch(e){held=String(e).includes('Accounting review required');}ok(held);}});
 Deno.test('legacy or absent approval cannot authorize live settings',()=>{const rows=buildAccountingReview(fixture());for(const approved of [[],[{purpose:'membership:full',metadata:{}}]]){let held=false;try{assertReviewRows(rows,approved,['membership:full']);}catch{held=true;}ok(held);}});
 Deno.test('donation changes only hold invoices containing a donation',()=>{const f=fixture();const approved=entries(buildAccountingReview(f));f.membership.xero_scholarship_account_code='210';const rows=buildAccountingReview(f);assertReviewRows(rows,approved,['membership:full']);let held=false;try{assertReviewRows(rows,approved,['membership:full','scholarship']);}catch{held=true;}ok(held);});
+
+Deno.test('voucher review requires the clearing bank, liability and redemption income', () => {
+  const sample = fixture();
+  const prepared = {
+    ...sample,
+    settings: {
+      ...sample.settings,
+      voucher_account_code: '810',
+      voucher_revenue_account_code: '280.1',
+      stripe_payment_account_code: 'STRIPEBNK',
+    },
+    accounts: [
+      ...sample.accounts,
+      {accountId:'liability',code:'810',type:'CURRLIAB',status:'ACTIVE',taxType:'BASEXCLUDED'},
+      {accountId:'instructed',code:'280.1',type:'REVENUE',status:'ACTIVE',taxType:'OUTPUT'},
+      {accountId:'stripe',code:'STRIPEBNK',type:'BANK',status:'ACTIVE',taxType:'BASEXCLUDED'},
+    ],
+  };
+  const rows = buildAccountingReview(prepared);
+  const voucher = rows.find(row => row.key === 'voucher')!;
+  ok(voucher.issues.length === 0);
+  ok(voucher.config.saleTaxType === 'NONE' && voucher.config.redemptionTaxType === 'NONE');
+  const approved = entries(rows);
+  assertReviewRows(rows, approved, ['voucher']);
+  prepared.accounts.at(-1)!.type = 'CURRENT';
+  ok(reviewState(buildAccountingReview(prepared).find(row => row.key === 'voucher')!, approved) === 'Needs setup');
+});

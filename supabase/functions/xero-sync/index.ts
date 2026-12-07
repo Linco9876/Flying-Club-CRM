@@ -2909,6 +2909,8 @@ const getVoucher = async (
       payment_source,
       payment_amount,
       payment_currency,
+      stripe_mode,
+      is_test_mode,
       paid_at,
       payer_user_id,
       booked_booking_id,
@@ -3823,14 +3825,24 @@ const syncVoucherLifecycle = async (
   queueId: string | null = null,
 ) => {
   await markQueue(adminClient, queueId, { status: "processing" });
-  await assertAccountingReview(adminClient,ctx,await reviewXeroAccounts(ctx),['voucher']);
+  const scoped = Boolean(ctx.settings?.voucher_sync_enabled_at);
+  await assertAccountingReview(adminClient, ctx, await reviewXeroAccounts(ctx), ['voucher'], scoped ? {
+    voucher: {
+      accountCode: clean(ctx.settings.voucher_account_code),
+      voucherRevenueAccountCode: clean(ctx.settings.voucher_revenue_account_code),
+      stripe_payment_account_code: clean(ctx.settings.stripe_payment_account_code),
+    },
+  } : {});
+  if (scoped && (!ctx.settings.sync_gift_vouchers || !ctx.settings.voucher_revenue_account_code)) {
+    throw makeXeroNeedsReviewError('Voucher sync is paused or its revenue account requires review.');
+  }
   const voucher = await getVoucher(adminClient, voucherId);
   const now = new Date().toISOString();
   const voucherCode = clean(voucher.code) || voucher.id;
   const productName = clean(voucher.product?.name) || "Trial flight voucher";
   const voucherAmount = money(voucher.payment_amount);
   const voucherLiabilityAccountCode = clean(ctx.settings?.voucher_account_code);
-  const revenueAccountCode = clean(ctx.settings?.revenue_account_code);
+  const revenueAccountCode = clean(ctx.settings?.voucher_revenue_account_code || ctx.settings?.revenue_account_code);
 
   const setNeedsReview = async (
     message: string,
@@ -3852,6 +3864,7 @@ const syncVoucherLifecycle = async (
       },
     });
 
+    if (scoped) throw makeXeroNeedsReviewError(message);
     return { needsReview: true, message, ...extraResult };
   };
 
@@ -3871,6 +3884,16 @@ const syncVoucherLifecycle = async (
       },
     });
     return { skipped: true, reason: "voucher_not_paid" };
+  }
+
+  if (scoped && (
+    voucher.is_test_mode || voucher.stripe_mode !== 'live' || voucher.payment_source !== 'stripe' ||
+    !voucher.paid_at || Date.parse(voucher.paid_at) < Date.parse(ctx.settings.voucher_sync_enabled_at)
+  )) {
+    return await setNeedsReview('This voucher predates activation or was not paid through the live Stripe checkout.');
+  }
+  if (scoped && voucher.status === 'cancelled') {
+    return await setNeedsReview('Reconcile the cancelled voucher and any Stripe refund before posting in Xero.');
   }
 
   if (voucherAmount <= 0) {
@@ -3914,7 +3937,7 @@ const syncVoucherLifecycle = async (
         voucherCode,
         productName,
         purchaserContactId,
-        date: voucher.paid_at || now,
+        date: membershipLocalDate(new Date(voucher.paid_at || now)),
         amount: voucherAmount,
         fundingAccountCode,
         liabilityAccountCode: voucherLiabilityAccountCode,
@@ -3957,7 +3980,7 @@ const syncVoucherLifecycle = async (
     if (clean(voucher.payment_source) !== "stripe") {
       const saleJournal = await createManualJournal({
         ctx,
-        date: voucher.paid_at || now,
+        date: membershipLocalDate(new Date(voucher.paid_at || now)),
         narration: saleNarration,
         idempotencyKey: `voucher-sale-${voucher.id}`,
         lines: [
@@ -4024,7 +4047,7 @@ const syncVoucherLifecycle = async (
 
     const redemptionJournal = await createManualJournal({
       ctx,
-      date: redemptionFlight.start_time || now,
+      date: membershipLocalDate(new Date(redemptionFlight.start_time || now)),
       narration: redemptionNarration,
       idempotencyKey: `voucher-redemption-${voucher.id}`,
       lines: [
@@ -6390,9 +6413,14 @@ Deno.serve(async (req: Request) => {
 
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || "");
-    if(action !== 'process-flight-billing' && !readOnlyXeroActions.has(action) && !['manage-member-contact','manual-membership-invoice','preview-membership-credit','apply-membership-credit','clean-membership-reference','process-membership-applications','retry-reviewed-membership-applications'].includes(action)) await assertBillingActionsEnabled(adminClient);
+    const scopedVoucherAction = ['process-voucher-next', 'set-voucher-sync', 'ensure-stripe-clearing-account'].includes(action);
+    if (!scopedVoucherAction && action !== 'process-flight-billing' && !readOnlyXeroActions.has(action) &&
+        !['manage-member-contact','manual-membership-invoice','preview-membership-credit','apply-membership-credit','clean-membership-reference','process-membership-applications','retry-reviewed-membership-applications'].includes(action)) {
+      await assertBillingActionsEnabled(adminClient);
+    }
     const workerActions = new Set([
       "process-flight-billing",
+      "process-voucher-next",
       "process-membership-applications",
       "process-next",
       "process-renewal-period",
@@ -6404,6 +6432,68 @@ Deno.serve(async (req: Request) => {
     ]);
     if (auth.actorType === "worker" && !workerActions.has(action)) {
       return json({ error: "The integration worker is not authorised for this action." }, 403);
+    }
+
+    if (action === "set-voucher-sync") {
+      if (typeof body.enabled !== 'boolean') return json({ error: 'Choose whether to enable Xero voucher sync.' }, 400);
+      if (!body.enabled) {
+        const { error } = await adminClient.from('xero_sync_settings')
+          .update({ sync_gift_vouchers: false, updated_at: new Date().toISOString(), updated_by: auth.userId }).eq('id', true);
+        if (error) throw error;
+        return json({ enabled: false });
+      }
+
+      const ctx = await getConnectionAndSettings(adminClient);
+      const scopes = clean(ctx.connection.scope).split(/\s+/);
+      if (!['accounting.contacts', 'accounting.banktransactions', 'accounting.manualjournals'].every(scope => scopes.includes(scope))) {
+        return json({ error: 'Reconnect Xero with permission to manage contacts, bank transactions and manual journals.' }, 409);
+      }
+      if (!ctx.settings.voucher_revenue_account_code || !ctx.settings.stripe_payment_account_code) {
+        return json({ error: 'Save the voucher redemption income account and Stripe clearing bank account first.' }, 409);
+      }
+      try {
+        await assertAccountingReview(adminClient, ctx, await reviewXeroAccounts(ctx), ['voucher']);
+      } catch (error) {
+        if ((error as any)?.queueStatus === 'needs_review') {
+          return json({ error: error instanceof Error ? error.message : 'Approve the voucher accounting settings first.' }, 409);
+        }
+        throw error;
+      }
+
+      const { data, error } = await adminClient.from('xero_sync_settings').update({
+        sync_gift_vouchers: true,
+        voucher_sync_enabled_at: ctx.settings.voucher_sync_enabled_at || new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        updated_by: auth.userId,
+      }).eq('id', true).eq('updated_at', ctx.settings.updated_at).select('id').maybeSingle();
+      if (error) throw error;
+      if (!data) return json({ error: 'Xero settings changed. Refresh the settings and try again.' }, 409);
+      return json({ enabled: true });
+    }
+
+    if (action === "process-voucher-next") {
+      const { data: enabled, error: enabledError } = await adminClient.from('xero_sync_settings')
+        .select('id').eq('id', true).eq('sync_gift_vouchers', true).not('voucher_sync_enabled_at', 'is', null).maybeSingle();
+      if (enabledError) throw enabledError;
+      if (!enabled) return json({ processed: false });
+
+      const ctx = await getConnectionAndSettings(adminClient);
+      const { data: items, error } = await adminClient.rpc('lease_scoped_voucher_sync', {
+        p_worker_id: auth.actorType === 'worker' ? 'github-actions' : `admin:${auth.userId}`,
+      });
+      if (error) throw error;
+      const item = items?.[0];
+      if (!item) return json({ processed: false });
+
+      try {
+        return json({ processed: true, result: await processQueueRecord(adminClient, ctx, item, auth.userId) });
+      } catch (error) {
+        if ((error as any)?.queueStatus === 'needs_review' && error instanceof Error) {
+          await markQueue(adminClient, item.id, { status: 'needs_review', last_error: error.message });
+          return json({ processed: true, needsReview: true });
+        }
+        throw error;
+      }
     }
 
     if (action === "cancel-membership") {

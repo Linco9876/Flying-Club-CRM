@@ -9,6 +9,7 @@ import { getConnectedStripeAccountId, stripeHeaders } from "../_shared/stripeCon
 import { getActiveStripeMode, stripePriceIdForMode, testModeSubject, type StripeMode } from "../_shared/stripeMode.ts";
 import { brandPortalEmailHtml } from "../_shared/emailBranding.ts";
 import { formatCalendarMinute, getCalendarDaylightTimes } from "../_shared/calendarDaylight.ts";
+import { voucherCheckoutEnabled } from "../_shared/voucherCheckout.ts";
 import { buildBookingScheduleChangeRows } from "../_shared/guestBookingEmails.ts";
 
 type SupabaseAdminClient = any;
@@ -1260,7 +1261,8 @@ Deno.serve(async (req: Request) => {
       } catch {
         activeStripeConfigured = false;
       }
-      const stripeConnected = Boolean(await getConnectedStripeAccountId(adminClient)) && activeStripeConfigured;
+      const stripeConnected = activeStripeConfigured && Boolean(await getConnectedStripeAccountId(adminClient));
+      const checkoutEnabled = stripeConnected && await voucherCheckoutEnabled(adminClient);
       const addonById = new Map((addonRows || []).map((addon: any) => [addon.id, addon]));
       const addonsByProduct = new Map<string, any[]>();
       (productAddonRows || []).forEach((row: any) => {
@@ -1272,7 +1274,7 @@ Deno.serve(async (req: Request) => {
         stripeConnected,
         contactEmails,
         products: (products || []).map((product: any) =>
-          toPublicProduct(product, aircraftRows || [], endorsementRows || [], addonsByProduct.get(product.id) || [], stripeConnected, activeStripeMode)
+          toPublicProduct(product, aircraftRows || [], endorsementRows || [], addonsByProduct.get(product.id) || [], checkoutEnabled, activeStripeMode)
         ),
       });
     }

@@ -1004,6 +1004,17 @@
       "rationale": "Background, privileged or internal helper not exposed to browser roles."
     },
     {
+      "signature": "public.lease_scoped_voucher_sync(p_worker_id text)",
+      "name": "lease_scoped_voucher_sync",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": false,
+      "fixed_search_path": true,
+      "rationale": "Leases only live Stripe vouchers after the verified Xero workflow is explicitly enabled."
+    },
+    {
       "signature": "public.link_membership_xero_invoice(p_period_id uuid, p_invoice_id text, p_invoice_number text, p_invoice_status text, p_amount_due numeric)",
       "name": "link_membership_xero_invoice",
       "classification": "authenticated_self_service",
