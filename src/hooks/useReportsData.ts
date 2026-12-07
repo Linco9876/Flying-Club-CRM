@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { usePageLoadState } from '../context/PageLoadContext';
+import { loadPagedQuery } from '../utils/trainingRecordQueries';
 
 export interface ReportFlightLog {
   id: string;
@@ -16,6 +17,8 @@ export interface ReportFlightLog {
   landings?: number;
   takeoffs?: number;
   payment_type?: string;
+  private_aircraft_registration?: string | null;
+  private_aircraft_type?: string | null;
 }
 
 export interface ReportBooking {
@@ -27,6 +30,9 @@ export interface ReportBooking {
   end_time: string;
   status: string;
   flight_logged: boolean;
+  booking_kind: 'flight' | 'ground';
+  private_aircraft_registration?: string | null;
+  private_aircraft_type?: string | null;
 }
 
 export interface ReportUser {
@@ -75,15 +81,19 @@ export function useReportsData(): ReportsData {
       setError(null);
 
       const [logsRes, bookingsRes, usersRes, rolesRes, aircraftRes] = await Promise.all([
-        supabase
+        loadPagedQuery<ReportFlightLog>((from, to) => supabase
           .from('flight_logs')
-          .select('id,booking_id,aircraft_id,student_id,instructor_id,start_time,end_time,flight_duration,dual_time,solo_time,landings,takeoffs,payment_type')
-          .order('start_time', { ascending: false }),
-        supabase
+          .select('id,booking_id,aircraft_id,student_id,instructor_id,start_time,end_time,flight_duration,dual_time,solo_time,landings,takeoffs,payment_type,private_aircraft_registration,private_aircraft_type')
+          .order('start_time', { ascending: false })
+          .order('id')
+          .range(from, to)),
+        loadPagedQuery<ReportBooking>((from, to) => supabase
           .from('bookings')
-          .select('id,student_id,instructor_id,aircraft_id,start_time,end_time,status,flight_logged')
+          .select('id,student_id,instructor_id,aircraft_id,start_time,end_time,status,flight_logged,booking_kind,private_aircraft_registration,private_aircraft_type')
           .is('deleted_at', null)
-          .order('start_time', { ascending: false }),
+          .order('start_time', { ascending: false })
+          .order('id')
+          .range(from, to)),
         supabase
           .from('users')
           .select('id,name,email,role')

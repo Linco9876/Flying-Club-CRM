@@ -138,7 +138,7 @@ export const ReportsOverviewTab: React.FC = () => {
     const aircraftNeedingAttention = nonServiceableAircraft.slice(0, 4);
     const pendingBookings = bookings.filter(booking => booking.status === 'pending_approval').length;
     const unloggedPastBookings = bookings.filter(booking =>
-      booking.status !== 'cancelled' && !booking.flight_logged && new Date(booking.end_time) < now
+      booking.booking_kind !== 'ground' && booking.status !== 'cancelled' && !booking.flight_logged && new Date(booking.end_time) < now
     ).length;
 
     return {
