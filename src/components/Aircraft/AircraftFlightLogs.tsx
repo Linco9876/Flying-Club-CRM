@@ -502,14 +502,18 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
         return;
       }
 
-      const { data: rate } = editingLog.flight_type_id
+      const { data: rate, error: rateError } = editingLog.flight_type_id
         ? await supabase
           .from('aircraft_rates')
           .select('*')
           .eq('aircraft_id', editingLog.aircraft_id)
           .eq('flight_type_id', editingLog.flight_type_id)
           .maybeSingle()
-        : { data: null };
+        : { data: null, error: null };
+      if (rateError || (!rate && (editingLog.total_cost ?? 0) > 0)) {
+        reportError('Aircraft pricing could not be confirmed. Check the rate before saving this flight log.');
+        return;
+      }
       const recalculatedCost = calculateFlightCost({
         rate: rate ? {
           levies: editingLog.aircraft_levy_snapshot,
