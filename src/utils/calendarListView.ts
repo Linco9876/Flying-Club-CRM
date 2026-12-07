@@ -90,10 +90,10 @@ const isBookingCancelled = (booking: Booking) =>
 
 const matchesStatus = (booking: Booking, status: CalendarListStatus, includeSupervisionInPending?: boolean) => {
   if (status === 'all') return true;
-  if (status === 'waitlist') return Boolean(booking.hasConflict);
+  if (isBookingCancelled(booking)) return status === 'cancelled';
+  if (booking.hasConflict) return status === 'waitlist';
   if (status === 'logged') return isBookingLogged(booking);
-  if (status === 'not_logged') return !isBookingLogged(booking) && !isBookingCancelled(booking);
-  if (status === 'cancelled') return isBookingCancelled(booking);
+  if (status === 'not_logged') return !isBookingLogged(booking) && booking.status !== 'no-show';
   return booking.status === status || (
     includeSupervisionInPending === true && status === 'pending_approval' && booking.status === 'pending_supervision'
   );
@@ -122,7 +122,7 @@ export const filterCalendarListBookings = (
   return bookings
     .filter((booking) => {
       const bookingStart = new Date(booking.startTime).getTime();
-      if (bookingStart < start.getTime() || bookingStart >= endExclusive.getTime()) return false;
+      if (!Number.isFinite(bookingStart) || bookingStart < start.getTime() || bookingStart >= endExclusive.getTime()) return false;
       if (filters.pilotId && (booking.studentId || booking.pilotId) !== filters.pilotId) return false;
       if (filters.instructorId && booking.instructorId !== filters.instructorId) return false;
       if (filters.resourceId === 'ground' && booking.bookingKind !== 'ground') return false;

@@ -68,7 +68,7 @@ test('calendar day and week grids, mobile summary, controls and the persistent l
   );
 
   assert.match(calendarSource, /Shade non-daylight/);
-  assert.match(calendarSource, /Daylight at \{daylightLocation\.name\}/);
+  assert.match(calendarSource, /Daylight at \{location\.name\}/);
   assert.equal((calendarSource.match(/calendar-slot-non-daylight/g) || []).length, 3);
   assert.match(calendarSource, /Temporary off/);
   assert.match(calendarSource, /Rostered unavailable/);

@@ -56,7 +56,9 @@ export function DesktopCalendarFilterBar({
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const availableSections = resources ? sections : sections.filter(item => item.id !== 'resources');
+  const availableSections = sections.filter(({ id }) =>
+    id === 'resources' ? Boolean(resources) : id === 'display' ? Boolean(displayOptions.length || displayControls || daylight) : true,
+  );
 
   useEffect(() => {
     if (!open) return;

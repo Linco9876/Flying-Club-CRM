@@ -4,6 +4,7 @@ export interface CalendarNotificationBooking {
   aircraftId?: string;
   instructorId?: string;
   status?: string;
+  deletedAt?: Date | string;
   hasConflict?: boolean;
 }
 
@@ -39,7 +40,7 @@ export const resolveCalendarNotificationFocus = (
       booking.aircraftId,
       booking.instructorId,
     ].filter((id): id is string => Boolean(id)))),
-    showCancelled: booking.status === 'cancelled',
+    showCancelled: booking.status === 'cancelled' || Boolean(booking.deletedAt),
     showPending: booking.status === 'pending_approval' || booking.status === 'pending_supervision',
     showWaitlisted: Boolean(booking.hasConflict),
   };

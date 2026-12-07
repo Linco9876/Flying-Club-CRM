@@ -18,6 +18,7 @@ export function CalendarFilterBar({resources, resourceTabs, bookingOptions, disp
   const trigger = useRef<HTMLButtonElement>(null);
   const id=useId();
   const isMobile = Boolean(mobile);
+  const hasDisplayOptions = Boolean(displayOptions.length || daylight);
   useEffect(() => {
     if (!isMobile || !open) return;
     dialog.current?.showModal();
@@ -77,8 +78,8 @@ export function CalendarFilterBar({resources, resourceTabs, bookingOptions, disp
           </div>
           <div key={section === 'resources' ? resourceTabs?.selected ?? section : section} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-3">
             {resources && section === 'resources' ? resources : <>
-              <div><h3 className="mb-1 text-sm font-semibold">Calendar display</h3>{displayOptions.map(option)}{daylight}</div>
-              <div className="border-t border-slate-200 pt-3 dark:border-slate-700"><h3 className="mb-1 text-sm font-semibold">Bookings</h3>{bookingOptions.map(option)}</div>
+              {hasDisplayOptions && <div><h3 className="mb-1 text-sm font-semibold">Calendar display</h3>{displayOptions.map(option)}{daylight}</div>}
+              <div className={hasDisplayOptions ? 'border-t border-slate-200 pt-3 dark:border-slate-700' : ''}><h3 className="mb-1 text-sm font-semibold">Bookings</h3>{bookingOptions.map(option)}</div>
             </>}
           </div>
           <div className="flex shrink-0 items-center gap-3 border-t border-slate-200 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-slate-700">
@@ -99,10 +100,10 @@ export function CalendarFilterBar({resources, resourceTabs, bookingOptions, disp
       {onRefresh && <button type="button" onClick={onRefresh} aria-label="Refresh calendar" title="Refresh calendar" className="ml-auto flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"><RefreshCw className="h-4 w-4" /></button>}
     </div>
     {open && <div id={id} className="border-t border-slate-100 dark:border-slate-700">
-      <div className={`grid gap-6 p-4 sm:p-5 ${resources ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
+      <div className={`grid gap-6 p-4 sm:p-5 ${resources && hasDisplayOptions ? 'lg:grid-cols-3' : resources || hasDisplayOptions ? 'lg:grid-cols-2' : ''}`}>
         {resources && <div className="min-w-0 space-y-3"><h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Aircraft & instructors</h3><p className="text-xs text-slate-400">Choose which resources appear.</p>{resourceTabs?.controls}{resources}</div>}
         <div className="min-w-0"><h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Bookings</h3>{bookingOptions.map(option)}</div>
-        <div className="min-w-0"><h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Calendar display</h3>{displayOptions.map(option)}<div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-700">{daylight}</div></div>
+        {hasDisplayOptions && <div className="min-w-0"><h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Calendar display</h3>{displayOptions.map(option)}{daylight && <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-700">{daylight}</div>}</div>}
       </div>
       <div className="flex items-center justify-between rounded-b-xl border-t border-slate-100 bg-slate-50 px-4 py-2.5 dark:border-slate-700 dark:bg-slate-900"><p className="text-xs text-slate-500">Changes apply immediately.</p><button type="button" onClick={()=>setOpen(false)} className="min-h-10 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700">Done</button></div>
     </div>}

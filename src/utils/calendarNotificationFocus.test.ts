@@ -37,6 +37,16 @@ test('notification focus reveals filtered booking states when necessary', () => 
   assert.equal(cancelled.showWaitlisted, true);
 });
 
+test('notification focus reveals cancellations recorded with a deletion timestamp', () => {
+  const focus = resolveCalendarNotificationFocus(bookingId, [{
+    id: bookingId,
+    startTime: '2026-08-08T10:00:00+10:00',
+    status: 'confirmed',
+    deletedAt: '2026-08-07T10:00:00+10:00',
+  }]);
+  assert.equal(focus?.showCancelled, true);
+});
+
 test('invalid, missing and malformed booking targets are ignored safely', () => {
   assert.equal(resolveCalendarNotificationFocus('../settings', []), null);
   assert.equal(resolveCalendarNotificationFocus(bookingId, []), null);

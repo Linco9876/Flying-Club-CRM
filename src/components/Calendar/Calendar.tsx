@@ -1,4 +1,5 @@
-import type { CalendarFilters } from '../../utils/calendarFilterPreferences';
+import { defaultCalendarFilters, type CalendarFilters } from '../../utils/calendarFilterPreferences';
+import { calendarDayWindow, clipCalendarPeriod, getCalendarGridPosition } from '../../utils/calendarDayWindow';
 import { MobileCalendarDateStrip, MobileCalendarNavigation } from './MobileCalendarNavigation';
 import { offsetDateInputValue, toLocalDateTimeInputValue } from '../../utils/logDateTime';
 import { AircraftCalendarMenu } from './AircraftCalendarMenu';
@@ -306,6 +307,9 @@ const parseCalendarDateParam = (value: string | null) => {
 };
 
 const KIOSK_CALENDAR_IDLE_MS = 10 * 60_000;
+const NO_WEEK_RESOURCE = 'none';
+const getWeekResourceChoice = (id: string, resources: { id: string }[]) =>
+  id === NO_WEEK_RESOURCE || resources.some(resource => resource.id === id) ? id : '';
 
 const isCancelledBooking = (booking: Booking) =>
   booking.status === 'cancelled' || Boolean(booking.deletedAt);
@@ -540,7 +544,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   const maxRecurrenceOccurrences = recurrenceSettings?.max_recurrence_occurrences ?? 12;
   const { settings: calendarSettings, loading: calendarSettingsLoading, refetch: refetchCalendarSettings } = useCalendarSettings();
   const preferencesUserId = isKioskMode ? '' : user?.id || '';
-  const { preferences: userPreferences, loading: userPreferencesLoading, updatePreferencesSilent } = useUserPreferences(preferencesUserId);
+  const { preferences: userPreferences, loading: userPreferencesLoading, updatePreferencesSilent, refetch: refetchUserPreferences } = useUserPreferences(preferencesUserId);
   const { settings: organisationSettings, loading: organisationSettingsLoading } = useOrganisationSettings();
   const {
     activeLocations,
@@ -647,7 +651,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   const notificationFocusAnimationFrameRef = useRef<number | null>(null);
   const notificationFocusScrollTimerRef = useRef<number | null>(null);
   const notificationFocusClearTimerRef = useRef<number | null>(null);
-  const { filters, setFilter, ready: filtersReady } = useCalendarFilterPreferences({
+  const { filters, setFilter, retrySaving: retrySavingFilters, ready: filtersReady } = useCalendarFilterPreferences({
     userId: user?.id || '', kiosk: isKioskMode,
     preferences: userPreferences, loading: (!isKioskMode && userPreferencesLoading) || calendarSettingsLoading,
     highlightDefault: calendarSettings?.highlight_unlogged_bookings ?? false,
@@ -667,7 +671,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   const setListResourceFilter = (value: React.SetStateAction<typeof listResourceFilter>) => setFilter('listResourceFilter', value);
   const listBookingTypeFilter = filters.listBookingTypeFilter;
   const setListBookingTypeFilter = (value: React.SetStateAction<typeof listBookingTypeFilter>) => setFilter('listBookingTypeFilter', value);
-  const listStatusFilter = isKioskMode && filters.listStatusFilter === 'pending_supervision'
+  const listStatusFilter = !showSupervisionDetails && filters.listStatusFilter === 'pending_supervision'
     ? 'all'
     : filters.listStatusFilter;
   const setListStatusFilter = (value: React.SetStateAction<typeof listStatusFilter>) => setFilter('listStatusFilter', value);
@@ -679,12 +683,17 @@ export const Calendar: React.FC<CalendarProps> = ({
     filters: CalendarFilters;
     hiddenIds: Set<string>;
     orderedIds: string[];
+    initialFilters: CalendarFilters;
+    initialHiddenIds: Set<string>;
+    initialOrder: string[];
   } | null>(null);
   useEffect(() => setFilterDraft(null), [isPhone]);
-  const selectedAircraftId = filters.selectedAircraftId;
-  const setSelectedAircraftId = (value: React.SetStateAction<typeof selectedAircraftId>) => setFilter('selectedAircraftId', value);
-  const selectedInstructorId = filters.selectedInstructorId;
-  const setSelectedInstructorId = (value: React.SetStateAction<typeof selectedInstructorId>) => setFilter('selectedInstructorId', value);
+  const weekAircraftChoice = getWeekResourceChoice(filters.selectedAircraftId, displayAircraft);
+  const weekInstructorChoice = getWeekResourceChoice(filters.selectedInstructorId, displayInstructors);
+  const defaultWeekAircraft = displayAircraft.find(aircraft => aircraft.id === preferredAircraftId) || displayAircraft[0];
+  const defaultWeekInstructor = displayInstructors[0];
+  const selectedAircraftId = weekAircraftChoice === NO_WEEK_RESOURCE ? '' : weekAircraftChoice || defaultWeekAircraft?.id || '';
+  const selectedInstructorId = weekInstructorChoice === NO_WEEK_RESOURCE ? '' : weekInstructorChoice || defaultWeekInstructor?.id || '';
   const resourceFilter = filters.resourceFilter;
   const setResourceFilter = (value: React.SetStateAction<typeof resourceFilter>) => setFilter('resourceFilter', value);
   const showWaitlistedBookings = filters.showWaitlistedBookings;
@@ -716,7 +725,6 @@ export const Calendar: React.FC<CalendarProps> = ({
   const [listEndDate, setListEndDate] = useState(() =>
     getDefaultCalendarListRange(parseCalendarDateParam(searchParams.get('date')) || new Date()).endDate
   );
-  const hasAutoSelectedWeekResources = useRef(false);
   const [downtimeChoice, setDowntimeChoice] = useState<{
     date: Date;
     startTime: string;
@@ -743,6 +751,11 @@ export const Calendar: React.FC<CalendarProps> = ({
     resourceType: 'aircraft' | 'instructor';
   } | null>(null);
   const [optimisticBookingUpdates, setOptimisticBookingUpdates] = useState<Record<string, Partial<Booking>>>({});
+  const visibleBookings = useMemo(() => bookings
+    .map(booking => optimisticBookingUpdates[booking.id]
+      ? { ...booking, ...optimisticBookingUpdates[booking.id] }
+      : booking)
+    .filter(passesCalendarFilters), [bookings, optimisticBookingUpdates, passesCalendarFilters]);
   const [resizingBooking, setResizingBooking] = useState<{
     booking: Booking;
     handle: 'top' | 'bottom';
@@ -898,7 +911,9 @@ export const Calendar: React.FC<CalendarProps> = ({
     grid.addEventListener('scroll', scheduleUpdate, { passive: true });
     if (isDesktopFilterDialog) grid.addEventListener('wheel', scrollAcrossColumns, { passive: false });
     resizeObserver?.observe(grid);
-    if (resourceCalendarHeaderRef.current) resizeObserver?.observe(resourceCalendarHeaderRef.current);
+    const header = resourceCalendarHeaderRef.current;
+    if (header) resizeObserver?.observe(header);
+    if (header?.firstElementChild) resizeObserver?.observe(header.firstElementChild);
     scheduleUpdate();
 
     return () => {
@@ -915,6 +930,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   }, [
     currentDate,
     hiddenIds,
+    hideAllDayUnavailableResources,
     isPhone,
     isKioskMode,
     isDesktopFilterDialog,
@@ -932,11 +948,12 @@ export const Calendar: React.FC<CalendarProps> = ({
     if (!Number.isFinite(hour) || !Number.isFinite(minute)) return fallback;
     return roundUp && minute > 0 ? hour + 1 : hour;
   };
-  const calendarStartHour = show24Hours ? 0 : parseHour(organisationSettings?.booking_day_start, 6);
-  const calendarEndHour = show24Hours ? 24 : Math.max(calendarStartHour + 1, parseHour(organisationSettings?.booking_day_end, 20, true));
+  const isTimelineView = viewMode === 'day' || viewMode === 'week';
+  const calendarStartHour = isTimelineView && show24Hours ? 0 : parseHour(organisationSettings?.booking_day_start, 6);
+  const calendarEndHour = isTimelineView && show24Hours ? 24 : Math.max(calendarStartHour + 1, parseHour(organisationSettings?.booking_day_end, 20, true));
   const availableCalendarHours = calendarEndHour - calendarStartHour;
   const daylightLocation = useMemo(
-    () => activeLocations.find((item) => item.id === daylightLocationId) || primaryLocation || activeLocations[0] || null,
+    () => activeLocations.find((item) => item.id === daylightLocationId) || primaryLocation || null,
     [activeLocations, daylightLocationId, primaryLocation],
   );
   const daylightTimesByDate = useMemo(() => {
@@ -1057,25 +1074,12 @@ export const Calendar: React.FC<CalendarProps> = ({
     setViewMode(['day', 'week', 'month', 'list'].includes(savedView) ? savedView as ViewMode : 'day');
   }, [calendarSettings?.default_view, filters.lastView, filtersReady, searchParams]);
 
-  useEffect(() => {
-    if (!filtersReady || viewMode !== 'week') return;
-    if (hasAutoSelectedWeekResources.current) return;
-    if (displayAircraft.length === 0 && displayInstructors.length === 0) return;
-    if (!selectedAircraftId && displayAircraft.length > 0) {
-      const preferredAircraft = displayAircraft.find(a => a.id === preferredAircraftId);
-      setSelectedAircraftId(preferredAircraft?.id || displayAircraft[0].id);
-    }
-    if (!selectedInstructorId && displayInstructors.length > 0) {
-      setSelectedInstructorId(displayInstructors[0].id);
-    }
-    hasAutoSelectedWeekResources.current = true;
-  }, [displayAircraft, displayInstructors, preferredAircraftId, selectedAircraftId, selectedInstructorId, viewMode, filtersReady]);
-
-
   const resourceLayoutStorageKey = isKioskMode
     ? KIOSK_RESOURCE_LAYOUT_STORAGE_KEY
     : `bfc_calendar_resource_layout_${preferencesUserId || 'guest'}`;
 
+  const resourceLayoutWrite = useRef<Promise<void>>(Promise.resolve());
+  const pendingResourceLayout = useRef<{ key: string; layout: CalendarResourceLayoutPreference } | null>(null);
   const persistResourceLayout = useCallback((nextHiddenIds: Set<string>, nextOrderedIds: string[]) => {
     const layout: CalendarResourceLayoutPreference = {
       hiddenIds: Array.from(nextHiddenIds),
@@ -1090,12 +1094,16 @@ export const Calendar: React.FC<CalendarProps> = ({
     }
 
     if (preferencesUserId) {
-      updatePreferencesSilent({
-        preferences: {
-          [CALENDAR_RESOURCE_LAYOUT_KEY]: layout,
-        },
-      }).catch((error) => {
+      const pending = { key: resourceLayoutStorageKey, layout };
+      pendingResourceLayout.current = pending;
+      resourceLayoutWrite.current = resourceLayoutWrite.current.then(async () => {
+        if (pendingResourceLayout.current !== pending) return;
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user.id !== preferencesUserId) return;
+        await updatePreferencesSilent({ preferences: { [CALENDAR_RESOURCE_LAYOUT_KEY]: layout } });
+      }).catch(error => {
         console.error('Failed to save calendar resource layout preference:', error);
+        if (pendingResourceLayout.current === pending) toast.error('Calendar resource changes could not sync to your account.');
       });
     }
   }, [resourceLayoutStorageKey, updatePreferencesSilent, preferencesUserId, isKioskMode]);
@@ -1120,20 +1128,22 @@ export const Calendar: React.FC<CalendarProps> = ({
       ? [...instructorIds, ...aircraftIds]
       : [...aircraftIds, ...instructorIds];
     const currentResourceIds = new Set(defaultOrder);
-    const resourceLayout = personalLayout || localLayout;
+    const pending = pendingResourceLayout.current;
+    if (pending?.key === resourceLayoutStorageKey && JSON.stringify(personalLayout) === JSON.stringify(pending.layout)) {
+      pendingResourceLayout.current = null;
+    }
+    const resourceLayout = (pendingResourceLayout.current?.key === resourceLayoutStorageKey
+      ? pendingResourceLayout.current.layout : null) || personalLayout || localLayout;
     const layoutHiddenIds = Array.isArray(resourceLayout?.hiddenIds) ? resourceLayout.hiddenIds.filter(id => currentResourceIds.has(id)) : [];
     const layoutOrderedIds = Array.isArray(resourceLayout?.orderedIds) ? resourceLayout.orderedIds.filter(id => currentResourceIds.has(id)) : [];
-    const filteredLayoutHiddenIds = isLimitedCalendarUser
-      ? layoutHiddenIds.filter(id => !instructorIds.includes(id))
-      : layoutHiddenIds;
-    const hasSavedLayout = isKioskMode ? Boolean(localLayout) : filteredLayoutHiddenIds.length > 0 || layoutOrderedIds.length > 0;
+    const hasSavedLayout = Boolean(resourceLayout);
 
     if (hasSavedLayout) {
       const orderWithNewResources = [
         ...layoutOrderedIds,
         ...defaultOrder.filter(id => !layoutOrderedIds.includes(id)),
       ];
-      setHiddenIds(new Set(filteredLayoutHiddenIds));
+      setHiddenIds(new Set(layoutHiddenIds));
       setOrderedIds(orderWithNewResources);
       return;
     }
@@ -1216,6 +1226,8 @@ export const Calendar: React.FC<CalendarProps> = ({
     if (focus.showCancelled) setShowCancelledBookings(true);
     if (focus.showPending) setShowPendingBookings(true);
     if (focus.showWaitlisted) setShowWaitlistedBookings(true);
+    const displayedHours = calendarDayWindow(focus.date, calendarStartHour, calendarEndHour);
+    if (focus.date < displayedHours.startTime || focus.date >= displayedHours.endTime) setFilter('show24Hours', true);
 
     clearNotificationFocusTimers();
 
@@ -1236,7 +1248,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       setNotificationFocusBookingId((current) => current === focus.bookingId ? null : current);
       notificationFocusClearTimerRef.current = null;
     }, 6500);
-  }, [bookings, clearNotificationFocusTimers, initialCalendarLoading, location.key, searchParams]);
+  }, [bookings, calendarStartHour, calendarEndHour, clearNotificationFocusTimers, initialCalendarLoading, location.key, searchParams, setFilter]);
 
   useEffect(() => clearNotificationFocusTimers, [clearNotificationFocusTimers]);
 
@@ -1550,6 +1562,10 @@ export const Calendar: React.FC<CalendarProps> = ({
     )
     .sort((a, b) => a.name.localeCompare(b.name));
 
+  const listPilotChoice = listPilotFilter === user?.id || pilotOptions.some(pilot => pilot.id === listPilotFilter) ? listPilotFilter : '';
+  const listInstructorChoice = displayInstructors.some(instructor => instructor.id === listInstructorFilter) ? listInstructorFilter : '';
+  const listResourceChoice = listResourceFilter === 'ground'
+    || aircraftForLookup.some(aircraft => !aircraft.isArchived && aircraft.id === listResourceFilter) ? listResourceFilter : '';
   const listDateRangeValid = isCalendarListDateRangeValid(listStartDate, listEndDate);
   const privacySafeListBookings = isStaffCalendarUser || isKioskMode
     ? bookings
@@ -1561,9 +1577,9 @@ export const Calendar: React.FC<CalendarProps> = ({
     {
       startDate: listStartDate,
       endDate: listEndDate,
-      pilotId: isPhonePilotList ? '' : listPilotFilter,
-      instructorId: listInstructorFilter,
-      resourceId: listResourceFilter,
+      pilotId: isPhonePilotList ? '' : listPilotChoice,
+      instructorId: listInstructorChoice,
+      resourceId: listResourceChoice,
       bookingType: isPhonePilotList ? 'all' : listBookingTypeFilter,
       status: isPhonePilotList ? 'all' : listStatusFilter,
       includeSupervisionInPending: isKioskMode,
@@ -1574,11 +1590,10 @@ export const Calendar: React.FC<CalendarProps> = ({
       getHirerName(booking),
       getInstructorName(booking),
       getAircraftName(booking),
-      booking.guestEmail,
-      booking.guestPhone,
       booking.location,
-      booking.notes,
-      booking.status.replaceAll('_', ' '),
+      ...(canSeePrivateBookingDetails(booking) ? [booking.guestEmail, booking.guestPhone, booking.notes] : []),
+      isKioskMode && (booking.status === 'pending_approval' || booking.status === 'pending_supervision')
+        ? 'pending' : booking.status.replaceAll('_', ' '),
     ].filter(Boolean).join(' '),
   );
 
@@ -1760,24 +1775,26 @@ export const Calendar: React.FC<CalendarProps> = ({
   };
 
   const getBookingLaneStyle = (booking: Booking, resourceBookings: Booking[]): React.CSSProperties => {
+    const waitlisted = Boolean(booking.hasConflict) && !isCancelledBooking(booking);
     if (isKioskMode) {
       const sharesSlot = resourceBookings.some(other =>
-        Boolean(other.hasConflict) !== Boolean(booking.hasConflict)
+        !isCancelledBooking(other) && Boolean(other.hasConflict) !== waitlisted
         && new Date(other.startTime) < new Date(booking.endTime)
         && new Date(booking.startTime) < new Date(other.endTime)
       );
       return {
         width: sharesSlot ? '50%' : '80%',
-        justifySelf: booking.hasConflict ? 'end' : 'start',
+        justifySelf: waitlisted ? 'end' : 'start',
       };
     }
     return {
-      width: booking.hasConflict ? '20%' : '80%',
-      justifySelf: booking.hasConflict ? 'end' : 'start',
+      width: waitlisted ? '20%' : '80%',
+      justifySelf: waitlisted ? 'end' : 'start',
     };
   };
 
   const getBookingColorClasses = (booking: Booking) => {
+    if (isCancelledBooking(booking)) return CALENDAR_BOOKING_COLOUR_CLASSES.cancelled;
     if (booking.hasConflict) {
       return CALENDAR_BOOKING_COLOUR_CLASSES.attention;
     }
@@ -1788,10 +1805,6 @@ export const Calendar: React.FC<CalendarProps> = ({
 
     if (booking.status === 'pending_supervision' && showSupervisionDetails) {
       return `${CALENDAR_BOOKING_COLOUR_CLASSES.pendingSupervision} calendar-supervision-needed`;
-    }
-
-    if (booking.status === 'cancelled') {
-      return CALENDAR_BOOKING_COLOUR_CLASSES.cancelled;
     }
 
     if (isBookingFlightLogged(booking)) {
@@ -1808,9 +1821,10 @@ export const Calendar: React.FC<CalendarProps> = ({
   const getBookingAttentionClasses = (booking: Booking) => {
     if (
       highlightUnlogged &&
+      (booking.status === 'confirmed' || booking.status === 'completed') &&
       isPastBooking(booking) &&
       !isBookingFlightLogged(booking) &&
-      booking.status !== 'cancelled' &&
+      !isCancelledBooking(booking) &&
       !booking.hasConflict
     ) {
       return 'animate-pulse ring-2 ring-red-300 ring-offset-1';
@@ -1848,7 +1862,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     const notes = showNotes && canSeePrivateBookingDetails(booking)
       ? truncateNotes(booking.notes, estimatedHeight >= 120 ? 84 : 48)
       : '';
-    const supervisingName = isStaffCalendarUser ? getSupervisingInstructorName(booking) : '';
+    const supervisingName = showSupervisionBlocks ? getSupervisingInstructorName(booking) : '';
     const mobileStatus = isPhone && estimatedHeight >= 100
       ? <span className="w-fit max-w-full truncate rounded bg-white/55 px-1.5 py-0.5 text-[10px] font-semibold">{booking.status === 'cancelled' ? 'Cancelled' : booking.hasConflict ? 'Waitlist' : booking.status === 'pending_approval' ? 'Pending approval' : booking.status === 'pending_supervision' && isStaffCalendarUser ? 'Needs supervision' : isBookingFlightLogged(booking) ? 'Logged' : 'Confirmed'}</span>
       : null;
@@ -2516,7 +2530,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     hasAvailabilityData,
   ]);
 
-  const isResourceUnavailableAllDay = (resource: Resource, date: Date) => {
+  const isResourceUnavailableAllDay = (resource: Pick<Resource, 'id' | 'type'>, date: Date) => {
     if (resource.type === 'aircraft') {
       const selectedAircraft = aircraftForLookup.find(item => item.id === resource.id);
       if (!selectedAircraft) return false;
@@ -2553,27 +2567,12 @@ export const Calendar: React.FC<CalendarProps> = ({
     resourceType: 'aircraft' | 'instructor',
     date: Date
   ): Booking[] => {
-    const visibleBookings = bookings.map((booking) => ({
-      ...booking,
-      ...optimisticBookingUpdates[booking.id],
-    }));
-
-    let filteredBookings = visibleBookings.filter((booking) => {
-      if (!isSameDay(new Date(booking.startTime), date)) return false;
-      return passesCalendarFilters(booking);
+    const day = calendarDayWindow(date, 0, 24);
+    return visibleBookings.filter(booking => {
+      const bookingResourceId = resourceType === 'aircraft' ? booking.aircraftId : booking.instructorId;
+      return bookingResourceId === resourceId
+        && clipCalendarPeriod({ startTime: new Date(booking.startTime), endTime: new Date(booking.endTime) }, day);
     });
-
-    if (resourceType === 'aircraft') {
-      filteredBookings = filteredBookings.filter(
-        (booking) => booking.aircraftId === resourceId
-      );
-    } else {
-      filteredBookings = filteredBookings.filter(
-        (booking) => booking.instructorId === resourceId
-      );
-    }
-
-    return filteredBookings;
   };
 
   const getSupervisionBookingsForResource = (
@@ -2582,16 +2581,13 @@ export const Calendar: React.FC<CalendarProps> = ({
   ): Booking[] => {
     if (isKioskMode || !isStaffCalendarUser || !showSupervisionBlocks) return [];
 
-    return bookings
-      .map(booking => ({ ...booking, ...optimisticBookingUpdates[booking.id] }))
-      .filter(booking => (
-        booking.supervisingInstructorId === supervisorId
-        && booking.supervisionRequired
-        && (booking.supervisionStatus === 'assigned' || booking.supervisionStatus === 'acknowledged')
-        && !isCancelledBooking(booking)
-        && isSameDay(new Date(booking.startTime), date)
-        && passesCalendarFilters(booking)
-      ));
+    return visibleBookings.filter(booking => (
+      booking.supervisingInstructorId === supervisorId
+      && booking.supervisionRequired
+      && (booking.supervisionStatus === 'assigned' || booking.supervisionStatus === 'acknowledged')
+      && !isCancelledBooking(booking)
+      && isSameDay(new Date(booking.startTime), date)
+    ));
   };
 
   const getSupervisionMarkerLayoutsForResource = (supervisorId: string, date: Date) => (
@@ -2657,6 +2653,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     const visibleStart = new Date(Math.max(new Date(booking.startTime).getTime(), displayDayStart.getTime()));
     const visibleEnd = new Date(Math.min(new Date(booking.endTime).getTime(), displayDayEnd.getTime()));
     const position = getPeriodPosition(visibleStart, visibleEnd);
+    if (!position) return null;
     const acknowledged = booking.supervisionStatus === 'acknowledged';
     const canDrag = canAssignManualSupervision(booking);
     const instructorName = getInstructorName(booking) || 'Instructor';
@@ -2715,58 +2712,21 @@ export const Calendar: React.FC<CalendarProps> = ({
     );
   };
 
-  const getBookingPosition = (booking: Booking) => {
-    const snapDuration = calendarSettings?.snap_duration || 15;
-    const slotsPerHour = 60 / snapDuration;
-    const startTime = new Date(booking.startTime);
-    const endTime = new Date(booking.endTime);
-    const startHour = startTime.getHours();
-    const startMinute = startTime.getMinutes();
-
-    const startSlot = (startHour - calendarStartHour) * slotsPerHour + Math.floor(startMinute / snapDuration);
-    const durationMs = endTime.getTime() - startTime.getTime();
-    const durationHours = durationMs / (1000 * 60 * 60);
-    const durationInSlots = Math.max(1, Math.ceil(durationHours * slotsPerHour));
-    const remainderMinutes = startMinute % snapDuration;
-    const minuteHeight = slotHeight / snapDuration;
-
-    return {
-      gridRowStart: startSlot + 1,
-      gridRowEnd: startSlot + 1 + durationInSlots,
-      marginTop:
-        remainderMinutes === 0 ? 0 : remainderMinutes * minuteHeight,
-    };
+  const getPeriodPosition = (startTime: Date, endTime: Date, date = startTime) => {
+    const position = getCalendarGridPosition(
+      { startTime, endTime }, date, calendarStartHour, calendarEndHour, calendarSettings?.snap_duration || 15,
+    );
+    return position && { ...position, marginTop: position.startOffset * slotHeight };
   };
 
-  const getPeriodPosition = (startTime: Date, endTime: Date) => {
-    const snapDuration = calendarSettings?.snap_duration || 15;
-    const slotsPerHour = 60 / snapDuration;
-    const startHour = startTime.getHours();
-    const startMinute = startTime.getMinutes();
-    const durationMs = endTime.getTime() - startTime.getTime();
-    const durationHours = durationMs / (1000 * 60 * 60);
-    const rawStartSlot =
-      (startHour - calendarStartHour) * slotsPerHour +
-      Math.floor(startMinute / snapDuration);
-    const totalSlots = getTimeSlots().length;
-    const startSlot = Math.max(0, Math.min(totalSlots - 1, rawStartSlot));
-    const durationInSlots = Math.max(1, Math.ceil(durationHours * slotsPerHour));
-    const remainderMinutes = startMinute % snapDuration;
-    const minuteHeight = slotHeight / snapDuration;
-
-    return {
-      gridRowStart: startSlot + 1,
-      gridRowEnd: Math.min(totalSlots + 1, startSlot + 1 + durationInSlots),
-      marginTop:
-        remainderMinutes === 0 ? 0 : remainderMinutes * minuteHeight,
-    };
-  };
+  const getBookingPosition = (booking: Booking, date = new Date(booking.startTime)) =>
+    getPeriodPosition(new Date(booking.startTime), new Date(booking.endTime), date);
 
   const getBookingBlockStyle = (
-    position: ReturnType<typeof getBookingPosition>
+    position: NonNullable<ReturnType<typeof getBookingPosition>>
   ): React.CSSProperties => {
     const rowSpan = Math.max(1, position.gridRowEnd - position.gridRowStart);
-    const blockHeight = Math.max(slotHeight, rowSpan * slotHeight - position.marginTop);
+    const blockHeight = Math.max(1, rowSpan * slotHeight - position.marginTop);
 
     return {
       alignSelf: 'start',
@@ -2778,10 +2738,10 @@ export const Calendar: React.FC<CalendarProps> = ({
   };
 
   const getUnavailabilityBlockStyle = (
-    position: ReturnType<typeof getPeriodPosition>
+    position: NonNullable<ReturnType<typeof getPeriodPosition>>
   ): React.CSSProperties & { height: number } => {
     const rowSpan = Math.max(1, position.gridRowEnd - position.gridRowStart);
-    const blockHeight = Math.max(slotHeight, rowSpan * slotHeight - position.marginTop);
+    const blockHeight = Math.max(1, rowSpan * slotHeight - position.marginTop);
 
     return {
       alignSelf: 'start',
@@ -2821,8 +2781,6 @@ export const Calendar: React.FC<CalendarProps> = ({
     slot: number,
     date: Date
   ) => {
-    if (!showUnavailableBlocks) return undefined;
-
     const { hour, minute } = getTimeFromSlot(slot);
     const slotTime = new Date(date);
     slotTime.setHours(hour, minute, 0, 0);
@@ -3893,11 +3851,12 @@ export const Calendar: React.FC<CalendarProps> = ({
           Aircraft
         </label>
         <FilterSelect
-          aria-label="Aircraft" value={aircraftId}
+          aria-label="Aircraft" value={getWeekResourceChoice(aircraftId, displayAircraft)}
           onChange={(e) => changeAircraft(e.target.value)}
           className="min-h-11 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm dark:bg-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 sm:py-1"
         >
-          <option value="">Select Aircraft</option>
+          <option value="">Default aircraft</option>
+          <option value={NO_WEEK_RESOURCE}>No aircraft</option>
           {displayAircraft.map((a) => (
             <option key={a.id} value={a.id}>
               {a.registration} - {a.make} {a.model}
@@ -3911,11 +3870,12 @@ export const Calendar: React.FC<CalendarProps> = ({
           Instructor
         </label>
         <FilterSelect
-          aria-label="Instructor" value={instructorId}
+          aria-label="Instructor" value={getWeekResourceChoice(instructorId, displayInstructors)}
           onChange={(e) => changeInstructor(e.target.value)}
           className="min-h-11 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm dark:bg-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 sm:py-1"
         >
-          <option value="">Select Instructor</option>
+          <option value="">Default instructor</option>
+          <option value={NO_WEEK_RESOURCE}>No instructor</option>
           {displayInstructors.map((instructor) => (
             <option key={instructor.id} value={instructor.id}>
               {instructor.name}
@@ -3932,7 +3892,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   ) => {
     if (viewMode !== 'day' && viewMode !== 'week') return null;
     const showLocation = enabled && activeLocations.length > 1;
-    if (isDesktopFilterDialog) {
+    if (isDesktopFilterDialog || isPhone) {
       const draftDaylight = enabled && location && viewMode === 'day'
         ? getCalendarDaylightTimes(currentDate, location.latitude, location.longitude, organisationSettings?.timezone || 'Australia/Melbourne')
         : null;
@@ -3948,21 +3908,18 @@ export const Calendar: React.FC<CalendarProps> = ({
               </select>
             </label>
           )}
-          {draftDaylight && (
-            <p>Sunrise {formatCalendarMinute(draftDaylight.sunriseMinutes)} · Sunset {formatCalendarMinute(draftDaylight.sunsetMinutes)}</p>
+          {draftDaylight && location && (
+            <p>Daylight at {location.name} · Sunrise {formatCalendarMinute(draftDaylight.sunriseMinutes)} · Sunset {formatCalendarMinute(draftDaylight.sunsetMinutes)}</p>
           )}
         </div>
       );
     }
-    if (isPhone && !showLocation) return null;
-    const currentDaylight = !isPhone && viewMode === 'day' ? getDaylightTimesForDate(currentDate) : null;
-    const inputSize = isKioskMode ? 'h-3.5 w-3.5' : 'h-4 w-4';
-    const controlPadding = isKioskMode ? 'px-2.5 py-1.5 text-xs' : 'px-2.5 py-2 text-sm';
+    const currentDaylight = viewMode === 'day' ? getDaylightTimesForDate(currentDate) : null;
 
     return (
-      <div className={isPhone ? 'min-w-0 pb-2 pl-[3.25rem] pr-2' : `flex min-w-0 flex-wrap items-center gap-1.5 ${showLocation ? 'w-full sm:w-auto' : ''}`}>
-        {!isPhone && <label
-          className={`inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-gray-200 bg-white font-semibold text-gray-700 transition-colors hover:bg-gray-50 dark:border-[#363b45] dark:bg-[#171a21] dark:text-gray-100 dark:hover:bg-[#262b33] ${controlPadding} ${!location ? 'cursor-not-allowed opacity-55' : ''}`}
+      <div className={`flex min-w-0 flex-wrap items-center gap-1.5 ${showLocation ? 'w-full sm:w-auto' : ''}`}>
+        <label
+          className={`inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-gray-700 transition-colors hover:bg-gray-50 dark:border-[#363b45] dark:bg-[#171a21] dark:text-gray-100 dark:hover:bg-[#262b33] ${!location ? 'cursor-not-allowed opacity-55' : ''}`}
           title={location
             ? `Grey out time before sunrise and after sunset at ${location.name}`
             : 'Add an active organisation location with coordinates to calculate daylight'}
@@ -3972,16 +3929,16 @@ export const Calendar: React.FC<CalendarProps> = ({
             checked={enabled}
             onChange={(event) => changeEnabled(event.target.checked)}
             disabled={!location}
-            className={`${inputSize} rounded border-gray-300 text-blue-600 focus:ring-blue-500`}
+            className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
           />
-          <Sun className={`${isKioskMode ? 'h-3.5 w-3.5' : 'h-4 w-4'} text-amber-500`} />
+          <Sun className="h-3.5 w-3.5 text-amber-500" />
           <span>Shade non-daylight</span>
           {enabled && currentDaylight && (
             <span className="hidden rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-slate-600 dark:bg-slate-700 dark:text-slate-200 xl:inline">
               {formatCalendarMinute(currentDaylight.sunriseMinutes)}–{formatCalendarMinute(currentDaylight.sunsetMinutes)}
             </span>
           )}
-        </label>}
+        </label>
 
         {showLocation && (
           <FilterSelect
@@ -3989,7 +3946,7 @@ export const Calendar: React.FC<CalendarProps> = ({
             onChange={(event) => changeLocation(event.target.value)}
             aria-label="Daylight calculation location"
             title="Location used to calculate sunrise and sunset"
-            className={`min-w-0 rounded-lg border border-gray-300 bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-[#363b45] dark:bg-[#171a21] dark:text-gray-100 ${isPhone ? 'min-h-11 w-full px-2.5 text-base' : isKioskMode ? 'w-40 px-2.5 py-1.5 text-xs' : 'w-full px-2.5 py-2 text-sm sm:w-44'}`}
+            className="w-40 min-w-0 rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-[#363b45] dark:bg-[#171a21] dark:text-gray-100"
           >
             {activeLocations.map((item) => (
               <option key={item.id} value={item.id}>{item.name}</option>
@@ -4019,7 +3976,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     const shownHiddenIds = draft?.hiddenIds ?? hiddenIds;
     const shownOrder = draft?.orderedIds ?? orderedIds;
     const managedResources = viewMode === 'day' ? getManagedResources(shown.resourceFilter) : [];
-    const shownDaylightLocation = activeLocations.find(item => item.id === shown.daylightLocationId) || daylightLocation;
+    const shownDaylightLocation = activeLocations.find(item => item.id === shown.daylightLocationId) || primaryLocation;
     const change = <K extends keyof CalendarFilters>(key: K, value: CalendarFilters[K]) => {
       if (!draft) {
         setFilter(key, value);
@@ -4069,12 +4026,25 @@ export const Calendar: React.FC<CalendarProps> = ({
       if (!values.showWaitlistedBookings) chips.push({ label: 'Waitlist hidden', clear: () => change('showWaitlistedBookings', true) });
       if (!values.showPendingBookings) chips.push({ label: 'Pending hidden', clear: () => change('showPendingBookings', true) });
       if (values.showCancelledBookings) chips.push({ label: 'Cancelled shown', clear: () => change('showCancelledBookings', false) });
-      if (values.show24Hours) chips.push({ label: '24-hour day', clear: () => change('show24Hours', false) });
-      if (!values.showUnavailableBlocks) chips.push({ label: 'Unavailable hidden', clear: () => change('showUnavailableBlocks', true) });
+      if (isTimelineView && values.show24Hours) chips.push({ label: '24-hour day', clear: () => change('show24Hours', false) });
+      if (isTimelineView && !values.showUnavailableBlocks) chips.push({ label: 'Unavailable hidden', clear: () => change('showUnavailableBlocks', true) });
       if (values.hideAllDayUnavailableResources && viewMode === 'day') chips.push({ label: 'All-day unavailable hidden', clear: () => change('hideAllDayUnavailableResources', false) });
-      if (values.highlightUnlogged) chips.push({ label: 'Unlogged highlighted', clear: () => change('highlightUnlogged', false) });
-      if (values.showDaylightOverlay) chips.push({ label: 'Daylight shading', clear: () => change('showDaylightOverlay', false) });
-      if (showSupervisionDetails && !values.showSupervisionBlocks) chips.push({ label: 'Supervision hidden', clear: () => change('showSupervisionBlocks', true) });
+      const highlightDefault = calendarSettings?.highlight_unlogged_bookings ?? defaultCalendarFilters.highlightUnlogged;
+      if (values.highlightUnlogged !== highlightDefault) chips.push({
+        label: values.highlightUnlogged ? 'Unlogged highlighted' : 'Unlogged highlight off',
+        clear: () => change('highlightUnlogged', highlightDefault),
+      });
+      if (isTimelineView && values.showDaylightOverlay && shownDaylightLocation) chips.push({ label: 'Daylight shading', clear: () => {
+        change('showDaylightOverlay', false);
+        change('daylightLocationId', primaryLocation?.id || '');
+      } });
+      if (viewMode === 'week' && (getWeekResourceChoice(values.selectedAircraftId, displayAircraft) || getWeekResourceChoice(values.selectedInstructorId, displayInstructors))) {
+        chips.push({ label: 'Week resources selected', clear: () => {
+          change('selectedAircraftId', defaultCalendarFilters.selectedAircraftId);
+          change('selectedInstructorId', defaultCalendarFilters.selectedInstructorId);
+        } });
+      }
+      if (isTimelineView && showSupervisionDetails && !values.showSupervisionBlocks) chips.push({ label: 'Supervision hidden', clear: () => change('showSupervisionBlocks', true) });
       if (isDesktopFilterDialog && (viewMode === 'day' || viewMode === 'week') && values.timeSpacing !== 'auto') {
         chips.push({ label: values.timeSpacing === 'compact' ? 'Compact spacing' : 'Comfortable spacing', clear: () => change('timeSpacing', 'auto') });
       }
@@ -4084,12 +4054,22 @@ export const Calendar: React.FC<CalendarProps> = ({
     const apply = () => {
       if (!draft) return;
       (Object.keys(filters) as (keyof CalendarFilters)[]).forEach(key => {
-        if (draft.filters[key] !== filters[key]) setFilter(key, draft.filters[key]);
+        if (draft.filters[key] !== draft.initialFilters[key]) setFilter(key, draft.filters[key]);
       });
-      if (draft.hiddenIds !== hiddenIds || draft.orderedIds !== orderedIds) {
-        setHiddenIds(draft.hiddenIds);
-        setOrderedIds(draft.orderedIds);
-        persistResourceLayout(draft.hiddenIds, draft.orderedIds);
+      const visibilityChanged = draft.hiddenIds !== draft.initialHiddenIds;
+      const orderChanged = draft.orderedIds !== draft.initialOrder;
+      if (visibilityChanged || orderChanged) {
+        const nextHiddenIds = visibilityChanged ? new Set(hiddenIds) : hiddenIds;
+        if (visibilityChanged) {
+          draft.initialHiddenIds.forEach(id => { if (!draft.hiddenIds.has(id)) nextHiddenIds.delete(id); });
+          draft.hiddenIds.forEach(id => { if (!draft.initialHiddenIds.has(id)) nextHiddenIds.add(id); });
+        }
+        const nextOrder = orderChanged
+          ? [...draft.orderedIds, ...orderedIds.filter(id => !draft.initialOrder.includes(id) && !draft.orderedIds.includes(id))]
+          : orderedIds;
+        setHiddenIds(nextHiddenIds);
+        setOrderedIds(nextOrder);
+        persistResourceLayout(nextHiddenIds, nextOrder);
       }
     };
 
@@ -4117,10 +4097,12 @@ export const Calendar: React.FC<CalendarProps> = ({
         { icon: ClipboardList, label: 'Highlight unlogged', description: 'Make flights awaiting a log easier to find.', checked: shown.highlightUnlogged, onChange: (value: boolean) => change('highlightUnlogged', value) },
       ],
       displayOptions: [
-        { icon: Clock, label: 'Show 24 hours', description: 'Display midnight to midnight.', checked: shown.show24Hours, onChange: (value: boolean) => change('show24Hours', value) },
-        { icon: CalendarOff, label: 'Unavailable time', description: 'Show roster and downtime shading.', checked: shown.showUnavailableBlocks, onChange: (value: boolean) => change('showUnavailableBlocks', value) },
+        ...(isTimelineView ? [
+          { icon: Clock, label: 'Show 24 hours', description: 'Display midnight to midnight.', checked: shown.show24Hours, onChange: (value: boolean) => change('show24Hours', value) },
+          { icon: CalendarOff, label: 'Unavailable time', description: 'Show roster and downtime shading.', checked: shown.showUnavailableBlocks, onChange: (value: boolean) => change('showUnavailableBlocks', value) },
+        ] : []),
         ...(viewMode === 'day' ? [{ icon: EyeOff, label: 'Hide all-day unavailable', description: 'Hide all-day unavailable resources. Keep instructors with bookings on the calendar.', checked: shown.hideAllDayUnavailableResources, onChange: (value: boolean) => change('hideAllDayUnavailableResources', value) }] : []),
-        ...(showSupervisionDetails ? [{ icon: ShieldCheck, label: 'Supervision', description: 'Show assignments in instructor columns.', checked: shown.showSupervisionBlocks, onChange: (value: boolean) => change('showSupervisionBlocks', value) }] : []),
+        ...(isTimelineView && showSupervisionDetails ? [{ icon: ShieldCheck, label: 'Supervision', description: 'Show assignments in instructor columns.', checked: shown.showSupervisionBlocks, onChange: (value: boolean) => change('showSupervisionBlocks', value) }] : []),
         ...((isPhone || isDesktopFilterDialog) && (viewMode === 'day' || viewMode === 'week') ? [{
           icon: Sun,
           label: 'Shade non-daylight',
@@ -4133,7 +4115,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       daylight: renderDaylightControls(shown.showDaylightOverlay, shownDaylightLocation, value => change('showDaylightOverlay', value), id => change('daylightLocationId', id)),
     };
     const draftActions = {
-      onOpen: () => setFilterDraft({ filters, hiddenIds, orderedIds }),
+      onOpen: () => setFilterDraft({ filters, hiddenIds, orderedIds, initialFilters: filters, initialHiddenIds: hiddenIds, initialOrder: orderedIds }),
       onClose: () => setFilterDraft(null),
       onApply: apply,
     };
@@ -4475,6 +4457,9 @@ export const Calendar: React.FC<CalendarProps> = ({
 
     return (
       <div className={isKioskMode ? 'kiosk-calendar-grid-wrap p-2' : 'p-2 xl:p-3'}>
+        {resources.length === 0 && !initialCalendarLoading && (
+          <p role="status" className="px-4 py-3 text-sm text-slate-600 dark:text-slate-300">No resources match the current filters.</p>
+        )}
         {renderCalendarColumnScroll()}
         <div ref={resourceCalendarGridRef} role="region" aria-label="Booking calendar time grid" aria-description="Swipe to scroll. Hold a free time to select, a booking to move it, or a grip to resize it." data-calendar-day-grid tabIndex={0} className={`resource-calendar-grid relative overflow-x-auto overflow-y-hidden rounded-lg border border-gray-200 bg-white dark:border-[#2c2f36] dark:bg-[#171a21] ${isKioskMode ? 'calendar-grid-kiosk' : ''}`}>
           {/* Fixed header */}
@@ -4565,7 +4550,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                     const cursorClass = unavailability
                       ? 'cursor-not-allowed'
                       : 'cursor-pointer';
-                    const backgroundClass = unavailability
+                    const backgroundClass = showUnavailableBlocks && unavailability
                       ? ''
                       : isInDragRange
                       ? 'calendar-slot-selected bg-blue-100'
@@ -4673,10 +4658,11 @@ export const Calendar: React.FC<CalendarProps> = ({
                   (period) =>
                     period.resourceId === resource.id &&
                     period.resourceType === resource.type &&
-                    (showUnavailableBlocks || period.source === 'aircraft-downtime')
+                    showUnavailableBlocks
                 )
                 .map((period) => {
-                  const position = getPeriodPosition(period.startTime, period.endTime);
+                  const position = getPeriodPosition(period.startTime, period.endTime, currentDate);
+                  if (!position) return null;
                   const blockStyle = getUnavailabilityBlockStyle(position);
                   return (
                     <div
@@ -4709,7 +4695,9 @@ export const Calendar: React.FC<CalendarProps> = ({
                 resource.type,
                 currentDate
               ).map((booking, _index, resourceBookings) => {
-                const position = getBookingPosition(booking);
+                const position = getBookingPosition(booking, currentDate);
+                if (!position) return null;
+                const canMoveBooking = !position.clipped && canUseBookingActions(booking) && canDragOrResizeBooking(booking);
                 const isBeingDragged = draggedBooking?.id === booking.id || resizingBooking?.booking.id === booking.id;
                 const isBeingResized = resizingBooking?.booking.id === booking.id;
                 const bookingCardDensity = getBookingCardDensity(booking);
@@ -4736,12 +4724,12 @@ export const Calendar: React.FC<CalendarProps> = ({
                     title={getBookingCardTitle(booking)}
                     onMouseDown={(e) => {
                       e.stopPropagation();
-                      if (canUseBookingActions(booking) && canDragOrResizeBooking(booking)) {
+                      if (canMoveBooking) {
                         startBookingDragIntent(e, booking, resource.type);
                       }
                     }}
                     onPointerDown={(event) => {
-                      handleTouchBookingPointerDown(event, booking, resource.type);
+                      if (canMoveBooking) handleTouchBookingPointerDown(event, booking, resource.type);
                     }}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -4803,7 +4791,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                         <ShieldCheck className="h-3.5 w-3.5" />
                       </span>
                     )}
-                    {canUseBookingActions(booking) && canDragOrResizeBooking(booking) && (
+                    {canMoveBooking && (
                       <>
                         <div
                           className="calendar-resize-handle absolute top-0 left-0 right-0 h-4 cursor-ns-resize hover:bg-white hover:bg-opacity-30 z-20 pointer-events-auto md:h-2"
@@ -4846,7 +4834,8 @@ export const Calendar: React.FC<CalendarProps> = ({
                 ...booking!,
                 startTime: dragPreview.startTime,
                 endTime: dragPreview.endTime
-              });
+              }, currentDate);
+              if (!previewPosition) return null;
 
               return (
                 <div
@@ -5104,7 +5093,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                       const cursorClass = unavailability
                         ? 'cursor-not-allowed'
                         : 'cursor-pointer';
-                      const backgroundClass = unavailability
+                      const backgroundClass = showUnavailableBlocks && unavailability
                         ? ''
                         : isInDragRange
                         ? 'calendar-slot-selected bg-blue-100'
@@ -5201,7 +5190,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                       const cursorClass = unavailability
                         ? 'cursor-not-allowed'
                         : 'cursor-pointer';
-                      const backgroundClass = unavailability
+                      const backgroundClass = showUnavailableBlocks && unavailability
                         ? ''
                         : isInDragRange
                         ? 'calendar-slot-selected bg-blue-100'
@@ -5310,7 +5299,7 @@ export const Calendar: React.FC<CalendarProps> = ({
               const overlays: React.ReactNode[] = [];
               let columnOffset = 0;
 
-              if (hasAircraft) {
+              if (hasAircraft && showUnavailableBlocks) {
                 const columnIndex = dayIndex * columnsPerDay + columnOffset;
                 getUnavailabilityPeriods(day)
                   .filter(
@@ -5319,7 +5308,8 @@ export const Calendar: React.FC<CalendarProps> = ({
                       period.resourceType === 'aircraft'
                   )
                   .forEach((period) => {
-                    const position = getPeriodPosition(period.startTime, period.endTime);
+                    const position = getPeriodPosition(period.startTime, period.endTime, day);
+                    if (!position) return;
                     const blockStyle = getUnavailabilityBlockStyle(position);
                     overlays.push(
                       <div
@@ -5337,8 +5327,8 @@ export const Calendar: React.FC<CalendarProps> = ({
                       </div>
                     );
                   });
-                columnOffset++;
               }
+              if (hasAircraft) columnOffset++;
 
               if (hasInstructor && showUnavailableBlocks) {
                 const columnIndex = dayIndex * columnsPerDay + columnOffset;
@@ -5349,7 +5339,8 @@ export const Calendar: React.FC<CalendarProps> = ({
                       period.resourceType === 'instructor'
                   )
                   .forEach((period) => {
-                    const position = getPeriodPosition(period.startTime, period.endTime);
+                    const position = getPeriodPosition(period.startTime, period.endTime, day);
+                    if (!position) return;
                     const blockStyle = getUnavailabilityBlockStyle(position);
                     overlays.push(
                       <div
@@ -5400,7 +5391,9 @@ export const Calendar: React.FC<CalendarProps> = ({
                 );
 
                 aircraftBookings.forEach((booking, _index, resourceBookings) => {
-                  const position = getBookingPosition(booking);
+                  const position = getBookingPosition(booking, day);
+                  if (!position) return;
+                  const canMoveBooking = !position.clipped && canUseBookingActions(booking) && canDragOrResizeBooking(booking);
                   const isBeingDragged = draggedBooking?.id === booking.id || resizingBooking?.booking.id === booking.id;
                   const isBeingResized = resizingBooking?.booking.id === booking.id;
                   const bookingCardDensity = getBookingCardDensity(booking);
@@ -5425,12 +5418,12 @@ export const Calendar: React.FC<CalendarProps> = ({
                     title={getBookingCardTitle(booking)}
                       onMouseDown={(e) => {
                         e.stopPropagation();
-                        if (canUseBookingActions(booking) && canDragOrResizeBooking(booking)) {
+                        if (canMoveBooking) {
                           startBookingDragIntent(e, booking, 'aircraft');
                         }
                       }}
                       onPointerDown={(event) => {
-                        handleTouchBookingPointerDown(event, booking, 'aircraft');
+                        if (canMoveBooking) handleTouchBookingPointerDown(event, booking, 'aircraft');
                       }}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -5479,7 +5472,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                           <ShieldCheck className="h-3.5 w-3.5" />
                         </span>
                       )}
-                      {canUseBookingActions(booking) && canDragOrResizeBooking(booking) && (
+                      {canMoveBooking && (
                         <>
                           <div
                             className="calendar-resize-handle absolute top-0 left-0 right-0 h-4 cursor-ns-resize hover:bg-white hover:bg-opacity-30 z-20 pointer-events-auto md:h-2"
@@ -5522,7 +5515,9 @@ export const Calendar: React.FC<CalendarProps> = ({
                 );
 
                 instructorBookings.forEach((booking, _index, resourceBookings) => {
-                  const position = getBookingPosition(booking);
+                  const position = getBookingPosition(booking, day);
+                  if (!position) return;
+                  const canMoveBooking = !position.clipped && canUseBookingActions(booking) && canDragOrResizeBooking(booking);
                   const isBeingDragged = draggedBooking?.id === booking.id || resizingBooking?.booking.id === booking.id;
                   const isBeingResized = resizingBooking?.booking.id === booking.id;
                   const bookingCardDensity = getBookingCardDensity(booking);
@@ -5547,12 +5542,12 @@ export const Calendar: React.FC<CalendarProps> = ({
                       title={getBookingCardTitle(booking)}
                       onMouseDown={(e) => {
                         e.stopPropagation();
-                        if (canUseBookingActions(booking) && canDragOrResizeBooking(booking)) {
+                        if (canMoveBooking) {
                           startBookingDragIntent(e, booking, 'instructor');
                         }
                       }}
                       onPointerDown={(event) => {
-                        handleTouchBookingPointerDown(event, booking, 'instructor');
+                        if (canMoveBooking) handleTouchBookingPointerDown(event, booking, 'instructor');
                       }}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -5608,7 +5603,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                           <ShieldCheck className="h-3.5 w-3.5" />
                         </span>
                       )}
-                      {canUseBookingActions(booking) && canDragOrResizeBooking(booking) && (
+                      {canMoveBooking && (
                         <>
                           <div
                             className="calendar-resize-handle absolute top-0 left-0 right-0 h-4 cursor-ns-resize hover:bg-white hover:bg-opacity-30 z-20 pointer-events-auto md:h-2"
@@ -5661,7 +5656,8 @@ export const Calendar: React.FC<CalendarProps> = ({
                   ...booking!,
                   startTime: dragPreview.startTime,
                   endTime: dragPreview.endTime
-                });
+                }, day);
+                if (!previewPosition) return null;
 
                 previewElements.push(
                   <div
@@ -5691,7 +5687,8 @@ export const Calendar: React.FC<CalendarProps> = ({
                   ...booking!,
                   startTime: dragPreview.startTime,
                   endTime: dragPreview.endTime
-                });
+                }, day);
+                if (!previewPosition) return null;
 
                 previewElements.push(
                   <div
@@ -5811,7 +5808,7 @@ export const Calendar: React.FC<CalendarProps> = ({
             <label className="flex flex-col gap-1 text-xs font-bold text-gray-600 dark:text-gray-300">
               Pilot / Student
               <SearchableSelect
-                value={listPilotFilter}
+                value={listPilotChoice}
                 onChange={(event) => setListPilotFilter(event.target.value)}
                 className="min-h-10 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
               >
@@ -5830,7 +5827,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           <label className="flex flex-col gap-1 text-xs font-bold text-gray-600 dark:text-gray-300">
             Instructor
             <SearchableSelect
-              value={listInstructorFilter}
+              value={listInstructorChoice}
               onChange={(event) => setListInstructorFilter(event.target.value)}
               className="min-h-10 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
             >
@@ -5843,7 +5840,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           <label className="flex flex-col gap-1 text-xs font-bold text-gray-600 dark:text-gray-300">
             Aircraft / Resource
             <SearchableSelect
-              value={listResourceFilter}
+              value={listResourceChoice}
               onChange={(event) => setListResourceFilter(event.target.value)}
               className="min-h-10 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
             >
@@ -5929,17 +5926,13 @@ export const Calendar: React.FC<CalendarProps> = ({
           const isCancelled = isCancelledBooking(booking);
           const instructorName = getInstructorName(booking);
           const notes = canSeePrivateBookingDetails(booking) ? truncateNotes(booking.notes, 96) : '';
-          const statusLabel = booking.hasConflict
-            ? 'Waitlist'
-            : isCancelled
-              ? 'Cancelled'
-              : isLogged
-                ? 'Logged'
-                : isPast
-                  ? 'Unlogged'
-                  : isKioskMode && (booking.status === 'pending_approval' || booking.status === 'pending_supervision')
-                    ? 'Pending'
-                    : booking.status.replaceAll('_', ' ');
+          let statusLabel = booking.status.replaceAll('_', ' ');
+          if (isCancelled) statusLabel = 'Cancelled';
+          else if (booking.hasConflict) statusLabel = 'Waitlist';
+          else if (isKioskMode && (booking.status === 'pending_approval' || booking.status === 'pending_supervision')) statusLabel = 'Pending';
+          else if (booking.status === 'pending_supervision') statusLabel = 'Needs supervision';
+          else if (isLogged) statusLabel = 'Logged';
+          else if (isPast && booking.status === 'confirmed') statusLabel = 'Unlogged';
 
           return (
             <div
@@ -5977,15 +5970,15 @@ export const Calendar: React.FC<CalendarProps> = ({
 
               <div className="flex flex-wrap items-center gap-2 md:justify-end">
                 <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                  booking.hasConflict
-                    ? 'bg-red-100 text-red-700'
-                    : booking.status === 'pending_approval' || (booking.status === 'pending_supervision' && isKioskMode)
+                  isCancelled
+                    ? 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'
+                    : booking.hasConflict
+                      ? 'bg-red-100 text-red-700'
+                      : booking.status === 'pending_approval' || (booking.status === 'pending_supervision' && isKioskMode)
                       ? 'bg-amber-100 text-amber-700'
                       : booking.status === 'pending_supervision' && showSupervisionDetails
                         ? 'bg-orange-100 text-orange-700'
-                      : isCancelled
-                        ? 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'
-                        : isLogged
+                      : isLogged
                           ? 'bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-200'
                           : isPast
                             ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-200'
@@ -6193,7 +6186,9 @@ export const Calendar: React.FC<CalendarProps> = ({
       refreshAircraftDowntime(),
       refetchAircraft(),
       refetchCalendarSettings(),
+      ...(!isKioskMode ? [refetchUserPreferences(true)] : []),
     ]);
+    retrySavingFilters();
   };
 
   const renderCalendarDisplayControls = () => (
@@ -6436,7 +6431,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           aircraftDowntime={aircraftDowntime}
           instructors={displayInstructors}
           defaultAircraftId={preferredAircraftId}
-          resourcePreference={isKioskMode && filtersReady ? {
+          resourcePreference={filtersReady ? {
             type: filters.monthResourceType,
             id: filters.monthResourceId,
             onChange: (type, id) => {
@@ -6450,8 +6445,15 @@ export const Calendar: React.FC<CalendarProps> = ({
           }}
           weekStartsOn={calendarSettings?.week_starts_on === 'sunday' ? 0 : 1}
           showWeekends={calendarSettings?.show_weekends ?? true}
-          availableHours={availableCalendarHours}
-          getBookingColorClasses={getBookingColorClasses}
+          startHour={calendarStartHour}
+          endHour={calendarEndHour}
+          passesBookingFilters={passesCalendarFilters}
+          getUnavailablePeriods={(resource, day) => isResourceUnavailableAllDay(resource, day)
+            ? [calendarDayWindow(day, calendarStartHour, calendarEndHour)]
+            : getUnavailabilityPeriods(day).filter(period =>
+              period.resourceType === resource.type && period.resourceId === resource.id && !isBusyPeriod(period),
+            )}
+          getBookingColorClasses={booking => `${getBookingColorClasses(booking)} ${getBookingAttentionClasses(booking)}`}
           renderBookingSummary={isKioskMode ? renderKioskBookingSummary : undefined}
         />
         )}

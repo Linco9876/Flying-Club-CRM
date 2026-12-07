@@ -58,6 +58,7 @@ export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
   const query = search.trim().toLowerCase();
   const matchesSearch = (resource: ManagedResource) => resource.name.toLowerCase().includes(query);
   const matchingHiddenResources = hiddenResources.filter(matchesSearch);
+  const matchingVisibleResources = visibleResources.filter(matchesSearch);
 
   const handleDragStart = (e: React.DragEvent, id: string) => {
     setDraggingId(id);
@@ -98,11 +99,8 @@ export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
   };
 
   const moveResource = (id: string, direction: -1 | 1) => {
-    const visibleOrder = orderedIds.filter(resourceId =>
-      !hiddenIds.has(resourceId) && resources.some(resource => resource.id === resourceId),
-    );
-    const visibleIndex = visibleOrder.indexOf(id);
-    const targetId = visibleOrder[visibleIndex + direction];
+    const visibleIndex = matchingVisibleResources.findIndex(resource => resource.id === id);
+    const targetId = matchingVisibleResources[visibleIndex + direction]?.id;
     if (!targetId) return;
     const nextOrder = [...orderedIds];
     const fromIndex = nextOrder.indexOf(id);
@@ -176,7 +174,10 @@ export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
                 {resources.length >= 8 && <label className="relative min-w-0 flex-1">
                   <span className="sr-only">Find an aircraft or instructor</span>
                   <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-500" />
-                  <input type="search" value={search} onChange={event => setSearch(event.target.value)}
+                  <input type="search" value={search} onChange={event => {
+                    setSearch(event.target.value);
+                    if (event.target.value.trim()) setShowHidden(true);
+                  }}
                     placeholder="Find an aircraft or instructor"
                     className="min-h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 dark:border-slate-700 dark:bg-slate-800" />
                 </label>}
@@ -186,12 +187,12 @@ export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
 
             {/* Visible resources — draggable */}
             <div className={`space-y-1 p-2 ${inline ? '' : 'max-h-64 overflow-y-auto'}`}>
-              {!visibleResources.some(matchesSearch) && (
+              {!matchingVisibleResources.length && (
                 <p className="text-xs text-gray-500 text-center py-3 dark:text-gray-400">
                   {matchingHiddenResources.length ? 'Matching resources are hidden below.' : 'No visible resources match.'}
                 </p>
               )}
-              {visibleResources.map((resource, index) => matchesSearch(resource) && (
+              {matchingVisibleResources.map((resource, index) => (
                 <div
                   key={resource.id}
                   draggable={enableDrag}
@@ -231,7 +232,7 @@ export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => moveResource(resource.id, 1)}
-                      disabled={index === visibleResources.length - 1}
+                      disabled={index === matchingVisibleResources.length - 1}
                       className="flex h-9 w-9 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 disabled:opacity-30 sm:h-8 sm:w-8 dark:hover:bg-[#11141a]"
                       aria-label={`Move ${resource.name} down`}
                     >
@@ -256,7 +257,7 @@ export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
                 <div className="border-t border-gray-100 dark:border-[#2c2f36]">
                   <button
                     onClick={() => setShowHidden(s => !s)}
-                    aria-expanded={showHidden || Boolean(query)}
+                    aria-expanded={showHidden}
                     className="w-full flex items-center justify-between px-4 py-2 text-xs font-medium text-gray-500 hover:bg-gray-50 transition-colors dark:text-gray-300 dark:hover:bg-[#262b33]"
                   >
                     <span className="flex items-center gap-1.5">
@@ -266,7 +267,7 @@ export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
                     <ChevronDown className={`h-3 w-3 transition-transform ${showHidden ? 'rotate-180' : ''}`} />
                   </button>
 
-                  {(showHidden || query) && (
+                  {showHidden && (
                     <div className={`space-y-1 bg-gray-50 p-2 dark:bg-[#11141a] ${inline ? '' : 'max-h-40 overflow-y-auto'}`}>
                       {matchingHiddenResources.map(resource => (
                         <div

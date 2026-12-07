@@ -131,3 +131,15 @@ test('the kiosk Pending filter groups both pending states and keeps the original
     includeSupervisionInPending: true,
   }), fixtures);
 });
+
+test('cancelled and waitlisted bookings retain their status even when earlier fields remain on the record', () => {
+  const startTime = new Date(2026, 7, 12, 9);
+  const cancelled = booking({ id: 'cancelled', startTime, deletedAt: startTime, hasConflict: true, flight_logged: true });
+  const waiting = booking({ id: 'waiting', startTime, hasConflict: true });
+  const active = booking({ id: 'active', startTime });
+  const fixtures = [cancelled, waiting, active];
+  assert.deepEqual(filterCalendarListBookings(fixtures, {...baseFilters, status: 'confirmed'}), [active]);
+  assert.deepEqual(filterCalendarListBookings(fixtures, {...baseFilters, status: 'cancelled'}), [cancelled]);
+  assert.deepEqual(filterCalendarListBookings(fixtures, {...baseFilters, status: 'waitlist'}), [waiting]);
+  assert.deepEqual(filterCalendarListBookings(fixtures, {...baseFilters, status: 'logged'}), []);
+});
