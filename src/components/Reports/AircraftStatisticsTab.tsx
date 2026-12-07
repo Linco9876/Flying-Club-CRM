@@ -10,9 +10,11 @@ type SortField = keyof Omit<AircraftStats, 'id' | 'makeModel' | 'status'>;
 
 export const AircraftStatisticsTab: React.FC = () => {
   const { flightLogs, bookings, users, aircraft, loading, error } = useReportsData();
+  const datePresets = aircraftDateRanges();
+  const [thisMonth] = datePresets;
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [dateRange, setDateRange] = useState({ start: '', end: '' });
+  const [dateRange, setDateRange] = useState(() => thisMonth);
   const [instructorFilter, setInstructorFilter] = useState('');
   const [pilotFilter, setPilotFilter] = useState('');
   const [sortField, setSortField] = useState<SortField>('registration');
@@ -106,14 +108,14 @@ export const AircraftStatisticsTab: React.FC = () => {
         <fieldset className="mb-4">
           <legend className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-600">Quick date ranges</legend>
           <div className="flex flex-wrap gap-2">
-            {aircraftDateRanges().map(({ label, start, end }) => {
-              const selected = dateRange.start === start && dateRange.end === end;
+            {datePresets.map(({ label, start, end }) => {
+              const selected = dateRange.label === label && dateRange.start === start && dateRange.end === end;
               return (
                 <button
                   key={label}
                   type="button"
                   aria-pressed={selected}
-                  onClick={() => setDateRange({ start, end })}
+                  onClick={() => setDateRange({ label, start, end })}
                   className={`min-h-10 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${selected
                     ? 'border-blue-600 bg-blue-600 text-white'
                     : 'border-gray-300 bg-white text-gray-700 hover:border-blue-300 hover:bg-blue-50'}`}
@@ -123,7 +125,7 @@ export const AircraftStatisticsTab: React.FC = () => {
               );
             })}
             {(dateRange.start || dateRange.end) && (
-              <button type="button" onClick={() => setDateRange({ start: '', end: '' })} className="min-h-10 rounded-lg px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50">
+              <button type="button" onClick={() => setDateRange({ label: '', start: '', end: '' })} className="min-h-10 rounded-lg px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50">
                 Clear dates
               </button>
             )}
@@ -150,7 +152,7 @@ export const AircraftStatisticsTab: React.FC = () => {
               id="aircraft-statistics-from"
               type="date"
               value={dateRange.start}
-              onChange={e => setDateRange(p => ({ ...p, start: e.target.value }))}
+              onChange={e => setDateRange(p => ({ ...p, label: '', start: e.target.value }))}
               className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
@@ -161,7 +163,7 @@ export const AircraftStatisticsTab: React.FC = () => {
               id="aircraft-statistics-to"
               type="date"
               value={dateRange.end}
-              onChange={e => setDateRange(p => ({ ...p, end: e.target.value }))}
+              onChange={e => setDateRange(p => ({ ...p, label: '', end: e.target.value }))}
               className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>

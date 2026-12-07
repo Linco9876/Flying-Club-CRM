@@ -22,6 +22,7 @@ export const aircraftDateRanges = (now = new Date()) => {
   const date = (y: number, m: number, d: number) => new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10);
   const fy = month >= 7 ? year : year - 1;
   return [
+    { label: 'This month', start: date(year, month, 1), end: date(year, month + 1, 0) },
     { label: 'Last 7 days', start: date(year, month, day - 6), end: today },
     { label: 'Last 30 days', start: date(year, month, day - 29), end: today },
     { label: 'Last month', start: date(year, month - 1, 1), end: date(year, month, 0) },
