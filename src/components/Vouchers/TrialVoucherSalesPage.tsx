@@ -43,8 +43,33 @@ interface VoucherAircraftGroup {
   key: string;
   label: string;
   model: string;
+  media?: AircraftMedia;
   products: PublicVoucherProduct[];
 }
+
+interface AircraftMedia {
+  photo: string;
+  alt: string;
+  width: number;
+  height: number;
+  icon: string;
+}
+
+const tecnamMedia: AircraftMedia = {
+  photo: '/trial-flight-bendigo.webp',
+  alt: 'A Bendigo Flying Club Tecnam on the tarmac at sunset',
+  width: 1200,
+  height: 900,
+  icon: '/voucher-aircraft/tecnam-icon.webp',
+};
+
+const archerMedia: AircraftMedia = {
+  photo: '/voucher-aircraft/archer.webp',
+  alt: 'Bendigo Flying Club’s Piper Archer VH-BIU on the tarmac',
+  width: 500,
+  height: 500,
+  icon: '/voucher-aircraft/archer-icon.webp',
+};
 
 interface CheckoutStatus {
   status: string;
@@ -102,10 +127,13 @@ const aircraftGroupsFor = (products: PublicVoucherProduct[]): VoucherAircraftGro
       : product.name.toLowerCase();
     let group = groups.get(key);
     if (!group) {
+      const label = aircraft?.make || aircraft?.label || product.name;
+      const media = /\barcher\b/i.test(label) ? archerMedia : /\btecnam\b/i.test(label) ? tecnamMedia : undefined;
       group = {
         key,
-        label: aircraft?.make || aircraft?.label || product.name,
+        label,
         model: aircraft?.model || '',
+        media,
         products: [],
       };
       groups.set(key, group);
@@ -158,6 +186,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
   const minimumDeliveryAt = useMemo(() => toDateTimeLocalValue(new Date(Date.now() + 5 * 60_000)), []);
   const aircraftGroups = useMemo(() => aircraftGroupsFor(products), [products]);
   const selectedAircraft = aircraftGroups.find(group => group.key === selectedAircraftKey) || aircraftGroups[0];
+  const selectedMedia = selectedAircraft?.media || tecnamMedia;
   const selectedCatalogProduct = selectedAircraft?.products.find(product => product.id === selectedCatalogProductId)
     || selectedAircraft?.products[0];
   const selectAircraft = (group: VoucherAircraftGroup) => {
@@ -670,10 +699,10 @@ export const TrialVoucherSalesPage: React.FC = () => {
             </a>}
             <figure className="relative mt-6 overflow-hidden rounded-2xl bg-slate-200">
               <img
-                src="/trial-flight-bendigo.webp"
-                alt="A Bendigo Flying Club light aircraft on the tarmac at sunset"
-                width="1200"
-                height="900"
+                src={selectedMedia.photo}
+                alt={selectedMedia.alt}
+                width={selectedMedia.width}
+                height={selectedMedia.height}
                 fetchPriority="high"
                 className="aspect-[2/1] w-full object-cover object-[center_68%] sm:aspect-[16/9] lg:aspect-[4/3]"
               />
@@ -725,11 +754,14 @@ export const TrialVoucherSalesPage: React.FC = () => {
                           type="button"
                           aria-pressed={active}
                           onClick={() => selectAircraft(group)}
-                          className={`relative min-h-16 min-w-0 rounded-xl border p-3 pr-8 text-left transition ${active ? 'border-blue-700 bg-blue-50 ring-1 ring-blue-700' : 'border-slate-200 bg-white hover:border-slate-400'}`}
+                          className={`relative flex min-h-16 min-w-0 items-center gap-2 rounded-xl border px-2.5 py-3 text-left transition sm:p-3 sm:pr-8 ${active ? 'border-blue-700 bg-blue-50 ring-1 ring-blue-700' : 'border-slate-200 bg-white hover:border-slate-400'}`}
                         >
-                          <span className="block break-words font-bold">{group.label}</span>
-                          {group.model && <span className="mt-0.5 block text-sm text-slate-600">{group.model}</span>}
-                          {active && <Check className="absolute right-3 top-3 h-4 w-4 text-blue-800" aria-hidden="true" />}
+                          {group.media && <img src={group.media.icon} alt="" width="32" height="24" className="h-6 w-8 shrink-0 object-contain" />}
+                          <span className="min-w-0">
+                            <span className="block break-words font-bold">{group.label}</span>
+                            {group.model && <span className="mt-0.5 block text-sm text-slate-600">{group.model}</span>}
+                          </span>
+                          {active && <Check className="absolute right-3 top-3 hidden h-4 w-4 text-blue-800 sm:block" aria-hidden="true" />}
                         </button>
                       );
                     })}
