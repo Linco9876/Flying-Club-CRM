@@ -1,3 +1,16 @@
+export type MaintenanceMeter = 'tach' | 'airswitch';
+
+export const maintenanceMeterLabel = (meter?: MaintenanceMeter) =>
+  meter === 'airswitch' ? 'Airswitch' : 'Tach';
+
+export const awaitsAirswitchReading = (milestone: {
+  dueMeter?: MaintenanceMeter;
+  nextDueHours?: number;
+  currentMeterHours?: number;
+  status?: string;
+}) => milestone.dueMeter === 'airswitch' && milestone.nextDueHours !== undefined
+  && milestone.currentMeterHours === undefined && milestone.status !== 'completed';
+
 export type MaintenanceAlertLevel = 'overdue' | 'urgent' | 'upcoming' | 'ok';
 
 const DAY_MS = 24 * 60 * 60 * 1000;

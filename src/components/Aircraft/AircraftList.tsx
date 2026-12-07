@@ -10,6 +10,7 @@ import { useAircraft } from '../../hooks/useAircraft';
 import { useMaintenanceMilestones } from '../../hooks/useMaintenanceMilestones';
 import { useAuth } from '../../context/AuthContext';
 import { usePageLoadState } from '../../context/PageLoadContext';
+import { awaitsAirswitchReading, calculateHoursRemaining, maintenanceMeterLabel } from '../../utils/maintenanceRules';
 import { getAircraftIconSrc } from '../../utils/aircraftIcons';
 
 export const AircraftList: React.FC = () => {
@@ -153,13 +154,13 @@ export const AircraftList: React.FC = () => {
 
     aircraftMilestones.forEach(milestone => {
       if (milestone.nextDueHours !== undefined) {
-        const hoursRemaining = milestone.nextDueHours - ac.totalHours;
-        if (hoursRemaining < soonestDiff) {
+        const hoursRemaining = calculateHoursRemaining(milestone.nextDueHours, milestone.currentMeterHours);
+        if (hoursRemaining !== null && hoursRemaining < soonestDiff) {
           soonestDiff = hoursRemaining;
           soonest = {
             title: milestone.title,
             type: 'hours',
-            value: milestone.nextDueHours,
+            meterLabel: maintenanceMeterLabel(milestone.dueMeter),
             remaining: hoursRemaining
           };
         }
@@ -320,12 +321,15 @@ export const AircraftList: React.FC = () => {
                         {getNextMilestone(aircraftItem.id)!.title}
                         <span className={`block ${getNextMilestone(aircraftItem.id)!.remaining < 10 ? 'text-red-600' : 'text-gray-600'}`}>
                           {getNextMilestone(aircraftItem.id)!.type === 'hours'
-                            ? `${getNextMilestone(aircraftItem.id)!.remaining.toFixed(1)} hrs`
+                            ? `${getNextMilestone(aircraftItem.id)!.remaining.toFixed(1)} ${getNextMilestone(aircraftItem.id)!.meterLabel} hrs`
                             : `${getNextMilestone(aircraftItem.id)!.remaining} days`}
                         </span>
                       </p>
                     ) : (
                       <p className="font-semibold text-gray-500">-</p>
+                    )}
+                    {milestones.some(milestone => milestone.aircraftId === aircraftItem.id && awaitsAirswitchReading(milestone)) && (
+                      <p className="text-xs text-amber-700">Awaiting Airswitch reading</p>
                     )}
                   </div>
                 ) : (

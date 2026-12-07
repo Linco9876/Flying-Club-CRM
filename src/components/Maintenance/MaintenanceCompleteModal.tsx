@@ -5,13 +5,13 @@ import toast from 'react-hot-toast';
 import {
   addCalendarMonths,
   formatLocalDateInput,
+  maintenanceMeterLabel,
   parseLocalDate
 } from '../../utils/maintenanceRules';
 
 interface MaintenanceCompleteModalProps {
   milestone: MaintenanceMilestone;
   aircraftRegistration: string;
-  currentTach: number;
   mode: 'register' | 'correct';
   onClose: () => void;
   onComplete: (data: {
@@ -30,7 +30,6 @@ interface MaintenanceCompleteModalProps {
 export const MaintenanceCompleteModal: React.FC<MaintenanceCompleteModalProps> = ({
   milestone,
   aircraftRegistration,
-  currentTach,
   mode,
   onClose,
   onComplete,
@@ -38,11 +37,14 @@ export const MaintenanceCompleteModal: React.FC<MaintenanceCompleteModalProps> =
 }) => {
   const [saving, setSaving] = useState(false);
   const today = formatLocalDateInput(new Date());
+  const meterLabel = maintenanceMeterLabel(milestone.dueMeter);
+  const currentHours = milestone.currentMeterHours;
+  const previousHours = milestone.dueMeter === 'airswitch' ? milestone.lastCompletedAirswitch : milestone.lastCompletedTach;
 
   const [registerData, setRegisterData] = useState({
     completedDate: today,
-    completedTach: currentTach,
-    nextDueHours: milestone.intervalHours > 0 ? currentTach + milestone.intervalHours : 0,
+    completedTach: currentHours ?? 0,
+    nextDueHours: milestone.intervalHours > 0 ? (currentHours ?? 0) + milestone.intervalHours : 0,
     nextDueDate: milestone.intervalMonths > 0
       ? addCalendarMonths(today, milestone.intervalMonths)
       : '',
@@ -73,19 +75,23 @@ export const MaintenanceCompleteModal: React.FC<MaintenanceCompleteModalProps> =
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!Number.isFinite(registerData.completedTach) || registerData.completedTach < 0) {
-      toast.error('Enter valid tach hours for the completion.');
+    if (currentHours === undefined) {
+      toast.error(`Log a ${meterLabel} reading before completing this check.`);
       return;
     }
-    if (registerData.completedTach > currentTach) {
-      toast.error(`Completion tach cannot be above the aircraft's current ${currentTach.toFixed(1)} hours.`);
+    if (!Number.isFinite(registerData.completedTach) || registerData.completedTach < 0) {
+      toast.error(`Enter valid ${meterLabel} hours for the completion.`);
+      return;
+    }
+    if (registerData.completedTach > currentHours) {
+      toast.error(`Completion reading cannot be above the aircraft's current ${currentHours.toFixed(1)} ${meterLabel} hours.`);
       return;
     }
     if (
-      milestone.lastCompletedTach !== undefined &&
-      registerData.completedTach < milestone.lastCompletedTach
+      previousHours !== undefined &&
+      registerData.completedTach < previousHours
     ) {
-      toast.error('Completion tach cannot be earlier than the previous maintenance completion.');
+      toast.error('Completion reading cannot be below the previous maintenance reading.');
       return;
     }
     if (registerData.completedDate > today) {
@@ -104,7 +110,7 @@ export const MaintenanceCompleteModal: React.FC<MaintenanceCompleteModalProps> =
       (milestone.type === 'hours' || milestone.type === 'both') &&
       registerData.nextDueHours <= registerData.completedTach
     ) {
-      toast.error('The next tach deadline must be after the completion tach.');
+      toast.error('The next due reading must be greater than the completion reading.');
       return;
     }
     if (
@@ -138,7 +144,7 @@ export const MaintenanceCompleteModal: React.FC<MaintenanceCompleteModalProps> =
       (milestone.type === 'hours' || milestone.type === 'both') &&
       (!Number.isFinite(correctData.nextDueHours) || correctData.nextDueHours <= 0)
     ) {
-      toast.error('Enter a valid next due tach value.');
+      toast.error(`Enter a valid ${meterLabel} due reading.`);
       return;
     }
     if (
@@ -183,6 +189,9 @@ export const MaintenanceCompleteModal: React.FC<MaintenanceCompleteModalProps> =
 
         {mode === 'register' && (
           <form onSubmit={handleRegisterSubmit}>
+            {currentHours === undefined && (
+              <p className="px-6 pt-4 text-sm text-amber-700">Log a {meterLabel} reading before completing this check.</p>
+            )}
             <div className="p-6 space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
@@ -201,13 +210,13 @@ export const MaintenanceCompleteModal: React.FC<MaintenanceCompleteModalProps> =
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Tach Hours When Completed <span className="text-red-500">*</span>
+                    {meterLabel} Hours When Completed <span className="text-red-500">*</span>
                   </label>
                   <input
                     type="number"
                     step="0.1"
-                    min={milestone.lastCompletedTach ?? 0}
-                    max={currentTach}
+                    min={previousHours ?? 0}
+                    max={currentHours}
                     value={registerData.completedTach}
                     onChange={(e) => setRegisterData(prev => ({ ...prev, completedTach: Number(e.target.value) }))}
                     required
@@ -223,7 +232,7 @@ export const MaintenanceCompleteModal: React.FC<MaintenanceCompleteModalProps> =
                 {(milestone.type === 'hours' || milestone.type === 'both') && (
                   <div className="mb-3">
                     <label className="block text-sm font-medium text-blue-900 mb-2">
-                      Next Due Tach Hours
+                      Next Due {meterLabel} Hours
                     </label>
                     <input
                       type="number"
@@ -293,7 +302,7 @@ export const MaintenanceCompleteModal: React.FC<MaintenanceCompleteModalProps> =
               <button
                 type="submit"
                 className="flex items-center space-x-2 px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-70"
-                disabled={saving}
+                disabled={saving || currentHours === undefined}
               >
                 {saving && <Loader2 className="h-4 w-4 animate-spin" />}
                 <span>Complete Maintenance</span>
@@ -315,7 +324,7 @@ export const MaintenanceCompleteModal: React.FC<MaintenanceCompleteModalProps> =
               {(milestone.type === 'hours' || milestone.type === 'both') && (
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Next Due Tach Hours
+                    Next Due {meterLabel} Hours
                   </label>
                   <input
                     type="number"

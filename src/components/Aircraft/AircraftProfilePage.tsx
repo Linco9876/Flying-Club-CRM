@@ -16,6 +16,7 @@ import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { can, hasAnyRole, getUserRoles } from '../../utils/rbac';
 import { getAircraftIconSrc } from '../../utils/aircraftIcons';
+import { awaitsAirswitchReading, maintenanceMeterLabel } from '../../utils/maintenanceRules';
 import { useLatestEffect } from '../../hooks/useLatestEffect';
 
 type AircraftProfileTab = 'documents' | 'defects' | 'flight-log' | 'milestones' | 'bookings' | 'pricing';
@@ -141,6 +142,7 @@ export const AircraftProfilePage: React.FC = () => {
         aircraftId: completion.aircraft_id,
         completedDate: completion.completed_date ? new Date(completion.completed_date) : new Date(completion.completed_at),
         completedTach: completion.completed_tach != null ? Number(completion.completed_tach) : completion.tach_hours != null ? Number(completion.tach_hours) : undefined,
+        completedAirswitch: completion.due_meter === 'airswitch' && completion.hobbs_hours != null ? Number(completion.hobbs_hours) : undefined,
         completedBy: completion.completed_by || undefined,
         nextDueHours: completion.next_due_hours != null ? Number(completion.next_due_hours) : undefined,
         nextDueDate: completion.next_due_date ? new Date(completion.next_due_date) : undefined,
@@ -564,7 +566,7 @@ export const AircraftProfilePage: React.FC = () => {
                       <p className="mt-1 text-sm text-gray-500">{milestone.description || 'No description recorded'}</p>
                     </div>
                     <div className="text-sm">
-                      <p className="text-gray-500">Next hours</p>
+                      <p className="text-gray-500">Next {maintenanceMeterLabel(milestone.dueMeter)} hours</p>
                       <p className="font-medium text-gray-900">{milestone.nextDueHours != null ? milestone.nextDueHours.toFixed(1) : '-'}</p>
                     </div>
                     <div className="text-sm">
@@ -577,7 +579,7 @@ export const AircraftProfilePage: React.FC = () => {
                         milestone.status === 'due' ? 'bg-amber-100 text-amber-700' :
                         milestone.status === 'completed' ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-700'
                       }`}>
-                        {milestone.status || 'upcoming'}
+                        {awaitsAirswitchReading(milestone) && milestone.status === 'upcoming' ? 'Awaiting Airswitch reading' : milestone.status || 'upcoming'}
                       </span>
                     </div>
                   </div>
@@ -609,8 +611,8 @@ export const AircraftProfilePage: React.FC = () => {
                         <p className="font-medium text-gray-900">{completion.completedDate.toLocaleDateString()}</p>
                       </div>
                       <div className="text-sm">
-                        <p className="text-gray-500">Tach</p>
-                        <p className="font-medium text-gray-900">{completion.completedTach != null ? completion.completedTach.toFixed(1) : '-'}</p>
+                        <p className="text-gray-500">{completion.completedAirswitch !== undefined ? 'Airswitch' : 'Tach'}</p>
+                        <p className="font-medium text-gray-900">{(completion.completedAirswitch ?? completion.completedTach)?.toFixed(1) ?? '-'}</p>
                       </div>
                     </div>
                   );

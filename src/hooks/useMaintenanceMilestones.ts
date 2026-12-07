@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { supabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
-import { formatLocalDateInput } from '../utils/maintenanceRules';
+import { formatLocalDateInput, type MaintenanceMeter } from '../utils/maintenanceRules';
 import { useLatestEffect } from './useLatestEffect';
 
 export interface MaintenanceMilestone {
@@ -13,6 +13,9 @@ export interface MaintenanceMilestone {
   intervalMonths: number;
   lastCompletedDate?: Date;
   lastCompletedTach?: number;
+  lastCompletedAirswitch?: number;
+  dueMeter?: MaintenanceMeter;
+  currentMeterHours?: number;
   nextDueHours?: number;
   nextDueDate?: Date;
   description?: string;
@@ -29,6 +32,7 @@ export interface MaintenanceCompletion {
   aircraftId: string;
   completedDate: Date;
   completedTach?: number;
+  completedAirswitch?: number;
   completedBy?: string;
   nextDueHours?: number;
   nextDueDate?: Date;
@@ -64,7 +68,7 @@ export const useMaintenanceMilestones = (options?: UseMaintenanceMilestonesOptio
     try {
       setLoading(true);
       const { data, error } = await supabase
-        .from('maintenance_milestones')
+        .from('maintenance_milestone_schedule')
         .select('*')
         .order('title');
 
@@ -79,8 +83,11 @@ export const useMaintenanceMilestones = (options?: UseMaintenanceMilestonesOptio
           intervalHours: parseFloat(m.interval_hours || 0),
           intervalMonths: parseInt(m.interval_months || 0),
           lastCompletedDate: m.last_completed_date ? new Date(m.last_completed_date) : undefined,
-          lastCompletedTach: m.last_completed_tach ? parseFloat(m.last_completed_tach) : undefined,
-          nextDueHours: m.next_due_hours ? parseFloat(m.next_due_hours) : undefined,
+          lastCompletedTach: m.last_completed_tach != null ? Number(m.last_completed_tach) : undefined,
+          lastCompletedAirswitch: m.last_completed_airswitch != null ? Number(m.last_completed_airswitch) : undefined,
+          dueMeter: m.due_meter || 'tach',
+          currentMeterHours: m.current_meter_hours != null ? Number(m.current_meter_hours) : undefined,
+          nextDueHours: m.next_due_hours != null ? Number(m.next_due_hours) : undefined,
           nextDueDate: m.next_due_date ? new Date(m.next_due_date) : undefined,
           description: m.description,
           dueCondition: m.due_condition,
