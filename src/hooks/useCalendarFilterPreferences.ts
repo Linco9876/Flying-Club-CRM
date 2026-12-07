@@ -16,21 +16,37 @@ export function useCalendarFilterPreferences({ userId, kiosk, preferences, loadi
   loading: boolean; highlightDefault: boolean;
 }) {
   const identity = kiosk ? KIOSK_FILTER_STORAGE_KEY : `${userId}:${ACCOUNT_FILTER_KEY}`;
-  const [state, setState] = useState<{ identity: string; filters: CalendarFilters }>({
+  const [state, setState] = useState<{ identity: string; filters: CalendarFilters; fallback?: CalendarFilters }>({
     identity: '', filters: readCalendarFilters(null, highlightDefault),
   });
   const lastSaved = useRef('');
+  const [saveAttempt, setSaveAttempt] = useState(0);
+  const retrySaving = useCallback(() => setSaveAttempt(attempt => attempt + 1), []);
+  const savedAccount = preferences?.user_id === userId ? preferences : null;
   const ready = (kiosk || Boolean(userId)) && state.identity === identity;
 
   useEffect(() => {
-    if (ready || loading || (!kiosk && (!userId || preferences?.user_id !== userId))) return;
+    if (loading || (!kiosk && !userId)) return;
+    if (ready) {
+      if (kiosk || !state.fallback || !savedAccount) return;
+      const saved = readCalendarFilters((savedAccount.preferences as Record<string, unknown> | undefined)?.[ACCOUNT_FILTER_KEY], highlightDefault);
+      const localEdits = Object.entries(state.filters).filter(([key, value]) => value !== state.fallback?.[key as keyof CalendarFilters]);
+      lastSaved.current = JSON.stringify(saved);
+      setState({ identity, filters: { ...saved, ...Object.fromEntries(localEdits) } });
+      return;
+    }
     const initialize = (saved: unknown, writeToKiosk = false) => {
       const filters = pendingFilters.get(identity) || readCalendarFilters(saved, highlightDefault);
       lastSaved.current = writeToKiosk ? '' : JSON.stringify(filters);
       setState({ identity, filters });
     };
     if (!kiosk) {
-      initialize((preferences?.preferences as Record<string, unknown> | undefined)?.[ACCOUNT_FILTER_KEY]);
+      if (savedAccount) {
+        initialize((savedAccount.preferences as Record<string, unknown> | undefined)?.[ACCOUNT_FILTER_KEY]);
+      } else {
+        const defaults = readCalendarFilters(null, highlightDefault);
+        setState({ identity, filters: defaults, fallback: defaults });
+      }
       return;
     }
 
@@ -71,10 +87,10 @@ export function useCalendarFilterPreferences({ userId, kiosk, preferences, loadi
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [identity, ready, loading, userId, preferences, kiosk, highlightDefault]);
+  }, [identity, ready, loading, userId, savedAccount, kiosk, highlightDefault, state.fallback, state.filters]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || state.fallback) return;
     const serialized = JSON.stringify(state.filters);
     if (serialized === lastSaved.current) return;
     lastSaved.current = serialized;
@@ -82,6 +98,7 @@ export function useCalendarFilterPreferences({ userId, kiosk, preferences, loadi
       try {
         localStorage.setItem(KIOSK_FILTER_STORAGE_KEY, serialized);
       } catch (error) {
+        lastSaved.current = '';
         console.error('Failed to save kiosk calendar filters:', error);
         toast.error('Calendar filters could not be saved on this kiosk.');
       }
@@ -97,12 +114,13 @@ export function useCalendarFilterPreferences({ userId, kiosk, preferences, loadi
       if (error) throw error;
       notifyUserPreferencesUpdated(userId);
     }).catch(error => {
+      if (writes.get(identity) === write) lastSaved.current = '';
       console.error('Failed to save calendar filters:', error);
-      toast.error('Calendar filters could not be saved. Please try changing the filter again.');
+      toast.error('Calendar filters could not be saved. Refresh the calendar to retry.');
     });
     writes.set(identity, write);
     void write.finally(() => { if (writes.get(identity) === write) { writes.delete(identity); pendingFilters.delete(identity); } });
-  }, [identity, ready, state.filters, userId, kiosk]);
+  }, [identity, ready, state.fallback, state.filters, userId, kiosk, saveAttempt]);
 
   const setFilter = useCallback(<K extends keyof CalendarFilters>(key: K, value: SetStateAction<CalendarFilters[K]>) => {
     setState(current => {
@@ -114,5 +132,5 @@ export function useCalendarFilterPreferences({ userId, kiosk, preferences, loadi
     });
   }, [identity]);
 
-  return { filters: ready ? state.filters : readCalendarFilters(null, highlightDefault), setFilter, ready };
+  return { filters: ready ? state.filters : readCalendarFilters(null, highlightDefault), setFilter, retrySaving, ready };
 }

@@ -23,28 +23,33 @@ export const useKeyboardNavigation = ({
     if (!enabled) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement;
+      const target = event.target instanceof Element ? event.target : null;
 
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+        target?.closest('input, textarea, select, [contenteditable="true"], dialog, [role="dialog"], [role="combobox"], [role="listbox"]')) {
         return;
       }
 
       switch (event.key) {
         case 'ArrowLeft':
+          if (!onArrowLeft) break;
           event.preventDefault();
-          onArrowLeft?.();
+          onArrowLeft();
           break;
         case 'ArrowRight':
+          if (!onArrowRight) break;
           event.preventDefault();
-          onArrowRight?.();
+          onArrowRight();
           break;
         case 'ArrowUp':
+          if (!onArrowUp) break;
           event.preventDefault();
-          onArrowUp?.();
+          onArrowUp();
           break;
         case 'ArrowDown':
+          if (!onArrowDown) break;
           event.preventDefault();
-          onArrowDown?.();
+          onArrowDown();
           break;
         case 'Enter':
           onEnter?.();

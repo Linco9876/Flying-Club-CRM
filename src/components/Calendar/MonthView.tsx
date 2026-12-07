@@ -1,8 +1,9 @@
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState } from 'react';
-import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isToday, isSameDay, startOfWeek, endOfWeek, addDays } from 'date-fns';
+import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isToday, startOfWeek, endOfWeek, addDays } from 'date-fns';
 import { Booking } from '../../types';
 import { Plane, User } from 'lucide-react';
+import { calendarAvailability, calendarDayWindow, clipCalendarPeriod } from '../../utils/calendarDayWindow';
 import type { AircraftDowntime } from '../../lib/aircraftDowntime';
 
 type MonthResourceType = 'aircraft' | 'instructor';
@@ -22,7 +23,10 @@ interface MonthViewProps {
   onDayClick: (date: Date) => void;
   weekStartsOn: 0 | 1;
   showWeekends: boolean;
-  availableHours: number;
+  startHour: number;
+  endHour: number;
+  passesBookingFilters: (booking: Booking) => boolean;
+  getUnavailablePeriods: (resource: { id: string; type: MonthResourceType }, date: Date) => { startTime: Date; endTime: Date }[];
   getBookingColorClasses: (booking: Booking) => string;
   renderBookingSummary?: (booking: Booking, resourceType: MonthResourceType) => React.ReactNode;
 }
@@ -38,7 +42,10 @@ export const MonthView: React.FC<MonthViewProps> = ({
   onDayClick,
   weekStartsOn,
   showWeekends,
-  availableHours,
+  startHour,
+  endHour,
+  passesBookingFilters,
+  getUnavailablePeriods,
   getBookingColorClasses,
   renderBookingSummary,
 }) => {
@@ -66,40 +73,10 @@ export const MonthView: React.FC<MonthViewProps> = ({
   const calendarDays = eachDayOfInterval({ start: calendarStart, end: calendarEnd })
     .filter(day => showWeekends || (day.getDay() !== 0 && day.getDay() !== 6));
 
-  const getBookingsForDay = (date: Date): Booking[] => {
-    if (!selectedResourceId) return [];
-
-    return bookings.filter(booking => {
-      if (booking.status === 'cancelled' || booking.hasConflict) return false;
-
-      const isSameDate = isSameDay(new Date(booking.startTime), date);
-      if (!isSameDate) return false;
-
-      if (selectedResourceType === 'aircraft') {
-        return booking.aircraftId === selectedResourceId;
-      } else {
-        return booking.instructorId === selectedResourceId;
-      }
-    });
-  };
-
-  const getTotalBookingDuration = (date: Date): number => {
-    const dayBookings = getBookingsForDay(date);
-    return dayBookings.reduce((total, booking) => {
-      const start = new Date(booking.startTime);
-      const end = new Date(booking.endTime);
-      const durationHours = (end.getTime() - start.getTime()) / (1000 * 60 * 60);
-      return total + durationHours;
-    }, 0);
-  };
-
-  const getAvailabilityStatus = (date: Date): 'available' | 'limited' | 'unavailable' => {
-    const totalHours = getTotalBookingDuration(date);
-    if (totalHours === 0) return 'available';
-    if (totalHours >= availableHours) return 'unavailable';
-    if (totalHours >= availableHours * 0.75) return 'limited';
-    return 'available';
-  };
+  const resourceBookings = bookings
+    .filter(booking => selectedResourceType === 'aircraft' ? booking.aircraftId === selectedResourceId : booking.instructorId === selectedResourceId)
+    .map(booking => ({ booking, startTime: new Date(booking.startTime), endTime: new Date(booking.endTime) }))
+    .sort((left, right) => left.startTime.getTime() - right.startTime.getTime());
 
   const getStatusColor = (status: 'available' | 'limited' | 'unavailable'): string => {
     switch (status) {
@@ -125,6 +102,7 @@ export const MonthView: React.FC<MonthViewProps> = ({
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Resource Type</label>
             <SearchableSelect
+              aria-label="Resource type"
               value={selectedResourceType}
               onChange={(e) => changeResource(e.target.value as MonthResourceType, '')}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -139,11 +117,12 @@ export const MonthView: React.FC<MonthViewProps> = ({
               {selectedResourceType === 'aircraft' ? 'Select Aircraft' : 'Select Instructor'}
             </label>
             <SearchableSelect
+              aria-label={selectedResourceType === 'aircraft' ? 'Select aircraft' : 'Select instructor'}
               value={selectedResourceId}
               onChange={(e) => changeResource(selectedResourceType, e.target.value)}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
-              <option value="">Select {selectedResourceType === 'aircraft' ? 'an aircraft' : 'an instructor'}</option>
+              <option value="" disabled>Select {selectedResourceType === 'aircraft' ? 'an aircraft' : 'an instructor'}</option>
               {selectedResourceType === 'aircraft'
                 ? aircraft.map(a => (
                     <option key={a.id} value={a.id}>
@@ -204,12 +183,16 @@ export const MonthView: React.FC<MonthViewProps> = ({
 
           <div className="calendar-month-days grid" style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}>
             {calendarDays.map((day, index) => {
-              const dayBookings = getBookingsForDay(day);
+              const dayWindow = calendarDayWindow(day, 0, 24);
+              const occurrences = resourceBookings.filter(period => clipCalendarPeriod(period, dayWindow));
+              const dayBookings = occurrences.map(period => period.booking).filter(passesBookingFilters);
               const bookingCount = dayBookings.length;
               const dayDowntime = selectedResourceType === 'aircraft' ? aircraftDowntime.filter(block =>
                 block.aircraft_id === selectedResourceId && Date.parse(block.starts_at) < addDays(day, 1).getTime()
                 && Date.parse(block.ends_at) > day.getTime()) : [];
-              const availabilityStatus = getAvailabilityStatus(day);
+              const unavailable = getUnavailablePeriods({ id: selectedResourceId, type: selectedResourceType }, day);
+              const reserved = occurrences.filter(({ booking }) => booking.status !== 'cancelled' && !booking.deletedAt && !booking.hasConflict);
+              const availabilityStatus = calendarAvailability([...reserved, ...unavailable], calendarDayWindow(day, startHour, endHour));
               const isCurrentMonth = isSameMonth(day, currentDate);
               const isTodayDate = isToday(day);
 
