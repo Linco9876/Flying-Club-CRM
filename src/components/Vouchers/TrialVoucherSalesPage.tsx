@@ -86,6 +86,7 @@ interface BookNowSlot {
 
 const VOUCHER_TIME_ZONE = 'Australia/Sydney';
 const CALENDAR_WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DEFAULT_FLIGHT_MINUTES = 40;
 
 const formatPrice = (price: number) =>
   price > 0
@@ -174,7 +175,10 @@ export const TrialVoucherSalesPage: React.FC = () => {
   });
   const minimumDeliveryAt = useMemo(() => toDateTimeLocalValue(new Date(Date.now() + 5 * 60_000)), []);
   const aircraftGroups = useMemo(() => aircraftGroupsFor(products), [products]);
-  const selectedAircraft = aircraftGroups.find(group => group.key === selectedAircraftKey) || aircraftGroups[0];
+  const selectedAircraft = aircraftGroups.find(group => group.key === selectedAircraftKey)
+    ?? aircraftGroups.find(group => group.family === 'tecnam' && group.products.some(product => product.durationMinutes === DEFAULT_FLIGHT_MINUTES))
+    ?? aircraftGroups.find(group => group.family === 'tecnam')
+    ?? aircraftGroups[0];
   const media: Record<'tecnam' | 'archer', AircraftMedia> = {
     tecnam: { photo: shop.tecnamPhoto, alt: shop.tecnamPhotoAlt, width: 1200, height: 900, icon: shop.tecnamIcon },
     archer: { photo: shop.archerPhoto, alt: shop.archerPhotoAlt, width: 500, height: 500, icon: shop.archerIcon },
@@ -183,7 +187,8 @@ export const TrialVoucherSalesPage: React.FC = () => {
   const publicAircraftLabel = (group: VoucherAircraftGroup) =>
     (group.family === 'archer' ? shop.archerLabel : group.family === 'tecnam' ? shop.tecnamLabel : '') || group.label;
   const selectedCatalogProduct = selectedAircraft?.products.find(product => product.id === selectedCatalogProductId)
-    || selectedAircraft?.products[0];
+    ?? selectedAircraft?.products.find(product => product.durationMinutes === DEFAULT_FLIGHT_MINUTES)
+    ?? selectedAircraft?.products[0];
   const selectAircraft = (group: VoucherAircraftGroup) => {
     const sameDuration = group.products.find(product => product.durationMinutes === selectedCatalogProduct?.durationMinutes);
     setSelectedAircraftKey(group.key);
@@ -812,6 +817,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
                     </summary>
                     <p className="leading-6">{selectedCatalogProduct.description}</p>
                   </details>}
+                  <p className="mt-3 text-sm leading-6 text-slate-600">{shop.upgradeNote}</p>
                 </div>
 
                 <div className="space-y-3">

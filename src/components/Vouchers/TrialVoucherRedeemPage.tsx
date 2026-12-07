@@ -636,6 +636,15 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                         </button>
                       </div>
                     </div>
+                    <p className="mb-4 text-sm leading-6 text-slate-600">
+                      Want a longer flight or a different aircraft?{' '}
+                      <a
+                        href="mailto:bfc@bendigoflyingclub.com.au?subject=Trial%20flight%20voucher%20upgrade"
+                        className="font-semibold text-blue-800 underline underline-offset-2"
+                      >
+                        Ask the club about an upgrade
+                      </a>.
+                    </p>
                     {calendarMonth && availabilityWindow && (
                       <div className="mb-4 rounded-2xl border border-slate-200 bg-slate-50 p-3">
                         <div className="mb-3 flex items-center justify-between gap-3">
