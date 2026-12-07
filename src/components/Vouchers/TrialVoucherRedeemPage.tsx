@@ -588,7 +588,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                 )}
 
                 {canChooseTime && (
-                  <div className="rounded-2xl border border-slate-200 p-4">
+                  <div className="rounded-2xl border border-slate-200 p-3 sm:p-4">
                     <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                       <div>
                         <h3 className="font-bold text-slate-950">{rescheduling ? 'Choose a new time' : 'Available times'}</h3>
@@ -633,32 +633,29 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                       </a>.
                     </p>
                     {calendarMonth && availabilityWindow && (
-                      <div className="mb-4 rounded-2xl border border-slate-200 bg-slate-50 p-3">
-                        <div className="mb-3 flex items-center justify-between gap-3">
+                      <div className="mb-4 rounded-2xl border border-slate-200 bg-slate-50 p-2 sm:p-3">
+                        <div className="mb-3 flex items-center justify-between gap-2">
                           <button
                             type="button"
                             onClick={showPreviousCalendarMonth}
                             disabled={currentMonthIndex <= 0}
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
+                            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
                             aria-label="Previous available month"
                           >
                             <ChevronLeft className="h-4 w-4" />
                           </button>
-                          <div className="text-center">
-                            <p className="font-bold text-slate-950">{calendarMonth.label}</p>
-                            <p className="text-xs text-slate-500">Choose a day with available trial flight times</p>
-                          </div>
+                          <p className="text-center font-bold text-slate-950">{calendarMonth.label}</p>
                           <button
                             type="button"
                             onClick={showNextCalendarMonth}
                             disabled={currentMonthIndex < 0 || currentMonthIndex >= availableMonthKeys.length - 1}
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
+                            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
                             aria-label="Next available month"
                           >
                             <ChevronRight className="h-4 w-4" />
                           </button>
                         </div>
-                        <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                        <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold uppercase text-slate-500 sm:text-[11px] sm:tracking-wide">
                           {CALENDAR_WEEKDAYS.map(day => (
                             <div key={day} className="py-1">{day}</div>
                           ))}
@@ -667,13 +664,17 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                           {calendarMonth.days.map(day => {
                             const isSelected = selectedSlotDate === day.dateKey;
                             const hasSlots = day.slotsCount > 0;
+                            const dateLabel = formatSlotDateHeading(`${day.dateKey}T12:00:00Z`);
+                            const slotLabel = `${day.slotsCount} time${day.slotsCount === 1 ? '' : 's'}`;
                             return (
                               <button
                                 key={day.dateKey}
                                 type="button"
                                 onClick={() => day.isBookableDate && void loadAvailability(code, rescheduling ? 'reschedule' : 'booking', day.dateKey)}
                                 disabled={!day.isBookableDate || availabilityHydrating}
-                                className={`min-h-14 rounded-xl border p-1 text-center transition ${
+                                aria-label={hasSlots ? `${dateLabel}, ${slotLabel}` : dateLabel}
+                                aria-pressed={isSelected}
+                                className={`min-h-14 min-w-0 rounded-xl border py-1 text-center transition ${
                                   isSelected
                                     ? 'border-blue-600 bg-blue-600 text-white shadow-sm'
                                     : day.isBookableDate
@@ -684,7 +685,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                                 <span className="block text-sm font-black">{day.dayNumber}</span>
                                 {hasSlots && (
                                   <span className={`mt-0.5 block text-[10px] font-semibold ${isSelected ? 'text-blue-100' : 'text-blue-700'}`}>
-                                    {day.slotsCount} time{day.slotsCount === 1 ? '' : 's'}
+                                    {day.slotsCount}<span className="hidden sm:inline"> time{day.slotsCount === 1 ? '' : 's'}</span>
                                   </span>
                                 )}
                               </button>
