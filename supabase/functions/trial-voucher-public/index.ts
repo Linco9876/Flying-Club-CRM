@@ -8,6 +8,7 @@ import {
 import { getConnectedStripeAccountId, stripeHeaders } from "../_shared/stripeConnectAccount.ts";
 import { getActiveStripeMode, stripePriceIdForMode, testModeSubject, type StripeMode } from "../_shared/stripeMode.ts";
 import { brandPortalEmailHtml } from "../_shared/emailBranding.ts";
+import { formatCalendarMinute, getCalendarDaylightTimes } from "../_shared/calendarDaylight.ts";
 import { buildBookingScheduleChangeRows } from "../_shared/guestBookingEmails.ts";
 
 type SupabaseAdminClient = any;
@@ -59,6 +60,7 @@ const CLUB_CONTACT_PHONE = "(03) 5443 8395";
 const CLUB_CONTACT_PHONE_LINK = "+61354438395";
 
 type LocalDateParts = { year: number; month: number; day: number };
+type ActiveRosterLocation = { id: string; latitude: number; longitude: number };
 
 class AvailabilityRequestError extends Error {}
 
@@ -673,12 +675,14 @@ const instructorWindowsForDate = ({
   instructorId,
   schedules,
   scheduleChanges,
+  locations,
 }: {
   day: LocalDateParts;
   dayOfWeek: number;
   instructorId: string;
   schedules: any[];
   scheduleChanges: any[];
+  locations: ActiveRosterLocation[];
 }) => {
   const dayKey = localDateKey(day);
   const matchingChange = (scheduleChanges || [])
@@ -697,6 +701,23 @@ const instructorWindowsForDate = ({
   );
 
   if (!schedule?.is_available) return [];
+
+  if (schedule.daylight_hours) {
+    const location = schedule.location_id
+      ? locations.find(item => item.id === schedule.location_id)
+      : locations[0];
+    if (!location) return [];
+    const daylight = getCalendarDaylightTimes(
+      new Date(day.year, day.month - 1, day.day),
+      location.latitude,
+      location.longitude,
+      VOUCHER_TIME_ZONE,
+    );
+    if (!daylight) return [];
+    const firstSlot = Math.ceil(daylight.sunriseMinutes / 30) * 30;
+    if (firstSlot >= daylight.sunsetMinutes) return [];
+    return [[formatCalendarMinute(firstSlot), formatCalendarMinute(daylight.sunsetMinutes)]];
+  }
 
   return [
     [schedule.start_time, schedule.end_time],
@@ -1010,6 +1031,7 @@ const buildAvailableSlots = async (adminClient: SupabaseAdminClient, product: an
     { data: endorsements, error: endorsementsError },
     { data: activeHolds, error: activeHoldsError },
     { data: aircraftDowntime, error: aircraftDowntimeError },
+    { data: locations, error: locationsError },
   ] = await Promise.all([
     adminClient.from("aircraft").select("id,registration,make,model,status,required_endorsement_type,is_archived").in("id", aircraftIds),
     adminClient
@@ -1043,6 +1065,8 @@ const buildAvailableSlots = async (adminClient: SupabaseAdminClient, product: an
       .lt("held_start_time", queryEnd.toISOString()),
     adminClient.from("aircraft_downtime").select("aircraft_id,starts_at,ends_at").in("aircraft_id", aircraftIds)
       .is("cancelled_at", null).gt("ends_at", queryStart.toISOString()).lt("starts_at", queryEnd.toISOString()),
+    adminClient.from("duty_clock_locations").select("id,latitude,longitude").eq("is_active", true)
+      .order("is_primary", { ascending: false }).order("name"),
   ]);
 
   if (aircraftError) throw aircraftError;
@@ -1054,6 +1078,7 @@ const buildAvailableSlots = async (adminClient: SupabaseAdminClient, product: an
   if (endorsementsError) throw endorsementsError;
   if (activeHoldsError) throw activeHoldsError;
   if (aircraftDowntimeError) throw aircraftDowntimeError;
+  if (locationsError) throw locationsError;
 
   const eligibleAircraft = (aircraftRows || [])
     .filter((aircraft: any) => aircraft.status === "serviceable")
@@ -1087,6 +1112,7 @@ const buildAvailableSlots = async (adminClient: SupabaseAdminClient, product: an
         instructorId,
         schedules: schedules || [],
         scheduleChanges: scheduleChanges || [],
+        locations: locations || [],
       });
 
       for (const [windowStartRaw, windowEndRaw] of windows) {

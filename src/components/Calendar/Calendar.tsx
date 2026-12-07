@@ -2368,150 +2368,54 @@ export const Calendar: React.FC<CalendarProps> = ({
           return;
         }
 
-        // Check for schedule changes effective on this date
-        const applicableChanges = displayScheduleChanges
+        const scheduleChange = displayScheduleChanges
           .filter((c) => c.userId === instructor.id && c.dayOfWeek === dayOfWeek && c.effectiveFrom <= dateStr)
-          .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom));
-
-        const scheduleChange = applicableChanges[0];
-
-        if (scheduleChange) {
-          if (!scheduleChange.isAvailable) {
-            periods.push({
-              resourceId: instructor.id,
-              resourceType: 'instructor',
-              startTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarStartHour, 0),
-              endTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarEndHour, 0),
-              reason: 'Not Available',
-              pattern: 'diagonal',
-              source: 'schedule',
-            });
-          } else {
-            const [startHour, startMinute] = scheduleChange.startTime.split(':').map(Number);
-            const [endHour, endMinute] = scheduleChange.endTime.split(':').map(Number);
-
-            if (startHour > calendarStartHour) {
-              periods.push({
-                resourceId: instructor.id,
-                resourceType: 'instructor',
-                startTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarStartHour, 0),
-                endTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), startHour, startMinute),
-                reason: 'Not Available',
-                pattern: 'diagonal',
-                source: 'schedule',
-              });
-            }
-
-            if (scheduleChange.afternoonStartTime && scheduleChange.afternoonEndTime) {
-              const [afternoonStartHour, afternoonStartMinute] = scheduleChange.afternoonStartTime.split(':').map(Number);
-              const [afternoonEndHour, afternoonEndMinute] = scheduleChange.afternoonEndTime.split(':').map(Number);
-
-              periods.push({
-                resourceId: instructor.id,
-                resourceType: 'instructor',
-                startTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), endHour, endMinute),
-                endTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), afternoonStartHour, afternoonStartMinute),
-                reason: 'Lunch Break',
-                pattern: 'diagonal',
-                source: 'schedule',
-              });
-
-              if (afternoonEndHour < calendarEndHour) {
-                periods.push({
-                  resourceId: instructor.id,
-                  resourceType: 'instructor',
-                  startTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), afternoonEndHour, afternoonEndMinute),
-                  endTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarEndHour, 0),
-                  reason: 'Not Available',
-                  pattern: 'diagonal',
-                  source: 'schedule',
-                });
-              }
-            } else {
-              if (endHour < calendarEndHour) {
-                periods.push({
-                  resourceId: instructor.id,
-                  resourceType: 'instructor',
-                  startTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), endHour, endMinute),
-                  endTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarEndHour, 0),
-                  reason: 'Not Available',
-                  pattern: 'diagonal',
-                  source: 'schedule',
-                });
-              }
-            }
-          }
-          return;
-        }
-
-        // Check weekly schedule
-        const weeklySchedule = displayWeeklySchedules.find(
+          .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
+        const schedule = scheduleChange ?? displayWeeklySchedules.find(
           (s) => s.userId === instructor.id && s.dayOfWeek === dayOfWeek
         );
 
-        if (!weeklySchedule || !weeklySchedule.isAvailable) {
+        const addUnavailablePeriod = (start: Date, end: Date, reason = 'Not Available') => {
+          const startTime = new Date(Math.max(start.getTime(), dayStart.getTime()));
+          const endTime = new Date(Math.min(end.getTime(), dayEnd.getTime()));
+          if (startTime >= endTime) return;
           periods.push({
             resourceId: instructor.id,
             resourceType: 'instructor',
-            startTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarStartHour, 0),
-            endTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarEndHour, 0),
-            reason: 'Not Available',
+            startTime,
+            endTime,
+            reason,
             pattern: 'diagonal',
             source: 'schedule',
           });
-        } else {
-          const [startHour, startMinute] = weeklySchedule.startTime.split(':').map(Number);
-          const [endHour, endMinute] = weeklySchedule.endTime.split(':').map(Number);
+        };
+        const atLocalMinute = (minutes: number) =>
+          new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, minutes);
+        const atRosterTime = (time: string) => {
+          const [hours, minutes] = time.split(':').map(Number);
+          return atLocalMinute(hours * 60 + minutes);
+        };
 
-          if (startHour > calendarStartHour) {
-            periods.push({
-              resourceId: instructor.id,
-              resourceType: 'instructor',
-              startTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarStartHour, 0),
-              endTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), startHour, startMinute),
-              reason: 'Not Available',
-              pattern: 'diagonal',
-              source: 'schedule',
-            });
-          }
-
-          if (weeklySchedule.afternoonStartTime && weeklySchedule.afternoonEndTime) {
-            const [afternoonStartHour, afternoonStartMinute] = weeklySchedule.afternoonStartTime.split(':').map(Number);
-            const [afternoonEndHour, afternoonEndMinute] = weeklySchedule.afternoonEndTime.split(':').map(Number);
-
-            periods.push({
-              resourceId: instructor.id,
-              resourceType: 'instructor',
-              startTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), endHour, endMinute),
-              endTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), afternoonStartHour, afternoonStartMinute),
-              reason: 'Lunch Break',
-              pattern: 'diagonal',
-              source: 'schedule',
-            });
-
-            if (afternoonEndHour < calendarEndHour) {
-              periods.push({
-                resourceId: instructor.id,
-                resourceType: 'instructor',
-                startTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), afternoonEndHour, afternoonEndMinute),
-                endTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarEndHour, 0),
-                reason: 'Not Available',
-                pattern: 'diagonal',
-                source: 'schedule',
-              });
-            }
+        if (!schedule?.isAvailable) {
+          addUnavailablePeriod(dayStart, dayEnd);
+        } else if (schedule.daylightHours) {
+          const location = schedule.locationId
+            ? activeLocations.find(item => item.id === schedule.locationId)
+            : primaryLocation;
+          const daylight = location && getCalendarDaylightTimes(date, location.latitude, location.longitude);
+          if (daylight && daylight.sunriseMinutes < daylight.sunsetMinutes) {
+            addUnavailablePeriod(dayStart, atLocalMinute(daylight.sunriseMinutes));
+            addUnavailablePeriod(atLocalMinute(daylight.sunsetMinutes), dayEnd);
           } else {
-            if (endHour < calendarEndHour) {
-              periods.push({
-                resourceId: instructor.id,
-                resourceType: 'instructor',
-                startTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), endHour, endMinute),
-                endTime: new Date(date.getFullYear(), date.getMonth(), date.getDate(), calendarEndHour, 0),
-                reason: 'Not Available',
-                pattern: 'diagonal',
-                source: 'schedule',
-              });
-            }
+            addUnavailablePeriod(dayStart, dayEnd);
+          }
+        } else {
+          addUnavailablePeriod(dayStart, atRosterTime(schedule.startTime));
+          if (schedule.afternoonStartTime && schedule.afternoonEndTime) {
+            addUnavailablePeriod(atRosterTime(schedule.endTime), atRosterTime(schedule.afternoonStartTime), 'Lunch Break');
+            addUnavailablePeriod(atRosterTime(schedule.afternoonEndTime), dayEnd);
+          } else {
+            addUnavailablePeriod(atRosterTime(schedule.endTime), dayEnd);
           }
         }
       });
@@ -2520,6 +2424,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       return periods;
     };
   }, [
+    activeLocations,
     aircraftDowntime,
     calendarEndHour,
     calendarStartHour,
@@ -2528,6 +2433,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     displayScheduleChanges,
     displayWeeklySchedules,
     hasAvailabilityData,
+    primaryLocation,
   ]);
 
   const isResourceUnavailableAllDay = (resource: Pick<Resource, 'id' | 'type'>, date: Date) => {
