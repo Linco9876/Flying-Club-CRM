@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { History } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -19,7 +19,12 @@ async function readAll(makeQuery: () => any) {
 export function BookingHistoryButton({ bookingId, flightLogId, iconOnly = false }: { bookingId?: string | null; flightLogId?: string | null; iconOnly?: boolean }) {
   const { user } = useAuth();
   const canViewHistory = (['admin', 'instructor'] as const).some(role => user?.role === role || user?.roles?.includes(role));
+  const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
@@ -112,12 +117,12 @@ export function BookingHistoryButton({ bookingId, flightLogId, iconOnly = false 
     return JSON.stringify(value, null, 2);
   };
   return <>
-    <button type="button" onClick={() => setOpen(true)} aria-label="History" title="History" className={`rounded-md border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-100 ${iconOnly ? 'inline-flex h-8 w-8 items-center justify-center' : 'px-3 py-1.5'}`}>
+    <button ref={trigger} type="button" onClick={() => setOpen(true)} aria-label="History" title="History" className={`rounded-md border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-100 ${iconOnly ? 'inline-flex h-8 w-8 items-center justify-center' : 'px-3 py-1.5'}`}>
       {iconOnly ? <History className="h-4 w-4" aria-hidden="true" /> : 'History'}
     </button>
-    {open && createPortal(<div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-4" onClick={event => event.stopPropagation()} onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); setOpen(false); } }}>
+    {open && createPortal(<div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-4" onClick={event => event.stopPropagation()} onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); close(); } }}>
       <section role="dialog" aria-modal="true" aria-label={flightLogId ? 'Booking and flight log history' : 'Booking history'} className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl bg-white p-5 text-gray-900 shadow-xl">
-        <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{flightLogId ? 'Booking and flight log history' : 'Booking history'}</h2><button autoFocus type="button" onClick={() => setOpen(false)} className="rounded border px-3 py-1.5">Close history</button></div>
+        <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{flightLogId ? 'Booking and flight log history' : 'Booking history'}</h2><button autoFocus type="button" onClick={close} className="rounded border px-3 py-1.5">Close history</button></div>
         <p className="mt-2 text-sm text-gray-500">Booking and log changes are shown below. Routine system updates are hidden. Dates use your local timezone.</p>
         {loading && <p className="mt-4">Loading history…</p>}
         {error && <p role="alert" className="mt-4 text-red-700">{error} <button type="button" className="underline" onClick={() => setRetry(n => n + 1)}>Retry</button></p>}
@@ -132,7 +137,7 @@ export function BookingHistoryButton({ bookingId, flightLogId, iconOnly = false 
           </details>;
         })}
       </section>
-    </div>, document.body)}
+    </div>, trigger.current?.closest('dialog[open]') || document.body)}
   </>;
 }
 
