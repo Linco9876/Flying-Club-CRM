@@ -4212,7 +4212,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   };
 
   const renderAircraftHeading = (id: string, registration: string, makeModel?: string) => {
-    if (!isKioskMode) return <AircraftCalendarMenu aircraftId={id} registration={registration} />;
+    if (!isKioskMode) return <AircraftCalendarMenu aircraftId={id} registration={registration} onFlightLogSaved={() => { void refreshCalendarBookings(); }} />;
 
     return (
       <span className="kiosk-aircraft-heading flex w-full min-w-0 flex-col leading-tight">

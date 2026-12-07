@@ -5,8 +5,8 @@ import { AircraftLevy, clubDate, levyStatus, validateLevy, isLevyExemptType } fr
 
 type Draft = Omit<AircraftLevy, 'id' | 'aircraft_id'>;
 const input = 'mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white';
-export function AircraftLeviesPanel({ aircraftId, canEdit, flightTypes, onChanged }: {
- aircraftId: string; canEdit: boolean; flightTypes: {id:string;name:string;active:boolean}[]; onChanged?:()=>void;
+export function AircraftLeviesPanel({ aircraftId, canEdit, flightTypes, onChanged, compact = false }: {
+ aircraftId: string; canEdit: boolean; flightTypes: {id:string;name:string;active:boolean}[]; onChanged?:()=>void; compact?: boolean;
 }) {
  const [rows,setRows]=useState<AircraftLevy[]>([]), [loading,setLoading]=useState(true), [error,setError]=useState('');
  const [draft,setDraft]=useState<Draft|null>(null), [saving,setSaving]=useState(false), [revision,setRevision]=useState(0), [history,setHistory]=useState(false);
@@ -18,8 +18,9 @@ export function AircraftLeviesPanel({ aircraftId, canEdit, flightTypes, onChange
  setSaving(false);if(error){setError('Could not save the levy. Check your administrator session and try again.');return}setDraft(null);refresh();};
  const end=async(row:AircraftLevy)=>{if(!window.confirm(`End ${row.name}? It will no longer apply to newly logged flights. Previously logged charges and audit history are retained.`))return;setSaving(true);const {error}=await supabase.from('aircraft_levies').update({enabled:false}).eq('id',row.id).eq('aircraft_id',aircraftId);setSaving(false);if(error)setError('Could not end the levy. Please try again.');else refresh();};
  const visible=rows.filter(r=>history||['Active','Scheduled'].includes(levyStatus(r)));
+ if (compact && !loading && !error && !visible.length) return null;
  return <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-700 dark:bg-slate-900" aria-label="Temporary aircraft levies">
- <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold text-slate-900 dark:text-white">Temporary levies</h2><p className="mt-1 max-w-2xl text-sm text-slate-600 dark:text-slate-300">Added to the selected payment types for flights within these dates (Bendigo time). Amounts include GST. Trial flights, free flights and voucher redemptions are excluded.</p></div>
+ <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold text-slate-900 dark:text-white">Temporary levies</h2><p className="mt-1 max-w-2xl text-sm text-slate-600 dark:text-slate-300">{compact ? 'Added to the listed hire rates on eligible flights.' : 'Added to the selected payment types for flights within these dates (Bendigo time). Amounts include GST. Trial flights, free flights and voucher redemptions are excluded.'}</p></div>
  {canEdit&&!draft&&<button type="button" onClick={()=>setDraft({name:'Fuel levy',reason:'',amount:0,basis:'hour',starts_on:clubDate(),ends_on:'',enabled:true,flight_type_ids:flightTypes.filter(t=>t.active&&/^(pre.?paid|payg)$/i.test(t.name)).map(t=>t.id)})} className="flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white"><Plus size={16}/> Add levy</button>}</div>
  {error&&<p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error} {!draft&&<button onClick={refresh} className="ml-2 underline">Retry</button>}</p>}
  {draft&&<form onSubmit={e=>{e.preventDefault();void save()}} className="mt-4 space-y-4 rounded-xl bg-slate-50 p-4 dark:bg-slate-800">
