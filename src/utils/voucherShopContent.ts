@@ -7,6 +7,7 @@ export const voucherShopFields = {
   durationHeading: { label: 'Duration selector label', value: 'Time in the air', type: 'text' },
   flightSummary: { label: 'Flight summary', value: 'One participant with an instructor', type: 'paragraph' },
   flightDetailsLabel: { label: 'Flight details label', value: 'Flight details', type: 'text' },
+  upgradeNote: { label: 'Voucher upgrade note', value: 'The recipient can upgrade to a longer flight or a different aircraft when booking, subject to availability. Contact Bendigo Flying Club to arrange it.', type: 'paragraph' },
   extrasHeading: { label: 'Extras heading', value: 'Optional extras', type: 'text' },
   faqHeading: { label: 'Information section heading', value: 'Good to know', type: 'text' },
   experienceHeading: { label: 'Flight experience heading', value: 'What happens on the day?', type: 'text' },
