@@ -1,20 +1,29 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ReportAircraft, ReportBooking, ReportFlightLog } from '../hooks/useReportsData';
-import { aircraftDateRanges, calculateAircraftStatistics } from './aircraftStatistics.ts';
+import { calculateAircraftStatistics } from './aircraftStatistics.ts';
+import { isInReportDateRange, reportDateRanges } from './reportDateRanges.ts';
 import { PRIVATE_AIRCRAFT_ID } from './privateAircraft.ts';
 
 test('quick ranges use Bendigo calendar dates and Australian financial years', () => {
-  assert.deepEqual(aircraftDateRanges(new Date('2026-12-07T13:05:00Z')).map(({ start, end }) => [start, end]), [
+  assert.deepEqual(reportDateRanges(new Date('2026-12-07T13:05:00Z')).map(({ start, end }) => [start, end]), [
     ['2026-12-01', '2026-12-31'], ['2026-12-02', '2026-12-08'], ['2026-11-09', '2026-12-08'], ['2026-11-01', '2026-11-30'],
     ['2026-07-01', '2027-06-30'], ['2025-07-01', '2026-06-30'],
   ]);
-  assert.equal(aircraftDateRanges(new Date('2027-01-03T00:00:00Z')).find(range => range.label === 'Last month')?.start, '2026-12-01');
-  assert.equal(aircraftDateRanges(new Date('2027-06-30T13:59:59Z')).find(range => range.label === 'This financial year')?.start, '2026-07-01');
-  assert.equal(aircraftDateRanges(new Date('2027-06-30T14:00:00Z')).find(range => range.label === 'This financial year')?.start, '2027-07-01');
-  assert.deepEqual(aircraftDateRanges(new Date('2028-01-31T13:00:00Z'))[0], {
+  assert.equal(reportDateRanges(new Date('2027-01-03T00:00:00Z')).find(range => range.label === 'Last month')?.start, '2026-12-01');
+  assert.equal(reportDateRanges(new Date('2027-06-30T13:59:59Z')).find(range => range.label === 'This financial year')?.start, '2026-07-01');
+  assert.equal(reportDateRanges(new Date('2027-06-30T14:00:00Z')).find(range => range.label === 'This financial year')?.start, '2027-07-01');
+  assert.deepEqual(reportDateRanges(new Date('2028-01-31T13:00:00Z'))[0], {
     label: 'This month', start: '2028-02-01', end: '2028-02-29',
   });
+});
+
+test('report filters include the whole first and last Bendigo days', () => {
+  const range = { start: '2026-12-01', end: '2026-12-31' };
+  assert.equal(isInReportDateRange('2026-11-30T12:59:59.999Z', range), false);
+  assert.equal(isInReportDateRange('2026-11-30T13:00:00Z', range), true);
+  assert.equal(isInReportDateRange('2026-12-31T12:59:59.999Z', range), true);
+  assert.equal(isInReportDateRange('2026-12-31T13:00:00Z', range), false);
 });
 
 test('one private aircraft row combines matching flights and bookings across registrations', () => {

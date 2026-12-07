@@ -2,6 +2,8 @@ import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState, useMemo } from 'react';
 import { Download, Search, ChevronUp, ChevronDown, ChevronsUpDown, Loader } from 'lucide-react';
 import { useReportsData } from '../../hooks/useReportsData';
+import { reportDateRanges, isInReportDateRange } from '../../utils/reportDateRanges';
+import { ReportDateInputs, ReportQuickDates } from './ReportDateFilters';
 
 interface InstructorStats {
   id: string;
@@ -23,7 +25,7 @@ export const InstructorStatisticsTab: React.FC = () => {
   const { flightLogs, bookings, users, aircraft, loading, error } = useReportsData();
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [dateRange, setDateRange] = useState({ start: '', end: '' });
+  const [dateRange, setDateRange] = useState(() => reportDateRanges()[0]);
   const [aircraftFilter, setAircraftFilter] = useState('');
   const [studentFilter, setStudentFilter] = useState('');
   const [sortField, setSortField] = useState<SortField>('name');
@@ -52,9 +54,7 @@ export const InstructorStatisticsTab: React.FC = () => {
     // Tally bookings
     bookings.forEach(b => {
       if (!b.instructor_id || !map.has(b.instructor_id)) return;
-      const start = new Date(b.start_time);
-      if (dateRange.start && start < new Date(dateRange.start)) return;
-      if (dateRange.end && start > new Date(dateRange.end + 'T23:59:59')) return;
+      if (!isInReportDateRange(b.start_time, dateRange)) return;
       if (aircraftFilter && b.aircraft_id !== aircraftFilter) return;
       if (studentFilter && b.student_id !== studentFilter) return;
 
@@ -68,9 +68,7 @@ export const InstructorStatisticsTab: React.FC = () => {
     // Tally hours from flight logs
     flightLogs.forEach(log => {
       if (!log.instructor_id || !map.has(log.instructor_id)) return;
-      const start = new Date(log.start_time);
-      if (dateRange.start && start < new Date(dateRange.start)) return;
-      if (dateRange.end && start > new Date(dateRange.end + 'T23:59:59')) return;
+      if (!isInReportDateRange(log.start_time, dateRange)) return;
       if (aircraftFilter && log.aircraft_id !== aircraftFilter) return;
       if (studentFilter && log.student_id !== studentFilter) return;
 
@@ -79,7 +77,7 @@ export const InstructorStatisticsTab: React.FC = () => {
       const total = parseFloat(log.flight_duration as any) || dual;
       s.totalHoursInstructed += total;
       // Track active students: flown together in the past 30 days
-      if (start >= ONE_MONTH_AGO) {
+      if (new Date(log.start_time) >= ONE_MONTH_AGO) {
         s.studentSet.add(log.student_id);
       }
     });
@@ -162,6 +160,7 @@ export const InstructorStatisticsTab: React.FC = () => {
     <div className="space-y-5">
       {/* Filters */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+        <ReportQuickDates range={dateRange} onChange={setDateRange} />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <div>
             <label className="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">Search Instructor</label>
@@ -177,25 +176,7 @@ export const InstructorStatisticsTab: React.FC = () => {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">From Date</label>
-            <input
-              type="date"
-              value={dateRange.start}
-              onChange={e => setDateRange(p => ({ ...p, start: e.target.value }))}
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">To Date</label>
-            <input
-              type="date"
-              value={dateRange.end}
-              onChange={e => setDateRange(p => ({ ...p, end: e.target.value }))}
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
+          <ReportDateInputs range={dateRange} onChange={setDateRange} />
 
           <div>
             <label className="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">Aircraft</label>
