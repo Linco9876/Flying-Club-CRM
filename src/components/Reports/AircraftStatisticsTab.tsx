@@ -3,20 +3,8 @@ import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState, useMemo } from 'react';
 import { Download, Search, ChevronUp, ChevronDown, ChevronsUpDown, Loader, CheckCircle, AlertTriangle } from 'lucide-react';
 import { useReportsData } from '../../hooks/useReportsData';
-
-interface AircraftStats {
-  id: string;
-  registration: string;
-  makeModel: string;
-  status: string;
-  totalHours: number;
-  dualHours: number;
-  soloHours: number;
-  totalLandings: number;
-  totalTakeoffs: number;
-  totalBookings: number;
-  completedFlights: number;
-}
+import { aircraftDateRanges, calculateAircraftStatistics, type AircraftStats } from '../../utils/aircraftStatistics';
+import { logbookCsvCell } from '../../utils/flightLogPerson';
 
 type SortField = keyof Omit<AircraftStats, 'id' | 'makeModel' | 'status'>;
 
@@ -33,61 +21,10 @@ export const AircraftStatisticsTab: React.FC = () => {
   const instructors = useMemo(() => users.filter(u => u.roles.includes('instructor') || u.roles.includes('senior_instructor')), [users]);
   const pilots = useMemo(() => users.filter(u => u.roles.includes('student') || u.roles.includes('pilot')), [users]);
 
-  const stats = useMemo((): AircraftStats[] => {
-    const map = new Map<string, AircraftStats>();
-
-    aircraft.filter(a => !isPrivateAircraft(a.id)).forEach(a => {
-      map.set(a.id, {
-        id: a.id,
-        registration: a.registration,
-        makeModel: `${a.make} ${a.model}`.trim(),
-        status: a.status,
-        totalHours: 0,
-        dualHours: 0,
-        soloHours: 0,
-        totalLandings: 0,
-        totalTakeoffs: 0,
-        totalBookings: 0,
-        completedFlights: 0,
-      });
-    });
-
-    // Tally bookings
-    bookings.forEach(b => {
-      if (!map.has(b.aircraft_id)) return;
-      const start = new Date(b.start_time);
-      if (dateRange.start && start < new Date(dateRange.start)) return;
-      if (dateRange.end && start > new Date(dateRange.end + 'T23:59:59')) return;
-      if (instructorFilter && b.instructor_id !== instructorFilter) return;
-      if (pilotFilter && b.student_id !== pilotFilter) return;
-
-      const s = map.get(b.aircraft_id)!;
-      s.totalBookings++;
-      if (b.status === 'completed') s.completedFlights++;
-    });
-
-    // Tally hours from flight logs
-    flightLogs.forEach(log => {
-      if (!map.has(log.aircraft_id)) return;
-      const start = new Date(log.start_time);
-      if (dateRange.start && start < new Date(dateRange.start)) return;
-      if (dateRange.end && start > new Date(dateRange.end + 'T23:59:59')) return;
-      if (instructorFilter && log.instructor_id !== instructorFilter) return;
-      if (pilotFilter && log.student_id !== pilotFilter) return;
-
-      const s = map.get(log.aircraft_id)!;
-      const dual = parseFloat(log.dual_time as any) || 0;
-      const solo = parseFloat(log.solo_time as any) || 0;
-      const total = parseFloat(log.flight_duration as any) || (dual + solo);
-      s.dualHours += dual;
-      s.soloHours += solo;
-      s.totalHours += total;
-      s.totalLandings += log.landings || 0;
-      s.totalTakeoffs += log.takeoffs || 0;
-    });
-
-    return Array.from(map.values());
-  }, [aircraft, bookings, flightLogs, dateRange, instructorFilter, pilotFilter]);
+  const stats = useMemo(
+    () => calculateAircraftStatistics(aircraft, bookings, flightLogs, dateRange, instructorFilter, pilotFilter),
+    [aircraft, bookings, flightLogs, dateRange, instructorFilter, pilotFilter]
+  );
 
   const filtered = useMemo(() =>
     stats.filter(s => s.registration.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -112,11 +49,11 @@ export const AircraftStatisticsTab: React.FC = () => {
   const exportCsv = () => {
     const headers = ['Registration', 'Make/Model', 'Status', 'Total Bookings', 'Completed', 'Total Hours', 'Dual Hours', 'Solo Hours', 'Landings', 'Takeoffs'];
     const rows = sorted.map(s => [
-      s.registration, s.makeModel, s.status, s.totalBookings, s.completedFlights,
+      s.registration, s.makeModel, s.status === 'private' ? 'Private aircraft' : s.status, s.totalBookings, s.completedFlights,
       s.totalHours.toFixed(1), s.dualHours.toFixed(1), s.soloHours.toFixed(1),
       s.totalLandings, s.totalTakeoffs
     ]);
-    const csv = [headers, ...rows].map(r => r.join(',')).join('\n');
+    const csv = [headers, ...rows].map(r => r.map(logbookCsvCell).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -159,13 +96,39 @@ export const AircraftStatisticsTab: React.FC = () => {
     );
   }
 
-  const totalFleetHours = sorted.reduce((s, a) => s + a.totalHours, 0);
+  const totalFlightHours = sorted.reduce((s, a) => s + a.totalHours, 0);
   const serviceableCount = aircraft.filter(a => !isPrivateAircraft(a.id) && a.status === 'serviceable').length;
 
   return (
     <div className="space-y-5">
       {/* Filters */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+        <fieldset className="mb-4">
+          <legend className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-600">Quick date ranges</legend>
+          <div className="flex flex-wrap gap-2">
+            {aircraftDateRanges().map(({ label, start, end }) => {
+              const selected = dateRange.start === start && dateRange.end === end;
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setDateRange({ start, end })}
+                  className={`min-h-10 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${selected
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-gray-300 bg-white text-gray-700 hover:border-blue-300 hover:bg-blue-50'}`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+            {(dateRange.start || dateRange.end) && (
+              <button type="button" onClick={() => setDateRange({ start: '', end: '' })} className="min-h-10 rounded-lg px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50">
+                Clear dates
+              </button>
+            )}
+          </div>
+        </fieldset>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <div>
             <label className="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">Search Aircraft</label>
@@ -182,8 +145,9 @@ export const AircraftStatisticsTab: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">From Date</label>
+            <label htmlFor="aircraft-statistics-from" className="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">From Date</label>
             <input
+              id="aircraft-statistics-from"
               type="date"
               value={dateRange.start}
               onChange={e => setDateRange(p => ({ ...p, start: e.target.value }))}
@@ -192,8 +156,9 @@ export const AircraftStatisticsTab: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">To Date</label>
+            <label htmlFor="aircraft-statistics-to" className="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">To Date</label>
             <input
+              id="aircraft-statistics-to"
               type="date"
               value={dateRange.end}
               onChange={e => setDateRange(p => ({ ...p, end: e.target.value }))}
@@ -247,9 +212,9 @@ export const AircraftStatisticsTab: React.FC = () => {
       {/* Summary cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         {[
-          { label: 'Total Aircraft', value: aircraft.filter(item => !isPrivateAircraft(item.id)).length, color: 'bg-blue-50 text-blue-700 border-blue-100' },
-          { label: 'Serviceable', value: serviceableCount, color: 'bg-green-50 text-green-700 border-green-100' },
-          { label: 'Fleet Hours (filtered)', value: totalFleetHours.toFixed(1), color: 'bg-sky-50 text-sky-700 border-sky-100' },
+          { label: 'Club Aircraft', value: aircraft.filter(item => !isPrivateAircraft(item.id)).length, color: 'bg-blue-50 text-blue-700 border-blue-100' },
+          { label: 'Club Aircraft Serviceable', value: serviceableCount, color: 'bg-green-50 text-green-700 border-green-100' },
+          { label: 'Flight Hours (filtered)', value: totalFlightHours.toFixed(1), color: 'bg-sky-50 text-sky-700 border-sky-100' },
           { label: 'Total Bookings', value: sorted.reduce((s, a) => s + a.totalBookings, 0), color: 'bg-amber-50 text-amber-700 border-amber-100' },
         ].map(card => (
           <div key={card.label} className={`rounded-xl border p-4 ${card.color}`}>
@@ -269,7 +234,9 @@ export const AircraftStatisticsTab: React.FC = () => {
                   <h3 className="truncate text-base font-semibold text-gray-900">{s.registration}</h3>
                   <p className="truncate text-xs text-gray-500">{s.makeModel}</p>
                 </div>
-                {s.status === 'serviceable' ? (
+                {s.status === 'private' ? (
+                  <span className="inline-flex shrink-0 rounded-full bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">Private aircraft</span>
+                ) : s.status === 'serviceable' ? (
                   <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-green-100 px-2 py-1 text-xs font-medium text-green-700">
                     <CheckCircle className="h-3 w-3" />
                     Serviceable
@@ -325,7 +292,9 @@ export const AircraftStatisticsTab: React.FC = () => {
                     <div className="text-xs text-gray-400">{s.makeModel}</div>
                   </td>
                   <td className="px-5 py-3.5 whitespace-nowrap">
-                    {s.status === 'serviceable' ? (
+                    {s.status === 'private' ? (
+                      <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">Private aircraft</span>
+                    ) : s.status === 'serviceable' ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700">
                         <CheckCircle className="h-3 w-3" />
                         Serviceable
