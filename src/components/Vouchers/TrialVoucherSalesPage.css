@@ -1,0 +1,5 @@
+/* Keep the public shop at native scale independently of the portal-wide zoom. */
+html:has(.trial-voucher-shop) {
+  --portal-scale: 1;
+  zoom: 1;
+}
