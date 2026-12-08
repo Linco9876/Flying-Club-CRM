@@ -24,6 +24,7 @@ export type FinancialProviderCapabilities = {
   xero: ProviderAvailability & {
     accountingAvailable: boolean;
     postingAvailable: boolean;
+    voucherSyncAvailable: boolean;
     connectionMode: "disconnected" | "inventory_only" | "draft_only" | "posting";
   };
   combined: {
@@ -43,6 +44,7 @@ type CapabilityEvidence = {
   xeroDisconnected?: boolean;
   xeroConfigured?: boolean;
   xeroPostingEnabled?: boolean;
+  xeroVoucherSyncEnabled?: boolean;
   xeroConnectionMode?: "disconnected" | "inventory_only" | "draft_only" | "posting";
 };
 
@@ -132,6 +134,9 @@ export const deriveFinancialProviderCapabilities = (
         : "Xero is not connected.",
       accountingAvailable: xeroConnected,
       postingAvailable: xeroPostingAvailable,
+      voucherSyncAvailable: Boolean(
+        xeroConnected && evidence.xeroPostingEnabled && evidence.xeroVoucherSyncEnabled && xeroConnectionMode === "posting"
+      ),
       connectionMode: xeroConnectionMode,
     },
     combined: {

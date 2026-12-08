@@ -139,3 +139,17 @@ Deno.test("scoped voucher sales leave other payment features disabled", () => {
     voucherCheckoutEnabled: true,
   }).stripe.voucherCheckoutAvailable, false);
 });
+
+Deno.test("voucher queue recovery works without general Xero posting", () => {
+  const evidence = {
+    xeroTenantId: "BFC", xeroExpectedTenantId: "BFC", xeroConfigured: true,
+    xeroHasRefreshToken: true, xeroPostingEnabled: true,
+    xeroConnectionMode: "posting" as const, xeroVoucherSyncEnabled: true,
+  };
+  const scoped = deriveFinancialProviderCapabilities(evidence);
+  assertEquals(scoped.xero.voucherSyncAvailable, true);
+  assertEquals(scoped.xero.postingAvailable, false);
+  assertEquals(deriveFinancialProviderCapabilities({
+    ...evidence, xeroExpectedTenantId: "other",
+  }).xero.voucherSyncAvailable, false);
+});

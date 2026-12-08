@@ -317,6 +317,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
         syncSettings: { ...current.syncSettings, sync_gift_vouchers: enabled },
       }));
       setForm(current => ({ ...current, syncGiftVouchers: enabled }));
+      requestFinancialProviderRefresh();
       toast.success(enabled ? 'Xero voucher sync enabled' : 'Xero voucher sync paused');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to update Xero voucher sync');

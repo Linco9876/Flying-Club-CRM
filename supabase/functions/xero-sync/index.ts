@@ -6414,7 +6414,7 @@ Deno.serve(async (req: Request) => {
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || "");
     const scopedVoucherAction = ['process-voucher-next', 'set-voucher-sync', 'ensure-stripe-clearing-account'].includes(action);
-    if (!scopedVoucherAction) {
+    if (!scopedVoucherAction && action !== "retry-item") {
       if(action !== 'process-flight-billing' && !readOnlyXeroActions.has(action) && !['manage-member-contact','manual-membership-invoice','preview-membership-credit','apply-membership-credit','clean-membership-reference','process-membership-applications','retry-reviewed-membership-applications'].includes(action)) await assertBillingActionsEnabled(adminClient);
     }
     const workerActions = new Set([
@@ -6485,6 +6485,8 @@ Deno.serve(async (req: Request) => {
       if (!item) return json({ processed: false });
 
       try {
+        // Resolve mapping issues before reserving an operation that could have posted externally.
+        await assertAccountingReview(adminClient, ctx, await reviewXeroAccounts(ctx), ['voucher']);
         return json({ processed: true, result: await processQueueRecord(adminClient, ctx, item, auth.userId) });
       } catch (error) {
         if ((error as any)?.queueStatus === 'needs_review' && error instanceof Error) {
@@ -7306,15 +7308,39 @@ Deno.serve(async (req: Request) => {
       const queueId = clean(body.queueId);
       if (!queueId) return json({ error: "Missing queueId" }, 400);
       if (body.confirm !== true) throw new XeroQueueControlError('Confirm that the underlying issue has been resolved before retrying.');
-      const { data: currentItem, error: currentError } = await adminClient.from('xero_sync_queue').select('status,operation_id,tenant_id_snapshot').eq('id', queueId).single();
+      const { data: currentItem, error: currentError } = await adminClient.from('xero_sync_queue').select('status,operation_id,tenant_id_snapshot,entity_type,entity_id,action,origin_verified').eq('id', queueId).single();
       if (currentError) throw currentError;
       const { data: operation, error: operationError } = currentItem.operation_id && currentItem.tenant_id_snapshot ? await adminClient.from('xero_operation_log').select('status').eq('operation_id', currentItem.operation_id).eq('tenant_id', currentItem.tenant_id_snapshot).maybeSingle() : {data:null,error:null};
       if (operationError) throw operationError;
       assertQueueRetryAllowed(currentItem.status, operation?.status);
+      let voucherMappingId: string | undefined;
+      if (currentItem.entity_type === 'voucher' && ['sync_voucher', 'sync_voucher_redemption'].includes(currentItem.action) &&
+          ctx.settings.sync_gift_vouchers && ctx.settings.voucher_sync_enabled_at && currentItem.origin_verified &&
+          currentItem.tenant_id_snapshot === ctx.connection.tenant_id) {
+        const voucher = await getVoucher(adminClient, currentItem.entity_id);
+        if (voucher.payment_source === 'stripe' && voucher.payment_status === 'paid' && voucher.stripe_mode === 'live' &&
+            !voucher.is_test_mode && voucher.status !== 'cancelled' &&
+            Date.parse(voucher.paid_at) >= Date.parse(ctx.settings.voucher_sync_enabled_at)) {
+          try {
+            voucherMappingId = await assertAccountingReview(adminClient, ctx, await reviewXeroAccounts(ctx), ['voucher']);
+          } catch (error) {
+            if ((error as any)?.queueStatus === 'needs_review' && error instanceof Error) throw new XeroQueueControlError(error.message);
+            throw error;
+          }
+        }
+      }
+      if (!voucherMappingId) await assertBillingActionsEnabled(adminClient);
       const { data: item, error } = await adminClient
         .from("xero_sync_queue")
         .update({
           status: "pending",
+          ...(voucherMappingId ? {
+            mapping_version_id: voucherMappingId,
+            lease_token: null,
+            leased_at: null,
+            lease_expires_at: null,
+            worker_id: null,
+          } : {}),
           last_error: null,
           next_attempt_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
