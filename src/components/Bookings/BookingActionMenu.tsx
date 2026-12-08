@@ -1,6 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { Pencil as Edit, FileText, Trash2, MoreVertical, Check, X as XIcon, User, Copy, RotateCcw, CalendarPlus, ShieldCheck } from 'lucide-react';
+import { Pencil as Edit, Eye, FileText, Trash2, MoreVertical, Check, X as XIcon, User, Copy, RotateCcw, CalendarPlus, ShieldCheck } from 'lucide-react';
 import { Booking } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { usePortalUxSettings } from '../../hooks/useSettings';
@@ -14,6 +14,7 @@ import type { ManualSupervisorOption } from '../../utils/manualBookingSupervisio
 interface BookingActionMenuProps {
   booking: Booking;
   onEdit: () => void;
+  onViewBooking?: () => void;
   onCopy?: () => void;
   onLogFlight: () => void;
   onEditFlightLog?: () => void;
@@ -49,6 +50,7 @@ interface BookingActionMenuProps {
 export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
   booking,
   onEdit,
+  onViewBooking,
   onCopy,
   onLogFlight,
   onEditFlightLog,
@@ -245,6 +247,16 @@ export const BookingActionMenu: React.FC<BookingActionMenuProps> = ({
       )}
 
       {editBookingAction}
+      {isFlightLogged && onViewBooking && (
+        <button
+          type="button"
+          onClick={() => handleAction(onViewBooking)}
+          className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-gray-700 transition-colors hover:bg-gray-100"
+        >
+          <Eye className="h-4 w-4" aria-hidden="true" />
+          <span>View booking</span>
+        </button>
+      )}
 
       {allowAddToCalendar && !isGroundSession && !hasFlightCommenced && (
         <button
