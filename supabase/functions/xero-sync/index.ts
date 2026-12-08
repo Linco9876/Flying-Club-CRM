@@ -6414,9 +6414,8 @@ Deno.serve(async (req: Request) => {
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || "");
     const scopedVoucherAction = ['process-voucher-next', 'set-voucher-sync', 'ensure-stripe-clearing-account'].includes(action);
-    if (!scopedVoucherAction && action !== 'process-flight-billing' && !readOnlyXeroActions.has(action) &&
-        !['manage-member-contact','manual-membership-invoice','preview-membership-credit','apply-membership-credit','clean-membership-reference','process-membership-applications','retry-reviewed-membership-applications'].includes(action)) {
-      await assertBillingActionsEnabled(adminClient);
+    if (!scopedVoucherAction) {
+      if(action !== 'process-flight-billing' && !readOnlyXeroActions.has(action) && !['manage-member-contact','manual-membership-invoice','preview-membership-credit','apply-membership-credit','clean-membership-reference','process-membership-applications','retry-reviewed-membership-applications'].includes(action)) await assertBillingActionsEnabled(adminClient);
     }
     const workerActions = new Set([
       "process-flight-billing",
