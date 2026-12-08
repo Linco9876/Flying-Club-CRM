@@ -6,7 +6,11 @@ import {
   getStripeModeSettings,
   getStripeSecretKeyForMode,
   getStripeSecretStatus,
+  stripePriceIdForMode,
 } from "../_shared/stripeMode.ts";
+import { authenticateAal2AdminOrWorker } from "../_shared/edgeSecurity.ts";
+import { getConnectedStripeAccountId, stripeHeaders } from "../_shared/stripeConnectAccount.ts";
+import { voucherCheckoutEnabled } from "../_shared/voucherCheckout.ts";
 
 type SupabaseAdminClient = any;
 
@@ -118,6 +122,7 @@ const getStatus = async (adminClient: SupabaseAdminClient, supabaseUrl: string) 
   );
   return {
     connected: linked,
+    voucherCheckoutEnabled: await voucherCheckoutEnabled(adminClient),
     paymentsConfigured: activeSecrets.secretKey && activeSecrets.webhookSecret,
     accountId: data?.stripe_user_id || null,
     scope: data?.scope || null,
@@ -252,6 +257,71 @@ Deno.serve(async (req: Request) => {
     const action = String(body.action || "");
 
     if (action === "status") {
+      return json(await getStatus(adminClient, supabaseUrl));
+    }
+
+    if (action === "set-voucher-checkout") {
+      const admin = await authenticateAal2AdminOrWorker({
+        req, supabaseUrl, anonKey, adminClient, mfaPurpose: "voucher checkout settings",
+      });
+      if (!admin.ok) return json({ error: admin.error }, admin.status);
+
+      if (typeof body.enabled !== "boolean") return json({ error: "Choose whether to enable voucher checkout." }, 400);
+      const mode = await getStripeModeSettings(adminClient);
+      const accountId = await getConnectedStripeAccountId(adminClient);
+
+      if (body.enabled) {
+        if (!accountId || body.expectedAccountId !== accountId || body.expectedMode !== mode.mode) {
+          return json({ error: "Connect the club Stripe account and refresh its status before enabling checkout." }, 409);
+        }
+        if (!Deno.env.get("TRIAL_VOUCHER_INTERNAL_SECRET") || !Deno.env.get("BREVO_API_KEY")) {
+          return json({ error: "Configure voucher delivery before accepting payments." }, 409);
+        }
+
+        let activeMode: Awaited<ReturnType<typeof getActiveStripeMode>>;
+        try {
+          activeMode = await getActiveStripeMode(adminClient);
+        } catch (error) {
+          return json({ error: error instanceof Error ? error.message : "Stripe is missing checkout credentials." }, 409);
+        }
+        if (activeMode.mode !== mode.mode) return json({ error: "Stripe mode changed. Refresh its status and try again." }, 409);
+
+        const headers = stripeHeaders(activeMode.secretKey, accountId);
+        const accountResponse = await fetch("https://api.stripe.com/v1/account", { headers });
+        const account = await accountResponse.json().catch(() => null);
+        if (!accountResponse.ok || account?.id !== accountId || account?.charges_enabled !== true) {
+          return json({ error: "Stripe could not confirm that the linked club account can take payments." }, 409);
+        }
+
+        const { data: products, error: productError } = await adminClient.from("trial_flight_voucher_products")
+          .select("name,duration_minutes,price,stripe_live_price_id,stripe_test_price_id").eq("is_active", true);
+        if (productError) throw productError;
+
+        const saleProducts = (products || []).filter((product: any) => Number(product.price) > 0);
+        if (!saleProducts.length) return json({ error: "Add an active voucher for sale before enabling checkout." }, 409);
+
+        for (const product of saleProducts) {
+          const priceId = stripePriceIdForMode(product, mode.mode);
+          const response = /^price_[A-Za-z0-9_]+$/.test(priceId)
+            ? await fetch(`https://api.stripe.com/v1/prices/${priceId}`, { headers })
+            : null;
+          const price = await response?.json().catch(() => null);
+          if (!response?.ok || price?.active !== true || price?.livemode !== !activeMode.isTestMode ||
+              price.currency !== "aud" || price.type !== "one_time" || price.unit_amount !== Math.round(Number(product.price) * 100)) {
+            return json({ error: `${product.name}, ${product.duration_minutes} minutes needs a verified Stripe checkout price.` }, 409);
+          }
+        }
+      }
+
+      let update = adminClient.from("stripe_connect_settings").update({
+        voucher_checkout_enabled: body.enabled,
+        updated_at: new Date().toISOString(),
+      }).eq("id", true);
+      if (body.enabled) update = update.eq("stripe_user_id", accountId).eq("stripe_mode", mode.mode);
+      const { data: saved, error: saveError } = await update.select("id").maybeSingle();
+      if (saveError) throw saveError;
+      if (!saved) return json({ error: "Stripe connection changed. Refresh its status and try again." }, 409);
+
       return json(await getStatus(adminClient, supabaseUrl));
     }
 

@@ -18,6 +18,39 @@ jobs:
     name: Process Xero sync queue
     runs-on: ubuntu-latest
     steps:
+      - name: Process enabled Xero voucher sync
+        if: github.event_name != 'push'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_AU_URL }}
+          INTEGRATION_WORKER_SECRET: ${{ secrets.INTEGRATION_WORKER_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$SUPABASE_URL"
+          test -n "$INTEGRATION_WORKER_SECRET"
+
+          for attempt in 1 2 3; do
+            response_file="$(mktemp)"
+            http_code="$(
+              curl --silent --show-error --max-time 120 \
+                --request POST \
+                --header "Content-Type: application/json" \
+                --header "X-Integration-Worker-Secret: ${INTEGRATION_WORKER_SECRET}" \
+                --data '{"action":"process-voucher-next"}' \
+                --output "$response_file" \
+                --write-out "%{http_code}" \
+                "${SUPABASE_URL%/}/functions/v1/xero-sync"
+            )"
+            # Main can receive the workflow before the protected Edge Function release.
+            if [ "$http_code" = "409" ] && jq -e '.error | startswith("Read-only setup:")' "$response_file" >/dev/null; then
+              break
+            fi
+            test "$http_code" = "200"
+            jq -e '.processed | type == "boolean"' "$response_file" >/dev/null
+            if jq -e '.processed == false' "$response_file" >/dev/null; then
+              break
+            fi
+          done
+
       - name: Process pending Xero sync items
         env:
           ENABLE_XERO_SYNC_WORKER: ${{ vars.ENABLE_XERO_SYNC_WORKER }}

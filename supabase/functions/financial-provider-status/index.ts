@@ -47,10 +47,11 @@ Deno.serve(async (req: Request) => {
       { data: stripeConnection, error: stripeError },
       { data: xeroConnection, error: xeroError },
       stripeMode,
+      { data: voucherSync, error: voucherSyncError },
     ] = await Promise.all([
       adminClient
         .from("stripe_connect_settings")
-        .select("stripe_user_id")
+        .select("stripe_user_id,voucher_checkout_enabled")
         .eq("id", true)
         .maybeSingle(),
       adminClient
@@ -59,9 +60,11 @@ Deno.serve(async (req: Request) => {
         .eq("id", true)
         .maybeSingle(),
       getStripeModeSettings(adminClient),
+      adminClient.from("xero_sync_settings").select("sync_gift_vouchers,voucher_sync_enabled_at").eq("id", true).maybeSingle(),
     ]);
     if (stripeError) throw stripeError;
     if (xeroError) throw xeroError;
+    if (voucherSyncError) throw voucherSyncError;
 
     const stripeSecrets = getStripeSecretStatus();
     const activeStripeSecrets = stripeSecrets[stripeMode.mode];
@@ -76,6 +79,7 @@ Deno.serve(async (req: Request) => {
     return json({ ...deriveFinancialProviderCapabilities({
       billingActionsEnabled: await billingActionsEnabled(adminClient),
       stripeAccountId: stripeConnection?.stripe_user_id,
+      voucherCheckoutEnabled: stripeConnection?.voucher_checkout_enabled,
       stripeConfigured: Boolean(
         activeStripeSecrets.secretKey &&
           activeStripeSecrets.webhookSecret,
@@ -89,6 +93,7 @@ Deno.serve(async (req: Request) => {
       ),
       xeroDisconnected: Boolean(xeroConnection?.disconnected_at),
       xeroConfigured,
+      xeroVoucherSyncEnabled: Boolean(voucherSync?.sync_gift_vouchers && voucherSync.voucher_sync_enabled_at),
       xeroPostingEnabled: Boolean(xeroConnection?.posting_enabled),
       xeroConnectionMode: xeroConnection?.connection_mode || "disconnected",
     }), flightInvoicingEnabled: flightControls.flight_invoicing_enabled === true, flightPrepaidAllocationEnabled: flightControls.flight_prepaid_allocation_enabled === true });

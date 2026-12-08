@@ -16,11 +16,13 @@ export interface FinancialProviderCapabilities {
   flightPrepaidAllocationEnabled?: boolean;
   stripe: ProviderAvailability & {
     paymentsAvailable: boolean;
+    voucherCheckoutAvailable?: boolean;
     mode: 'test' | 'live';
   };
   xero: ProviderAvailability & {
     accountingAvailable: boolean;
     postingAvailable: boolean;
+    voucherSyncAvailable?: boolean;
     connectionMode: 'disconnected' | 'inventory_only' | 'draft_only' | 'posting';
   };
   combined: {
@@ -39,6 +41,7 @@ export const disabledFinancialProviderCapabilities: FinancialProviderCapabilitie
     status: 'disconnected',
     reason: 'Stripe is not connected.',
     paymentsAvailable: false,
+    voucherCheckoutAvailable: false,
     mode: 'test',
   },
   xero: {

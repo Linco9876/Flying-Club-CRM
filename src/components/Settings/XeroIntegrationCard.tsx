@@ -29,6 +29,7 @@ interface XeroSyncSettings {
   topup_account_code?: string | null;
   topup_receipt_account_code?: string | null;
   voucher_account_code?: string | null;
+  voucher_revenue_account_code?: string | null;
   tax_type?: string | null;
   stripe_payment_account_code?: string | null;
   prepaid_payment_account_code?: string | null;
@@ -88,6 +89,7 @@ interface XeroSettingsForm {
   topupAccountCode: string;
   topupReceiptAccountCode: string;
   voucherAccountCode: string;
+  voucherRevenueAccountCode: string;
   taxType: string;
   stripePaymentAccountCode: string;
   prepaidPaymentAccountCode: string;
@@ -119,7 +121,7 @@ interface XeroMappingVersion {
 
 interface AccountingReviewRow {
   key:string; label:string; source:string; required:boolean; state:string;
-  config:{accountCode:string;accountId:string;accountType:string;itemCode:string;taxType:string}; issues:string[];
+  config:{accountCode:string;accountId:string;accountType:string;itemCode:string;taxType:string;voucherRevenueAccountCode?:string;stripe_payment_account_code?:string}; issues:string[];
 }
 
 const defaultForm: XeroSettingsForm = {
@@ -133,6 +135,7 @@ const defaultForm: XeroSettingsForm = {
   topupAccountCode: '',
   topupReceiptAccountCode: '',
   voucherAccountCode: '',
+  voucherRevenueAccountCode: '',
   taxType: '',
   stripePaymentAccountCode: '',
   prepaidPaymentAccountCode: '',
@@ -152,6 +155,7 @@ const fromStatus = (status?: XeroStatus | null): XeroSettingsForm => ({
   topupAccountCode: status?.syncSettings?.topup_account_code || '',
   topupReceiptAccountCode: status?.syncSettings?.topup_receipt_account_code || '',
   voucherAccountCode: status?.syncSettings?.voucher_account_code || '',
+  voucherRevenueAccountCode: status?.syncSettings?.voucher_revenue_account_code || '',
   taxType: status?.syncSettings?.tax_type || '',
   stripePaymentAccountCode: status?.syncSettings?.stripe_payment_account_code || '',
   prepaidPaymentAccountCode: status?.syncSettings?.prepaid_payment_account_code || '',
@@ -200,6 +204,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
   const [mappingApprovalNote, setMappingApprovalNote] = useState('');
   const [mappingConfirmation, setMappingConfirmation] = useState('');
   const [mappingBusy, setMappingBusy] = useState(false);
+  const [savingVoucherSync, setSavingVoucherSync] = useState(false);
   const [form, setForm] = useState<XeroSettingsForm>(defaultForm);
   const connected = Boolean(xeroStatus?.connected);
   const configured = Boolean(xeroStatus?.configured);
@@ -296,6 +301,30 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       setMappingVersions([]);
     }
   }, [connected, loadMappingVersions]);
+
+  const toggleVoucherSync = async (enabled: boolean) => {
+    if (!canEdit || statusLoadError) return;
+    if (enabled && !window.confirm('Enable Xero posting for new live Stripe vouchers using the approved accounting settings?')) return;
+
+    setSavingVoucherSync(true);
+    try {
+      const { error } = await supabase.functions.invoke('xero-sync', {
+        body: { action: 'set-voucher-sync', enabled },
+      });
+      if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to update Xero voucher sync'));
+      setXeroStatus(current => current && ({
+        ...current,
+        syncSettings: { ...current.syncSettings, sync_gift_vouchers: enabled },
+      }));
+      setForm(current => ({ ...current, syncGiftVouchers: enabled }));
+      requestFinancialProviderRefresh();
+      toast.success(enabled ? 'Xero voucher sync enabled' : 'Xero voucher sync paused');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to update Xero voucher sync');
+    } finally {
+      setSavingVoucherSync(false);
+    }
+  };
 
   const createStripeClearingAccount = async () => {
     if (!connected || !canEdit) return;
@@ -939,13 +968,14 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
               <input
                 type="checkbox"
                 checked={form.syncGiftVouchers}
-                disabled={!canEdit || xeroStatus?.contained}
-                onChange={event => updateForm('syncGiftVouchers', event.target.checked)}
+                disabled={!canEdit || savingVoucherSync || Boolean(statusLoadError) ||
+                  (!form.syncGiftVouchers && (xeroStatus?.contained || !xeroStatus?.postingEnabled))}
+                onChange={event => void toggleVoucherSync(event.target.checked)}
                 className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:opacity-50"
               />
               <span>
                 <span className="block text-sm font-medium text-gray-900">Include gift vouchers</span>
-                <span className="block text-xs text-gray-500">Queue paid voucher sales into liability, then release them into revenue when the flight is actually flown.</span>
+                <span className="block text-xs text-gray-500">Post new live Stripe voucher sales to liability and recognise revenue when the flight is logged. Save and approve the voucher accounts and GST treatment before enabling.</span>
               </span>
             </label>
 
@@ -1103,6 +1133,23 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
             </div>
 
             <div>
+              <label htmlFor="xero-voucher-redemption-income" className="mb-1 block text-sm font-semibold text-gray-800">Voucher redemption income</label>
+              <SearchableSelect id="xero-voucher-redemption-income"
+                value={form.voucherRevenueAccountCode}
+                disabled={!canEdit}
+                onChange={event => updateForm('voucherRevenueAccountCode', event.target.value)}
+                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+              >
+                <option value="">Select voucher income account</option>
+                {incomeAccounts.map(account => (
+                  <option key={account.accountId} value={account.code}>
+                    {account.code} · {account.name}
+                  </option>
+                ))}
+              </SearchableSelect>
+            </div>
+
+            <div>
               <label htmlFor="xero-card-payments-waiting-for-payout" className="mb-1 block text-sm font-semibold text-gray-800">Card payments waiting for payout</label>
               <XeroSettingHelp label="Card payments waiting for payout">A clearing account temporarily tracks payments collected by Stripe before they reach the club bank account. Your bookkeeper matches Stripe payouts and fees against it. Use the dedicated Stripe account, not Tyro or Square.</XeroSettingHelp>
               <SearchableSelect id="xero-card-payments-waiting-for-payout"
@@ -1194,6 +1241,13 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
                     <div><dt className="inline font-semibold">Account: </dt><dd className="inline">{row.config.accountCode||'Not configured'} · {accounts.find(a=>a.accountId===row.config.accountId)?.name||row.config.accountType||'Unknown'}</dd></div>
                     <div><dt className="inline font-semibold">Item: </dt><dd className="inline">{row.config.itemCode||'No item code used'}</dd></div>
                     <div><dt className="inline font-semibold">GST: </dt><dd className="inline">{({OUTPUT:'GST on income (OUTPUT)',BASEXCLUDED:'BAS excluded (BASEXCLUDED)',NONE:'No GST (NONE)',EXEMPTOUTPUT:'GST-free income (EXEMPTOUTPUT)'} as Record<string,string>)[row.config.taxType]||row.config.taxType||'Not configured'}</dd></div>
+                    {row.key === 'voucher' && row.config.voucherRevenueAccountCode && (
+                      <>
+                        <div><dt className="inline font-semibold">Stripe clearing: </dt><dd className="inline">{row.config.stripe_payment_account_code || 'Choose a clearing bank account'}</dd></div>
+                        <div><dt className="inline font-semibold">Redemption income: </dt><dd className="inline">{row.config.voucherRevenueAccountCode}</dd></div>
+                        <div><dt className="inline font-semibold">Journal treatment: </dt><dd className="inline">No GST on the receipt or redemption journal.</dd></div>
+                      </>
+                    )}
                     <div><dt className="inline font-semibold">Change in: </dt><dd className="inline">{row.source}</dd></div>
                   </dl>
                   {row.issues.map(issue=><p key={issue} className="mt-2 text-xs text-amber-900">{issue}</p>)}

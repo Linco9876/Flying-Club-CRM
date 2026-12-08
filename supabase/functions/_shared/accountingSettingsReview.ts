@@ -29,6 +29,22 @@ export function buildAccountingReview({settings:s,membership:m,classes,types,acc
   add(key,label,'Xero integration → account settings',clean(s[field]),'', 'NONE',false,
    Object.fromEntries((key==='topup'?['topup_receipt_account_code','stripe_payment_account_code']:key==='voucher'?['voucher_account_code','revenue_account_code','topup_account_code','stripe_payment_account_code','tax_type']:['stripe_payment_account_code','stripe_fee_expense_account_code']).map(k=>[k,clean(s[k])])));
  }
+ if (s.voucher_revenue_account_code) {
+  const voucher = rows.find(row => row.key === 'voucher')!;
+  const revenue = accounts.find((account:any) => account.code === s.voucher_revenue_account_code);
+  const clearing = accounts.find((account:any) => account.code === s.stripe_payment_account_code);
+  Object.assign(voucher.config, {
+   voucherRevenueAccountCode: clean(s.voucher_revenue_account_code),
+   voucherRevenueAccountId: clean(revenue?.accountId),
+   stripeClearingAccountId: clean(clearing?.accountId),
+   saleTaxType: 'NONE',
+   redemptionTaxType: 'NONE',
+  });
+  if (!['CURRLIAB','LIABILITY','TERMLIAB'].includes(String(voucher.config.accountType))) voucher.issues.push('Select the active gift voucher liability account.');
+  if (!revenue || revenue.status !== 'ACTIVE' || !['REVENUE','SALES','OTHERINCOME'].includes(revenue.type)) voucher.issues.push('Select an active voucher redemption income account.');
+  if (!clearing || clearing.status !== 'ACTIVE' || clearing.type !== 'BANK') voucher.issues.push('Select an active Stripe clearing bank account.');
+  voucher.required = Boolean(s.sync_gift_vouchers && s.voucher_sync_enabled_at);
+ }
  return rows;
 }
 export function reviewState(row:ReviewRow,entries:any[]=[]){

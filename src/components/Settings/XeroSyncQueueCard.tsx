@@ -57,6 +57,9 @@ const statusPillClass = (status: string) => {
 export const XeroSyncQueueCard: React.FC = () => {
   const { capabilities, loading: providersLoading, error: providerError } = useFinancialProviders();
   const canSend = !providersLoading && !providerError && capabilities.billingActionsEnabled === true && capabilities.xero.postingAvailable;
+  const canRetryVouchers = !providersLoading && !providerError && capabilities.xero.voucherSyncAvailable === true;
+  const canRetryItem = (item: XeroQueueItem) => canSend || (canRetryVouchers &&
+    item.entity_type === 'voucher' && ['sync_voucher', 'sync_voucher_redemption'].includes(item.action));
   const [statusFilter, setStatusFilter] = useState<QueueStatus>('all');
   const [loading, setLoading] = useState(false);
   const [processingId, setProcessingId] = useState<string | null>(null);
@@ -145,8 +148,9 @@ export const XeroSyncQueueCard: React.FC = () => {
     }
   };
 
-  const retryItem = async (queueId: string) => {
-    if (!canSend || busy || !window.confirm('Have you resolved the issue and checked Xero for an existing result? This returns the job to the queue. Cancelled jobs and uncertain operations cannot be retried here.')) return;
+  const retryItem = async (item: XeroQueueItem) => {
+    const queueId = item.id;
+    if (!canRetryItem(item) || busy || !window.confirm('Have you resolved the issue and checked Xero for an existing result? This returns the job to the queue. Cancelled jobs and uncertain operations cannot be retried here.')) return;
     setRetryingId(queueId);
     try {
       const { error } = await supabase.functions.invoke('xero-sync', {
@@ -213,7 +217,7 @@ export const XeroSyncQueueCard: React.FC = () => {
           </div>
         </div>
 
-        {!canSend && <p role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Sending and retrying are disabled while billing or Xero posting is off, or its status cannot be confirmed. You can still review these jobs. Contact jobs are customer-detail work, not invoices or amounts owed.</p>}
+        {!canSend && <p role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">General Xero posting is paused. You can review all jobs and retry eligible jobs for enabled workflows.</p>}
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {summary.map(item => (
             <div key={item.label} className="rounded-lg border border-gray-200 bg-gray-50 p-3">
@@ -317,8 +321,8 @@ export const XeroSyncQueueCard: React.FC = () => {
                       {canRetry && (
                         <button
                           type="button"
-                          onClick={() => retryItem(item.id)}
-                          disabled={!canSend || busy}
+                          onClick={() => retryItem(item)}
+                          disabled={!canRetryItem(item) || busy}
                           className="inline-flex items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
                         >
                           {retryingId === item.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}

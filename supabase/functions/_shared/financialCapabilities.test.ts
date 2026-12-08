@@ -122,3 +122,34 @@ Deno.test("connecting providers without opt-in only enables reads", () => {
  assertEquals(result.stripe.paymentsAvailable,false);
  assertEquals(result.combined.paymentReconciliationAvailable,false);
 });
+
+Deno.test("scoped voucher sales leave other payment features disabled", () => {
+  const evidence = { stripeAccountId: "acct_test123", stripeConfigured: true };
+  const enabled = deriveFinancialProviderCapabilities({ ...evidence, voucherCheckoutEnabled: true });
+  assertEquals(enabled.stripe.voucherCheckoutAvailable, true);
+  assertEquals(enabled.stripe.paymentsAvailable, false);
+  const paused = deriveFinancialProviderCapabilities({
+    ...evidence,
+    billingActionsEnabled: true,
+    voucherCheckoutEnabled: false,
+  });
+  assertEquals(paused.stripe.voucherCheckoutAvailable, false);
+  assertEquals(paused.stripe.paymentsAvailable, true);
+  assertEquals(deriveFinancialProviderCapabilities({
+    voucherCheckoutEnabled: true,
+  }).stripe.voucherCheckoutAvailable, false);
+});
+
+Deno.test("voucher queue recovery works without general Xero posting", () => {
+  const evidence = {
+    xeroTenantId: "BFC", xeroExpectedTenantId: "BFC", xeroConfigured: true,
+    xeroHasRefreshToken: true, xeroPostingEnabled: true,
+    xeroConnectionMode: "posting" as const, xeroVoucherSyncEnabled: true,
+  };
+  const scoped = deriveFinancialProviderCapabilities(evidence);
+  assertEquals(scoped.xero.voucherSyncAvailable, true);
+  assertEquals(scoped.xero.postingAvailable, false);
+  assertEquals(deriveFinancialProviderCapabilities({
+    ...evidence, xeroExpectedTenantId: "other",
+  }).xero.voucherSyncAvailable, false);
+});

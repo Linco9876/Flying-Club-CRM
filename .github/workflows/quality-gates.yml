@@ -120,6 +120,10 @@ jobs:
         run: |
           createdb daylight_instructor_rosters
           psql -d daylight_instructor_rosters -v ON_ERROR_STOP=1 -f tests/database/daylight-instructor-rosters.sql
+      - name: Keep voucher billing separate from other accounting work
+        run: |
+          createdb scoped_voucher_payments
+          psql -d scoped_voucher_payments -v ON_ERROR_STOP=1 -f tests/database/scoped-voucher-payments.sql
       - name: Protect voucher shop editing and remove stale checkout prices
         run: |
           createdb voucher_shop_admin_content

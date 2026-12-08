@@ -1,4 +1,6 @@
 import { assertBillingActionsEnabled } from '../_shared/billingActions.ts';
+import { assertVoucherCheckoutEnabled } from "../_shared/voucherCheckout.ts";
+import { authenticateAal2AdminOrWorker } from "../_shared/edgeSecurity.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getConnectedStripeAccountId, stripeHeaders, stripeIdempotencyKey } from "../_shared/stripeConnectAccount.ts";
@@ -202,12 +204,20 @@ Deno.serve(async (req: Request) => {
     const adminClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
-    if(!['list','get','status'].includes(action)) await assertBillingActionsEnabled(adminClient);
-
     const staffAuth = await authenticateStaff({ req, supabaseUrl, anonKey, adminClient });
     if (!staffAuth.ok) return json({ error: staffAuth.error }, staffAuth.status);
 
+    if (action === "create-stripe-price") {
+      const admin = await authenticateAal2AdminOrWorker({
+        req, supabaseUrl, anonKey, adminClient, mfaPurpose: "voucher price setup",
+      });
+      if (!admin.ok) return json({ error: admin.error }, admin.status);
+    } else if (!["list", "get", "status", "validate-stripe-price", "send-payment-link"].includes(action)) {
+      await assertBillingActionsEnabled(adminClient);
+    }
+
     if (action === "send-payment-link") {
+      await assertVoucherCheckoutEnabled(adminClient);
       const stripeMode = await getActiveStripeMode(adminClient);
       const stripeSecretKey = stripeMode.secretKey;
 

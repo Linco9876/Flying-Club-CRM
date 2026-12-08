@@ -191,7 +191,8 @@ export const TrialFlightVouchersPage: React.FC = () => {
   const activeProducts = products.filter(product => product.isActive);
   const selectedProduct = products.find(product => product.id === issueForm.productId);
   const minimumRecipientDeliveryAt = useMemo(() => toDateTimeLocalValue(new Date(Date.now() + 5 * 60_000)), []);
-  const stripeConnected = capabilities.stripe.paymentsAvailable;
+  const stripeConnected = capabilities.stripe.connected;
+  const voucherCheckoutAvailable = capabilities.stripe.voucherCheckoutAvailable ?? capabilities.stripe.paymentsAvailable;
   const activeStripeMode = capabilities.stripe.mode;
   const productStripePriceId = (product: TrialFlightVoucherProduct) =>
     activeStripeMode === 'test' ? product.stripeTestPriceId : product.stripeLivePriceId;
@@ -199,7 +200,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
   const productCheckoutReady = (product: TrialFlightVoucherProduct) =>
     stripeConnected && Boolean(productStripePriceId(product)?.trim()) && Number(product.price || 0) > 0;
   const checkoutReadyProducts = activeProducts.filter(productCheckoutReady);
-  const checkoutSetupComplete = activeProducts.length > 0 && checkoutReadyProducts.length === activeProducts.length;
+  const checkoutSetupComplete = voucherCheckoutAvailable && activeProducts.length > 0 && checkoutReadyProducts.length === activeProducts.length;
   const onlineRevenueReadyValue = checkoutReadyProducts.reduce((total, product) => total + Number(product.price || 0), 0);
   const bookedVoucherCount = vouchers.filter(voucher => voucher.status === 'booked').length;
   const standardProductName = (mode: 'tecnam' | 'archer') => mode === 'tecnam' ? 'Tecnam' : 'Archer';
@@ -641,8 +642,8 @@ export const TrialFlightVouchersPage: React.FC = () => {
       }
     }
     if (issueForm.paymentHandling === 'stripe_link') {
-      if (!stripeConnected) {
-        toast.error('Connect Stripe before sending a payment link.');
+      if (!voucherCheckoutAvailable) {
+        toast.error('Enable voucher checkout in Settings → Integrations before sending a payment link.');
         return;
       }
       if (!selectedProduct || !productStripePriceId(selectedProduct)) {
@@ -1125,7 +1126,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
   const checkoutStatus = (product: TrialFlightVoucherProduct) => {
     if (!product.isActive) return { label: 'Manual setup', className: 'bg-gray-100 text-gray-600 dark:bg-[#20242b] dark:text-gray-300' };
     if (!stripeConnected) return { label: 'Stripe not connected', className: 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-100' };
-    if (productCheckoutReady(product)) return { label: 'Online checkout ready', className: 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-200' };
+    if (productCheckoutReady(product)) return { label: voucherCheckoutAvailable ? 'Online checkout ready' : 'Checkout paused', className: 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-200' };
     const stripePriceId = productStripePriceId(product);
     if (!stripePriceId?.trim() && Number(product.price || 0) <= 0) {
       return { label: 'Missing price and checkout', className: 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-100' };
@@ -1296,7 +1297,9 @@ export const TrialFlightVouchersPage: React.FC = () => {
       complete: checkoutSetupComplete,
       detail: checkoutSetupComplete
         ? `${checkoutReadyProducts.length} active voucher product${checkoutReadyProducts.length === 1 ? '' : 's'} can be purchased online.`
-        : `${checkoutReadyProducts.length} of ${activeProducts.length} active voucher product${activeProducts.length === 1 ? '' : 's'} are ready with Stripe connection, price and checkout setup.`,
+        : stripeConnected && !voucherCheckoutAvailable
+          ? 'Enable voucher checkout in Settings → Integrations when ready to take payments.'
+          : `${checkoutReadyProducts.length} of ${activeProducts.length} active voucher product${activeProducts.length === 1 ? '' : 's'} have checkout prices.`,
       href: '/trial-flight-gift-vouchers',
       action: 'Preview sales page',
     },
@@ -2578,13 +2581,13 @@ export const TrialFlightVouchersPage: React.FC = () => {
               )}
               {issueForm.paymentHandling === 'stripe_link' && (
                 <div className={`rounded-lg border px-3 py-2 text-xs leading-5 ${
-                  stripeConnected
+                  voucherCheckoutAvailable
                     ? 'border-blue-200 bg-blue-50 text-blue-900 dark:border-blue-400/30 dark:bg-blue-950/30 dark:text-blue-100'
                     : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-400/30 dark:bg-amber-950/30 dark:text-amber-100'
                 }`}>
-                  {stripeConnected
+                  {voucherCheckoutAvailable
                     ? 'The purchaser receives a secure Stripe payment email. The voucher is only issued after Stripe confirms payment.'
-                    : 'Connect Stripe in Settings > Integrations before sending payment links.'}
+                    : 'Enable voucher checkout in Settings → Integrations before sending payment links.'}
                 </div>
               )}
               {issueForm.paymentHandling === 'prepaid' && (
