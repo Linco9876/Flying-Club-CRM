@@ -77,6 +77,7 @@ import { CurrentTimeIndicator } from './CurrentTimeIndicator';
 import { MonthView } from './MonthView';
 import { isPastBooking } from '../../utils/timeUtils';
 import { BookingActionMenu } from '../Bookings/BookingActionMenu';
+import { LoggedBookingDetailsDialog } from './LoggedBookingDetailsDialog';
 import { SupervisionReassignmentModal } from '../Bookings/SupervisionReassignmentModal';
 import { SupervisionActionModal } from '../Bookings/SupervisionActionModal';
 import { BookingCancellationModal } from '../Bookings/BookingCancellationModal';
@@ -803,6 +804,7 @@ export const Calendar: React.FC<CalendarProps> = ({
 
   // Action menu and flight log states
   const [actionMenuBooking, setActionMenuBooking] = useState<Booking | null>(null);
+  const [viewedBooking, setViewedBooking] = useState<Booking | null>(null);
   const [guestPromotionBooking, setGuestPromotionBooking] = useState<Booking | null>(null);
   const [cancellationBooking, setCancellationBooking] = useState<Booking | null>(null);
   const [recurringInteraction, setRecurringInteraction] = useState<{
@@ -1552,6 +1554,8 @@ export const Calendar: React.FC<CalendarProps> = ({
 
   const isBookingFlightLogged = (booking: Booking) =>
     Boolean(booking.flight_logged || booking.flightLog || booking.ground_session_logged || booking.groundSessionLog);
+  const canViewLoggedBooking = (booking: Booking) =>
+    !isKioskMode && canUseBookingActions(booking) && isBookingFlightLogged(booking);
   const canDragOrResizeBooking = (booking: Booking) => !isBookingFlightLogged(booking);
 
   const pilotOptions = displayUsers
@@ -1669,6 +1673,23 @@ export const Calendar: React.FC<CalendarProps> = ({
       setBookingMenuLoading((current) => current?.bookingId === booking.id ? null : current);
     }, 80);
   }, []);
+
+  const getLoggedBookingActionProps = (booking: Booking): React.HTMLAttributes<HTMLDivElement> => {
+    if (!canViewLoggedBooking(booking)) return {};
+    return {
+      role: 'button',
+      tabIndex: 0,
+      'aria-haspopup': 'dialog',
+      'aria-label': `Actions for ${getHirerName(booking)}, ${formatBookingTimeRange(booking)}`,
+      onKeyDown: event => {
+        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const { left, bottom } = event.currentTarget.getBoundingClientRect();
+        openBookingActionMenu(booking, { x: left, y: bottom });
+      },
+    };
+  };
 
   const getBookingFlightLogId = (booking: Booking) => booking.flightLog?.id || '';
   const getBookingGroundSessionLogId = (booking: Booking) => booking.groundSessionLog?.id || '';
@@ -4612,6 +4633,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                     key={`${booking.id}-${resource.id}`}
                     data-booking-element
                     data-booking-id={booking.id}
+                    {...getLoggedBookingActionProps(booking)}
                     data-calendar-compact-booking={!isKioskMode && isPhone && bookingCardDensity === 'name-only' ? true : undefined}
                     aria-current={booking.id === notificationFocusBookingId ? 'true' : undefined}
                     className={`${getBookingColorClasses(booking)} ${getBookingAttentionClasses(booking)} ${getNotificationFocusClasses(booking)} calendar-booking-card relative text-xs ${getBookingCardPadding(bookingCardDensity)} rounded-md shadow-sm overflow-hidden cursor-move transition-colors z-10 border-2 ${
@@ -5308,6 +5330,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                       key={`${booking.id}-${dayIndex}-aircraft`}
                       data-booking-element
                       data-booking-id={booking.id}
+                      {...getLoggedBookingActionProps(booking)}
                       data-calendar-compact-booking={!isKioskMode && isPhone && bookingCardDensity === 'name-only' ? true : undefined}
                       aria-current={booking.id === notificationFocusBookingId ? 'true' : undefined}
                       className={`${getBookingColorClasses(booking)} ${getBookingAttentionClasses(booking)} ${getNotificationFocusClasses(booking)} calendar-booking-card relative text-xs ${getBookingCardPadding(bookingCardDensity)} rounded-md shadow-sm overflow-hidden cursor-move transition-colors z-10 border-2 ${
@@ -5432,6 +5455,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                       key={`${booking.id}-${dayIndex}-instructor`}
                       data-booking-element
                       data-booking-id={booking.id}
+                      {...getLoggedBookingActionProps(booking)}
                       data-calendar-compact-booking={!isKioskMode && isPhone && bookingCardDensity === 'name-only' ? true : undefined}
                       aria-current={booking.id === notificationFocusBookingId ? 'true' : undefined}
                       className={`${getBookingColorClasses(booking)} ${getBookingAttentionClasses(booking)} ${getNotificationFocusClasses(booking)} calendar-booking-card relative text-xs ${getBookingCardPadding(bookingCardDensity)} rounded-md shadow-sm overflow-hidden cursor-move transition-colors z-10 border-2 ${
@@ -5899,6 +5923,15 @@ export const Calendar: React.FC<CalendarProps> = ({
                 >
                   View day
                 </button>
+                {canViewLoggedBooking(booking) && (
+                  <button
+                    type="button"
+                    onClick={() => setViewedBooking(booking)}
+                    className="rounded-md border border-blue-200 bg-white px-2.5 py-1 text-xs font-bold text-blue-700 hover:bg-blue-50 dark:border-blue-800 dark:bg-[#11141a] dark:text-blue-200 dark:hover:bg-blue-950/40"
+                  >
+                    View booking
+                  </button>
+                )}
                 {canUseBookingActions(booking) && (
                   <button
                     type="button"
@@ -6409,6 +6442,9 @@ export const Calendar: React.FC<CalendarProps> = ({
           position={actionMenuPosition}
           canDelete={canUseBookingActions(actionMenuBooking)}
           canEdit={canUseBookingActions(actionMenuBooking)}
+          onViewBooking={canViewLoggedBooking(actionMenuBooking)
+            ? () => setViewedBooking(actionMenuBooking)
+            : undefined}
           canLogFlight={canUseBookingActions(actionMenuBooking)}
           onAcceptSupervision={showSupervisionDetails && canAcceptManualSupervision(actionMenuBooking)
             ? async () => {
@@ -6557,6 +6593,17 @@ export const Calendar: React.FC<CalendarProps> = ({
             setActionMenuBooking(null);
             setBookingMenuLoading(null);
           }}
+        />
+      )}
+
+      {viewedBooking && canViewLoggedBooking(viewedBooking) && (
+        <LoggedBookingDetailsDialog
+          booking={viewedBooking}
+          hirerName={getHirerName(viewedBooking)}
+          instructorName={getInstructorName(viewedBooking)}
+          aircraftName={viewedBooking.bookingKind !== 'ground' && viewedBooking.aircraftId ? getAircraftName(viewedBooking) : undefined}
+          supervisorName={getSupervisingInstructorName(viewedBooking)}
+          onClose={() => setViewedBooking(null)}
         />
       )}
 
