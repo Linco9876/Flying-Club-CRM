@@ -660,10 +660,6 @@
     }
   }
 
-  .portal-boot-screen {
-    background: linear-gradient(145deg, #06101e, #0b1e38 48%, #12355c);
-  }
-
   @media (prefers-reduced-motion: no-preference) {
     .portal-boot-track span, .portal-load-indicator {
       animation: portal-loading-travel 1.5s ease-in-out infinite alternate;

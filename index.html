@@ -18,7 +18,7 @@
     <script src="/theme-init.js"></script>
     <style>
       body{margin:0}
-      .portal-static-boot{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:1.5rem;box-sizing:border-box;background:linear-gradient(145deg,#06101e,#0b1e38 48%,#12355c);color:#fff}
+      .portal-static-boot,.portal-boot-screen{min-height:100vh;min-height:calc(100vh / var(--portal-scale,1));min-height:calc(100dvh / var(--portal-scale,1));display:grid;place-items:center;padding:1.5rem;box-sizing:border-box;background:linear-gradient(145deg,#06101e,#0b1e38 48%,#12355c);color:#fff}
       .portal-boot-content{width:min(100%,20rem);text-align:center;font-family:system-ui,sans-serif}
       .portal-boot-content img{display:block;margin:0 auto 1rem}
       .portal-boot-name{margin:0;font-size:1.5rem;font-weight:650;letter-spacing:-.025em}

@@ -25,7 +25,7 @@ export const PortalSectionLoader: React.FC<PortalSectionLoaderProps> = ({
 );
 
 export const PortalBootScreen = ({ message = 'Opening the portal' }: { message?: string }) => (
-  <div role="status" className="portal-boot-screen grid min-h-dvh place-items-center px-6 text-white">
+  <div role="status" className="portal-boot-screen">
     <div className="portal-boot-content">
       <img src={`${import.meta.env.BASE_URL}favicon.svg`} width="56" height="56" alt="" />
       <p className="portal-boot-name">Bendigo Flying Club</p>
