@@ -1,3 +1,5 @@
+import { PhoneLink } from '../common/PhoneNumber';
+import { formatPhoneNumber, phoneSearchValues } from '../../utils/phoneNumbers';
 import { MedicalReviewQueue } from "./MedicalReviewQueue";
 import { SearchableSelect } from '../common/SearchableSelect';
 import React from 'react';
@@ -126,10 +128,7 @@ export const StudentList: React.FC = () => {
       const haystack = normaliseSearch([
         student.name,
         student.email,
-        student.phone,
-        student.mobilePhone,
-        student.homePhone,
-        student.workPhone,
+        ...phoneSearchValues(student.phone, student.mobilePhone, student.homePhone, student.workPhone, student.alternatePhone),
         student.raausId,
         student.casaId,
         membershipSummaries.get(student.id)?.membershipClassName,
@@ -756,7 +755,7 @@ export const StudentList: React.FC = () => {
                   <div className="col-span-2 min-w-0 space-y-1 sm:col-span-1">
                     <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400 xl:hidden">Contact</p>
                     <p title={student.email || undefined} className="flex min-w-0 items-center gap-2 text-sm text-slate-700 dark:text-slate-200"><Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" /><span className="truncate">{student.email || 'Email not recorded'}</span></p>
-                    <p title={phone || undefined} className={`flex min-w-0 items-center gap-2 text-xs tabular-nums ${phone ? 'text-slate-500 dark:text-slate-400' : 'font-medium text-amber-700 dark:text-amber-400'}`}><Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" /><span className="truncate">{phone || 'Phone not recorded'}</span></p>
+                    <p title={formatPhoneNumber(phone) || undefined} className={`flex min-w-0 items-center gap-2 text-xs tabular-nums ${phone ? 'text-slate-500 dark:text-slate-400' : 'font-medium text-amber-700 dark:text-amber-400'}`}><Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" /><PhoneLink value={phone} fallback="Phone not recorded" className="truncate" /></p>
                   </div>
                   <div className="min-w-0">
                     <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400 xl:hidden">Club membership</p>
@@ -868,7 +867,7 @@ export const StudentList: React.FC = () => {
                 </span>
                 <span className={`flex min-w-0 items-center gap-1 ${phone ? 'text-gray-600' : 'font-semibold text-amber-700'}`}>
                   <Phone className="h-3.5 w-3.5 flex-shrink-0 text-gray-400" />
-                  <span className="truncate">{phone || 'Phone not recorded'}</span>
+                  <PhoneLink value={phone} fallback="Phone not recorded" className="truncate" />
                 </span>
                 {student.raausId && <span className="rounded-full bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">RAAus {student.raausId}</span>}
                 {student.casaId && <span className="rounded-full bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">CASA {student.casaId}</span>}

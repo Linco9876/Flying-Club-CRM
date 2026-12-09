@@ -1,3 +1,4 @@
+import { formatPhoneNumber } from '../../utils/phoneNumbers';
 import { readEmergencyContact } from '../../utils/memberProfileReadFields';
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -318,8 +319,9 @@ function MemberWelcomeSetup() {
       const legacy = results[5].data as any;
       const details = {
         ...p,
+        mobile_phone: formatPhoneNumber(p?.mobile_phone),
         emergency_contact_name: readEmergencyContact(p, legacy)?.name || "",
-        emergency_contact_phone: readEmergencyContact(p, legacy)?.phone || "",
+        emergency_contact_phone: formatPhoneNumber(readEmergencyContact(p, legacy)?.phone),
         emergency_contact_relationship: readEmergencyContact(p, legacy)?.relationship || "",
       };
       setProfile(details);
@@ -544,6 +546,11 @@ function MemberWelcomeSetup() {
                 type={key.includes("phone") ? "tel" : "text"}
                 maxLength={1000}
                 value={profile[key] || ""}
+                onBlur={event => {
+                  if (!key.includes("phone")) return;
+                  const value = formatPhoneNumber(event.currentTarget.value);
+                  setProfile(current => ({ ...current, [key]: value }));
+                }}
                 onChange={(e) =>
                   setProfile((p) => ({ ...p, [key]: e.target.value }))
                 }

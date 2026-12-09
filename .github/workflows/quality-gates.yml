@@ -90,6 +90,10 @@ jobs:
         run: |
           createdb review_flight_comments
           psql -d review_flight_comments -v ON_ERROR_STOP=1 -f tests/database/review-flight-comments.sql
+      - name: Search visitor contacts by their displayed phone numbers
+        run: |
+          createdb casual_visitor_phone_search
+          psql -d casual_visitor_phone_search -v ON_ERROR_STOP=1 -f tests/database/casual-visitor-phone-search.sql
       - name: Check XC and initial RPC experience requirements
         run: |
           createdb xc_test_hours

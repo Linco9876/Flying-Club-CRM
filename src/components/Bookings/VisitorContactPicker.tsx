@@ -1,3 +1,4 @@
+import { formatPhoneNumber } from '../../utils/phoneNumbers';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Contact, Loader2, Search, X } from 'lucide-react';
@@ -68,7 +69,7 @@ export const VisitorContactPicker = ({ onSelect, onClose }: {
               const archived = Boolean(visitor.promotedToUserId && visitor.portalProfileIsActive === false);
               return <button key={visitor.id} type="button" disabled={archived} onClick={() => onSelect(visitor)} className="block w-full border-b px-4 py-3 text-left hover:bg-blue-50 focus:bg-blue-50 disabled:opacity-50">
                 <span className="block font-semibold">{visitor.name}</span>
-                <span className="block break-words text-sm text-slate-600">{[visitor.email, visitor.phone].filter(Boolean).join(' · ') || 'No email or phone saved'}</span>
+                <span className="block break-words text-sm text-slate-600">{[visitor.email, formatPhoneNumber(visitor.phone)].filter(Boolean).join(' · ') || 'No email or phone saved'}</span>
                 {visitor.promotedToUserId && <span className="text-xs text-slate-500">{archived ? 'Archived profile — restore in Members first' : 'Portal user'}</span>}
               </button>;
             })}

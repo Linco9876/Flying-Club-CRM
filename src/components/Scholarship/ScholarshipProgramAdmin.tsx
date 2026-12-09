@@ -1,3 +1,4 @@
+import { PhoneLink } from '../common/PhoneNumber';
 import React,{useCallback,useEffect,useState} from 'react';
 import { supabase } from '../../lib/supabase';
 import { normaliseSafetyOccurrenceTimestamp } from '../../utils/safetyReportDateTime';
@@ -62,7 +63,7 @@ export default function ScholarshipProgramAdmin({year,archived}:{year:number;arc
 function Assessment({app,disabled,mutate}:{app:Application;disabled:boolean;mutate:(action:string,p:object)=>Promise<void>}){
  const [score,setScore]=useState(String(app.trial_score??'')),[notes,setNotes]=useState(app.trial_notes||''),[members,setMembers]=useState(app.panel_members.map(m=>m.email).join(', '));
  const [time,setTime]=useState(local(app.panel_at)),[location,setLocation]=useState(app.panel_location||'');
- return <div className="space-y-4 rounded border p-4"><h3 className="text-lg font-semibold">{app.form.name}</h3><p>{app.email} · {app.form.phone}</p>
+ return <div className="space-y-4 rounded border p-4"><h3 className="text-lg font-semibold">{app.form.name}</h3><p>{app.email} · <PhoneLink value={app.form.phone} /></p>
  <details><summary>Application details</summary>{applicationFields.slice(2).map(([k,l])=><p className="mt-2" key={k}><strong>{l}</strong><br/>{app.form[k]||'Not recorded'}</p>)}</details>
  <fieldset disabled={disabled} className="space-y-4"><form className="space-y-2" onSubmit={e=>{e.preventDefault();void mutate('trial-assess',{id:app.id,score:Number(score),notes});}}>
  <label className="block">Trial flight and interview score (0–100)<input className={field} required type="number" min="0" max="100" value={score} onChange={e=>setScore(e.target.value)}/></label><label className="block">Interview assessment<textarea required className={field} value={notes} onChange={e=>setNotes(e.target.value)}/></label><button className={button}>Record completed trial assessment</button></form>

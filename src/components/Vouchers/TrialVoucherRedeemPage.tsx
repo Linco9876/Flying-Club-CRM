@@ -1,3 +1,4 @@
+import { PhoneInput } from '../common/PhoneNumber';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, CheckCircle, ChevronLeft, ChevronRight, Gift, Loader2, Ticket } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -545,7 +546,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                     </label>
                     <label className="space-y-1.5">
                       <span className="block text-sm font-semibold">Phone</span>
-                      <input type="tel" autoComplete="tel" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} className={voucherPageFieldClass} />
+                      <PhoneInput autoComplete="tel" value={form.phone} onValueChange={phone => setForm(f => ({ ...f, phone }))} className={voucherPageFieldClass} />
                     </label>
                     <button type="submit" disabled={loading} className={voucherPagePrimaryClass}>Continue</button>
                   </form>

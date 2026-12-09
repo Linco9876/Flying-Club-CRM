@@ -1,3 +1,4 @@
+import { formatPhoneNumber, phoneSearchValues } from '../../utils/phoneNumbers';
 import { useKeyboardDialog } from '../../hooks/useKeyboardDialog';
 import { BusyBookingCancelled } from '../../utils/calendarDowntime';
 import { bookingCredentialContext } from '../../utils/bookingCredentialContext';
@@ -315,7 +316,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
         guestEmail: booking.guestEmail || '',
 
-        guestPhone: booking.guestPhone || '',
+        guestPhone: formatPhoneNumber(booking.guestPhone),
 
         guestReviewConsent: booking.guestReviewConsent || false,
 
@@ -378,7 +379,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
       guestEmail: prefilledData?.guestEmail || '',
 
-      guestPhone: prefilledData?.guestPhone || '',
+      guestPhone: formatPhoneNumber(prefilledData?.guestPhone),
 
       guestReviewConsent: prefilledData?.guestReviewConsent || false,
 
@@ -1111,7 +1112,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
           displayEmail: voucher.recipient_email || voucher.purchaser_email || '',
 
-          displayPhone: voucher.purchaser_phone || '',
+          displayPhone: formatPhoneNumber(voucher.purchaser_phone),
 
           productName: voucher.trial_flight_voucher_products?.name || 'Trial flight voucher',
 
@@ -2633,7 +2634,10 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
                         type="tel"
 
                         value={formData.guestPhone}
-
+                        onBlur={event => {
+                          const guestPhone = formatPhoneNumber(event.currentTarget.value);
+                          setFormData(prev => prev.guestPhone === guestPhone ? prev : { ...prev, guestPhone });
+                        }}
                         onChange={(e) => setFormData(prev => ({ ...prev, guestPhone: e.target.value, casualContactId: '' }))}
 
                         className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -2705,7 +2709,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
                     <option value="">Select a pilot or student</option>
                     {selectablePilots.map(member => (
                       <option key={member.id} value={member.id}
-                        data-search-terms={[member.name, member.email, member.phone, member.mobilePhone, member.homePhone, member.workPhone].filter(Boolean).join('|')}>
+                        data-search-terms={[member.name, member.email, ...phoneSearchValues(member.phone, member.mobilePhone, member.homePhone, member.workPhone)].filter(Boolean).join('|')}>
                         {isKioskMode ? member.name || 'Unnamed member' : getPilotSearchLabel(member)}
                       </option>
                     ))}
@@ -3350,7 +3354,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
             } else {
 
-              setFormData(prev => ({ ...prev, studentId: '', guestName: visitor.name, guestEmail: visitor.email || '', guestPhone: visitor.phone || '', casualContactId: visitor.id, guestReviewConsent: false }));
+              setFormData(prev => ({ ...prev, studentId: '', guestName: visitor.name, guestEmail: visitor.email || '', guestPhone: formatPhoneNumber(visitor.phone), casualContactId: visitor.id, guestReviewConsent: false }));
 
             }
 

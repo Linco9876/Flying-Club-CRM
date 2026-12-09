@@ -1,3 +1,5 @@
+import { PhoneInput } from '../common/PhoneNumber';
+import { phoneSearchValues } from '../../utils/phoneNumbers';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { loadBatchedQuery } from '../../utils/trainingRecordQueries';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -262,8 +264,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
       return [
         member.name,
         member.email,
-        member.phone,
-        member.mobilePhone,
+        ...phoneSearchValues(member.phone, member.mobilePhone),
         member.raausId,
         member.casaId,
       ].filter(Boolean).some(value => String(value).toLowerCase().includes(query));
@@ -2603,7 +2604,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
               )}
               <input value={issueForm.purchaserName} onChange={e => setIssueForm(f => ({ ...f, purchaserName: e.target.value }))} placeholder="Purchaser name" className="rounded-lg border border-gray-300 px-3 py-2 dark:border-[#2c2f36] dark:bg-[#111827] dark:text-gray-100" />
               <input type="email" value={issueForm.purchaserEmail} onChange={e => setIssueForm(f => ({ ...f, purchaserEmail: e.target.value }))} placeholder="Purchaser email" className="rounded-lg border border-gray-300 px-3 py-2 dark:border-[#2c2f36] dark:bg-[#111827] dark:text-gray-100" />
-              <input value={issueForm.purchaserPhone} onChange={e => setIssueForm(f => ({ ...f, purchaserPhone: e.target.value }))} placeholder="Purchaser phone" className="rounded-lg border border-gray-300 px-3 py-2 dark:border-[#2c2f36] dark:bg-[#111827] dark:text-gray-100" />
+              <PhoneInput value={issueForm.purchaserPhone} onValueChange={purchaserPhone => setIssueForm(f => ({ ...f, purchaserPhone }))} placeholder="Purchaser phone" className="rounded-lg border border-gray-300 px-3 py-2 dark:border-[#2c2f36] dark:bg-[#111827] dark:text-gray-100" />
               <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
                 <input type="checkbox" checked={issueForm.sendToRecipient} onChange={e => setIssueForm(f => ({ ...f, sendToRecipient: e.target.checked }))} />
                 Send direct to recipient

@@ -1,3 +1,5 @@
+import { PhoneInput } from '../common/PhoneNumber';
+import { formatPhoneNumber } from '../../utils/phoneNumbers';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { readEmergencyContact, readMemberBirthdate } from '../../utils/memberProfileReadFields';
 import { ProfileInfoSections } from './ProfileInfoSections';
@@ -314,12 +316,12 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
         lastCasaAfrDate: studentData?.last_casa_afr_date || '',
         medicalType: studentData?.medical_type || '',
         medicalExpiry: studentData?.medical_expiry || '',
-        mobile: userData?.mobile_phone || '',
-        homePhone: userData?.home_phone || '',
-        workPhone: userData?.work_phone || '',
+        mobile: formatPhoneNumber(userData?.mobile_phone),
+        homePhone: formatPhoneNumber(userData?.home_phone),
+        workPhone: formatPhoneNumber(userData?.work_phone),
         address: userData?.address || '',
         emergencyName: readEmergencyContact(userData, studentData)?.name || '',
-        emergencyPhone: readEmergencyContact(userData, studentData)?.phone || '',
+        emergencyPhone: formatPhoneNumber(readEmergencyContact(userData, studentData)?.phone),
         emergencyRelationship: readEmergencyContact(userData, studentData)?.relationship || '',
         preferredAircraftId: userData?.preferred_aircraft_id || '',
       };
@@ -1059,7 +1061,9 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
   }) => (
     <div>
       <label htmlFor={`my-info-${field}`} className="block text-sm font-medium text-gray-700 mb-2">{label}</label>
-      <input id={`my-info-${field}`}
+      {type === 'tel' ? <PhoneInput id={`my-info-${field}`}
+        value={profileForm[field]} onValueChange={value => updateProfile(field, value)}
+        disabled={!canEdit} placeholder={placeholder} className={inputClass} /> : <input id={`my-info-${field}`}
         type={type}
         max={type === 'date' && (field === 'lastRaausBfrDate' || field === 'lastCasaAfrDate')
           ? new Date().toISOString().slice(0, 10)
@@ -1069,7 +1073,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
         disabled={!canEdit}
         placeholder={placeholder}
         className={inputClass}
-      />
+      />}
     </div>
   );
 

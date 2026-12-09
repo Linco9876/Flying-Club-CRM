@@ -1,3 +1,5 @@
+import { PhoneInput } from '../common/PhoneNumber';
+import { formatPhoneNumber } from '../../utils/phoneNumbers';
 import { StudentInfoDialog } from './StudentInfoDialog';
 import { endorsementDisplayName } from '../../utils/pilotStatus';
 import { endorsementAuthority, relevantEndorsements } from '../../utils/endorsementVisibility';
@@ -38,9 +40,9 @@ interface StudentFormProps {
 const buildFormData = (student?: Student) => ({
   email: student?.email || '',
   name: student?.name || '',
-  mobilePhone: student?.mobilePhone || '',
-  homePhone: student?.homePhone || '',
-  workPhone: student?.workPhone || '',
+  mobilePhone: formatPhoneNumber(student?.mobilePhone),
+  homePhone: formatPhoneNumber(student?.homePhone),
+  workPhone: formatPhoneNumber(student?.workPhone),
   address: student?.address || '',
   preferredAircraftId: student?.preferredAircraftId || '',
   raausId: student?.raausId || '',
@@ -52,10 +54,10 @@ const buildFormData = (student?: Student) => ({
   lastRaausBfrDate: (student?.lastRaausBfrDate || student?.lastFlightReview)?.toISOString().split('T')[0] || '',
   lastCasaAfrDate: student?.lastCasaAfrDate?.toISOString().split('T')[0] || '',
   occupation: student?.occupation || '',
-  alternatePhone: student?.alternatePhone || '',
+  alternatePhone: formatPhoneNumber(student?.alternatePhone),
   emergencyContact: {
     name: student?.emergencyContact?.name || '',
-    phone: student?.emergencyContact?.phone || '',
+    phone: formatPhoneNumber(student?.emergencyContact?.phone),
     relationship: student?.emergencyContact?.relationship || ''
   },
   endorsements: student?.endorsements || [],
@@ -406,12 +408,11 @@ export const StudentForm: React.FC<StudentFormProps> = ({
                 <label htmlFor={`${fieldPrefix}-field-5`} className="block text-sm font-medium text-gray-700 mb-2">
                   Mobile
                 </label>
-                <input id={`${fieldPrefix}-field-5`}
-                  type="tel"
+                <PhoneInput id={`${fieldPrefix}-field-5`}
                   value={formData.mobilePhone}
-                  onChange={(e) => setFormData(prev => ({ ...prev, mobilePhone: e.target.value }))}
+                  onValueChange={value => setFormData(prev => ({ ...prev, mobilePhone: value }))}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  placeholder="+61 400 123 456"
+                  placeholder="0400 123 456"
                 />
               </div>
 
@@ -419,10 +420,9 @@ export const StudentForm: React.FC<StudentFormProps> = ({
                 <label htmlFor={`${fieldPrefix}-field-6`} className="block text-sm font-medium text-gray-700 mb-2">
                   Home Number
                 </label>
-                <input id={`${fieldPrefix}-field-6`}
-                  type="tel"
+                <PhoneInput id={`${fieldPrefix}-field-6`}
                   value={formData.homePhone}
-                  onChange={(e) => setFormData(prev => ({ ...prev, homePhone: e.target.value }))}
+                  onValueChange={value => setFormData(prev => ({ ...prev, homePhone: value }))}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
@@ -431,10 +431,9 @@ export const StudentForm: React.FC<StudentFormProps> = ({
                 <label htmlFor={`${fieldPrefix}-field-7`} className="block text-sm font-medium text-gray-700 mb-2">
                   Work Number
                 </label>
-                <input id={`${fieldPrefix}-field-7`}
-                  type="tel"
+                <PhoneInput id={`${fieldPrefix}-field-7`}
                   value={formData.workPhone}
-                  onChange={(e) => setFormData(prev => ({ ...prev, workPhone: e.target.value }))}
+                  onValueChange={value => setFormData(prev => ({ ...prev, workPhone: value }))}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
@@ -478,12 +477,11 @@ export const StudentForm: React.FC<StudentFormProps> = ({
                 <label htmlFor={`${fieldPrefix}-field-10`} className="block text-sm font-medium text-gray-700 mb-2">
                   Contact Phone
                 </label>
-                <input id={`${fieldPrefix}-field-10`}
-                  type="tel"
+                <PhoneInput id={`${fieldPrefix}-field-10`}
                   value={formData.emergencyContact.phone}
-                  onChange={(e) => setFormData(prev => ({
+                  onValueChange={value => setFormData(prev => ({
                     ...prev,
-                    emergencyContact: { ...prev.emergencyContact, phone: e.target.value }
+                    emergencyContact: { ...prev.emergencyContact, phone: value }
                   }))}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />

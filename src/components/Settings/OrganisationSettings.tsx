@@ -1,3 +1,5 @@
+import { PhoneInput } from '../common/PhoneNumber';
+import { formatPhoneNumber } from '../../utils/phoneNumbers';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState, useEffect, useRef } from 'react';
@@ -64,7 +66,7 @@ export const OrganisationSettings: React.FC<OrganisationSettingsProps> = ({ canE
         timezone: CLUB_TIMEZONE,
         currency: CLUB_CURRENCY,
         contactEmail: settings.contact_email ?? '',
-        contactPhone: settings.contact_phone ?? '',
+        contactPhone: formatPhoneNumber(settings.contact_phone),
         website: settings.website ?? '',
         studentPortalUrl: settings.student_portal_url ?? '',
         bookingDayStart: settings.booking_day_start ?? '06:00',
@@ -189,7 +191,7 @@ export const OrganisationSettings: React.FC<OrganisationSettingsProps> = ({ canE
         timezone: CLUB_TIMEZONE,
         currency: CLUB_CURRENCY,
         contactEmail: settings?.contact_email ?? '',
-        contactPhone: settings?.contact_phone ?? '',
+        contactPhone: formatPhoneNumber(settings?.contact_phone),
         website: settings?.website ?? '',
         studentPortalUrl: settings?.student_portal_url ?? '',
         bookingDayStart: settings?.booking_day_start ?? '06:00',
@@ -483,13 +485,12 @@ export const OrganisationSettings: React.FC<OrganisationSettingsProps> = ({ canE
                 <Phone className="h-3.5 w-3.5 inline mr-1" />
                 Contact Phone
               </label>
-              <input
-                type="tel"
+              <PhoneInput
                 value={formData.contactPhone}
-                onChange={e => handleChange('contactPhone', e.target.value)}
+                onValueChange={value => handleChange('contactPhone', value)}
                 disabled={!canEdit}
                 className={inputClass(!canEdit)}
-                placeholder="+61 3 9876 5432"
+                placeholder="(03) 9876 5432"
               />
             </div>
 

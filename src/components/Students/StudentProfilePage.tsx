@@ -1,3 +1,5 @@
+import { PhoneInput, PhoneLink } from '../common/PhoneNumber';
+import { formatPhoneNumber } from '../../utils/phoneNumbers';
 import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
 import { InstructorXeroTracking } from '../Profile/InstructorXeroTracking';
 import { StudentInfoDialog } from './StudentInfoDialog';
@@ -170,7 +172,7 @@ const buildStudentInfoForm = (student: Student): StudentInfoForm => ({
   medicalExpiry: toDateInputValue(student.medicalExpiry),
   casaArn: student.casaId || '',
   emergencyContactName: student.emergencyContact?.name || '',
-  emergencyContactPhone: student.emergencyContact?.phone || '',
+  emergencyContactPhone: formatPhoneNumber(student.emergencyContact?.phone),
   emergencyContactRelationship: student.emergencyContact?.relationship || '',
   endorsements: student.endorsements || [],
   licences: student.licences || [],
@@ -1825,7 +1827,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
   }
 
   const mobilePhone = student.mobilePhone?.trim();
-  const contactPhone = mobilePhone || student.phone?.trim();
+  const contactPhone = mobilePhone || student.phone?.trim() || student.homePhone?.trim() || student.workPhone?.trim() || student.alternatePhone?.trim();
   const totalDualTime = studentTrainingRecords.reduce((sum, record) => sum + record.dualTimeMin, 0);
   const totalSoloTime = studentTrainingRecords.reduce((sum, record) => sum + record.soloTimeMin, 0);
   const totalFlightTime = totalDualTime + totalSoloTime;
@@ -1885,7 +1887,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
       id: 'student-file',
       date: null,
       title: `${isPilot ? 'Pilot' : 'Student'} file available`,
-      description: [student.email, student.phone].filter(Boolean).join(' | ') || 'Contact details not recorded',
+      description: [student.email, formatPhoneNumber(contactPhone)].filter(Boolean).join(' | ') || 'Contact details not recorded',
       kind: 'Profile',
       badge: isPilot ? 'Pilot' : 'Student',
       colorClass: 'bg-blue-600',
@@ -2204,7 +2206,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                     <label className="block text-xs font-medium text-gray-500 uppercase tracking-wide">{mobilePhone ? 'Mobile' : 'Phone'}</label>
                     <div className="flex items-center space-x-2">
                       <Phone className="h-3 w-3 text-gray-400" />
-                      <p className="text-sm text-gray-900">{contactPhone}</p>
+                      <PhoneLink value={contactPhone} className="inline-flex min-h-[calc(44px/var(--portal-scale,1))] items-center text-sm text-blue-700 sm:min-h-8 dark:text-blue-300" />
                     </div>
                   </div>
                 )}
@@ -2224,7 +2226,10 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                   {student.emergencyContact ? (
                     <div className="text-sm text-gray-900">
                       <p>{student.emergencyContact.name}</p>
-                      <p className="text-xs text-gray-600">{student.emergencyContact.phone} ({student.emergencyContact.relationship})</p>
+                      <p className="text-sm text-gray-600">
+                        <PhoneLink value={student.emergencyContact.phone} className="inline-flex min-h-[calc(44px/var(--portal-scale,1))] items-center text-blue-700 sm:min-h-8 dark:text-blue-300" />
+                        {student.emergencyContact.relationship && ` (${student.emergencyContact.relationship})`}
+                      </p>
                     </div>
                   ) : (
                     <p className="text-sm text-gray-900">Not recorded</p>
@@ -4034,7 +4039,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                   </label>
                   <label className="block">
                     <span className="block text-sm font-medium text-gray-700 mb-1">Phone</span>
-                    <input type="tel" value={infoForm.emergencyContactPhone} onChange={event => updateInfoField('emergencyContactPhone', event.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    <PhoneInput value={infoForm.emergencyContactPhone} onValueChange={value => updateInfoField('emergencyContactPhone', value)} className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                   </label>
                   <label className="block">
                     <span className="block text-sm font-medium text-gray-700 mb-1">Relationship</span>
@@ -5041,7 +5046,7 @@ const CourseProgressTab: React.FC<CourseProgressTabProps> = ({
       }
 
       if (recipientType === 'guardian' && deliveryMethod === 'sms') {
-        const current = enrolment.guardianDeclarationPhone || student?.emergencyContact?.phone || '';
+        const current = formatPhoneNumber(enrolment.guardianDeclarationPhone || student?.emergencyContact?.phone);
         guardianPhone = window.prompt('Parent/guardian mobile number for SMS', current) || undefined;
         if (!guardianPhone?.trim()) return;
       }

@@ -1,3 +1,4 @@
+import { PhoneLink } from '../common/PhoneNumber';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { readEmergencyContact } from '../../utils/memberProfileReadFields';
 import { ProfileBillingCard } from './ProfileBillingCard';
@@ -1201,12 +1202,12 @@ export const ProfileDashboard: React.FC = () => {
               </summary>
               <div className="space-y-3 border-t border-slate-100 px-5 py-4 text-sm dark:border-slate-800">
                 <p className="flex gap-2 text-slate-600 dark:text-slate-300"><Mail className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" /><span className="break-all">{user?.email || 'Not recorded'}</span></p>
-                <p className="flex gap-2 text-slate-600 dark:text-slate-300"><Phone className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />{user?.mobilePhone || user?.homePhone || user?.workPhone || user?.phone || 'Not recorded'}</p>
+                <p className="flex gap-2 text-slate-600 dark:text-slate-300"><Phone className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" /><PhoneLink value={user?.mobilePhone || user?.homePhone || user?.workPhone || user?.phone} fallback="Not recorded" /></p>
                 {user?.address && <p className="rounded-xl bg-slate-50 p-3 text-slate-600 dark:bg-slate-950/50 dark:text-slate-300">{user.address}</p>}
                 <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/50">
                   <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Emergency contact</p>
                   <p className="mt-1 font-semibold text-slate-900 dark:text-white">{studentDetails?.emergencyContact?.name || 'Not recorded'}</p>
-                  {studentDetails?.emergencyContact?.phone && <p className="text-slate-600 dark:text-slate-300">{studentDetails.emergencyContact.phone}</p>}
+                  {studentDetails?.emergencyContact?.phone && <p className="text-slate-600 dark:text-slate-300"><PhoneLink value={studentDetails.emergencyContact.phone} /></p>}
                 </div>
                 <button type="button" onClick={() => navigate(getProfileReadinessDestination('profile'))} className="font-semibold text-blue-700 dark:text-blue-300">Update personal details</button>
               </div>

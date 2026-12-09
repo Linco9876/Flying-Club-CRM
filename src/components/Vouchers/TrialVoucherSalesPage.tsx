@@ -1,3 +1,4 @@
+import { PhoneInput } from '../common/PhoneNumber';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Ticket } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
@@ -976,7 +977,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
                       </label>
                       <label className="text-sm font-semibold">
                         Phone <span className="font-normal text-slate-600">(optional)</span>
-                        <input type="tel" autoComplete="tel" value={purchaseForm.purchaserPhone} onChange={event => setPurchaseForm(form => ({ ...form, purchaserPhone: event.target.value }))} className={fieldClass} />
+                        <PhoneInput autoComplete="tel" value={purchaseForm.purchaserPhone} onValueChange={purchaserPhone => setPurchaseForm(form => ({ ...form, purchaserPhone }))} className={fieldClass} />
                       </label>
                     </div>
                   </div>
