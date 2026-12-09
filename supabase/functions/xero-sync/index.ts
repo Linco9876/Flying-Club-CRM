@@ -1682,6 +1682,7 @@ const allocateCreditToInvoice = async (
   invoiceId: string,
   credit: any,
   amount: number,
+  date: string,
 ) => {
   const path = credit.kind === "overpayment"
     ? `Overpayments/${encodeURIComponent(credit.id)}/Allocations`
@@ -1696,7 +1697,7 @@ const allocateCreditToInvoice = async (
       Allocations: [{
         Invoice: { InvoiceID: invoiceId },
         Amount: money(amount),
-        Date: new Date().toISOString().slice(0, 10),
+        Date: date,
       }],
     },
   });
@@ -1709,6 +1710,7 @@ const applyAvailableCreditToInvoice = async (
   invoiceId: string,
   contactId: string,
   amountDue: number,
+  date = new Date().toISOString().slice(0, 10),
 ) => {
   let remaining = money(amountDue);
   let applied = 0;
@@ -1726,6 +1728,7 @@ const applyAvailableCreditToInvoice = async (
       invoiceId,
       credit,
       amount,
+      date,
     );
     const allocationId = clean(allocation?.AllocationID);
     if (!allocationId || Math.abs(money(allocation?.Amount)-amount)>0.005) throw makeXeroNeedsReviewError('Xero did not confirm the credit allocation amount. Reconcile before retrying.');
@@ -6394,7 +6397,7 @@ const sharedFlightBillingDependencies = (adminClient: SupabaseAdminClient, ctx: 
     xeroRequest({ ...args, tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token }),
   assertNoHold: (flightId: string) => assertNoPaymentReconciliationHold(adminClient, { flightId }),
   allocateCredit: (invoiceId: string, contactId: string, amount: number) =>
-    applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount),
+    applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount, membershipLocalDate()),
   async makeInvoice(flight: any, share: any, { number, contactId, totalCents, shareCents }: {
     number: string; contactId: string; totalCents: number; shareCents: number;
   }) {
