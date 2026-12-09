@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
 import React, { useMemo, useState } from "react";
 import {
@@ -242,14 +243,7 @@ export const InstructorReviewTemplateWorkspace: React.FC = () => {
     );
   }
 
-  if (loading) {
-    return (
-      <div className="flex min-h-64 items-center justify-center gap-3 text-sm text-gray-500 dark:text-gray-400">
-        <Loader2 className="h-5 w-5 animate-spin text-cyan-600" />
-        Loading instructor review forms...
-      </div>
-    );
-  }
+  if (loading) return <PortalSectionLoader message="Loading instructor review forms" />;
 
   return (
     <div className="space-y-5">

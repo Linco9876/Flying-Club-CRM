@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { accountCreditSummary } from '../../utils/balancePresentation';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState } from 'react';
@@ -159,13 +160,7 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
   const topUpAccount = pilotAccounts.find(a => a.userId === topUpUserId);
   const selectedAccount = pilotAccounts.find(a => a.userId === selectedUserId);
 
-  if (pilotAccountsLoading) {
-    return (
-      <div className="flex items-center justify-center h-48">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
-      </div>
-    );
-  }
+  if (pilotAccountsLoading) return <PortalSectionLoader message="Loading pilot accounts" />;
 
   return (
     <div className="space-y-6">

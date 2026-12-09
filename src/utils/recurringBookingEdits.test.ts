@@ -93,7 +93,7 @@ test('edit and cancellation forms both ask whether to change one or all future b
 
 test('future-series cancellation uses one atomic database operation and one summary notification', () => {
   const hook = readFileSync(new URL('../hooks/useBookings.ts', import.meta.url), 'utf8');
-  const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../AuthenticatedPortal.tsx', import.meta.url), 'utf8');
   const migration = readFileSync(
     new URL('../../supabase/migrations/20260908123000_cancel_future_recurring_bookings.sql', import.meta.url),
     'utf8',

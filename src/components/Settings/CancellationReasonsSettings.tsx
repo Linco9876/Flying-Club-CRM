@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { CancellationFeeDefinitions } from '../Bookings/CancellationFeeDefinitions';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { useState } from 'react';
@@ -77,7 +78,7 @@ export const CancellationReasonsSettings = ({ canEdit }: CancellationReasonsSett
     }
   };
 
-  if (loading) return <p className="text-sm text-gray-500">Loading cancellation reasons...</p>;
+  if (loading) return <PortalSectionLoader message="Loading cancellation reasons" compact />;
   if (error) return <SettingsLoadError section="Cancellation reasons" error={error} onRetry={refetch} />;
 
   return (

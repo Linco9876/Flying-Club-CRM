@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState, useEffect } from 'react';
 import {
@@ -945,13 +946,7 @@ export const MaintenanceBoard: React.FC = () => {
     setSelectedMilestoneFilters([]);
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
+  if (loading) return <PortalSectionLoader message="Loading maintenance" />;
 
   return (
     <div className="p-3 sm:p-6">

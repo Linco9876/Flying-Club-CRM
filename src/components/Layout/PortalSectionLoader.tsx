@@ -1,25 +1,42 @@
 import React from 'react';
 
 interface PortalSectionLoaderProps {
-  floating?: boolean;
   message?: string;
   detail?: string;
+  compact?: boolean;
 }
 
 export const PortalSectionLoader: React.FC<PortalSectionLoaderProps> = ({
-  floating = false,
-  message = 'Loading this section',
-  detail = 'Preparing the latest club information...',
+  message = 'Opening this page',
+  detail,
+  compact = false,
 }) => (
-  <div
-    className={`portal-section-loader ${floating ? 'pointer-events-none absolute inset-0 z-20 flex items-start justify-center px-4 pt-24 sm:pt-32' : 'flex min-h-[22rem] items-center justify-center p-4 sm:p-8'}`}
-    role="status"
-    aria-live="polite"
-  >
-    <div className="flex w-full max-w-sm flex-col items-center rounded-xl border border-slate-200 bg-white px-5 py-6 text-center dark:border-slate-700 dark:bg-slate-900">
-      <span aria-hidden="true" className="h-5 w-5 rounded-full border-2 border-blue-200 border-t-blue-700 motion-safe:animate-spin dark:border-blue-400/25 dark:border-t-blue-300" />
-      <h2 className="mt-3 text-base font-semibold text-slate-950 dark:text-slate-50">{message}</h2>
-      <p className="mt-1 text-sm leading-6 text-slate-600 dark:text-slate-300">{detail}</p>
+  <div className={`portal-section-loader ${compact ? '' : 'flex min-h-60 items-start justify-center p-4 pt-10 sm:p-8 sm:pt-16'}`} role="status">
+    <div className="flex w-full max-w-md items-start gap-3 rounded-2xl border border-blue-100 bg-white px-4 py-4 text-left shadow-sm dark:border-slate-700 dark:bg-slate-900 sm:px-5">
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300" aria-hidden="true">
+        <span className="h-4 w-4 rounded-full border-2 border-current border-r-transparent motion-safe:animate-spin" />
+      </span>
+      <div className="min-w-0 self-center">
+        <p className="text-sm font-semibold text-slate-950 dark:text-slate-50">{message}</p>
+        {detail && <p className="mt-1 text-xs leading-5 text-slate-600 dark:text-slate-300">{detail}</p>}
+      </div>
     </div>
+  </div>
+);
+
+export const PortalBootScreen = ({ message = 'Opening the portal' }: { message?: string }) => (
+  <div role="status" className="portal-boot-screen grid min-h-dvh place-items-center px-6 text-white">
+    <div className="portal-boot-content">
+      <img src={`${import.meta.env.BASE_URL}favicon.svg`} width="56" height="56" alt="" />
+      <p className="portal-boot-name">Bendigo Flying Club</p>
+      <p className="portal-boot-label">{message}</p>
+      <div className="portal-boot-track" aria-hidden="true"><span /></div>
+    </div>
+  </div>
+);
+
+export const PortalActionLoader = ({ message }: { message: string }) => (
+  <div className="pointer-events-none fixed inset-x-4 bottom-20 z-[80] mx-auto max-w-fit">
+    <PortalSectionLoader compact message={message} />
   </div>
 );

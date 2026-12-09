@@ -1,3 +1,4 @@
+import { ReportLoadState } from './ReportLoadState';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, BarChart3, CalendarDays, FileSpreadsheet, FileText, Loader, ShieldCheck, TrendingUp } from 'lucide-react';
@@ -178,11 +179,10 @@ const DutyTrendPreview: React.FC<{ points: DutyTrendPoint[] }> = ({ points }) =>
 };
 
 export const FatigueManagementExportTab: React.FC = () => {
-  const { users, loading, error } = useReportsData();
+  const { users, loading, error, refetch } = useReportsData('duty');
   const { settings: bookingRules } = useBookingRulesSettings();
-  const [dutyRecords, setDutyRecords] = useState<DutyRecordRow[]>([]);
-  const [dutyLoading, setDutyLoading] = useState(false);
-  const [dutyLoadError, setDutyLoadError] = useState('');
+  const [dutyResult, setDutyResult] = useState<{ key: string; records?: DutyRecordRow[]; error?: string }>();
+  const [dutyRevision, setDutyRevision] = useState(0);
   const [pdfExporting, setPdfExporting] = useState(false);
   const instructors = useMemo(() => users.filter(isInstructor), [users]);
   const [instructorId, setInstructorId] = useState('');
@@ -192,41 +192,39 @@ export const FatigueManagementExportTab: React.FC = () => {
   });
 
   const selectedInstructor = instructors.find(instructor => instructor.id === instructorId) || instructors[0];
-  const effectiveInstructorId = instructorId || selectedInstructor?.id || '';
+  const effectiveInstructorId = selectedInstructor?.id || '';
+  const validRange = Boolean(dateRange.start && dateRange.end && dateRange.start <= dateRange.end);
+  const dutyKey = effectiveInstructorId && validRange
+    ? `${effectiveInstructorId}:${dateRange.start}:${dateRange.end}:${dutyRevision}` : '';
+  const currentDuty = dutyResult?.key === dutyKey ? dutyResult : undefined;
+  const dutyLoading = Boolean(dutyKey && !currentDuty);
+  const dutyLoadError = currentDuty?.error ?? null;
 
   useEffect(() => {
-    if (!effectiveInstructorId || !dateRange.start || !dateRange.end || dateRange.start > dateRange.end) {
-      setDutyRecords([]);
-      setDutyLoadError('');
-      return;
-    }
-    let cancelled = false;
+    if (!dutyKey) return;
+    const controller = new AbortController();
     const loadDuty = async () => {
-      setDutyLoading(true);
-      setDutyLoadError('');
       try {
         const rollingStart = addDays(new Date(`${dateRange.start}T00:00:00`), -364);
-        const { data, error: dutyError } = await supabase.from('duty_periods').select('*,duty_breaks(id)').eq('instructor_id', effectiveInstructorId).gte('duty_date', formatDateInput(rollingStart)).lte('duty_date', dateRange.end).in('status', ['active', 'completed']).order('duty_date');
+        const { data, error: dutyError } = await supabase.from('duty_periods')
+          .select('id,status,actual_start,planned_start,actual_end,planned_end,flight_minutes,location,is_external,duty_breaks(id)')
+          .eq('instructor_id', effectiveInstructorId).gte('duty_date', formatDateInput(rollingStart))
+          .lte('duty_date', dateRange.end).in('status', ['active', 'completed']).order('duty_date')
+          .abortSignal(controller.signal);
         if (dutyError) throw dutyError;
-        if (!cancelled) setDutyRecords(data || []);
+        if (!controller.signal.aborted) setDutyResult({ key: dutyKey, records: data || [] });
       } catch (loadError) {
+        if (controller.signal.aborted) return;
         console.error('Failed to load duty report records', loadError);
-        if (!cancelled) {
-          setDutyRecords([]);
-          setDutyLoadError(loadError instanceof Error ? loadError.message : 'The duty records could not be loaded.');
-        }
-      } finally {
-        if (!cancelled) setDutyLoading(false);
+        setDutyResult({ key: dutyKey, error: 'The duty records could not be loaded.' });
       }
     };
     void loadDuty();
-    return () => {
-      cancelled = true;
-    };
-  }, [dateRange.end, dateRange.start, effectiveInstructorId]);
+    return () => controller.abort();
+  }, [dateRange.end, dateRange.start, dutyKey, effectiveInstructorId]);
 
   const report = useMemo(() => {
-    if (!effectiveInstructorId || !dateRange.start || !dateRange.end) {
+    if (!currentDuty?.records) {
       return { rows: [] as DutyTimeDay[], duties: [] as DutyTimePeriod[], issues: [] as string[] };
     }
 
@@ -234,7 +232,7 @@ export const FatigueManagementExportTab: React.FC = () => {
     const rangeEnd = endOfLocalDay(new Date(`${dateRange.end}T00:00:00`));
     const rollingStart = addDays(rangeStart, -364);
 
-    const instructorBookings: DutyTimePeriod[] = dutyRecords
+    const instructorBookings: DutyTimePeriod[] = currentDuty.records
       .map(record => {
         const startValue = record.actual_start || record.planned_start;
         const endValue = record.actual_end || record.planned_end;
@@ -356,14 +354,12 @@ export const FatigueManagementExportTab: React.FC = () => {
     }
 
     return { rows, duties: visibleDuties, issues: allIssues };
-  }, [bookingRules?.fatigue_max_flight_hours_per_day, bookingRules?.fatigue_min_rest_hours, dateRange.end, dateRange.start, dutyRecords, effectiveInstructorId]);
+  }, [bookingRules?.fatigue_max_flight_hours_per_day, bookingRules?.fatigue_min_rest_hours, currentDuty, dateRange.end, dateRange.start]);
 
   const summary = useMemo(() => calculateDutyTimeSummary(report.duties, report.rows), [report.duties, report.rows]);
   const trend = useMemo(() => buildDutyTrendSeries(report.rows), [report.rows]);
-  const validRange = Boolean(dateRange.start && dateRange.end && dateRange.start <= dateRange.end);
-
   const exportPdf = async () => {
-    if (!selectedInstructor || !validRange) return;
+    if (!selectedInstructor || !validRange || !currentDuty?.records) return;
     setPdfExporting(true);
     try {
       await downloadDutyTimeReportPdf({
@@ -450,22 +446,7 @@ export const FatigueManagementExportTab: React.FC = () => {
     window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
   };
 
-  if (loading || dutyLoading) {
-    return (
-      <div className="flex h-64 items-center justify-center">
-        <Loader className="mr-2 h-6 w-6 animate-spin text-blue-500" />
-        <span className="text-gray-500">Loading fatigue report data...</span>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">
-        Failed to load report data: {error}
-      </div>
-    );
-  }
+  if (loading || error) return <ReportLoadState label="the instructor directory" error={error} onRetry={refetch} />;
 
   if (!instructors.length) {
     return (
@@ -517,7 +498,7 @@ export const FatigueManagementExportTab: React.FC = () => {
             <button
               type="button"
               onClick={() => void exportPdf()}
-              disabled={!selectedInstructor || !validRange || Boolean(dutyLoadError) || pdfExporting}
+              disabled={!currentDuty?.records || pdfExporting}
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
             >
               {pdfExporting ? <Loader className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
@@ -526,7 +507,7 @@ export const FatigueManagementExportTab: React.FC = () => {
             <button
               type="button"
               onClick={exportCsv}
-              disabled={!selectedInstructor || !validRange || Boolean(dutyLoadError)}
+              disabled={!currentDuty?.records}
               className="inline-flex items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
             >
               <FileSpreadsheet className="h-4 w-4" />
@@ -542,14 +523,8 @@ export const FatigueManagementExportTab: React.FC = () => {
         </p>
       </div>
 
-      {dutyLoadError && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-          <p className="font-semibold">Duty records could not be loaded</p>
-          <p className="mt-1">{dutyLoadError}</p>
-          <p className="mt-1 text-red-700">Exports are unavailable until the report data loads successfully.</p>
-        </div>
-      )}
-
+      {(dutyLoading || dutyLoadError) && <ReportLoadState label="duty time records" error={dutyLoadError} onRetry={() => setDutyRevision(value => value + 1)} />}
+      {currentDuty?.records && <div className="space-y-5">
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
           <div className="flex items-center gap-2 text-sm font-semibold text-gray-600">
@@ -640,6 +615,7 @@ export const FatigueManagementExportTab: React.FC = () => {
           </table>
         </div>
       </div>
+      </div>}
     </div>
   );
 };

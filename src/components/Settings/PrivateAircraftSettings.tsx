@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import React, { useEffect, useState } from 'react';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { useAircraft } from '../../hooks/useAircraft';
@@ -21,7 +22,7 @@ export const PrivateAircraftSettings: React.FC<{ canEdit: boolean }> = ({ canEdi
   useEffect(() => { setEnabled(option?.privateBookingEnabled === true); }, [option?.privateBookingEnabled]);
   useEffect(() => { setDraft(rates); }, [rates]);
   const fieldClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm disabled:bg-gray-100';
-  if (loading || ratesLoading || billingLoading || providersLoading) return <p>Loading private aircraft settings…</p>;
+  if (loading || ratesLoading || billingLoading || providersLoading) return <PortalSectionLoader message="Loading private aircraft settings" compact />;
   if (error || ratesError || billingError || providersError || !option) return <p role="alert" className="text-red-700">Private aircraft settings are unavailable. Check that the database migration has been applied and reload Settings.</p>;
   const changeRate = (flightTypeId: string, updates: Partial<typeof rates[number]>) => setDraft(current => {
     const existing = current.find(rate => rate.flightTypeId === flightTypeId);

@@ -1,4 +1,5 @@
 import { clubDate } from './aircraftLevies.ts';
+import { normaliseSafetyOccurrenceTimestamp } from './safetyReportDateTime.ts';
 
 export interface ReportDateRange {
   start: string;
@@ -28,4 +29,15 @@ export function isInReportDateRange(startTime: string, { start, end }: ReportDat
   if (!start && !end) return true;
   const day = clubDate(startTime);
   return Boolean(day && (!start || day >= start) && (!end || day <= end));
+}
+
+export function reportDateBounds({ start, end }: ReportDateRange) {
+  if (start && end && start > end) throw new RangeError('The end date must be on or after the start date.');
+  const midnight = (day: string) => normaliseSafetyOccurrenceTimestamp(`${day}T00:00`, 'Australia/Sydney');
+  const nextDay = end ? new Date(`${end}T00:00:00.000Z`) : undefined;
+  if (nextDay) nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+  return {
+    start: start ? midnight(start) : undefined,
+    end: nextDay ? midnight(nextDay.toISOString().slice(0, 10)) : undefined,
+  };
 }

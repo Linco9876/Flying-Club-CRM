@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ReportAircraft, ReportBooking, ReportFlightLog } from '../hooks/useReportsData';
 import { calculateAircraftStatistics } from './aircraftStatistics.ts';
-import { isInReportDateRange, reportDateRanges } from './reportDateRanges.ts';
+import { isInReportDateRange, reportDateBounds, reportDateRanges } from './reportDateRanges.ts';
 import { PRIVATE_AIRCRAFT_ID } from './privateAircraft.ts';
 
 test('quick ranges use Bendigo calendar dates and Australian financial years', () => {
@@ -24,6 +24,18 @@ test('report filters include the whole first and last Bendigo days', () => {
   assert.equal(isInReportDateRange('2026-11-30T13:00:00Z', range), true);
   assert.equal(isInReportDateRange('2026-12-31T12:59:59.999Z', range), true);
   assert.equal(isInReportDateRange('2026-12-31T13:00:00Z', range), false);
+});
+
+test('report requests use inclusive Bendigo dates across daylight saving and allow open ranges', () => {
+  assert.deepEqual(reportDateBounds({ start: '2026-10-04', end: '2026-10-04' }), {
+    start: '2026-10-03T14:00:00.000Z',
+    end: '2026-10-04T13:00:00.000Z',
+  });
+  assert.deepEqual(reportDateBounds({ start: '', end: '2026-12-31' }), {
+    start: undefined,
+    end: '2026-12-31T13:00:00.000Z',
+  });
+  assert.throws(() => reportDateBounds({ start: '2026-12-31', end: '2026-12-01' }), /end date/);
 });
 
 test('one private aircraft row combines matching flights and bookings across registrations', () => {

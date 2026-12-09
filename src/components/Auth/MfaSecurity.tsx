@@ -3,6 +3,7 @@ import { Check, Copy, Loader2, LockKeyhole, Maximize2, ShieldCheck, X } from 'lu
 import toast from 'react-hot-toast';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
+import { PortalBootScreen } from '../Layout/PortalSectionLoader';
 
 type TotpEnrollment = {
   id: string;
@@ -317,16 +318,14 @@ export const MfaGate: React.FC<{ children: React.ReactNode }> = ({ children }) =
       setState('ready');
       return;
     }
-    const [assurance, factors] = await Promise.all([
-      supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
-      supabase.auth.mfa.listFactors(),
-    ]);
+    const assurance = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
     if (assurance.error) throw assurance.error;
-    if (factors.error) throw factors.error;
     if (assurance.data.currentLevel === 'aal2') {
       setState('ready');
       return;
     }
+    const factors = await supabase.auth.mfa.listFactors();
+    if (factors.error) throw factors.error;
     const verified = factors.data.totp.find((factor) => factor.status === 'verified');
     if (verified) {
       setFactorId(verified.id);
@@ -343,9 +342,9 @@ export const MfaGate: React.FC<{ children: React.ReactNode }> = ({ children }) =
     });
   }, [assess, requiresMfa]);
 
-  if (state === 'ready') return <>{children}</>;
+  if (!requiresMfa || state === 'ready') return <>{children}</>;
   if (state === 'checking') {
-    return <div className="grid min-h-screen place-items-center bg-slate-950 text-white"><Loader2 className="h-8 w-8 animate-spin" aria-label="Checking account security" /></div>;
+    return <PortalBootScreen message="Checking account security" />;
   }
 
   const submitChallenge = async () => {

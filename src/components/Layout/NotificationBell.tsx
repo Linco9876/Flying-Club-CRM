@@ -20,7 +20,7 @@ export const NotificationBell: React.FC = () => {
     clearAllNotifications,
     deleteNotification,
   } = useNotifications();
-  const { approveBooking, rejectBooking } = useBookings(false);
+  const { approveBooking, rejectBooking } = useBookings(false, { loadFinancialProviders: false });
   const { user } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
   const [processingId, setProcessingId] = useState<string | null>(null);

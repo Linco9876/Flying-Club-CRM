@@ -5,7 +5,6 @@ import {
   CalendarDays,
   CheckCircle,
   Clock,
-  Loader,
   Plane,
   TrendingUp,
   UserCheck,
@@ -13,6 +12,7 @@ import {
 } from 'lucide-react';
 import { addDays, differenceInMinutes, endOfDay, format, isWithinInterval, startOfDay } from 'date-fns';
 import { useReportsData } from '../../hooks/useReportsData';
+import { ReportLoadState } from './ReportLoadState';
 import { StudentFileLink } from '../Students/StudentFileLink';
 
 const CAPACITY_HOURS_PER_DAY = 8;
@@ -56,7 +56,7 @@ const ProgressBar: React.FC<{ value: number; tone?: string }> = ({ value, tone =
 );
 
 export const ReportsOverviewTab: React.FC = () => {
-  const { flightLogs, bookings, users, aircraft, loading, error } = useReportsData();
+  const { flightLogs, bookings, users, aircraft, pendingBookings, unloggedPastBookings, loading, error, refetch } = useReportsData('overview');
 
   const data = useMemo(() => {
     const now = new Date();
@@ -136,11 +136,6 @@ export const ReportsOverviewTab: React.FC = () => {
       .sort((a, b) => b.bookedHours - a.bookedHours);
 
     const aircraftNeedingAttention = nonServiceableAircraft.slice(0, 4);
-    const pendingBookings = bookings.filter(booking => booking.status === 'pending_approval').length;
-    const unloggedPastBookings = bookings.filter(booking =>
-      booking.booking_kind !== 'ground' && booking.status !== 'cancelled' && !booking.flight_logged && new Date(booking.end_time) < now
-    ).length;
-
     return {
       pilots,
       instructors,
@@ -163,24 +158,9 @@ export const ReportsOverviewTab: React.FC = () => {
       pendingBookings,
       unloggedPastBookings,
     };
-  }, [aircraft, bookings, flightLogs, users]);
+  }, [aircraft, bookings, flightLogs, pendingBookings, unloggedPastBookings, users]);
 
-  if (loading) {
-    return (
-      <div className="flex h-64 items-center justify-center rounded-2xl border border-gray-200 bg-white">
-        <Loader className="mr-2 h-6 w-6 animate-spin text-blue-600" />
-        <span className="text-sm text-gray-500">Loading reports overview...</span>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-        Failed to load report data: {error}
-      </div>
-    );
-  }
+  if (loading || error) return <ReportLoadState label="the operational overview" error={error} onRetry={refetch} />;
 
   return (
     <div className="space-y-5">

@@ -3,6 +3,7 @@ import { calendarDayWindow, clipCalendarPeriod, getCalendarGridPosition } from '
 import { MobileCalendarDateStrip, MobileCalendarNavigation } from './MobileCalendarNavigation';
 import { offsetDateInputValue, toLocalDateTimeInputValue } from '../../utils/logDateTime';
 import { AircraftCalendarMenu } from './AircraftCalendarMenu';
+import { PortalActionLoader, PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { AircraftDowntimeDialog, type AircraftDowntimeSelection } from './AircraftDowntimeDialog';
 import { CalendarTimeSlotDialog } from './CalendarTimeSlotDialog';
 import { KioskBookingSummary } from './KioskBookingSummary';
@@ -125,12 +126,6 @@ import type { RecurringBookingEditScope } from '../../utils/recurringBookingEdit
 
 const FlightLogModal = lazy(() => import('../Bookings/FlightLogModal').then(module => ({ default: module.FlightLogModal })));
 const GroundSessionLogModal = lazy(() => import('../Bookings/GroundSessionLogModal').then(module => ({ default: module.GroundSessionLogModal })));
-
-const LogFormLoading = () => (
-  <p role="status" className="fixed inset-x-4 bottom-16 z-[80] mx-auto w-fit rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-900 shadow-lg dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
-    Loading log form…
-  </p>
-);
 
 interface CalendarProps {
   bookings: Booking[];
@@ -429,8 +424,8 @@ export const Calendar: React.FC<CalendarProps> = ({
   const { aircraft, loading: aircraftLoading, refetch: refetchAircraft } = useAircraft({ participateInPageLoad: false, includePrivateOption: true, includeRates: false });
   const { users, loading: usersLoading } = useUsers();
   const [publicInstructorDirectory, setPublicInstructorDirectory] = useState<Array<{ id: string; name: string; email: string }>>([]);
-  const { deleteFlightLog, getFlightLogDeleteImpact, findFlightLogForBooking } = useFlightLogs(undefined, { participateInPageLoad: false, loadList: false });
-  const { deleteGroundSessionLog } = useGroundSessionLogs(undefined, { loadList: false });
+  const { deleteFlightLog, getFlightLogDeleteImpact, findFlightLogForBooking } = useFlightLogs(undefined, { participateInPageLoad: false, loadList: false, loadFinancialProviders: false });
+  const { deleteGroundSessionLog } = useGroundSessionLogs(undefined, { loadList: false, loadFinancialProviders: false });
   const bookingInstructorDirectory = useMemo(() => {
     const merged = new Map<string, { id: string; name: string; email: string }>();
     bookings.forEach((booking) => {
@@ -602,6 +597,10 @@ export const Calendar: React.FC<CalendarProps> = ({
     organisationSettingsLoading ||
     organisationLocationsLoading ||
     (!hasAvailabilityData && availabilityLoading);
+  const calendarLoaded = useRef(false);
+  useEffect(() => {
+    if (!initialCalendarLoading) calendarLoaded.current = true;
+  }, [initialCalendarLoading]);
   usePageLoadState(
     initialCalendarLoading,
     isKioskMode ? 'Loading kiosk calendar' : 'Loading calendar',
@@ -6358,7 +6357,9 @@ export const Calendar: React.FC<CalendarProps> = ({
         </p>
       )}
 
-      <div className={isKioskMode ? 'kiosk-calendar-content' : undefined}>
+      {initialCalendarLoading && !calendarLoaded.current ? (
+        <PortalSectionLoader message={isKioskMode ? 'Loading kiosk calendar' : 'Loading the calendar'} />
+      ) : <div className={isKioskMode ? 'kiosk-calendar-content' : undefined}>
         {viewMode === 'day' && renderDayView()}
         {viewMode === 'week' && renderWeekView()}
         {viewMode === 'list' && renderListView()}
@@ -6396,7 +6397,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           renderBookingSummary={isKioskMode ? renderKioskBookingSummary : undefined}
         />
         )}
-      </div>
+      </div>}
 
       {renderCalendarColourLegend()}
 
@@ -6700,7 +6701,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       )}
 
       {showFlightLogModal && flightLogBooking && (
-        <Suspense fallback={<LogFormLoading />}>
+        <Suspense fallback={<PortalActionLoader message="Opening the flight log form" />}>
           <FlightLogModal
             isKioskMode={isKioskMode}
             booking={{
@@ -6727,7 +6728,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       )}
 
       {showGroundSessionLogModal && flightLogBooking && (
-        <Suspense fallback={<LogFormLoading />}>
+        <Suspense fallback={<PortalActionLoader message="Opening the ground session log form" />}>
           <GroundSessionLogModal
             isKioskMode={isKioskMode}
             booking={flightLogBooking}

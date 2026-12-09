@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState, useEffect } from 'react';
 import { Calendar, Clock, MapPin, Plus, Trash2, AlertCircle, Save, ShieldCheck } from 'lucide-react';
@@ -379,13 +380,7 @@ export const RosterAvailabilitySettings: React.FC<RosterAvailabilitySettingsProp
     }
   };
 
-  if (loading || usersLoading || locationsLoading || supervisorsLoading) {
-    return (
-      <div className="p-6 flex items-center justify-center">
-        <div className="text-gray-500">Loading...</div>
-      </div>
-    );
-  }
+  if (loading || usersLoading || locationsLoading || supervisorsLoading) return <PortalSectionLoader message="Loading the instructor roster" compact />;
   const loadError = usersError || locationsError || availabilityError || supervisorsError;
   if (loadError) {
     return (

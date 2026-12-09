@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { readEmergencyContact } from '../../utils/memberProfileReadFields';
 import { ProfileBillingCard } from './ProfileBillingCard';
 import { useCredentialReminders } from '../../hooks/useCredentialReminders';
@@ -22,7 +23,6 @@ import {
   CreditCard,
   GraduationCap,
   Contact,
-  Loader2,
   Mail,
   MapPin,
   Pencil,
@@ -169,18 +169,21 @@ export const ProfileDashboard: React.FC = () => {
         ? 'student'
         : user?.role;
 
-  const { stats, loading } = useDashboardStats(user?.id, operationalRole, 'user', { includeCredit: false });
+  const { stats, loading: scheduleLoading, error: scheduleError, refetch: retrySchedule } = useDashboardStats(
+    user?.id, operationalRole, 'user', { includeCredit: false, scheduleOnly: true },
+  );
   const { settings: portalSettings } = usePortalUxSettings();
   const { preferences: userPreferences, loading: preferencesLoading } = useUserPreferences(user?.id || '');
   const credentialReminders = useCredentialReminders(user?.id);
-  const { trainingRecords, loading: trainingRecordsLoading } = useTrainingRecords(user?.id);
-  const { flightLogs, loading: flyingLoading, error: flyingError, refetch: refreshFlying } = useFlightLogs(user?.id, { participateInPageLoad: false });
+  const { trainingRecords, loading: trainingRecordsLoading } = useTrainingRecords(isStudentOnly ? user?.id : undefined, { requireStudentId: true });
+  const { flightLogs, loading: flyingLoading, error: flyingError, refetch: refreshFlying } = useFlightLogs(user?.id, { participateInPageLoad: false, loadFinancialProviders: false });
   const { entries: externalFlights, loading: externalFlyingLoading, error: externalFlyingError, refresh: refreshExternalFlying } = useExternalLogbook(user?.id);
   const flyingSummary = useMemo(() => summariseLoggedFlying(flightLogs, externalFlights, user?.id || ''), [flightLogs, externalFlights, user?.id]);
 
-  const { modules: trainingCourses, loading: trainingCoursesLoading } = useTrainingModules();
   const { settings: trainingSettings, loading: trainingSettingsLoading } = useTrainingSettings();
   const { enrolments: courseEnrolments, loading: courseEnrolmentsLoading } = useStudentCourseEnrolments(user?.id);
+  const needsCourses = isStudentOnly || courseEnrolments.some(enrolment => enrolment.status === 'active');
+  const { modules: trainingCourses, loading: trainingCoursesLoading } = useTrainingModules(needsCourses);
   const { summary: membership, loading: membershipLoading } = useOwnMembershipSummary(user?.id);
   const [studentDetails, setStudentDetails] = useState<ProfileStudentDetails | null>(null);
   const [studentDetailsLoading, setStudentDetailsLoading] = useState(true);
@@ -354,11 +357,10 @@ export const ProfileDashboard: React.FC = () => {
     };
   }, [isInstructor, user?.emergencyContact, user?.emergencyContactUpdatedAt, user?.id]);
 
-  const pageLoading = loading ||
-    credentialReminders.loading ||
+  const pageLoading = credentialReminders.loading ||
     preferencesLoading ||
-    trainingRecordsLoading ||
-    trainingCoursesLoading ||
+    (isStudentOnly && trainingRecordsLoading) ||
+    (needsCourses && trainingCoursesLoading) ||
     trainingSettingsLoading ||
     courseEnrolmentsLoading ||
     studentDetailsLoading ||
@@ -743,13 +745,7 @@ export const ProfileDashboard: React.FC = () => {
     };
   }, [isStaffUser, stats.nextBooking]);
 
-  if (pageLoading) {
-    return (
-      <div className="flex h-64 items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
+  if (pageLoading) return <PortalSectionLoader message="Loading your profile" detail="Checking membership and flying readiness." />;
 
   const readinessStyle = levelStyles[overallReadiness.level];
   const roleLabel = isInstructor
@@ -945,7 +941,13 @@ export const ProfileDashboard: React.FC = () => {
                   Calendar
                 </button>
               </div>
-              {stats.nextBooking ? (
+              {scheduleLoading ? (
+                <div className="p-5"><PortalSectionLoader message="Loading your bookings" compact /></div>
+              ) : scheduleError ? (
+                <p className="p-5 text-sm text-amber-800 dark:text-amber-200" role="alert">
+                  {scheduleError} <button type="button" className="font-semibold underline" onClick={() => void retrySchedule()}>Try again</button>
+                </p>
+              ) : stats.nextBooking ? (
                 <div>
                   <div className="grid gap-5 p-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                     <div>

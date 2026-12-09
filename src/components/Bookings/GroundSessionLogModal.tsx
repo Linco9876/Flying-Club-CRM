@@ -68,7 +68,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
     loading: descriptionLoading,
     error: descriptionError,
   } = useGroundSessionDescriptions();
-  const { logs, loading: logsLoading, createGroundSessionLog, updateGroundSessionLog } = useGroundSessionLogs(booking.id);
+  const { logs, loading: logsLoading, createGroundSessionLog, updateGroundSessionLog } = useGroundSessionLogs(booking.id, { loadList: mode === 'edit' });
   const { users } = useUsers(!isKioskMode);
   const {
     capabilities: financialProviders,

@@ -1,7 +1,8 @@
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState, useMemo } from 'react';
-import { Download, Search, ChevronUp, ChevronDown, ChevronsUpDown, Loader } from 'lucide-react';
+import { Download, Search, ChevronUp, ChevronDown, ChevronsUpDown } from 'lucide-react';
 import { useReportsData } from '../../hooks/useReportsData';
+import { ReportLoadState } from './ReportLoadState';
 import { reportDateRanges, isInReportDateRange } from '../../utils/reportDateRanges';
 import { ReportDateInputs, ReportQuickDates } from './ReportDateFilters';
 
@@ -21,10 +22,9 @@ interface PilotStats {
 type SortField = keyof Omit<PilotStats, 'id' | 'email'>;
 
 export const PilotStatisticsTab: React.FC = () => {
-  const { flightLogs, bookings, users, aircraft, loading, error } = useReportsData();
-
   const [searchTerm, setSearchTerm] = useState('');
   const [dateRange, setDateRange] = useState(() => reportDateRanges()[0]);
+  const { flightLogs, bookings, users, aircraft, loading, error, refetch } = useReportsData('statistics', dateRange);
   const [aircraftFilter, setAircraftFilter] = useState('');
   const [instructorFilter, setInstructorFilter] = useState('');
   const [sortField, setSortField] = useState<SortField>('name');
@@ -140,23 +140,6 @@ export const PilotStatisticsTab: React.FC = () => {
     </th>
   );
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader className="h-6 w-6 animate-spin text-blue-500 mr-2" />
-        <span className="text-gray-500">Loading pilot statistics...</span>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-red-700">
-        Failed to load data: {error}
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-5">
       {/* Filters */}
@@ -210,11 +193,11 @@ export const PilotStatisticsTab: React.FC = () => {
 
         <div className="flex justify-between items-center mt-4 pt-4 border-t border-gray-100">
           <p className="text-sm text-gray-500">
-            Showing <span className="font-semibold text-gray-800">{sorted.length}</span> pilots
+            {loading || error ? null : <>Showing <span className="font-semibold text-gray-800">{sorted.length}</span> pilots</>}
           </p>
           <button
-            onClick={exportCsv}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 text-white text-sm rounded-lg hover:bg-emerald-700 transition-colors"
+            onClick={exportCsv} disabled={loading || Boolean(error)}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 text-white text-sm rounded-lg hover:bg-emerald-700 transition-colors disabled:opacity-50"
           >
             <Download className="h-3.5 w-3.5" />
             Export CSV
@@ -222,6 +205,7 @@ export const PilotStatisticsTab: React.FC = () => {
         </div>
       </div>
 
+      {loading || error ? <ReportLoadState label="pilot statistics" error={error} onRetry={refetch} /> : <>
       {/* Summary cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         {[
@@ -319,6 +303,7 @@ export const PilotStatisticsTab: React.FC = () => {
           </div>
         )}
       </div>
+      </>}
     </div>
   );
 };

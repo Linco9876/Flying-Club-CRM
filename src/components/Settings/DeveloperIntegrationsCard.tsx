@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import React from 'react';
 import { Check, Clipboard, Code2, KeyRound, Loader2, Radio, Webhook } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -108,9 +109,7 @@ export const DeveloperIntegrationsCard: React.FC<{ canEdit: boolean }> = ({ canE
   const toggle = (value: string, values: string[], update: React.Dispatch<React.SetStateAction<string[]>>) =>
     update(values.includes(value) ? values.filter((item) => item !== value) : [...values, value]);
 
-  if (loading) {
-    return <section className="rounded-xl border border-gray-200 bg-white p-5 text-sm text-gray-600"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Loading developer integrations...</section>;
-  }
+  if (loading) return <PortalSectionLoader message="Loading developer integrations" compact />;
   if (loadError) {
     return <SettingsLoadError section="Developer integrations" error={loadError} onRetry={load} />;
   }

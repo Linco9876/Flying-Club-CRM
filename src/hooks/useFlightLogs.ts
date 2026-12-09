@@ -180,18 +180,24 @@ const getSupabaseFunctionErrorMessage = async (error: unknown, fallback: string)
 interface UseFlightLogsOptions {
   participateInPageLoad?: boolean;
   loadList?: boolean;
+  loadFinancialProviders?: boolean;
 }
+const emptyFlightLogs: FlightLog[] = [];
 
 export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
   const { user: currentUser } = useAuth();
-  const { capabilities: financialProviders } = useFinancialProviders();
+  const { capabilities: financialProviders } = useFinancialProviders(options?.loadFinancialProviders ?? true);
   const financialCaptureEnabled = shouldCaptureFlightFinancialDetails(financialProviders);
   const loadList = options?.loadList ?? true;
   const participateInPageLoad = options?.participateInPageLoad ?? true;
   const [flightLogs, setFlightLogs] = useState<FlightLog[]>([]);
   const [loading, setLoading] = useState(loadList);
+  const [loadedScope, setLoadedScope] = useState<string>();
+  const scope = userId ?? '';
+  const scopeReady = loadList && loadedScope === scope;
+  const listLoading = loadList && (loading || !scopeReady);
   usePageLoadState(
-    participateInPageLoad && loading,
+    participateInPageLoad && listLoading,
     'Loading flight logs',
     'Preparing flight history, billing status and aircraft log entries...'
   );
@@ -200,6 +206,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
   const fetchVersion = useRef(0);
   const fetchFlightLogs = async () => {
     if (!loadList) {
+      setLoadedScope(undefined);
       setLoading(false);
       return;
     }
@@ -234,7 +241,10 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
       setError(err instanceof Error ? err.message : 'Failed to fetch flight logs');
       console.error('Error fetching flight logs:', err);
     } finally {
-      if (version === fetchVersion.current) setLoading(false);
+      if (version === fetchVersion.current) {
+        setLoadedScope(scope);
+        setLoading(false);
+      }
     }
   };
 
@@ -956,9 +966,9 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
   };
 
   return {
-    flightLogs,
-    loading,
-    error,
+    flightLogs: scopeReady ? flightLogs : emptyFlightLogs,
+    loading: listLoading,
+    error: scopeReady ? error : null,
     createFlightLog,
     updateFlightLog,
     deleteFlightLog,

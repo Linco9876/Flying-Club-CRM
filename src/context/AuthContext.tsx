@@ -299,11 +299,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = async (email: string, password: string): Promise<{ success: boolean; error?: string }> => {
     passwordLoginInProgress.current = true;
-    setIsLoading(true);
     try {
       const offlineMessage = loginConnectionMessage();
       if (offlineMessage) {
-        setIsLoading(false);
         return { success: false, error: offlineMessage };
       }
 
@@ -314,7 +312,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (error) {
         console.error('Login error:', error.message);
-        setIsLoading(false);
         const connectionMessage = loginConnectionMessage(error);
         if (connectionMessage) {
           return { success: false, error: connectionMessage };
@@ -328,12 +325,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           if (userData) {
             setUser(mapUserData(userData));
-            setIsLoading(false);
             return { success: true };
           } else {
             console.error('User profile not found for authenticated user:', data.user.id, data.user.email);
             await supabase.auth.signOut();
-            setIsLoading(false);
             return {
               success: false,
               error: `Password accepted, but no CRM profile was found for ${data.user.email || email.trim()}. Ask an admin to check this user's profile/role record.`
@@ -342,7 +337,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } catch (error) {
           console.error('Error fetching user profile:', error);
           await supabase.auth.signOut();
-          setIsLoading(false);
           const connectionMessage = loginConnectionMessage(error);
           if (connectionMessage) {
             return {
@@ -357,11 +351,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
-      setIsLoading(false);
       return { success: false, error: 'Login did not return a user session. Please try again.' };
     } catch (error) {
       console.error('Login error:', error);
-      setIsLoading(false);
       const connectionMessage = loginConnectionMessage(error);
       return { success: false, error: connectionMessage || 'An error occurred during login. Please try again.' };
     } finally {

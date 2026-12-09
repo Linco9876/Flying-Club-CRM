@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { validDateTimeRange } from '../../utils/logDateTime';
 import { flightLogPerson } from '../../utils/flightLogPerson';
 import { toLogbookDateKey } from '../../utils/logbookEntries';
@@ -121,7 +122,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
 }) {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { deleteFlightLog, getFlightLogDeleteImpact } = useFlightLogs(undefined, { loadList: false });
+  const { deleteFlightLog, getFlightLogDeleteImpact } = useFlightLogs(undefined, { loadList: false, loadFinancialProviders: false });
   const isQuickView = Boolean(quickView);
   const canViewAllPayments = can(user, 'view-billing');
   const ownBillingId = can(user, 'view-billing', 'own') ? user?.id : undefined;
@@ -909,13 +910,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
     );
   }
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-gray-500">Loading flight logs...</div>
-      </div>
-    );
-  }
+  if (loading) return <PortalSectionLoader message="Loading aircraft flight logs" />;
 
   if (error) {
     return (

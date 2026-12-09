@@ -305,8 +305,7 @@ export const SettingsDashboard: React.FC = () => {
 
   usePageLoadState(
     isLoading,
-    'Loading settings',
-    'Saving or preparing the selected settings section...'
+    'Saving settings'
   );
 
   const canEdit = useCallback(
@@ -402,7 +401,7 @@ export const SettingsDashboard: React.FC = () => {
             </div>
           )}
           <div ref={settingsContent} className="min-w-0 flex-1" style={{ paddingBottom: showSaveBar ? saveBarHeight + 16 : 0 }}>
-            <Suspense fallback={<PortalSectionLoader message="Loading settings section" detail="Preparing this settings panel..." />}>
+            <Suspense fallback={<PortalSectionLoader message={`Opening ${activeSectionDefinition?.label ?? "settings"}`} compact />}>
               <fieldset disabled={isLoading} className="m-0 min-w-0 border-0 p-0">
               <ActiveComponent
                 key={`${activeSection}:${location.search}:${location.hash}`}

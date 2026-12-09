@@ -157,7 +157,7 @@ const PersonLinkList: React.FC<{ people: LogbookPerson[] }> = ({ people }) => (
 );
 
 export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInstructor }) => {
-  const { flightLogs, loading, error: flightLogError, refetch } = useFlightLogs(userId);
+  const { flightLogs, loading, error: flightLogError, refetch } = useFlightLogs(userId, { loadFinancialProviders: false });
   const { settings: organisationSettings } = useOrganisationSettings();
   const logbookTimeZone = organisationSettings?.timezone || DEFAULT_LOGBOOK_TIME_ZONE;
   const {
@@ -468,11 +468,12 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
 
   if (loading || externalLogbookLoading) {
     return (
-      <div className="pilot-logbook w-full space-y-4">
-        <div className="grid animate-pulse grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="pilot-logbook w-full space-y-4" role="status">
+        <span className="sr-only">Loading your logbook</span>
+        <div aria-hidden="true" className="grid grid-cols-2 gap-3 motion-safe:animate-pulse lg:grid-cols-4">
           {[1, 2, 3, 4].map(item => <div key={item} className="logbook-skeleton h-24 rounded-xl bg-gray-200" />)}
         </div>
-        <div className="logbook-skeleton h-72 rounded-xl bg-gray-200" />
+        <div aria-hidden="true" className="logbook-skeleton h-72 rounded-xl bg-gray-200" />
       </div>
     );
   }

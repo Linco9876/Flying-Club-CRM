@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState, useEffect } from 'react';
 import { Calendar, RotateCcw } from 'lucide-react';
@@ -87,13 +88,7 @@ export const CalendarSettings: React.FC<CalendarSettingsProps> = ({ canEdit, onF
     onFormChange();
   };
 
-  if (loading) {
-    return (
-      <div className="p-6 flex items-center justify-center">
-        <div className="text-gray-500">Loading settings...</div>
-      </div>
-    );
-  }
+  if (loading) return <PortalSectionLoader message="Loading calendar settings" compact />;
   if (error) return <SettingsLoadError section="Calendar" error={error} onRetry={refetch} />;
 
   return (

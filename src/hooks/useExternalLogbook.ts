@@ -69,18 +69,28 @@ const entryPayload = (userId: string, input: ExternalLogbookEntryInput) => ({
   notes: input.notes?.trim() || '',
 });
 
-export const useExternalLogbook = (ownerId?: string) => {
+const emptyBaselines: LogbookBaseline[] = [];
+const emptyEntries: ExternalLogbookEntry[] = [];
+
+export const useExternalLogbook = (ownerId?: string, enabled = true) => {
   const { user } = useAuth();
   const [baselines, setBaselines] = useState<LogbookBaseline[]>([]);
   const [entries, setEntries] = useState<ExternalLogbookEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
+  const [loadedScope, setLoadedScope] = useState<string>();
+  const scope = ownerId ?? '';
+  const scopeReady = enabled && loadedScope === scope;
   const canEdit = Boolean(ownerId && user?.id === ownerId);
 
   const refresh = useCallback(() => setRefreshToken(value => value + 1), []);
 
   useEffect(() => {
+    if (!enabled) {
+      setLoadedScope(undefined);
+      return;
+    }
     let cancelled = false;
 
     const load = async () => {
@@ -109,10 +119,15 @@ export const useExternalLogbook = (ownerId?: string) => {
         }
       } catch (loadError) {
         if (!cancelled) {
+          setBaselines([]);
+          setEntries([]);
           setError(loadError instanceof Error ? loadError.message : 'Could not load external logbook information');
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoadedScope(scope);
+          setLoading(false);
+        }
       }
     };
 
@@ -120,7 +135,7 @@ export const useExternalLogbook = (ownerId?: string) => {
     return () => {
       cancelled = true;
     };
-  }, [ownerId, refreshToken]);
+  }, [enabled, ownerId, refreshToken, scope]);
 
   const assertOwner = useCallback(() => {
     if (!ownerId || !user?.id || ownerId !== user.id) {
@@ -186,12 +201,12 @@ export const useExternalLogbook = (ownerId?: string) => {
   }, [assertOwner]);
 
   return {
-    baseline: ownerId ? baselines.find(item => item.user_id === ownerId) || null : null,
-    baselines,
-    entries,
+    baseline: scopeReady && ownerId ? baselines.find(item => item.user_id === ownerId) || null : null,
+    baselines: scopeReady ? baselines : emptyBaselines,
+    entries: scopeReady ? entries : emptyEntries,
     canEdit,
-    loading,
-    error,
+    loading: enabled && (loading || !scopeReady),
+    error: scopeReady ? error : null,
     refresh,
     saveBaseline,
     deleteBaseline,

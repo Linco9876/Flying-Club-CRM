@@ -1,7 +1,8 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { isPrivateAircraft } from '../../utils/privateAircraft';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useEffect, useMemo, useState } from 'react';
-import { ClipboardList, Info, Loader2, RotateCcw } from 'lucide-react';
+import { ClipboardList, Info, RotateCcw } from 'lucide-react';
 import { FlightLogFieldSetting, useFlightLogSettings } from '../../hooks/useFlightLogSettings';
 import toast from 'react-hot-toast';
 import { SettingsLoadError } from './SettingsLoadError';
@@ -294,13 +295,7 @@ const FlightLogSettings: React.FC<FlightLogSettingsProps> = ({ canEdit, onFormCh
     return groups;
   }, {} as Record<FieldMeta['group'], FieldMeta[]>);
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
+  if (loading) return <PortalSectionLoader message="Loading flight log settings" compact />;
   if (error) return <SettingsLoadError section="Flight Log Form" error={error} onRetry={refetch} />;
 
   return (

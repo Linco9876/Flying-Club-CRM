@@ -68,16 +68,18 @@ type BookingUpdate = Partial<Omit<Booking, 'id' | 'flightLog'>>;
 export const useBookings = (enabled = true, {
   includeCalendarNames = false,
   listenForTableChanges = true,
-}: { includeCalendarNames?: boolean; listenForTableChanges?: boolean } = {}) => {
-  const { capabilities: financialProviders } = useFinancialProviders();
+  loadActionSettings = true,
+  loadFinancialProviders = true,
+}: { includeCalendarNames?: boolean; listenForTableChanges?: boolean; loadActionSettings?: boolean; loadFinancialProviders?: boolean } = {}) => {
+  const { capabilities: financialProviders } = useFinancialProviders(loadFinancialProviders);
   const financialCaptureEnabled = shouldCaptureFinancialDetails(financialProviders);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { user } = useAuth();
-  const { settings: portalSettings } = usePortalUxSettings();
-  const { settings: bookingRules } = useBookingRulesSettings();
-  const { settings: calendarSettings } = useCalendarSettings();
+  const { settings: portalSettings } = usePortalUxSettings(loadActionSettings);
+  const { settings: bookingRules } = useBookingRulesSettings(loadActionSettings);
+  const { settings: calendarSettings } = useCalendarSettings(loadActionSettings);
   const bookingFetchSequenceRef = useRef(0);
   const missingOptionalBookingColumnsRef = useRef<Set<string>>(new Set());
 

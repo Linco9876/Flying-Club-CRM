@@ -24,7 +24,7 @@ export const FlightLogForm: React.FC<FlightLogFormProps> = ({
   booking
 }) => {
   const { user } = useAuth();
-  const { checkTachOverlap } = useFlightLogs();
+  const { checkTachOverlap } = useFlightLogs(undefined, { loadList: false, loadFinancialProviders: false });
   const bookingStartTimestamp = booking.startTime instanceof Date
     ? booking.startTime.getTime()
     : Date.parse(String(booking.startTime));

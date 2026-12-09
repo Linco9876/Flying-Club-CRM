@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -13,7 +14,6 @@ import {
   Save,
   Search,
   Settings,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -238,17 +238,7 @@ export const LearningCentreDashboard: React.FC = () => {
     await completeLearningStep(step.id);
   };
 
-  if (loading) {
-    return (
-      <div className="p-6">
-        <div className="rounded-2xl border border-blue-100 bg-white p-8 text-center shadow-sm">
-          <Sparkles className="mx-auto h-10 w-10 animate-pulse text-blue-600" />
-          <p className="mt-3 font-semibold text-gray-900">Loading Learning Centre</p>
-          <p className="mt-1 text-sm text-gray-500">Preparing programs, steps and progress...</p>
-        </div>
-      </div>
-    );
-  }
+  if (loading) return <PortalSectionLoader message="Loading the Learning Centre" />;
 
   return (
     <div className="space-y-6 p-3 sm:p-6">

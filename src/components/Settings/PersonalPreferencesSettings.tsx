@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { readEmergencyContact, readMemberBirthdate } from '../../utils/memberProfileReadFields';
 import { ProfileInfoSections } from './ProfileInfoSections';
 import { endorsementDisplayName } from '../../utils/pilotStatus';
@@ -1160,9 +1161,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
     return <div className="p-6"><p className="text-gray-500">Sign in to manage your account settings.</p></div>;
   }
 
-  if (loading || profileLoading || aircraftLoading || trainingLoading) {
-    return <div className="p-6 flex items-center justify-center"><div className="text-gray-500">Loading account settings...</div></div>;
-  }
+  if (loading || profileLoading || aircraftLoading || trainingLoading) return <PortalSectionLoader message="Loading your account settings" compact />;
 
   const loadError = error || profileError || aircraftError || trainingError;
   if (loadError) {

@@ -1,5 +1,6 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import React, { useEffect, useState } from 'react';
-import { Shield, Users, Plus, Trash2, Loader2 } from 'lucide-react';
+import { Shield, Users, Plus, Trash2 } from 'lucide-react';
 import { SafetyReportCategory, useSafetySettings } from '../../hooks/useSafetySettings';
 import { useTrainingSettings } from '../../hooks/useTrainingSettings';
 import { useLatestEffect } from '../../hooks/useLatestEffect';
@@ -98,13 +99,7 @@ export const SafetyComplianceSettings: React.FC<SafetyComplianceSettingsProps> =
     };
   }, [categories, categoryDrafts, formData, replaceCategories, settings]);
 
-  if (loading) {
-    return (
-      <div className="p-6 flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
+  if (loading) return <PortalSectionLoader message="Loading safety settings" compact />;
   if (error || trainingError) {
     return (
       <SettingsLoadError

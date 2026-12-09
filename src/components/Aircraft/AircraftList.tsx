@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { isPrivateAircraft } from '../../utils/privateAircraft';
 import React, { useRef, useEffect } from 'react';
 import { useState } from 'react';
@@ -5,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { AircraftForm } from './AircraftForm';
 import { DefectReportForm } from '../Maintenance/DefectReportForm';
 import { Aircraft, Defect } from '../../types';
-import { Plane, Wrench, AlertTriangle, CheckCircle, Flag, Loader2, Eye, FileText, MoreVertical, Pencil, Copy, ShieldCheck, Archive, RotateCcw } from 'lucide-react';
+import { Plane, Wrench, AlertTriangle, CheckCircle, Flag, Eye, FileText, MoreVertical, Pencil, Copy, ShieldCheck, Archive, RotateCcw } from 'lucide-react';
 import { useAircraft } from '../../hooks/useAircraft';
 import { useMaintenanceMilestones } from '../../hooks/useMaintenanceMilestones';
 import { useAuth } from '../../context/AuthContext';
@@ -81,13 +82,7 @@ export const AircraftList: React.FC = () => {
     setDuplicatingAircraft(null);
   };
 
-  if (loading || (canSeeMaintenancePlanning && milestonesLoading)) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
+  if (loading || (canSeeMaintenancePlanning && milestonesLoading)) return <PortalSectionLoader message="Loading aircraft" />;
 
   const handleReportDefect = (aircraftId: string) => {
     setSelectedAircraftForDefect(aircraftId);

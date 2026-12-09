@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -138,13 +139,7 @@ export const NotificationsSettings: React.FC<NotificationsSettingsProps> = ({ ca
     </div>
   );
 
-  if (loading) {
-    return (
-      <div className="p-6 flex items-center justify-center">
-        <div className="text-gray-500">Loading settings...</div>
-      </div>
-    );
-  }
+  if (loading) return <PortalSectionLoader message="Loading notification settings" compact />;
   if (error) return <SettingsLoadError section="Notification" error={error} onRetry={refetch} />;
 
   return (

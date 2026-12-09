@@ -1,6 +1,7 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useEffect, useState } from 'react';
-import { Globe, Loader, Monitor, Palette } from 'lucide-react';
+import { Globe, Monitor, Palette } from 'lucide-react';
 import { usePortalUxSettings } from '../../hooks/useSettings';
 import { KioskAccessSettings } from './KioskAccessSettings';
 import { SettingsLoadError } from './SettingsLoadError';
@@ -47,14 +48,7 @@ export const PortalUxSettings: React.FC<PortalUxSettingsProps> = ({ canEdit, onF
     onFormChange();
   };
 
-  if (loading) {
-    return (
-      <div className="flex h-64 items-center justify-center">
-        <Loader className="mr-2 h-5 w-5 animate-spin text-blue-500" />
-        <span className="text-gray-500">Loading settings...</span>
-      </div>
-    );
-  }
+  if (loading) return <PortalSectionLoader message="Loading portal preferences" compact />;
   if (error) return <SettingsLoadError section="Portal & UX" error={error} onRetry={refetch} />;
 
   const selectClass = 'w-full rounded-md border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50';

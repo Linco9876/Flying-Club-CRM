@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { KeyboardDialogFrame } from '../common/KeyboardDialogFrame';
 import { endorsementDisplayName } from '../../utils/pilotStatus';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -2498,14 +2499,7 @@ export const TrainingCourseCatalog: React.FC = () => {
     }
   };
 
-  if (modulesLoading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="h-5 w-5 animate-spin rounded-full border-2 border-blue-600 border-t-transparent mr-2" />
-        <span className="text-gray-500 text-sm">Loading courses...</span>
-      </div>
-    );
-  }
+  if (modulesLoading) return <PortalSectionLoader message="Loading training courses" />;
 
   return (
     <div className="space-y-6 p-4 sm:p-6">

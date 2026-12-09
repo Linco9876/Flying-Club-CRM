@@ -5,14 +5,16 @@ import toast from 'react-hot-toast';
 import { ForgotPasswordForm } from './ForgotPasswordForm';
 
 export const LoginForm: React.FC<{ initialEmail?: string; existingAccountOnly?: boolean }> = ({ initialEmail = '', existingAccountOnly = false }) => {
-  const { login, isLoading } = useAuth();
+  const { login } = useAuth();
   const [email, setEmail] = useState(() => initialEmail || sessionStorage.getItem('lastPasswordResetEmail') || '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
 
     const normalizedEmail = email.trim().toLowerCase();
 
@@ -21,6 +23,7 @@ export const LoginForm: React.FC<{ initialEmail?: string; existingAccountOnly?: 
       return;
     }
 
+    setIsLoading(true);
     try {
       const result = await login(normalizedEmail, password);
       if (!result.success) {
@@ -32,6 +35,8 @@ export const LoginForm: React.FC<{ initialEmail?: string; existingAccountOnly?: 
     } catch (error) {
       console.error('Login error:', error);
       toast.error('An error occurred during login. Please try again.');
+    } finally {
+      setIsLoading(false);
     }
   };
 

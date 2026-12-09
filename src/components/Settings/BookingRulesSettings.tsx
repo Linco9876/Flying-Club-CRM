@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import React, { useState, useEffect } from 'react';
 import { Clock } from 'lucide-react';
 import { useBookingRulesSettings } from '../../hooks/useSettings';
@@ -167,13 +168,7 @@ export const BookingRulesSettings: React.FC<BookingRulesSettingsProps> = ({ canE
     onFormChange();
   };
 
-  if (loading) {
-    return (
-      <div className="p-6 flex items-center justify-center">
-        <div className="text-gray-500">Loading settings...</div>
-      </div>
-    );
-  }
+  if (loading) return <PortalSectionLoader message="Loading booking rules" compact />;
   if (error) return <SettingsLoadError section="Bookings & Rules" error={error} onRetry={refetch} />;
 
   return (
