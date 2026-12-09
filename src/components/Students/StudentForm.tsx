@@ -232,10 +232,12 @@ export const StudentForm: React.FC<StudentFormProps> = ({
     const licence: Licence = {
       id: credentialDraftId(),
       type: newLicence.type.trim(),
-      licenceNumber: newLicence.licenceNumber.trim() || undefined,
+      ...(!isEdit && {
+        licenceNumber: newLicence.licenceNumber.trim() || undefined,
+        issuingAuthority: newLicence.issuingAuthority.trim() || undefined,
+      }),
       dateObtained: newLicence.dateObtained ? new Date(newLicence.dateObtained) : undefined,
       expiryDate: newLicence.expiryDate ? new Date(newLicence.expiryDate) : undefined,
-      issuingAuthority: newLicence.issuingAuthority.trim() || undefined,
       isActive: true,
       verificationStatus: 'verified',
     };
@@ -596,10 +598,10 @@ export const StudentForm: React.FC<StudentFormProps> = ({
                   <span className="mb-1 block text-xs text-gray-600">Licence type</span>
                   <SearchableSuggestionInput options={availableLicenceTypes} value={newLicence.type} onValueChange={type => setNewLicence(prev => ({ ...prev, type }))} className="w-full rounded-md border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500" placeholder="Select or enter licence" />
                 </label>
-                <label className="block"><span className="mb-1 block text-xs text-gray-600">Licence number</span><input value={newLicence.licenceNumber} onChange={event => setNewLicence(prev => ({ ...prev, licenceNumber: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" /></label>
+                {!isEdit && <label className="block"><span className="mb-1 block text-xs text-gray-600">Licence number</span><input value={newLicence.licenceNumber} onChange={event => setNewLicence(prev => ({ ...prev, licenceNumber: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" /></label>}
                 <label className="block"><span className="mb-1 block text-xs text-gray-600">Issued</span><input type="date" value={newLicence.dateObtained} onChange={event => setNewLicence(prev => ({ ...prev, dateObtained: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" /></label>
                 <label className="block"><span className="mb-1 block text-xs text-gray-600">Expiry (optional)</span><input type="date" value={newLicence.expiryDate} onChange={event => setNewLicence(prev => ({ ...prev, expiryDate: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" /></label>
-                <label className="block"><span className="mb-1 block text-xs text-gray-600">Issuing authority</span><input value={newLicence.issuingAuthority} onChange={event => setNewLicence(prev => ({ ...prev, issuingAuthority: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" placeholder="RAAus or CASA" /></label>
+                {!isEdit && <label className="block"><span className="mb-1 block text-xs text-gray-600">Issuing authority</span><input value={newLicence.issuingAuthority} onChange={event => setNewLicence(prev => ({ ...prev, issuingAuthority: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2" placeholder="RAAus or CASA" /></label>}
                 <div className="flex items-end"><button type="button" onClick={addLicence} className="w-full rounded-md bg-emerald-600 px-3 py-2 font-medium text-white hover:bg-emerald-700">Add licence</button></div>
               </div>
             </div>}

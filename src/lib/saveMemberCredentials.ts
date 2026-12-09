@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { inferLicenceIssuingAuthority } from '../utils/credentialDropdowns';
 import { credentialChanges, endorsementInsert, licenceInsert, retainCorrectedLicenceIds, type MemberCredentials } from '../utils/memberCredentialChanges';
 
 export async function saveMemberCredentials(
@@ -29,7 +30,12 @@ export async function saveMemberCredentials(
 
   if (canManageCredentials && licences.added.length) {
     const { error } = await supabase.from('licences').upsert(
-      licences.added.map(item => licenceInsert(studentId, item, actorId)),
+      licences.added.map(item => licenceInsert(studentId, {
+        ...item,
+        issuingAuthority: Object.hasOwn(item, 'issuingAuthority')
+          ? item.issuingAuthority
+          : inferLicenceIssuingAuthority(item.type),
+      }, actorId)),
       { onConflict: 'id', ignoreDuplicates: true },
     );
     if (error) throw error;

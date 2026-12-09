@@ -78,7 +78,6 @@ import {
 import {
   availableCredentialOptions,
   hasCredentialType,
-  inferLicenceIssuingAuthority,
   isConfiguredCredentialOption,
   normaliseCredentialOption,
 } from '../../utils/credentialDropdowns';
@@ -120,11 +119,11 @@ interface StudentInfoEndorsementDraft {
 
 interface StudentInfoLicenceDraft {
   type: string;
-  licenceNumber: string;
   dateObtained: string;
   expiryDate: string;
-  issuingAuthority: string;
 }
+
+const emptyInfoLicenceDraft: StudentInfoLicenceDraft = { type: '', dateObtained: '', expiryDate: '' };
 
 interface TrainingRecordEditForm {
   lessonId: string;
@@ -313,9 +312,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
     expiryDate: '',
     isActive: true,
   });
-  const [infoLicenceDraft, setInfoLicenceDraft] = useState<StudentInfoLicenceDraft>({
-    type: '', licenceNumber: '', dateObtained: '', expiryDate: '', issuingAuthority: '',
-  });
+  const [infoLicenceDraft, setInfoLicenceDraft] = useState(emptyInfoLicenceDraft);
   const [editingTrainingRecord, setEditingTrainingRecord] = useState<TrainingRecord | null>(null);
   const [reassigningTrainingRecord, setReassigningTrainingRecord] = useState<TrainingRecord | null>(null);
   const [trainingEditForm, setTrainingEditForm] = useState<TrainingRecordEditForm | null>(null);
@@ -849,7 +846,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
       expiryDate: '',
       isActive: true,
     });
-    setInfoLicenceDraft({ type: '', licenceNumber: '', dateObtained: '', expiryDate: '', issuingAuthority: '' });
+    setInfoLicenceDraft(emptyInfoLicenceDraft);
     setShowInfoEditor(true);
   };
 
@@ -923,7 +920,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
       expiryDate: '',
       isActive: true,
     });
-    setInfoLicenceDraft({ type: '', licenceNumber: '', dateObtained: '', expiryDate: '', issuingAuthority: '' });
+    setInfoLicenceDraft(emptyInfoLicenceDraft);
     setShowInfoEditor(true);
   }, [canManageLicences, requestedLicenceId, showInfoEditor, student]);
 
@@ -1009,17 +1006,15 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
       licences: [...prev.licences, {
         id: credentialDraftId(),
         type,
-        licenceNumber: infoLicenceDraft.licenceNumber.trim() || undefined,
         dateObtained: infoLicenceDraft.dateObtained ? new Date(infoLicenceDraft.dateObtained) : undefined,
         expiryDate: infoLicenceDraft.expiryDate ? new Date(infoLicenceDraft.expiryDate) : undefined,
-        issuingAuthority: infoLicenceDraft.issuingAuthority.trim() || undefined,
         isActive: true,
         verificationStatus: 'verified',
         verifiedBy: user?.id || null,
         verifiedAt: new Date(),
       }],
     }));
-    setInfoLicenceDraft({ type: '', licenceNumber: '', dateObtained: '', expiryDate: '', issuingAuthority: '' });
+    setInfoLicenceDraft(emptyInfoLicenceDraft);
   };
 
   const removeInfoLicence = (licenceId: string) => {
@@ -4055,20 +4050,12 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                     Active, current licences grant Pilot status. Licence changes must be verified by an instructor or administrator.
                   </p>
                   {canManageLicences && (
-                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                       <label className="block">
                         <span className="mb-1 block text-sm font-medium text-gray-700">Licence</span>
                         <SearchableSelect
                           value={infoLicenceDraft.type}
-                          onChange={event => {
-                            const type = event.target.value;
-                            const inferredAuthority = inferLicenceIssuingAuthority(type);
-                            setInfoLicenceDraft(prev => ({
-                              ...prev,
-                              type,
-                              issuingAuthority: inferredAuthority,
-                            }));
-                          }}
+                          onChange={event => setInfoLicenceDraft(prev => ({ ...prev, type: event.target.value }))}
                           className="min-h-10 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                         >
                           <option value="">Select licence</option>
@@ -4082,20 +4069,6 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
                               </option>
                             );
                           })}
-                        </SearchableSelect>
-                      </label>
-                      <label className="block"><span className="mb-1 block text-sm font-medium text-gray-700">Licence number</span><input value={infoLicenceDraft.licenceNumber} onChange={event => setInfoLicenceDraft(prev => ({ ...prev, licenceNumber: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" /></label>
-                      <label className="block">
-                        <span className="mb-1 block text-sm font-medium text-gray-700">Issuing authority</span>
-                        <SearchableSelect
-                          value={infoLicenceDraft.issuingAuthority}
-                          onChange={event => setInfoLicenceDraft(prev => ({ ...prev, issuingAuthority: event.target.value }))}
-                          className="min-h-10 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                        >
-                          <option value="">Select authority</option>
-                          <option value="RAAus">RAAus</option>
-                          <option value="CASA">CASA</option>
-                          <option value="Other / overseas authority">Other / overseas authority</option>
                         </SearchableSelect>
                       </label>
                       <label className="block"><span className="mb-1 block text-sm font-medium text-gray-700">Issued</span><input type="date" value={infoLicenceDraft.dateObtained} onChange={event => setInfoLicenceDraft(prev => ({ ...prev, dateObtained: event.target.value }))} className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" /></label>
