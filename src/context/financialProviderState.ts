@@ -28,9 +28,9 @@ export const requestFinancialProviderRefresh = () => {
   window.dispatchEvent(new Event(FINANCIAL_PROVIDER_REFRESH_EVENT));
 };
 
-export const useFinancialProviders = () => {
+export const useFinancialProviders = (enabled = true) => {
   const context = useContext(FinancialProviderContext);
   const { ensureLoaded } = context;
-  useEffect(() => { ensureLoaded(); }, [ensureLoaded]);
+  useEffect(() => { if (enabled) ensureLoaded(); }, [enabled, ensureLoaded]);
   return context;
 };

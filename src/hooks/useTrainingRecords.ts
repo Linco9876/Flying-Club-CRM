@@ -523,6 +523,7 @@ export const useTrainingRecords = (studentId?: string, options: UseTrainingRecor
   }, [fetchTrainingRecords]);
 
   useEffect(() => {
+    if (requireStudentId && !studentId) return;
     const channel = supabase
       .channel(`training-records-live-${studentId || 'all'}-${realtimeChannelIdRef.current}`)
       .on(
@@ -548,7 +549,7 @@ export const useTrainingRecords = (studentId?: string, options: UseTrainingRecor
       }
       void supabase.removeChannel(channel);
     };
-  }, [queueRealtimeRefetch, studentId]);
+  }, [queueRealtimeRefetch, requireStudentId, studentId]);
 
   const refetch = useCallback(() => fetchTrainingRecords(false), [fetchTrainingRecords]);
 

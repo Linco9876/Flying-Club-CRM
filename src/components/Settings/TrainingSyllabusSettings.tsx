@@ -1,8 +1,9 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { endorsementDisplayName } from '../../utils/pilotStatus';
 import { licenceKey, licenceMedicalRule } from '../../utils/licenceMedicals';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useEffect, useState } from 'react';
-import { Award, BookOpen, Check, CheckCircle, GraduationCap, Loader2, Lock, MessageSquare, Pencil, Plus, Stethoscope, X } from 'lucide-react';
+import { Award, BookOpen, Check, CheckCircle, GraduationCap, Lock, MessageSquare, Pencil, Plus, Stethoscope, X } from 'lucide-react';
 import { TrainingSyllabusSettingsData, useTrainingSettings } from '../../hooks/useTrainingSettings';
 import { uniqueEndorsementTypes } from '../../utils/pilotStatus';
 import { SettingsLoadError } from './SettingsLoadError';
@@ -219,13 +220,7 @@ export const TrainingSyllabusSettings: React.FC<TrainingSyllabusSettingsProps> =
     setField('medicalTypes', formData.medicalTypes.filter(item => item.id !== id));
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
+  if (loading) return <PortalSectionLoader message="Loading training settings" compact />;
   if (error) return <SettingsLoadError section="Training" error={error} onRetry={refetch} />;
 
   return (

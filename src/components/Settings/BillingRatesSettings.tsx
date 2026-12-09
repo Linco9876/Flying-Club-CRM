@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { BillingActionControl } from '../Billing/BillingActionControl';
 import { PrivateAircraftSettings } from './PrivateAircraftSettings';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -327,13 +328,7 @@ export const BillingRatesSettings: React.FC<BillingRatesSettingsProps> = ({ canE
     })));
   }, [aircraft, draftFlightTypes]);
 
-  if (loading || providersLoading || groundDescriptionsLoading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
+  if (loading || providersLoading || groundDescriptionsLoading) return <PortalSectionLoader message="Loading rates and payment methods" compact />;
   if (error) return <SettingsLoadError section="Billing & Rates" error={error} onRetry={refetch} />;
   if (groundDescriptionsError) {
     return (

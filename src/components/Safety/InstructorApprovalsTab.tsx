@@ -1,6 +1,7 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import React, { useMemo, useState } from 'react';
 import { addDays, addMonths, differenceInCalendarDays, format, parseISO } from 'date-fns';
-import { AlertTriangle, CheckCircle, ChevronDown, ChevronUp, Clock, Download, ExternalLink, FileCheck, Loader2, LockKeyhole, Search, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle, ChevronDown, ChevronUp, Clock, Download, ExternalLink, FileCheck, LockKeyhole, Search, ShieldCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
@@ -195,9 +196,7 @@ export const InstructorApprovalsTab: React.FC<SafetyMembershipFilterProps> = ({ 
     );
   }
 
-  if (loading || usersLoading) {
-    return <div className="flex min-h-72 flex-col items-center justify-center gap-3"><Loader2 className="h-8 w-8 animate-spin text-cyan-600" /><p className="font-semibold text-gray-700 dark:text-gray-200">Loading protected instructor register...</p></div>;
-  }
+  if (loading || usersLoading) return <PortalSectionLoader message="Loading instructor approvals" />;
 
   if (error) {
     return <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-red-800 dark:border-red-400/20 dark:bg-red-950/30 dark:text-red-200">{error}</div>;

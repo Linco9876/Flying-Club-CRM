@@ -660,11 +660,15 @@
     }
   }
 
-  .portal-boot-screen {
-    background:
-      radial-gradient(circle at 24% 22%, rgb(59 130 246 / 0.24), transparent 28rem),
-      radial-gradient(circle at 80% 18%, rgb(251 191 36 / 0.18), transparent 24rem),
-      linear-gradient(145deg, #06101e 0%, #0b1e38 48%, #12355c 100%);
+  @media (prefers-reduced-motion: no-preference) {
+    .portal-boot-track span, .portal-load-indicator {
+      animation: portal-loading-travel 1.5s ease-in-out infinite alternate;
+    }
+  }
+
+  @keyframes portal-loading-travel {
+    from { transform: translateX(0); }
+    to { transform: translateX(120%); }
   }
 
   @media (max-width: 767px) {

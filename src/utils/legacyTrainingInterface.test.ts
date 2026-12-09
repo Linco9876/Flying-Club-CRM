@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-const appPath = new URL('../App.tsx', import.meta.url);
+const appPath = new URL('../AuthenticatedPortal.tsx', import.meta.url);
 const sidebarPath = new URL('../components/Layout/Sidebar.tsx', import.meta.url);
 const legacyBuilderPath = new URL('../components/Training/TrainingModuleBuilder.tsx', import.meta.url);
 

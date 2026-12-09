@@ -16,9 +16,32 @@
     <meta name="apple-mobile-web-app-title" content="BFC Portal" />
     <title>Bendigo Flying Club Members Flight Management System</title>
     <script src="/theme-init.js"></script>
+    <style>
+      body{margin:0}
+      .portal-static-boot,.portal-boot-screen{min-height:100vh;min-height:calc(100vh / var(--portal-scale,1));min-height:calc(100dvh / var(--portal-scale,1));display:grid;place-items:center;padding:1.5rem;box-sizing:border-box;background:linear-gradient(145deg,#06101e,#0b1e38 48%,#12355c);color:#fff}
+      .portal-boot-content{width:min(100%,20rem);text-align:center;font-family:system-ui,sans-serif}
+      .portal-boot-content img{display:block;margin:0 auto 1rem}
+      .portal-boot-name{margin:0;font-size:1.5rem;font-weight:650;letter-spacing:-.025em}
+      .portal-boot-label{margin:.5rem 0 0;color:#dbeafe;font-size:.875rem}
+      .portal-boot-track{width:6rem;height:3px;margin:1.25rem auto 0;border-radius:999px;background:#bfdbfe30;overflow:hidden}
+      .portal-boot-track span{display:block;width:45%;height:100%;border-radius:inherit;background:#93c5fd}
+      .portal-boot-retry{visibility:hidden;display:inline-block;margin-top:1rem;color:#dbeafe;font-size:.875rem;animation:portal-retry .01s 12s forwards}
+      @keyframes portal-retry{to{visibility:visible}}
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="portal-static-boot">
+        <div class="portal-boot-content">
+          <img src="%BASE_URL%favicon.svg" width="56" height="56" alt="" />
+          <p class="portal-boot-name">Bendigo Flying Club</p>
+          <p class="portal-boot-label" role="status">Opening the portal</p>
+          <div class="portal-boot-track" aria-hidden="true"><span></span></div>
+          <a class="portal-boot-retry" href="">Reload the portal</a>
+          <noscript><p>Enable JavaScript to open the portal.</p></noscript>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

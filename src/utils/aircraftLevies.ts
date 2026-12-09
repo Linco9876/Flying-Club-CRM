@@ -3,10 +3,11 @@ export interface AircraftLevy {
   amount: number; basis: 'hour' | 'flight'; starts_on: string; ends_on: string;
   flight_type_ids: string[]; enabled: boolean;
 }
+const clubDateFormatter = new Intl.DateTimeFormat('en-CA', {timeZone:'Australia/Sydney',year:'numeric',month:'2-digit',day:'2-digit'});
 export const clubDate = (value: Date | string = new Date()) => {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return '';
-  return new Intl.DateTimeFormat('en-CA', {timeZone:'Australia/Sydney',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
+  return clubDateFormatter.format(date);
 };
 export function levyStatus(levy: AircraftLevy, date = clubDate()) {
   return !levy.enabled ? 'Ended' : date < levy.starts_on ? 'Scheduled' : date > levy.ends_on ? 'Expired' : 'Active';

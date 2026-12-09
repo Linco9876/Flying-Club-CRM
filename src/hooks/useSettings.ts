@@ -257,7 +257,7 @@ export const defaultPortalUxSettings: Omit<PortalUxSettings, 'id'> = {
   max_advance_booking_days: 30,
 };
 
-export const usePortalUxSettings = () => {
+export const usePortalUxSettings = (enabled = true) => {
   const { user } = useAuth();
   const readKey = `portal_ux_settings:${user?.id || 'anonymous'}`;
   const [settings, setSettings] = useState<PortalUxSettings | null>(null);
@@ -290,11 +290,12 @@ export const usePortalUxSettings = () => {
   };
 
   useLatestEffect(() => {
+    if (!enabled) return;
     fetchSettings();
     const handleUpdated = () => fetchSettings();
     window.addEventListener('portal-ux-settings-updated', handleUpdated);
     return () => window.removeEventListener('portal-ux-settings-updated', handleUpdated);
-  }, [readKey]);
+  }, [enabled, readKey]);
 
   const updateSettings = async (updates: Partial<PortalUxSettings>) => {
     if (error) throw new Error('Portal & UX settings must load successfully before they can be changed.');
@@ -453,7 +454,7 @@ export const useOrganisationSettings = () => {
   return { settings, loading, error, updateSettings, refetch: fetchSettings };
 };
 
-export const useCalendarSettings = () => {
+export const useCalendarSettings = (enabled = true) => {
   const { user } = useAuth();
   const readKey = `calendar_settings:${user?.id || 'anonymous'}`;
   const [settings, setSettings] = useState<CalendarSettings | null>(null);
@@ -483,11 +484,12 @@ export const useCalendarSettings = () => {
   };
 
   useLatestEffect(() => {
+    if (!enabled) return;
     fetchSettings();
     const handleUpdated = () => fetchSettings();
     window.addEventListener('calendar-settings-updated', handleUpdated);
     return () => window.removeEventListener('calendar-settings-updated', handleUpdated);
-  }, [readKey]);
+  }, [enabled, readKey]);
 
   const updateSettings = async (updates: Partial<CalendarSettings>) => {
     if (error) throw new Error('Calendar settings must load successfully before they can be changed.');
@@ -564,7 +566,7 @@ export const useCalendarSettings = () => {
   return { settings, loading, error, updateSettings, updateSettingsSilent, refetch: fetchSettings };
 };
 
-export const useBookingRulesSettings = () => {
+export const useBookingRulesSettings = (enabled = true) => {
   const [settings, setSettings] = useState<BookingRulesSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -587,11 +589,12 @@ export const useBookingRulesSettings = () => {
   };
 
   useEffect(() => {
+    if (!enabled) return;
     fetchSettings();
     const handleUpdated = () => fetchSettings();
     window.addEventListener('booking-rules-settings-updated', handleUpdated);
     return () => window.removeEventListener('booking-rules-settings-updated', handleUpdated);
-  }, []);
+  }, [enabled]);
 
   const updateSettings = async (updates: Partial<BookingRulesSettings>) => {
     if (error) throw new Error('Booking rules must load successfully before they can be changed.');

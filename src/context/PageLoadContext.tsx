@@ -1,5 +1,4 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { PortalSectionLoader } from '../components/Layout/PortalSectionLoader';
 
 interface PageLoadEntry {
   loading: boolean;
@@ -21,8 +20,8 @@ export const usePageLoadState = (loading: boolean, message?: string, detail?: st
   }
 
   useLayoutEffect(() => {
-    if (!context) return undefined;
-    context.setPageLoadEntry(idRef.current!, { loading, message, detail });
+    if (!context || !loading) return undefined;
+    context.setPageLoadEntry(idRef.current!, { loading: true, message, detail });
     return () => context.setPageLoadEntry(idRef.current!, null);
   }, [context, detail, loading, message]);
 };
@@ -34,7 +33,7 @@ export const PageLoadGate: React.FC<{
 
 const PageLoadBoundary: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [entries, setEntries] = useState<Map<symbol, PageLoadEntry>>(() => new Map());
-  const [showOverlay, setShowOverlay] = useState(false);
+  const [showProgress, setShowProgress] = useState(false);
 
   const setPageLoadEntry = useCallback((id: symbol, entry: PageLoadEntry | null) => {
     setEntries(current => {
@@ -58,33 +57,27 @@ const PageLoadBoundary: React.FC<{ children: React.ReactNode }> = ({ children })
 
   useEffect(() => {
     if (!isLoading) {
-      setShowOverlay(false);
+      setShowProgress(false);
       return;
     }
 
     const timer = window.setTimeout(() => {
-      setShowOverlay(true);
-    }, 1000);
+      setShowProgress(true);
+    }, 600);
 
     return () => window.clearTimeout(timer);
   }, [isLoading]);
 
-  const overlayVisible = isLoading && showOverlay;
-
   return (
     <PageLoadContext.Provider value={contextValue}>
       <div className="relative min-h-[22rem]">
-        <div className={overlayVisible ? 'invisible' : undefined}>
-          {children}
-        </div>
-        {overlayVisible && (
-          <div className="absolute inset-0 z-30 bg-gray-50 dark:bg-[#0f1117]">
-            <PortalSectionLoader
-              message={primaryEntry?.message || 'Loading this page'}
-              detail={primaryEntry?.detail || 'Preparing the latest club information before opening the page...'}
-            />
+        {isLoading && showProgress && (
+          <div role="status" className="pointer-events-none absolute inset-x-0 top-0 z-20 h-0.5 overflow-hidden bg-blue-100 dark:bg-blue-950">
+            <span className="sr-only">{primaryEntry?.message || 'Loading page data'} {primaryEntry?.detail}</span>
+            <span aria-hidden="true" className="portal-load-indicator block h-full w-1/3 rounded-full bg-blue-600 dark:bg-blue-400" />
           </div>
         )}
+        {children}
       </div>
     </PageLoadContext.Provider>
   );

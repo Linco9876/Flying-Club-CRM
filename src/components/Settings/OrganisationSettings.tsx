@@ -1,6 +1,7 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState, useEffect, useRef } from 'react';
-import { Building2, Globe, Phone, Mail, MapPin, Plus, Trash2, X, Loader, Image as ImageIcon, Star, MessageSquare } from 'lucide-react';
+import { Building2, Globe, Phone, Mail, MapPin, Plus, Trash2, X, Image as ImageIcon, Star, MessageSquare } from 'lucide-react';
 import { useOrganisationSettings } from '../../hooks/useSettings';
 import {
   OrganisationLocationDraft,
@@ -210,14 +211,7 @@ export const OrganisationSettings: React.FC<OrganisationSettingsProps> = ({ canE
     };
   }, [formData, locationDrafts, locations, logoFile, logoPreview, saveLocations, settings, updateSettings]);
 
-  if (loading || locationsLoading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader className="h-5 w-5 animate-spin text-blue-500 mr-2" />
-        <span className="text-gray-500">Loading settings...</span>
-      </div>
-    );
-  }
+  if (loading || locationsLoading) return <PortalSectionLoader message="Loading organisation and locations" compact />;
   if (error || locationsError) {
     return (
       <SettingsLoadError

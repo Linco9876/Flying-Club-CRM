@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './src/lib/supabase';
 import { LoginScreen } from './src/components/LoginScreen';
-import { DutyScreen } from './src/components/DutyScreen';
 import { AppThemeProvider, type AppColours, useAppTheme } from './src/theme';
+
+const DutyScreen = lazy(() => import('./src/components/DutyScreen').then(module => ({ default: module.DutyScreen })));
 
 const AppContent = () => {
   const { colours, isDark } = useAppTheme();
@@ -26,13 +27,23 @@ const AppContent = () => {
     return () => data.subscription.unsubscribe();
   }, []);
 
+  const renderLoading = (message: string) => (
+    <View role="main" style={styles.loading}>
+      <View style={styles.card}>
+        <ActivityIndicator size="small" color={colours.blue} />
+        <Text style={styles.title}>Duty Clock</Text>
+        <Text style={styles.detail} accessibilityLiveRegion="polite">{message}</Text>
+      </View>
+    </View>
+  );
+
   return (
     <SafeAreaProvider>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       {loading ? (
-        <View role="main" style={styles.loading}><ActivityIndicator size="large" color={colours.blue} /></View>
+        renderLoading('Checking your session')
       ) : session?.user ? (
-        <DutyScreen user={session.user} />
+        <Suspense fallback={renderLoading('Opening your duty clock')}><DutyScreen user={session.user} /></Suspense>
       ) : (
         <LoginScreen />
       )}
@@ -45,5 +56,8 @@ export default function App() {
 }
 
 const createStyles = (colours: AppColours) => StyleSheet.create({
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colours.background },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colours.background, padding: 24 },
+  card: { alignItems: 'center', gap: 8, width: '100%', maxWidth: 320, padding: 24, borderWidth: 1, borderRadius: 20, borderColor: colours.border, backgroundColor: colours.surface },
+  title: { color: colours.ink, fontSize: 20, fontWeight: '700' },
+  detail: { color: colours.muted, fontSize: 14 },
 });

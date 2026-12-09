@@ -82,7 +82,7 @@ export const useOwnMembershipSummary = (userId?: string) => {
 
       setLoading(true);
       try {
-        const [membershipResult, applicationResult, userResult] = await Promise.all([
+        const [membershipResult, applicationResult, userResult, preferenceResult] = await Promise.all([
           supabase
             .from('club_memberships')
             .select('id, legal_status, commenced_at, membership_class:membership_class_id(name, has_voting_rights)')
@@ -97,30 +97,26 @@ export const useOwnMembershipSummary = (userId?: string) => {
             .order('submitted_at', { ascending: false })
             .limit(1)
             .maybeSingle(),
-          supabase
-            .from('users')
-            .select('xero_contact_id')
-            .eq('id', userId)
-            .maybeSingle(),
+          capabilities.xero.accountingAvailable
+            ? supabase.from('users').select('xero_contact_id').eq('id', userId).maybeSingle()
+            : null,
+          capabilities.financeEnabled
+            ? supabase
+              .from('membership_payment_preferences')
+              .select('payment_method, payment_method_display, auto_renew, last_collection_status, last_collection_error')
+              .eq('user_id', userId)
+              .maybeSingle()
+            : null,
         ]);
 
-        const firstError = membershipResult.error || applicationResult.error || userResult.error;
+        if (!active) return;
+        const firstError = membershipResult.error || applicationResult.error || userResult?.error || preferenceResult?.error;
         if (firstError) throw firstError;
 
         const membership = membershipResult.data as any;
-        const xeroLinked = capabilities.xero.accountingAvailable &&
-          Boolean(userResult.data?.xero_contact_id);
+        const xeroLinked = Boolean(userResult?.data?.xero_contact_id);
         let period: any = null;
-        let preference: any = null;
-        if (capabilities.financeEnabled) {
-          const preferenceResult = await supabase
-            .from('membership_payment_preferences')
-            .select('payment_method, payment_method_display, auto_renew, last_collection_status, last_collection_error')
-            .eq('user_id', userId)
-            .maybeSingle();
-          if (preferenceResult.error) throw preferenceResult.error;
-          preference = preferenceResult.data;
-        }
+        const preference = preferenceResult?.data;
         if (membership?.id && capabilities.financeEnabled) {
           const periodResult = await supabase
             .from('membership_financial_periods')

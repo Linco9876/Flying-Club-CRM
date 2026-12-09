@@ -47,13 +47,52 @@ export interface DashboardStats {
   myCreditVisible: boolean;
 }
 
+const mapSchedule = (rows: any[] | null): DashboardStats['recentBookingsToday'] => (rows ?? []).map((b: any) => ({
+  id: b.id,
+  studentId: b.student?.id,
+  studentName: b.student?.name || 'Unknown',
+  aircraftRegistration: b.private_aircraft_registration || b.aircraft?.registration || 'Unknown',
+  startTime: new Date(b.start_time),
+  endTime: new Date(b.end_time),
+  status: b.status,
+  instructorName: b.instructor?.name,
+}));
+
+async function loadNextBooking(userId: string, role: string | undefined, now: Date): Promise<DashboardStats['nextBooking']> {
+  const instructor = role === 'instructor' || role === 'senior_instructor';
+  if (!instructor && role !== 'student' && role !== 'pilot') return undefined;
+  const participant = instructor ? 'student:student_id(name),supervisor:supervising_instructor_id(name)' : 'instructor:instructor_id(name)';
+  const { data, error } = await supabase.from('bookings')
+    .select(`id,start_time,end_time,status,private_aircraft_registration,location,aircraft:aircraft_id(registration),${participant}`)
+    .is('deleted_at', null)
+    .eq(instructor ? 'instructor_id' : 'student_id', userId)
+    .not('status', 'in', '("cancelled","no-show")')
+    .gte('start_time', now.toISOString())
+    .order('start_time', { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return undefined;
+  const booking = data as any;
+  return {
+    id: booking.id,
+    startTime: new Date(booking.start_time),
+    endTime: new Date(booking.end_time),
+    status: !instructor && booking.status === 'pending_supervision' ? 'confirmed' : booking.status,
+    location: booking.location || undefined,
+    aircraftRegistration: booking.private_aircraft_registration || booking.aircraft?.registration || 'Unknown',
+    instructorName: instructor ? booking.student?.name : booking.instructor?.name,
+    supervisorName: booking.supervisor?.name,
+  };
+}
+
 export function useDashboardStats(
   userId?: string,
   userRole?: string,
   scheduleScope: 'global' | 'user' = 'global',
-  { includeCredit = true } = {},
+  { includeCredit = true, scheduleOnly = false } = {},
 ) {
-  const { capabilities, loading: providersLoading, error: providersError } = useFinancialProviders();
+  const { capabilities, loading: providersLoading, error: providersError } = useFinancialProviders(includeCredit && !scheduleOnly);
   const readCredit = includeCredit && !providersLoading && !providersError && capabilities.xero.accountingAvailable;
   const [stats, setStats] = useState<DashboardStats>({
     totalStudents: 0,
@@ -74,6 +113,7 @@ export function useDashboardStats(
     myCreditVisible: false,
   });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const generation = useRef(0);
   const fetchStats = async () => {
@@ -81,6 +121,7 @@ export function useDashboardStats(
     if (!userId) return;
     try {
       setLoading(true);
+      setError(null);
       setStats(previous=>({...previous,myCreditVisible:false,myPrepaidBalance:0}));
 
       const now = new Date();
@@ -105,6 +146,18 @@ export function useDashboardStats(
 
       if (scheduleScope === 'user') {
         todaysScheduleQuery = todaysScheduleQuery.or(`student_id.eq.${userId},instructor_id.eq.${userId}`);
+      }
+
+      if (scheduleOnly) {
+        const [todayResult, nextBooking] = await Promise.all([
+          todaysScheduleQuery,
+          loadNextBooking(userId, userRole, now),
+        ]);
+        if (todayResult.error) throw todayResult.error;
+        if (request === generation.current) {
+          setStats(previous => ({ ...previous, recentBookingsToday: mapSchedule(todayResult.data), nextBooking }));
+        }
+        return;
       }
 
       const [
@@ -161,16 +214,7 @@ export function useDashboardStats(
         ? Math.min(100, Math.round((totalFleetMonthlyHours / totalAvailableHours) * 100))
         : 0;
 
-      const recentBookings = (allBookingsTodayResult.data || []).map((b: any) => ({
-        id: b.id,
-        studentId: b.student?.id,
-        studentName: b.student?.name || 'Unknown',
-        aircraftRegistration: b.private_aircraft_registration || b.aircraft?.registration || 'Unknown',
-        startTime: new Date(b.start_time),
-        endTime: new Date(b.end_time),
-        status: b.status,
-        instructorName: b.instructor?.name,
-      }));
+      const recentBookings = mapSchedule(allBookingsTodayResult.data);
 
       const alerts: DashboardStats['alerts'] = [];
 
@@ -233,57 +277,16 @@ export function useDashboardStats(
         myBookingsToday = myBookingsTodayResult.count || 0;
         myFlightHours = (myHoursResult.data || []).reduce((sum, log) => sum + (log.flight_duration || 0), 0);
 
-        const nextBookingResult = await supabase
-          .from('bookings')
-          .select(`
-            id, start_time, end_time, status, private_aircraft_registration, location,
-            aircraft:aircraft_id (registration),
-            student:student_id (name),
-            supervisor:supervising_instructor_id (name)
-          `)
-          .is('deleted_at', null)
-          .eq('instructor_id', userId)
-          .not('status', 'in', '("cancelled","no-show")')
-          .gte('start_time', now.toISOString())
-          .order('start_time', { ascending: true })
-          .limit(1)
-          .maybeSingle();
-
-        if (nextBookingResult.data) {
-          const nb = nextBookingResult.data as any;
-          nextBooking = {
-            id: nb.id,
-            startTime: new Date(nb.start_time),
-            endTime: new Date(nb.end_time),
-            status: nb.status,
-            location: nb.location || undefined,
-            aircraftRegistration: nb.private_aircraft_registration || nb.aircraft?.registration || 'Unknown',
-            instructorName: nb.student?.name,
-            supervisorName: nb.supervisor?.name,
-          };
-        }
+        nextBooking = await loadNextBooking(userId, userRole, now);
       }
 
       if (userRole === 'student' || userRole === 'pilot') {
-        const [myHoursResult, myNextBookingResult, xeroBalanceResult, myBookingsTodayResult] = await Promise.all([
+        const [myHoursResult, upcoming, xeroBalanceResult, myBookingsTodayResult] = await Promise.all([
           supabase
             .from('flight_logs')
             .select('flight_duration')
             .eq('student_id', userId),
-          supabase
-            .from('bookings')
-            .select(`
-              id, start_time, end_time, status, private_aircraft_registration, location,
-              aircraft:aircraft_id (registration),
-              instructor:instructor_id (name)
-            `)
-            .is('deleted_at', null)
-            .eq('student_id', userId)
-            .not('status', 'in', '("cancelled","no-show")')
-            .gte('start_time', now.toISOString())
-            .order('start_time', { ascending: true })
-            .limit(1)
-            .maybeSingle(),
+          loadNextBooking(userId, userRole, now),
           (readCredit ? fetchOwnXeroBalance().catch(()=>({connected:false,linked:false,availableCredit:undefined})) : Promise.resolve({connected:false,linked:false,availableCredit:undefined})),
           supabase
             .from('bookings')
@@ -300,18 +303,7 @@ export function useDashboardStats(
           ? Number(xeroBalanceResult.availableCredit)
           : 0;
 
-        if (myNextBookingResult.data) {
-          const nb = myNextBookingResult.data as any;
-          nextBooking = {
-            id: nb.id,
-            startTime: new Date(nb.start_time),
-            endTime: new Date(nb.end_time),
-            status: nb.status === 'pending_supervision' ? 'confirmed' : nb.status,
-            location: nb.location || undefined,
-            aircraftRegistration: nb.private_aircraft_registration || nb.aircraft?.registration || 'Unknown',
-            instructorName: nb.instructor?.name,
-          };
-        }
+        nextBooking = upcoming;
 
         myBookingsToday = (myBookingsTodayResult.count || 0);
       }
@@ -337,6 +329,7 @@ export function useDashboardStats(
         myCreditVisible,
       });
     } catch (err) {
+      if (request === generation.current) setError('The booking schedule could not be loaded.');
       console.error('Error fetching dashboard stats:', err);
     } finally {
       if(request === generation.current)setLoading(false);
@@ -346,7 +339,7 @@ export function useDashboardStats(
   useLatestEffect(() => {
     fetchStats();
     return () => { generation.current++; };
-  }, [userId, userRole, scheduleScope, readCredit]);
+  }, [userId, userRole, scheduleScope, readCredit, scheduleOnly]);
 
-  return { stats, loading, refetch: fetchStats };
+  return { stats, loading, error, refetch: fetchStats };
 }

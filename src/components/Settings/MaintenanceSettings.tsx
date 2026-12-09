@@ -1,6 +1,7 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState, useEffect } from 'react';
-import { Wrench, Plus, Trash2, Loader2 } from 'lucide-react';
+import { Wrench, Plus, Trash2 } from 'lucide-react';
 import { useMaintenanceSettings } from '../../hooks/useMaintenanceSettings';
 import toast from 'react-hot-toast';
 import { validateMaintenanceThresholds } from '../../utils/maintenanceRules';
@@ -146,13 +147,7 @@ export const MaintenanceSettings: React.FC<MaintenanceSettingsProps> = ({ canEdi
     };
   }, [formData, settings, templates, templateEditValues]);
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
+  if (loading) return <PortalSectionLoader message="Loading maintenance settings" compact />;
 
   if (error) {
     return <SettingsLoadError section="Maintenance" error={error} onRetry={refetch} />;

@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { getTrainingRecordInstructorName } from '../../utils/trainingRecordInstructor';
 import { loadBatchedQuery, loadPagedQuery } from '../../utils/trainingRecordQueries';
 import { isLessonRecord } from "../../utils/lessonRecordVisibility";
@@ -487,13 +488,7 @@ export const StudentTrainingRecords: React.FC = () => {
     filter === 'acknowledged' ? records.filter(record => !requiresAcknowledgement(record) || record.studentAck || record.status === 'locked') :
     records;
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
-      </div>
-    );
-  }
+  if (loading) return <PortalSectionLoader message="Loading training records" />;
 
   return (
     <div className="space-y-4">

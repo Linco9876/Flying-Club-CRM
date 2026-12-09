@@ -210,20 +210,6 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
   const { students, loading: studentsLoading, error: studentsError } = useStudents({ participateInPageLoad: false });
 
-  const { flightLogs, loading: flightLogsLoading, error: flightLogsError } = useFlightLogs(undefined, { participateInPageLoad: false });
-
-  const {
-
-    baselines: logbookBaselines,
-
-    entries: externalLogbookEntries,
-
-    loading: externalLogbookLoading,
-
-    error: externalLogbookError,
-
-  } = useExternalLogbook();
-
   const { settings: trainingSettings, loading: trainingSettingsLoading, error: trainingSettingsError } = useTrainingSettings();
 
   const { settings: safetySettings, loading: safetySettingsLoading, error: safetySettingsError } = useSafetySettings({ participateInPageLoad: false });
@@ -481,6 +467,20 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
   const [formData, setFormData] = useState(buildInitialFormData);
 
+  const safetyHistoryPilotId = isOpen && formData.studentId ? formData.studentId : undefined;
+  const { flightLogs, loading: flightLogsLoading, error: flightLogsError } = useFlightLogs(safetyHistoryPilotId, {
+    loadList: Boolean(safetyHistoryPilotId),
+    loadFinancialProviders: false,
+    participateInPageLoad: false,
+  });
+  const {
+    baselines: logbookBaselines,
+    entries: externalLogbookEntries,
+    loading: externalLogbookLoading,
+    error: externalLogbookError,
+  } = useExternalLogbook(safetyHistoryPilotId, Boolean(safetyHistoryPilotId));
+  const safetyHistoryLoading = flightLogsLoading || externalLogbookLoading;
+
   const guestEmailIsValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.guestEmail.trim());
 
   const [guestVoucherOptions, setGuestVoucherOptions] = useState<GuestVoucherOption[]>([]);
@@ -708,7 +708,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
     && !displayUserRoles.some(role => ['admin', 'cfi', 'instructor', 'senior_instructor'].includes(role));
 
-  const isLoading = kioskPilotsLoading || aircraftLoading || usersLoading || studentsLoading || flightLogsLoading || externalLogbookLoading || locationsLoading
+  const isLoading = kioskPilotsLoading || aircraftLoading || usersLoading || studentsLoading || locationsLoading
 
     || trainingSettingsLoading || financialProvidersLoading || safetySettingsLoading || bookingFieldsLoading || billingSettingsLoading
 
@@ -1567,7 +1567,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
   const submitBookingData = async (data: typeof formData & { status?: Booking['status']; dutyOverrideReason?: string; membershipOverrideReason?: string }) => {
 
-    if (isSubmitting || isLoading) return;
+    if (isSubmitting || isLoading || safetyHistoryLoading) return;
 
     setSubmissionError('');
     setIsSubmitting(true);
@@ -2170,6 +2170,12 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
           </div>
 
+        )}
+
+        {safetyHistoryLoading && !showModalLoader && (
+          <p role="status" className="order-last shrink-0 border-t border-blue-100 bg-blue-50 px-4 py-2 text-xs text-blue-900 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200">
+            Checking the selected pilot’s flight history…
+          </p>
         )}
 
         <div className="shrink-0 flex justify-between items-center px-4 py-3 border-b border-gray-200 bg-gray-50">
@@ -3303,7 +3309,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
               type="submit"
 
-              disabled={isSubmitting || isLoading || Boolean(financialProvidersError) || Boolean(bookingDataError)}
+              disabled={isSubmitting || isLoading || safetyHistoryLoading || Boolean(financialProvidersError) || Boolean(bookingDataError)}
 
               className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors font-medium shadow-sm disabled:cursor-not-allowed disabled:opacity-60"
 

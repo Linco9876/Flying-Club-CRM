@@ -75,7 +75,7 @@ export const ReportsDashboard: React.FC = () => {
 
       {/* Tab Content */}
       <div>
-        <Suspense fallback={<PortalSectionLoader message="Loading report" detail="Preparing this report view..." />}>
+        <Suspense fallback={<PortalSectionLoader message={`Opening ${activeTabMeta.label}`} />}>
         {activeTab === 'overview' && <ReportsOverviewTab />}
         {activeTab === 'pilot' && <PilotStatisticsTab />}
         {activeTab === 'instructor' && <InstructorStatisticsTab />}

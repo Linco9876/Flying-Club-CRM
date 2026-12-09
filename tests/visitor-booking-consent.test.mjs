@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
-for (const [path, expected] of [['src/App.tsx', 4], ['src/components/Bookings/BookingsList.tsx', 1]]) {
+for (const [path, expected] of [['src/AuthenticatedPortal.tsx', 4], ['src/components/Bookings/BookingsList.tsx', 1]]) {
   test(`${path}: every visitor save path retains explicit consent and withdrawal`, () => {
     const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     let count = 0;

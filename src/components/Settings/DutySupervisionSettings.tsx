@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { loadBatchedQuery } from '../../utils/trainingRecordQueries';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, MapPin, Plus, ShieldCheck, Users } from 'lucide-react';
@@ -258,7 +259,7 @@ export const DutySupervisionSettings: React.FC<{ canEdit?: boolean; onFormChange
   const authorisedCount = useMemo(() => Object.values(authorisations).filter(value => value.enabled).length, [authorisations]);
   const supervisedCount = useMemo(() => Object.values(requirements).filter(value => value.enabled).length, [requirements]);
 
-  if (loading) return <div className="p-8 text-center text-sm text-gray-500">Loading supervision settings…</div>;
+  if (loading) return <PortalSectionLoader message="Loading duty and supervision settings" compact />;
   if (loadError) return <SettingsLoadError section="Duty & Supervision" error={loadError} onRetry={load} />;
 
   return (

@@ -39,7 +39,7 @@ const SafetyLoginWarningCheck: React.FC = () => {
   const [savingKey, setSavingKey] = React.useState<string | null>(null);
   const navigate = useNavigate();
   const { students, loading: studentsLoading, error: studentsError } = useStudents({ scopeStudentId: user?.id, participateInPageLoad: false });
-  const { flightLogs, loading: flightLogsLoading, error: flightLogsError } = useFlightLogs(user?.id);
+  const { flightLogs, loading: flightLogsLoading, error: flightLogsError } = useFlightLogs(user?.id, { loadFinancialProviders: false, participateInPageLoad: false });
   const {
     baselines: logbookBaselines,
     entries: externalLogbookEntries,

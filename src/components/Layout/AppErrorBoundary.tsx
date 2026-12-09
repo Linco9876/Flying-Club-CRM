@@ -3,6 +3,7 @@ import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { isModuleLoadError } from '../../utils/loadRecovery';
 import { manuallyReloadPortal, recoverFromModuleFailure, type RecoveryResult } from '../../lib/moduleRecovery';
 import { RecoveredModuleError } from '../../lib/lazyWithRecovery';
+import { PortalSectionLoader } from './PortalSectionLoader';
 
 interface AppErrorBoundaryState {
   hasError: boolean;
@@ -30,7 +31,7 @@ export class AppErrorBoundary extends React.Component<React.PropsWithChildren, A
   render() {
     if (!this.state.hasError) return this.props.children;
     const moduleFailure = this.state.error instanceof RecoveredModuleError || isModuleLoadError(this.state.error);
-    if (this.state.recovering) return <div className="flex items-center gap-3 p-6 text-sm text-slate-600" role="status"><RefreshCw className="h-5 w-5 animate-spin" />Checking for a portal update…</div>;
+    if (this.state.recovering) return <PortalSectionLoader message="Checking for a portal update" />;
     return <div className="p-6"><div className="max-w-2xl rounded-xl border border-amber-200 bg-white p-6 shadow-sm" role="alert">
       <div className="flex items-start gap-3">
         <div className="rounded-full bg-amber-100 p-2"><AlertTriangle className="h-5 w-5 text-amber-700" /></div>

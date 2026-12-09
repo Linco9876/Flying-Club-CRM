@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { AircraftLeviesPanel } from './AircraftLeviesPanel';
 import { isPrivateAircraft } from '../../utils/privateAircraft';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -62,7 +63,7 @@ export const AircraftProfilePage: React.FC = () => {
   const pricingTabActive = activeTab === 'pricing';
   const maintenanceTabActive = !isStudentOrPilot && activeTab === 'milestones';
   const { aircraft, loading: aircraftLoading } = useAircraft({ includeRates: false });
-  const { bookings, loading: bookingsLoading } = useBookings(bookingsTabActive);
+  const { bookings, loading: bookingsLoading } = useBookings(bookingsTabActive, { loadActionSettings: false, loadFinancialProviders: false });
   const { users } = useUsers(bookingsTabActive);
   const { milestones, loading: milestonesLoading } = useMaintenanceMilestones({ enabled: maintenanceTabActive });
   const { rates, loading: ratesLoading, upsertRate, deleteRate, refetch: refetchRates, error: ratesError } = useAircraftRates(aircraftId, pricingTabActive);
@@ -270,9 +271,7 @@ export const AircraftProfilePage: React.FC = () => {
     }
   };
 
-  if (aircraftLoading) {
-    return <div className="p-6 text-sm text-gray-500">Loading aircraft profile...</div>;
-  }
+  if (aircraftLoading) return <PortalSectionLoader message="Opening the aircraft profile" />;
 
   if (!selectedAircraft) {
     return <div className="p-3 text-sm text-gray-500 sm:p-6">Aircraft not found.</div>;

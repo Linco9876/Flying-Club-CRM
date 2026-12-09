@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState } from 'react';
 import { Building2, Lock, Pencil, Plane, Plus, Trash2, X } from 'lucide-react';
@@ -137,7 +138,7 @@ export const ResourcesSettings: React.FC<ResourcesSettingsProps> = ({ canEdit, o
     }
   };
 
-  if (loading) return <div className="p-6 text-gray-500">Loading resources...</div>;
+  if (loading) return <PortalSectionLoader message="Loading calendar resources" compact />;
   if (error) return <SettingsLoadError section="Resources" error={error} onRetry={refetch} />;
 
   return (

@@ -1,5 +1,6 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import React from 'react';
-import { CalendarClock, Check, Clipboard, ExternalLink, Loader2, RefreshCw, Shield, Smartphone } from 'lucide-react';
+import { CalendarClock, Check, Clipboard, ExternalLink, RefreshCw, Shield, Smartphone } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { publicSupabaseUrl, supabase } from '../../lib/supabase';
 import { SettingsLoadError } from './SettingsLoadError';
@@ -135,9 +136,7 @@ export const CalendarSubscriptionSettings: React.FC<CalendarSubscriptionSettings
     await savePatch({ feed_key: crypto.randomUUID() }, 'Private calendar link replaced');
   };
 
-  if (loading) {
-    return <div className="flex items-center gap-2 rounded-xl border border-slate-200 p-4 text-sm text-slate-600 dark:border-slate-700 dark:text-slate-300"><Loader2 className="h-4 w-4 animate-spin" />Preparing your private calendar…</div>;
-  }
+  if (loading) return <PortalSectionLoader message="Preparing your private calendar" compact />;
 
   if (loadError) {
     return <SettingsLoadError section="Calendar subscription" error={loadError} onRetry={loadSettings} />;

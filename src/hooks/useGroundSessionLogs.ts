@@ -61,8 +61,8 @@ const roundUpToQuarterHour = (hours: number) => {
   return Math.max(0.25, Math.ceil((hours - Number.EPSILON) * 4) / 4);
 };
 
-export const useGroundSessionLogs = (bookingId?: string, { loadList = true } = {}) => {
-  const { capabilities: financialProviders } = useFinancialProviders();
+export const useGroundSessionLogs = (bookingId?: string, { loadList = true, loadFinancialProviders = true } = {}) => {
+  const { capabilities: financialProviders } = useFinancialProviders(loadFinancialProviders);
   const financialCaptureEnabled = shouldCaptureFinancialDetails(financialProviders);
   const [logs, setLogs] = useState<GroundSessionLog[]>([]);
   const [loading, setLoading] = useState(loadList);

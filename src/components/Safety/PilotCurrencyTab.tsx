@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { useCredentialReminders } from '../../hooks/useCredentialReminders';
 import { concernReminderKey, medicalReminderKey } from '../../utils/credentialReminders';
@@ -9,7 +10,7 @@ import type { FlightLog } from '../../hooks/useFlightLogs';
 import { useExternalLogbook } from '../../hooks/useExternalLogbook';
 import { useOrganisationSettings } from '../../hooks/useSettings';
 import { buildSafetyComplianceSummary, getBfrDueDate, isStudentOnly } from '../../utils/safetyCompliance';
-import { Download, Search, AlertTriangle, CheckCircle, Clock, CalendarDays, ShieldCheck, Loader2 } from 'lucide-react';
+import { Download, Search, AlertTriangle, CheckCircle, Clock, CalendarDays, ShieldCheck } from 'lucide-react';
 import { hasAnyRole } from '../../utils/rbac';
 import { supabase } from '../../lib/supabase';
 import { StudentFileLink } from '../Students/StudentFileLink';
@@ -248,17 +249,7 @@ export const PilotCurrencyTab: React.FC<SafetyMembershipFilterProps> = ({ member
     return `${days} days`;
   };
 
-  if (studentsLoading || flightLogsLoading || externalLogbookLoading || (isMemberSelfView && reminders.loading)) {
-    return (
-      <div className="flex min-h-[18rem] items-center justify-center rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
-        <div className="text-center">
-          <Loader2 className="mx-auto h-7 w-7 animate-spin text-blue-600" />
-          <p className="mt-3 text-sm font-medium text-gray-700">Loading pilot currency</p>
-          <p className="mt-1 text-xs text-gray-500">Checking flight activity, medicals, RAAus membership records and flight reviews...</p>
-        </div>
-      </div>
-    );
-  }
+  if (studentsLoading || flightLogsLoading || externalLogbookLoading || (isMemberSelfView && reminders.loading)) return <PortalSectionLoader message="Loading flight currency" />;
 
   if (flightLogsError || externalLogbookError) {
     return (

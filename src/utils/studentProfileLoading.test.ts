@@ -40,7 +40,7 @@ test('student profile source preserves the fast targeted and progressive loading
     new URL('../hooks/useStudents.ts', import.meta.url),
     'utf8',
   );
-  const appSource = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
+  const appSource = readFileSync(new URL('../AuthenticatedPortal.tsx', import.meta.url), 'utf8');
   const listSource = readFileSync(
     new URL('../components/Students/StudentList.tsx', import.meta.url),
     'utf8',

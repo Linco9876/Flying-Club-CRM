@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useDashboardStats } from '../../hooks/useDashboardStats';
@@ -12,8 +13,7 @@ import {
   CheckCircle,
   XCircle,
   Info,
-  Loader2,
-} from 'lucide-react';
+  } from 'lucide-react';
 import { format } from 'date-fns';
 import { usePortalUxSettings } from '../../hooks/useSettings';
 
@@ -117,13 +117,7 @@ export const Dashboard: React.FC = () => {
       maximumFractionDigits: portalSettings.currency_decimals,
     }).format(amount);
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
+  if (loading) return <PortalSectionLoader message="Loading the dashboard" />;
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">

@@ -1,3 +1,4 @@
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import React, { useState } from 'react';
 import { Save, Settings } from 'lucide-react';
 import { useBookingFieldSettings } from '../../hooks/useBookingFieldSettings';
@@ -108,13 +109,7 @@ export const BookingFieldSettings: React.FC<BookingFieldSettingsProps> = ({ canE
     };
   }, [embedded, localSettings, settings]);
 
-  if (loading || locationsLoading) {
-    return (
-      <div className="p-6 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
-    );
-  }
+  if (loading || locationsLoading) return <PortalSectionLoader message="Loading booking fields" compact />;
   if (error || locationsError) {
     return (
       <SettingsLoadError
