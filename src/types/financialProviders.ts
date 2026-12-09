@@ -22,6 +22,7 @@ export interface FinancialProviderCapabilities {
   xero: ProviderAvailability & {
     accountingAvailable: boolean;
     postingAvailable: boolean;
+    manualSharedFlightBillingAvailable?: boolean;
     voucherSyncAvailable?: boolean;
     connectionMode: 'disconnected' | 'inventory_only' | 'draft_only' | 'posting';
   };

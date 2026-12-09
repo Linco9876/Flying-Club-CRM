@@ -17,6 +17,7 @@ import {
 } from '../utils/flightLogBookingRules';
 import { validateFlightTimeAllocation } from '../utils/flightTimeAllocation';
 import { requestBookingCalendarRefresh } from '../utils/bookingCalendarRefresh';
+import type { SharedFlightChargeRequest } from '../utils/sharedFlightCharge';
 
 const roundFlightDecimal = (value: number) => Math.round((value + Number.EPSILON) * 10) / 10;
 const roundCurrency = (value: number) => Math.max(0, Math.round((value + Number.EPSILON) * 100) / 100);
@@ -125,6 +126,7 @@ export interface CreateFlightLogData {
   flight_billing_choice?: 'prepaid' | 'payg_credit' | 'payg_no_credit' | 'pending_topup' | 'other';
   declared_topup?: { amount: number; method: string; reference: string; paidOn: string };
   charge_split?: import('../utils/flightChargeSplit').FlightChargeSplit;
+  shared_charge_request?: SharedFlightChargeRequest;
   training_record_status?: 'pending' | 'dismissed' | 'recorded';
 }
 
@@ -144,6 +146,7 @@ export interface FlightLogDeleteImpact {
   invoiceStatus: string | null;
   hasXeroPayments: boolean;
   hasStripePayments: boolean;
+  sharedCharge?: boolean;
   summary: string;
   detail: string;
 }
@@ -296,12 +299,24 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
   const buildDeleteImpact = async (id: string): Promise<FlightLogDeleteImpact> => {
     const { data: log, error: logError } = await supabase
       .from('flight_logs')
-      .select('id, xero_invoice_id, xero_invoice_number, xero_invoice_status, xero_payment_id')
+      .select('id, xero_invoice_id, xero_invoice_number, xero_invoice_status, xero_payment_id, has_shared_charge')
       .eq('id', id)
       .maybeSingle();
 
     if (logError) throw logError;
     if (!log) throw new Error('Flight log not found');
+    if (log.has_shared_charge) {
+      return {
+        requiresXeroAction: false,
+        recommendedAction: 'crm-only',
+        invoiceId: null, invoiceNumber: null, invoiceStatus: null,
+        hasXeroPayments: false, hasStripePayments: false,
+        sharedCharge: true,
+        summary: 'This flight has two payer shares.',
+        detail: 'It can be removed before either Xero invoice is started.',
+      };
+    }
+
 
     const { data: txRows, error: txError } = await supabase
       .from('account_transactions')
@@ -363,7 +378,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
     };
   };
 
-  const removeLocalFlightLog = async (id: string) => {
+  const removeLocalFlightLog = async (id: string, sharedCharge: boolean) => {
     const { data: existingLog, error: existingLogError } = await supabase
       .from('flight_logs')
       .select('booking_id')
@@ -371,6 +386,11 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
       .maybeSingle();
 
     if (existingLogError) throw existingLogError;
+    if (sharedCharge) {
+      const { data: removed, error } = await supabase.from('flight_logs').delete().eq('id', id).select('id').maybeSingle();
+      if (error || !removed) throw new Error(error?.message || 'You do not have access to remove this shared flight log.');
+      return existingLog?.booking_id || undefined;
+    }
 
     const { error: detachTrainingRecordsError } = await supabase
       .from('training_records')
@@ -493,6 +513,8 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
 
   const createFlightLog = async (logData: CreateFlightLogData) => {
     try {
+      const sharedCharge = logData.shared_charge_request;
+      const captureDetails = financialCaptureEnabled || Boolean(sharedCharge);
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('User not authenticated');
       const normalisedLogData = {
@@ -521,13 +543,13 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         }
       }
 
-      const requestedCostOverride = financialCaptureEnabled
+      const requestedCostOverride = financialCaptureEnabled && !sharedCharge
         && typeof normalisedLogData.calculated_cost === 'number'
         && Number.isFinite(normalisedLogData.calculated_cost)
         ? roundCurrency(normalisedLogData.calculated_cost)
         : undefined;
 
-      const { data: rateData } = financialCaptureEnabled && normalisedLogData.flight_type_id
+      const { data: rateData } = captureDetails && normalisedLogData.flight_type_id
         ? await supabase
           .from('aircraft_rates')
           .select('*, payment_methods(id, name, system_key), flight_types(forced_payment_method_id)')
@@ -554,7 +576,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         soloHours: normalisedLogData.solo_time,
         passengerCount: normalisedLogData.passengers,
         startTime: normalisedLogData.start_time,
-        timeZone: isPrivateAircraft(normalisedLogData.aircraft_id) ? 'Australia/Sydney' : undefined,
+        timeZone: sharedCharge || isPrivateAircraft(normalisedLogData.aircraft_id) ? 'Australia/Sydney' : undefined,
       });
       let canOverrideCost = false;
       if (requestedCostOverride !== undefined) {
@@ -574,7 +596,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
           canOverrideCost = profile?.role === 'admin';
         }
       }
-      const calculatedCost = financialCaptureEnabled
+      const calculatedCost = captureDetails
         ? requestedCostOverride !== undefined && canOverrideCost
           ? requestedCostOverride
           : rateCalculatedCost
@@ -582,10 +604,10 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
       const billableAmount = calculatedCost ?? 0;
       const noCharge = financialCaptureEnabled && isNoChargeRate(selectedRate?.chargeType);
       let paymentMethodId = rateData?.default_payment_method_id ?? rateData?.flight_types?.forced_payment_method_id ?? null;
-      const splitRequested = Boolean(normalisedLogData.charge_split);
+      const splitRequested = Boolean(normalisedLogData.charge_split || sharedCharge);
       const voucherPayment = !splitRequested && financialCaptureEnabled && isVoucherPaymentMethod(normalisedLogData.payment_type);
       const prepaidPayment = !splitRequested && financialCaptureEnabled && !['payg_credit','payg_no_credit'].includes(normalisedLogData.flight_billing_choice || '') && isPrepaidPaymentMethod(normalisedLogData.payment_type);
-      if (financialCaptureEnabled && !paymentMethodId && normalisedLogData.payment_type) {
+      if (financialCaptureEnabled && !sharedCharge && !paymentMethodId && normalisedLogData.payment_type) {
         const query = supabase
           .from('payment_methods')
           .select('id, system_key, active')
@@ -624,7 +646,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         }
         prepaidBalanceAfter = Math.round((availableCredit - billableAmount + Number.EPSILON) * 100) / 100;
       }
-      const initialPaymentStatus: 'free' | 'pending' | 'paid' | null = financialCaptureEnabled
+      const initialPaymentStatus: 'free' | 'pending' | 'paid' | null = captureDetails
         ? voucherPayment
           ? 'paid'
           : noCharge || billableAmount <= 0
@@ -639,20 +661,20 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
           duration: normalisedLogData.flight_duration,
           tach_start: normalisedLogData.start_tach,
           tach_end: normalisedLogData.end_tach,
-          flight_type_id: financialCaptureEnabled ? normalisedLogData.flight_type_id || null : null,
-          payment_type: financialCaptureEnabled ? normalisedLogData.payment_type || null : null,
-          aircraft_levy_amount: financialCaptureEnabled ? normalisedLogData.aircraft_levy_amount ?? 0 : 0,
+          flight_type_id: captureDetails ? normalisedLogData.flight_type_id || null : null,
+          payment_type: financialCaptureEnabled && !sharedCharge ? normalisedLogData.payment_type || null : null,
+          aircraft_levy_amount: captureDetails ? normalisedLogData.aircraft_levy_amount ?? 0 : 0,
           total_cost: calculatedCost,
           calculated_cost: calculatedCost,
           payment_status: initialPaymentStatus,
-          xero_sync_status: financialCaptureEnabled ? 'not_synced' : null,
-          financial_capture_suppressed: !financialCaptureEnabled,
+          xero_sync_status: financialCaptureEnabled && !sharedCharge ? 'not_synced' : null,
+          financial_capture_suppressed: !captureDetails,
           created_by: user.id,
         })
         .select()
         .single();
 
-      if (insertError?.message.startsWith('Aircraft levies have changed.')) throw new Error(insertError.message);
+      if (insertError && !isDuplicateBookingFlightLogError(insertError)) throw new Error(insertError.message);
       if (insertError) throw insertError;
 
       if (!financialProviders.flightInvoicingEnabled && financialCaptureEnabled && !voucherPayment && (initialPaymentStatus === 'paid' || prepaidPayment) && billableAmount > 0 && normalisedLogData.student_id) {
@@ -856,7 +878,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
 
       const { data: xeroCheckLog, error: xeroCheckError } = await supabase
         .from('flight_logs')
-        .select('id, calculated_cost, total_cost, payment_type')
+        .select('id, calculated_cost, total_cost, payment_type, has_shared_charge')
         .eq('id', id)
         .maybeSingle();
 
@@ -865,7 +887,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
       const xeroBillableAmount = Number(xeroCheckLog?.calculated_cost ?? xeroCheckLog?.total_cost ?? 0);
       const xeroPaymentType = String(xeroCheckLog?.payment_type || '');
 
-      if (!isVoucherPaymentMethod(xeroPaymentType) && xeroBillableAmount > 0) {
+      if (!xeroCheckLog?.has_shared_charge && !isVoucherPaymentMethod(xeroPaymentType) && xeroBillableAmount > 0) {
         const synced = financialProviders.flightInvoicingEnabled ? false : await syncXeroInvoiceIfAvailable(id);
         if (synced && isPrepaidPaymentMethod(xeroPaymentType)) {
           await applyFlightPaymentsIfNeeded(id);
@@ -922,7 +944,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         }
       }
 
-      const bookingId = await removeLocalFlightLog(id);
+      const bookingId = await removeLocalFlightLog(id, deleteImpact.sharedCharge === true);
 
       await fetchFlightLogs();
       requestBookingCalendarRefresh({ bookingId, reason: 'flight-log-deleted' });

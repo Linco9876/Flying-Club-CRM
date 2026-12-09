@@ -1,3 +1,5 @@
+import { sharedFlightInvoiceLines } from "../_shared/sharedFlightBilling.ts";
+import { processSharedFlightCharge } from "../_shared/sharedFlightChargeActions.ts";
 import { loadAccountingReview, approvedAccountingReview, assertAccountingReview, reviewState, stable } from '../_shared/accountingSettingsReview.ts';
 import { runScopedFlightBilling } from "../_shared/scopedFlightBilling.ts";
 import { assertQueueRetryAllowed, claimPendingXeroQueueItem, XeroQueueControlError } from '../_shared/xeroQueueControls.ts';
@@ -2479,7 +2481,7 @@ const getFlightLog = async (
     .from("flight_logs")
     .select(`
       id, booking_id, student_id, instructor_id, aircraft_id, start_time, end_time, flight_duration, solo_time, private_aircraft_registration, private_aircraft_type,
-      calculated_cost, total_cost, aircraft_levy_snapshot, aircraft_levy_amount, payment_status, payment_type, flight_type_id, charge_split, charge_split_status, charge_split_gross, flight_billing_choice, declared_topup, financial_capture_suppressed, created_at, is_test_mode, stripe_mode,
+      calculated_cost, total_cost, aircraft_levy_snapshot, aircraft_levy_amount, payment_status, payment_type, flight_type_id, charge_split, charge_split_status, charge_split_gross, flight_billing_choice, declared_topup, financial_capture_suppressed, created_at, is_test_mode, stripe_mode, has_shared_charge,
       xero_invoice_id, xero_invoice_number, xero_invoice_status, xero_payment_id, xero_tenant_id,
       booking:booking_id(
         id,
@@ -6383,6 +6385,48 @@ const processScopedFlightBilling = (db: any, ctx: any, actor: string | null) => 
   getFlightLog,splitPaymentLimit,fetchContactCreditItems,createOrUpdateFlightInvoice,getXeroInvoice,applyFlightPayments,
 });
 
+const sharedFlightActions = new Set(['create-shared-flight-invoice', 'apply-shared-flight-credit', 'refresh-shared-flight-invoice']);
+
+const sharedFlightBillingDependencies = (adminClient: SupabaseAdminClient, ctx: any) => ({
+  getFlight: (id: string) => getFlightLog(adminClient, id),
+  getInvoice: (id: string) => getXeroInvoice(ctx, id),
+  request: (args: Pick<Parameters<typeof xeroRequest>[0], 'path' | 'method' | 'body' | 'idempotencyKey'>) =>
+    xeroRequest({ ...args, tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token }),
+  assertNoHold: (flightId: string) => assertNoPaymentReconciliationHold(adminClient, { flightId }),
+  allocateCredit: (invoiceId: string, contactId: string, amount: number) =>
+    applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount),
+  async makeInvoice(flight: any, share: any, { number, contactId, totalCents, shareCents }: {
+    number: string; contactId: string; totalCents: number; shareCents: number;
+  }) {
+    const type = Array.isArray(flight.flight_types) ? flight.flight_types[0] : flight.flight_types;
+    const code = clean(type?.xero_account_code) || clean(ctx.settings.revenue_account_code);
+    if (!code) throw new Error('Configure a Xero revenue account for this flight rate.');
+    await assertAccountingReview(adminClient, ctx, await reviewXeroAccounts(ctx), [`flight:${flight.flight_type_id}`]);
+    const aircraft = Array.isArray(flight.aircraft) ? flight.aircraft[0] : flight.aircraft;
+    const tracking = await invoiceAreaSnapshot(adminClient, {
+      entityType: 'flight', entityId: flight.id, tenantId: ctx.connection.tenant_id,
+      instructorId: flightTrackingInstructor(flight), aircraftTracking: buildAircraftTrackingPayload(aircraft),
+      categories: () => listXeroTrackingCategories(ctx),
+    });
+    const lines = sharedFlightInvoiceLines({
+      totalCents, shareCents, payerOrder: share.payer_order,
+      flightHours: Number(flight.flight_duration),
+      levyAmount: Number(flight.aircraft_levy_amount || 0), levySnapshot: flight.aircraft_levy_snapshot,
+    }).map(line => ({
+      Description: [line.name || type?.name || 'Flight hire', aircraft?.registration, 'Shared flight charge'].filter(Boolean).join(' - '),
+      Quantity: 1, UnitAmount: line.amount, AccountCode: code, Tracking: tracking,
+      ...(ctx.settings.tax_type ? { TaxType: ctx.settings.tax_type } : {}),
+      ...(!line.name && type?.xero_item_code ? { ItemCode: type.xero_item_code } : {}),
+    }));
+    return {
+      Type: 'ACCREC', Contact: { ContactID: contactId }, CurrencyCode: 'AUD',
+      InvoiceNumber: number, Reference: `${buildFlightReference(flight)} / ${flight.id}`,
+      Date: membershipLocalDate(new Date(flight.start_time)), DueDate: membershipLocalDate(),
+      Status: 'AUTHORISED', LineAmountTypes: XERO_SALES_LINE_AMOUNT_TYPE, LineItems: lines,
+    };
+  },
+});
+
 Deno.serve(async (req: Request) => {
   corsHeaders = corsHeadersForRequest(req, "POST, OPTIONS");
   if (req.method === "OPTIONS") {
@@ -6414,7 +6458,7 @@ Deno.serve(async (req: Request) => {
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || "");
     const scopedVoucherAction = ['process-voucher-next', 'set-voucher-sync', 'ensure-stripe-clearing-account'].includes(action);
-    if (!scopedVoucherAction && action !== "retry-item") {
+    if (!scopedVoucherAction && action !== "retry-item" && !sharedFlightActions.has(action)) {
       if(action !== 'process-flight-billing' && !readOnlyXeroActions.has(action) && !['manage-member-contact','manual-membership-invoice','preview-membership-credit','apply-membership-credit','clean-membership-reference','process-membership-applications','retry-reviewed-membership-applications'].includes(action)) await assertBillingActionsEnabled(adminClient);
     }
     const workerActions = new Set([
@@ -6542,10 +6586,15 @@ Deno.serve(async (req: Request) => {
       "cleanup-legacy-test-artefacts",
     ]);
     const ctx: any = await getConnectionAndSettings(adminClient, {
-      allowInventory: action === "process-flight-billing" || inventoryActions.has(action) || ["manage-member-contact","manual-membership-invoice","preview-membership-credit","apply-membership-credit","clean-membership-reference","process-membership-applications","retry-reviewed-membership-applications"].includes(action),
+      allowInventory: action === "process-flight-billing" || sharedFlightActions.has(action) || inventoryActions.has(action) || ["manage-member-contact","manual-membership-invoice","preview-membership-credit","apply-membership-credit","clean-membership-reference","process-membership-applications","retry-reviewed-membership-applications"].includes(action),
     });
     ctx.priorityTopupSync = action === "sync-transaction" &&
       body.priorityTopupSync === true;
+
+    if (sharedFlightActions.has(action)) {
+      if (auth.actorType === 'worker' || !auth.userId) return json({ error: 'Administrator login required.' }, 403);
+      return json(await processSharedFlightCharge(adminClient, ctx, action, body, auth.userId, sharedFlightBillingDependencies(adminClient, ctx)));
+    }
 
     if (action === "process-flight-billing") {
       return json(await processScopedFlightBilling(adminClient, ctx, auth.userId));
@@ -6836,6 +6885,9 @@ Deno.serve(async (req: Request) => {
     if (action === "queue-flight-invoice") {
       const flightLogId = clean(body.flightLogId);
       if (!flightLogId) return json({ error: "Missing flightLogId" }, 400);
+      if ((await getFlightLog(adminClient, flightLogId)).has_shared_charge) {
+        return json({ error: "Create one invoice per payer in Shared flight charges." }, 409);
+      }
       const row = await queueItem(
         adminClient,
         "flight_invoice",
@@ -7234,6 +7286,9 @@ Deno.serve(async (req: Request) => {
 
     if (action === "remove-flight-log") {
       const flightLogId = clean(body.flightLogId);
+      if (flightLogId && (await getFlightLog(adminClient, flightLogId)).has_shared_charge) {
+        return json({ error: 'Reconcile both payer invoices in Xero before removing the flight log.' }, 409);
+      }
       const mode = clean(body.mode || "auto").toLowerCase();
       if (!flightLogId) return json({ error: "Missing flightLogId" }, 400);
       const resolvedMode = mode === "credit-note"
