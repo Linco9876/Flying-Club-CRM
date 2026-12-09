@@ -46,10 +46,10 @@ export function retainCorrectedLicenceIds(original: readonly Licence[], submitte
     return {
       ...existing,
       type: licence.type,
-      licenceNumber: licence.licenceNumber,
+      licenceNumber: Object.hasOwn(licence, 'licenceNumber') ? licence.licenceNumber : existing.licenceNumber,
       dateObtained: licence.dateObtained,
       expiryDate: licence.expiryDate,
-      issuingAuthority: licence.issuingAuthority,
+      issuingAuthority: Object.hasOwn(licence, 'issuingAuthority') ? licence.issuingAuthority : existing.issuingAuthority,
     };
   });
 }

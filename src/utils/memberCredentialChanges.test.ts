@@ -53,3 +53,17 @@ test('correcting an active licence preserves its evidence and avoids a duplicate
   }]);
   assert.deepEqual(credentialChanges([existing], corrected), { added: [], changed: corrected, removed: [] });
 });
+
+test('correcting a licence from the student editor keeps its number and issuer', () => {
+  const existing: Licence = {
+    id: 'saved', type: 'Foreign PPL', licenceNumber: 'original-number',
+    issuingAuthority: 'Overseas authority', isActive: true,
+  };
+  const corrected = retainCorrectedLicenceIds([existing], [{
+    id: 'draft', type: existing.type, isActive: true, expiryDate: new Date('2028-01-01'),
+  }]);
+  const changes = licenceInsert('student', corrected[0], 'staff');
+  assert.equal(changes.licence_number, existing.licenceNumber);
+  assert.equal(changes.issuing_authority, existing.issuingAuthority);
+  assert.equal(changes.expiry_date, '2028-01-01');
+});
