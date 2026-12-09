@@ -147,7 +147,11 @@ do $$ begin
 end $$;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000004","aal":"aal2"}', true);
 do $$ begin
-  if (select count(id) from flight_charge_shares) <> 2 then raise exception 'Admin could not see both shares'; end if;
+  if (select array_agg(payer_order) from (
+    select payer_order from flight_charge_shares order by created_at desc, flight_log_id, payer_order
+  ) as dashboard_rows) is distinct from array[1, 2]::smallint[] then
+    raise exception 'Admin could not read both shares in dashboard order';
+  end if;
 end $$;
 reset role;
 set constraints all immediate;

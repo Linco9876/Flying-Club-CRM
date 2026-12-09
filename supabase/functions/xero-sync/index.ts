@@ -6401,7 +6401,11 @@ const sharedFlightBillingDependencies = (adminClient: SupabaseAdminClient, ctx: 
     const type = Array.isArray(flight.flight_types) ? flight.flight_types[0] : flight.flight_types;
     const code = clean(type?.xero_account_code) || clean(ctx.settings.revenue_account_code);
     if (!code) throw new Error('Configure a Xero revenue account for this flight rate.');
-    await assertAccountingReview(adminClient, ctx, await reviewXeroAccounts(ctx), [`flight:${flight.flight_type_id}`]);
+    const mappingKey = `flight:${flight.flight_type_id}`;
+    const taxType = 'OUTPUT';
+    await assertAccountingReview(adminClient, ctx, await reviewXeroAccounts(ctx), [mappingKey], {
+      [mappingKey]: { accountCode: code, taxType },
+    });
     const aircraft = Array.isArray(flight.aircraft) ? flight.aircraft[0] : flight.aircraft;
     const tracking = await invoiceAreaSnapshot(adminClient, {
       entityType: 'flight', entityId: flight.id, tenantId: ctx.connection.tenant_id,
@@ -6415,7 +6419,7 @@ const sharedFlightBillingDependencies = (adminClient: SupabaseAdminClient, ctx: 
     }).map(line => ({
       Description: [line.name || type?.name || 'Flight hire', aircraft?.registration, 'Shared flight charge'].filter(Boolean).join(' - '),
       Quantity: 1, UnitAmount: line.amount, AccountCode: code, Tracking: tracking,
-      ...(ctx.settings.tax_type ? { TaxType: ctx.settings.tax_type } : {}),
+      TaxType: taxType,
       ...(!line.name && type?.xero_item_code ? { ItemCode: type.xero_item_code } : {}),
     }));
     return {
