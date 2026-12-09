@@ -2,8 +2,9 @@ import { assertNoPaymentReconciliationHold } from './paymentReconciliation.ts';
 /** Check before calling any external payment API, not only when storing a receipt. */
 export async function splitPaymentLimit(client: any, flightId: string, methodId?: string): Promise<number | null> {
   await assertNoPaymentReconciliationHold(client, {flightId});
-  const { data: flight, error } = await client.from('flight_logs').select('charge_split_status').eq('id', flightId).single();
+  const { data: flight, error } = await client.from('flight_logs').select('charge_split_status,has_shared_charge').eq('id', flightId).single();
   if (error) throw error;
+  if (flight.has_shared_charge) throw new Error('Use the individual payer invoices for this shared flight charge.');
   if (!flight.charge_split_status) return null;
   if (flight.charge_split_status !== 'approved') throw new Error('Split charges are awaiting admin approval. No payment or invoice can be created.');
   if (!methodId) return null;

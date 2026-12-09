@@ -36,6 +36,8 @@ jobs:
         run: node --test workers/storage-backup/index.test.mjs
       - name: Test automation alert handling
         run: npm run test:automation-alerts
+      - name: Test shared flight amount entry
+        run: node --experimental-strip-types --test src/utils/sharedFlightCharge.test.ts
       - name: Test private aircraft bookings and pricing
         run: npm run test:private-aircraft
       - name: Test casual contact promotion
@@ -116,6 +118,10 @@ jobs:
         run: |
           createdb aircraft_fuel_levies
           psql -d aircraft_fuel_levies -v ON_ERROR_STOP=1 -f tests/database/aircraft-fuel-levies.sql
+      - name: Keep shared flight billing separate from automatic invoicing
+        run: |
+          createdb shared_flight_charges
+          psql -d shared_flight_charges -v ON_ERROR_STOP=1 -f tests/database/shared-flight-charges.sql
       - name: Keep instructor availability within rostered daylight hours
         run: |
           createdb daylight_instructor_rosters

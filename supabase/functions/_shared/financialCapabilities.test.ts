@@ -153,3 +153,23 @@ Deno.test("voucher queue recovery works without general Xero posting", () => {
     ...evidence, xeroExpectedTenantId: "other",
   }).xero.voucherSyncAvailable, false);
 });
+
+Deno.test("manual shared flight billing uses verified invoice and payment scopes independently", () => {
+  const evidence = {
+    billingActionsEnabled: false,
+    xeroTenantId: "club",
+    xeroExpectedTenantId: "club",
+    xeroHasRefreshToken: true,
+    xeroConfigured: true,
+    xeroPostingEnabled: false,
+    xeroConnectionMode: "inventory_only" as const,
+    xeroScope: "accounting.invoices accounting.payments",
+  };
+  const state = deriveFinancialProviderCapabilities(evidence);
+  assertEquals(state.xero.manualSharedFlightBillingAvailable, true);
+  assertEquals(state.xero.postingAvailable, false);
+  assertEquals(state.billingActionsEnabled, false);
+  assertEquals(deriveFinancialProviderCapabilities({ ...evidence, xeroConnectionMode: 'draft_only' }).xero.manualSharedFlightBillingAvailable, true);
+  assertEquals(deriveFinancialProviderCapabilities({ ...evidence, xeroExpectedTenantId: "other" }).xero.manualSharedFlightBillingAvailable, false);
+  assertEquals(deriveFinancialProviderCapabilities({ ...evidence, xeroScope: "accounting.invoices.read" }).xero.manualSharedFlightBillingAvailable, false);
+});

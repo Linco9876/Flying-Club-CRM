@@ -85,7 +85,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onViewChange }) =>
   const authorizedItems = getAuthorizedMenuItems(user);
   const filteredMenuItems = allMenuItems.filter(item => {
     if (!providersLoading && !capabilities.financeEnabled &&
-        ['financial-dashboard', 'gift-vouchers'].includes(item.id)) {
+        item.id === 'gift-vouchers') {
       return false;
     }
     if (!providersLoading && !capabilities.stripe.paymentsAvailable && item.id === 'gift-vouchers') {

@@ -4,6 +4,7 @@ import { ReadOnlyBillingView } from './ReadOnlyBillingView';
 import { PaymentReconciliation } from './PaymentReconciliation';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { FlightChargeSplitApprovals } from './FlightChargeSplitApprovals';
+import { SharedFlightCharges } from './SharedFlightCharges';
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { StripeTestModeBanner } from './StripeTestModeBanner';
@@ -69,6 +70,7 @@ interface StripeCardStatus {
 export const BillingDashboard: React.FC<BillingDashboardProps> = ({ mode = 'auto' }) => {
   const [activeTab, setActiveTab] = useState('transactions');
   const [reviewQueueOpen, setReviewQueueOpen] = useState(false);
+  const [sharedFlightChargesOpen, setSharedFlightChargesOpen] = useState(false);
   const [topUpAmount, setTopUpAmount] = useState('');
   const [topUpPaymentMethodId, setTopUpPaymentMethodId] = useState('');
   const [topUpReference, setTopUpReference] = useState('');
@@ -394,8 +396,17 @@ export const BillingDashboard: React.FC<BillingDashboardProps> = ({ mode = 'auto
     );
   }
 
+  const sharedFlightChargesPanel = isAdminBilling && !showOwnBillingOnly && (
+    <details className="mb-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900"
+      onToggle={event => setSharedFlightChargesOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-semibold">Shared flight charges</summary>
+      {sharedFlightChargesOpen && <SharedFlightCharges xeroConnected={financialProviders.xero.accountingAvailable}
+        manualBillingAvailable={financialProviders.xero.manualSharedFlightBillingAvailable === true} />}
+    </details>
+  );
+
   if (financialProviders.billingActionsEnabled !== true) {
-    return <>{isAdminBilling && !showOwnBillingOnly && financialProviders.flightInvoicingEnabled && <div className="p-4"><FlightChargeSplitApprovals billing={billing} allowCollection={false} /></div>}<ReadOnlyBillingView canManage={isAdminBilling && !showOwnBillingOnly} showInvoices={!isStudentOrPilotOnly || portalSettings.show_invoices_in_portal} />
+    return <>{sharedFlightChargesPanel && <div className="mx-3 mt-3 sm:mx-6">{sharedFlightChargesPanel}</div>}{isAdminBilling && !showOwnBillingOnly && financialProviders.flightInvoicingEnabled && <div className="p-4"><FlightChargeSplitApprovals billing={billing} allowCollection={false} /></div>}<ReadOnlyBillingView canManage={isAdminBilling && !showOwnBillingOnly} showInvoices={!isStudentOrPilotOnly || portalSettings.show_invoices_in_portal} />
       {isAdminBilling && !showOwnBillingOnly && <details className="mx-3 mb-6 rounded-xl border border-slate-200 bg-white p-4 sm:mx-6" onToggle={event => setReviewQueueOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer font-semibold text-slate-900">Review held Xero jobs (admin only)</summary>
         <p className="my-3 text-sm text-slate-600">Inspect existing work without enabling billing. Sending and retrying remain disabled.</p>
@@ -405,7 +416,7 @@ export const BillingDashboard: React.FC<BillingDashboardProps> = ({ mode = 'auto
   }
 
   if (!financialProviders.financeEnabled) {
-    return <><FinancialFeaturesDisabled />{isAdminBilling && !showOwnBillingOnly && <div className="p-4"><PaymentReconciliation /></div>}</>;
+    return <><FinancialFeaturesDisabled />{isAdminBilling && !showOwnBillingOnly && <div className="p-4">{sharedFlightChargesPanel}<PaymentReconciliation /></div>}</>;
   }
 
   if (showOwnBillingOnly) {
@@ -1176,6 +1187,8 @@ export const BillingDashboard: React.FC<BillingDashboardProps> = ({ mode = 'auto
       <div className="mb-4">
         <FinancialProviderStatus compact />
       </div>
+
+      {sharedFlightChargesPanel}
 
       {billing.loadWarning && (
         <div className="mb-4 flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">

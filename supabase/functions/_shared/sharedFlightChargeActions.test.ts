@@ -1,0 +1,133 @@
+import { assertEquals, assertRejects } from 'jsr:@std/assert';
+import { processSharedFlightCharge } from './sharedFlightChargeActions.ts';
+import { hasSharedFlightBillingScope, sharedFlightInvoiceLines } from './sharedFlightBilling.ts';
+
+const payerOne = '00000000-0000-0000-0000-000000000001';
+const payerTwo = '00000000-0000-0000-0000-000000000002';
+
+function fixture() {
+  const ctx = { connection: { tenant_id: 'club', expected_tenant_id: 'club', connection_mode: 'inventory_only',
+    posting_enabled: false, scope: 'accounting.invoices accounting.payments' } };
+  const shares = [payerOne, payerTwo].map((id, index) => ({
+    id, flight_log_id: 'flight', payer_id: `payer-${index}`, payer_order: index + 1,
+    amount_cents: index === 0 ? 17251 : 17250, credit_allocations: [],
+    operation_token: null, credit_review_required: false, xero_invoice_id: null, amount_due_cents: null,
+  }));
+  const members = shares.map((share, index) => ({ id: share.payer_id, is_active: true, xero_contact_id: `contact-${index}`, xero_tenant_id: 'club' }));
+  const invoices: any[] = [];
+  const payments: unknown[] = [];
+  const calls: string[] = [];
+  let loseNextInvoiceResponse = false;
+  let loseNextCreditResponse = false;
+  const db = {
+    from(table: string) {
+      let rows: any[] = table === 'flight_charge_shares' ? shares : members;
+      let changes: Record<string, unknown> | undefined;
+      const finish = () => {
+        const row = rows[0];
+        if (!row) return { data: null, error: null };
+        if (changes) Object.assign(row, changes);
+        return { data: { ...row, payer: members.find(member => member.id === row.payer_id) }, error: null };
+      };
+      const query = {
+        select() { return query; },
+        update(value: Record<string, unknown>) { changes = value; return query; },
+        eq(key: string, value: unknown) { rows = rows.filter(row => row[key] === value); return query; },
+        neq(key: string, value: unknown) { rows = rows.filter(row => row[key] !== value); return query; },
+        or() { rows = rows.filter(row => !row.operation_token); return query; },
+        single: finish,
+        maybeSingle: finish,
+        then(resolve: (result: { data: unknown; error: null }) => void) { resolve(finish()); },
+      };
+      return query;
+    },
+  };
+  const deps = {
+    getFlight: () => Promise.resolve({ id: 'flight', has_shared_charge: true, calculated_cost: 345.01 }),
+    getInvoice: (id: string) => Promise.resolve(invoices.find(invoice => invoice.InvoiceID === id)),
+    assertNoHold: () => Promise.resolve(),
+    async request({ path, body }: { path: string; body?: Record<string, unknown> }) {
+      if (path.startsWith('Contacts/')) {
+        return { Contacts: [{ ContactID: path.split('/')[1], ContactStatus: 'ACTIVE' }] };
+      }
+      if (path.startsWith('Invoices?')) {
+        return { Invoices: invoices.filter(invoice => decodeURIComponent(path).includes(invoice.InvoiceNumber)) };
+      }
+      const payload = (body?.Invoices as any[])[0];
+      calls.push(payload.InvoiceNumber);
+      const invoice = { ...payload, InvoiceID: `invoice-${invoices.length + 1}`, AmountDue: payload.Total };
+      invoices.push(invoice);
+      if (loseNextInvoiceResponse) {
+        loseNextInvoiceResponse = false;
+        throw new Error('Simulated lost invoice response');
+      }
+      return { Invoices: [invoice] };
+    },
+    makeInvoice: (_flight: any, _share: any, { number, contactId, shareCents }: any) => Promise.resolve({
+      InvoiceNumber: number, Contact: { ContactID: contactId }, Total: shareCents / 100,
+      Type: 'ACCREC', Status: 'AUTHORISED', CurrencyCode: 'AUD',
+    }),
+    allocateCredit: async (invoiceId: string, contact: string, amount: number) => {
+      payments.push([invoiceId, contact, amount]);
+      const invoice = invoices.find(row => row.InvoiceID === invoiceId);
+      if (invoice.Contact.ContactID !== contact) throw new Error('Wrong payer contacted');
+      const applied = Math.min(amount, 100);
+      invoice.AmountDue = Math.round((invoice.AmountDue - applied) * 100) / 100;
+      if (loseNextCreditResponse) {
+        loseNextCreditResponse = false;
+        throw new Error('Simulated lost credit response');
+      }
+      return { applied, allocations: [{ allocationId: 'credit-1', amount: applied }] };
+    },
+  };
+  return {
+    shares, invoices, payments, calls, ctx,
+    loseNextInvoice() { loseNextInvoiceResponse = true; },
+    loseNextCredit() { loseNextCreditResponse = true; },
+    run: (action: string, shareId: string, expectedCents: number, confirm = true) =>
+      processSharedFlightCharge(db, ctx, action, { confirm, shareId, expectedCents }, 'admin', deps),
+  };
+}
+
+Deno.test('explicit invoice creation is separate for each payer and each credit uses its own contact', async () => {
+  const f = fixture();
+  await assertRejects(() => f.run('apply-shared-flight-credit', payerTwo, 17250), Error, 'Create this payer');
+  await assertRejects(() => f.run('create-shared-flight-invoice', payerOne, 17251, false), Error, 'Confirm this action');
+  await f.run('create-shared-flight-invoice', payerOne, 17251);
+  assertEquals(f.calls.length, 1);
+  assertEquals(f.shares[1].xero_invoice_id, null);
+  assertEquals(f.payments.length, 0);
+  await f.run('create-shared-flight-invoice', payerTwo, 17250);
+  await f.run('create-shared-flight-invoice', payerTwo, 17250);
+  assertEquals(f.calls.length, 2);
+  const credited = await f.run('apply-shared-flight-credit', payerTwo, 17250);
+  assertEquals(f.payments, [['invoice-2', 'contact-1', 172.5]]);
+  assertEquals(credited.amountDueCents, 7250);
+  assertEquals(f.shares[0].amount_due_cents, 17251);
+});
+
+Deno.test('recover a lost invoice response without a second invoice; ambiguous credit pauses retries', async () => {
+  const f = fixture();
+  f.loseNextInvoice();
+  await assertRejects(() => f.run('create-shared-flight-invoice', payerOne, 17251), Error, 'lost invoice response');
+  const recovered = await f.run('create-shared-flight-invoice', payerOne, 17251);
+  assertEquals(recovered.amountDueCents, 17251);
+  assertEquals(f.calls.length, 1);
+  f.loseNextCredit();
+  await assertRejects(() => f.run('apply-shared-flight-credit', payerOne, 17251), Error, 'lost credit response');
+  await assertRejects(() => f.run('apply-shared-flight-credit', payerOne, 17251), Error, 'needs reconciliation');
+  assertEquals(f.payments.length, 1);
+  const refreshed = await f.run('refresh-shared-flight-invoice', payerOne, 17251);
+  assertEquals(refreshed.amountDueCents, 7251);
+});
+
+Deno.test('split levies and hire add to the original line amounts at an odd cent boundary', () => {
+  const base = { totalCents: 34501, levyAmount: 15.01, flightHours: 1, levySnapshot: [{ name: 'Fuel levy', amount: 15.01, basis: 'hour' }] };
+  const primary = sharedFlightInvoiceLines({ ...base, payerOrder: 1, shareCents: 17251 });
+  const second = sharedFlightInvoiceLines({ ...base, payerOrder: 2, shareCents: 17250 });
+  assertEquals(primary, [{ name: null, amount: 165 }, { name: 'Fuel levy', amount: 7.51 }]);
+  assertEquals(second, [{ name: null, amount: 165 }, { name: 'Fuel levy', amount: 7.50 }]);
+  assertEquals(hasSharedFlightBillingScope('accounting.transactions.read'), false);
+  assertEquals(hasSharedFlightBillingScope('accounting.transactions'), true);
+  assertEquals(hasSharedFlightBillingScope('accounting.invoices accounting.payments'), true);
+});

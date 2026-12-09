@@ -56,7 +56,7 @@ Deno.serve(async (req: Request) => {
         .maybeSingle(),
       adminClient
         .from("xero_connection_settings")
-        .select("tenant_id,expected_tenant_id,refresh_token,refresh_token_ciphertext,disconnected_at,connection_mode,posting_enabled")
+        .select("tenant_id,expected_tenant_id,refresh_token,refresh_token_ciphertext,disconnected_at,connection_mode,posting_enabled,scope")
         .eq("id", true)
         .maybeSingle(),
       getStripeModeSettings(adminClient),
@@ -95,6 +95,7 @@ Deno.serve(async (req: Request) => {
       xeroConfigured,
       xeroVoucherSyncEnabled: Boolean(voucherSync?.sync_gift_vouchers && voucherSync.voucher_sync_enabled_at),
       xeroPostingEnabled: Boolean(xeroConnection?.posting_enabled),
+      xeroScope: xeroConnection?.scope,
       xeroConnectionMode: xeroConnection?.connection_mode || "disconnected",
     }), flightInvoicingEnabled: flightControls.flight_invoicing_enabled === true, flightPrepaidAllocationEnabled: flightControls.flight_prepaid_allocation_enabled === true });
   } catch (error) {

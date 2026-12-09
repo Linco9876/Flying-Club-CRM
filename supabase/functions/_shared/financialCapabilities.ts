@@ -1,3 +1,5 @@
+import { hasSharedFlightBillingScope } from './sharedFlightBilling.ts';
+
 export type FinancialProviderMode =
   | "disabled"
   | "stripe_only"
@@ -24,6 +26,7 @@ export type FinancialProviderCapabilities = {
   xero: ProviderAvailability & {
     accountingAvailable: boolean;
     postingAvailable: boolean;
+    manualSharedFlightBillingAvailable: boolean;
     voucherSyncAvailable: boolean;
     connectionMode: "disconnected" | "inventory_only" | "draft_only" | "posting";
   };
@@ -44,6 +47,7 @@ type CapabilityEvidence = {
   xeroDisconnected?: boolean;
   xeroConfigured?: boolean;
   xeroPostingEnabled?: boolean;
+  xeroScope?: unknown;
   xeroVoucherSyncEnabled?: boolean;
   xeroConnectionMode?: "disconnected" | "inventory_only" | "draft_only" | "posting";
 };
@@ -134,6 +138,8 @@ export const deriveFinancialProviderCapabilities = (
         : "Xero is not connected.",
       accountingAvailable: xeroConnected,
       postingAvailable: xeroPostingAvailable,
+      manualSharedFlightBillingAvailable: xeroConnected &&
+        ['inventory_only', 'draft_only', 'posting'].includes(xeroConnectionMode) && hasSharedFlightBillingScope(evidence.xeroScope),
       voucherSyncAvailable: Boolean(
         xeroConnected && evidence.xeroPostingEnabled && evidence.xeroVoucherSyncEnabled && xeroConnectionMode === "posting"
       ),

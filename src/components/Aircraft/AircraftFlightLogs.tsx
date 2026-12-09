@@ -61,6 +61,7 @@ interface FlightLog {
   student_profile_id: string | null;
   instructor_name: string | null;
   xero_linked: boolean;
+  has_shared_charge: boolean;
   total_cost: number | null;
   recorded_payment?: FlightLogPaymentRecord;
   recorded_receipts?: FlightLogReceipt[];
@@ -172,7 +173,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
       const { data: logsData, error: logsError } = await loadPagedQuery((from, to) => {
         const query = supabase
           .from('flight_logs')
-          .select('id,booking_id,aircraft_id,student_id,instructor_id,start_time,end_time,start_tach,end_tach,tach_start,tach_end,flight_duration,dual_time,solo_time,landings,observations,hobbs_start,hobbs_end,fuel_start,fuel_end,fuel_added,fuel_type,oil_start,oil_end,oil_added,aircraft_condition,maintenance_notes,created_at,passengers,booking:booking_id(is_guest_booking,guest_name,casual_contact:casual_contact_id(name))')
+          .select('id,booking_id,aircraft_id,student_id,instructor_id,start_time,end_time,start_tach,end_tach,tach_start,tach_end,flight_duration,dual_time,solo_time,has_shared_charge,landings,observations,hobbs_start,hobbs_end,fuel_start,fuel_end,fuel_added,fuel_type,oil_start,oil_end,oil_added,aircraft_condition,maintenance_notes,created_at,passengers,booking:booking_id(is_guest_booking,guest_name,casual_contact:casual_contact_id(name))')
           .eq('aircraft_id', aircraftId);
         if (monthBounds) query.gte('start_time', monthBounds[0]).lt('start_time', monthBounds[1]);
         return query.order('start_time', { ascending: false }).order('id', { ascending: false }).range(from, to);
@@ -312,6 +313,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
           student_profile_id: flightLogPerson(log, {id:log.student_id,name:usersMap.get(log.student_id)}).id,
           instructor_name: log.instructor_id ? usersMap.get(log.instructor_id) || 'Unknown' : null,
           xero_linked: xeroLinked,
+          has_shared_charge: Boolean(log.has_shared_charge),
           total_cost: calculatedCost,
           recorded_payment: paymentsByLog.get(log.id),
           recorded_receipts: receiptsByLog.get(log.id),
@@ -510,18 +512,16 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
     saving.current = true;
     setSavingLog(true);
     try {
-      if (!editingLog.xero_linked) {
+      if (!editingLog.xero_linked || editingLog.has_shared_charge) {
         const { error: updateError } = await supabase
           .from('flight_logs')
           .update({
-            start_time: new Date(editForm.start_time).toISOString(),
-            end_time: new Date(editForm.end_time).toISOString(),
-            start_tach: startTach,
-            end_tach: endTach,
-            flight_duration: duration,
-            duration,
-            dual_time: dualTime,
-            solo_time: soloTime,
+            ...(!editingLog.has_shared_charge && {
+              start_time: new Date(editForm.start_time).toISOString(),
+              end_time: new Date(editForm.end_time).toISOString(),
+              start_tach: startTach, end_tach: endTach, flight_duration: duration,
+              duration, dual_time: dualTime, solo_time: soloTime,
+            }),
             landings: parseInt(editForm.landings, 10) || 0,
             observations: editForm.observations || null,
           })
@@ -708,6 +708,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
           Start time
           <input
             type="datetime-local"
+            disabled={editingLog.has_shared_charge}
             value={editForm.start_time}
             onChange={(e) => setEditForm({ ...editForm, start_time: e.target.value })}
             className="mt-1 min-w-0 w-full rounded-md border border-gray-300 bg-white dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -718,6 +719,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
           End time
           <input
             type="datetime-local"
+            disabled={editingLog.has_shared_charge}
             value={editForm.end_time}
             onChange={(e) => setEditForm({ ...editForm, end_time: e.target.value })}
             className="mt-1 min-w-0 w-full rounded-md border border-gray-300 bg-white dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -729,6 +731,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
           <input
             type="number"
             step="0.1"
+            disabled={editingLog.has_shared_charge}
             value={editForm.start_tach}
             onChange={(e) => setEditForm({ ...editForm, start_tach: e.target.value })}
             className="mt-1 min-w-0 w-full rounded-md border border-gray-300 bg-white dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -740,6 +743,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
           <input
             type="number"
             step="0.1"
+            disabled={editingLog.has_shared_charge}
             value={editForm.end_tach}
             onChange={(e) => setEditForm({ ...editForm, end_tach: e.target.value })}
             className="mt-1 min-w-0 w-full rounded-md border border-gray-300 bg-white dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -751,6 +755,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
           <input
             type="number"
             step="0.1"
+            disabled={editingLog.has_shared_charge}
             value={editForm.flight_duration}
             onChange={(e) => handleEditDurationChange(e.target.value)}
             className="mt-1 min-w-0 w-full rounded-md border border-gray-300 bg-white dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -765,7 +770,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
             step="0.1"
             value={editForm.dual_time}
             onChange={(e) => handleEditAllocatedTimeChange('dualTime', e.target.value)}
-            disabled={!editingLog.instructor_id}
+            disabled={editingLog.has_shared_charge || !editingLog.instructor_id}
             className="mt-1 min-w-0 w-full rounded-md border border-gray-300 bg-white dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
             required
           />
@@ -778,7 +783,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
             step="0.1"
             value={editForm.solo_time}
             onChange={(e) => handleEditAllocatedTimeChange('soloTime', e.target.value)}
-            disabled={!editingLog.instructor_id}
+            disabled={editingLog.has_shared_charge || !editingLog.instructor_id}
             className="mt-1 min-w-0 w-full rounded-md border border-gray-300 bg-white dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
             required
           />
@@ -793,7 +798,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
             className="mt-1 min-w-0 w-full rounded-md border border-gray-300 bg-white dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </label>
-        {editingLog.xero_linked && <label className="text-sm font-medium text-gray-700 dark:text-slate-200">
+        {editingLog.xero_linked && !editingLog.has_shared_charge && <label className="text-sm font-medium text-gray-700 dark:text-slate-200">
           Payment Method
           <input
             type="text"
@@ -896,7 +901,11 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
                     <div><dt className="text-slate-600 dark:text-slate-300">End tach</dt><dd className="font-semibold">{Number.isFinite(log.end_tach) ? log.end_tach.toFixed(1) : '—'}</dd></div>
                     <div><dt className="text-slate-600 dark:text-slate-300">Landings</dt><dd className="font-semibold">{log.landings}</dd></div>
                   </dl>
-                  {(canViewAllPayments || (ownBillingId && log.student_id === ownBillingId)) && <AircraftFlightLogPayment payment={log.recorded_payment} receipts={log.recorded_receipts} />}
+                  {(canViewAllPayments || (ownBillingId && log.student_id === ownBillingId)) && (log.has_shared_charge
+                    ? <p className="text-sm text-slate-600 dark:text-slate-300">{canViewAllPayments
+                      ? 'Shared flight charge. View payer invoices in Financial Dashboard.'
+                      : 'Shared flight charge. View your invoice in Billing.'}</p>
+                    : <AircraftFlightLogPayment payment={log.recorded_payment} receipts={log.recorded_receipts} />)}
                   {log.observations && <p className="mt-1 line-clamp-2 break-words text-xs text-slate-600 dark:text-slate-300">{log.observations}</p>}
                 </div>
                 <button type="button" aria-label={`Edit flight log for ${log.student_name}, ${when}`} onClick={() => openEditLog(log)} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-slate-800">
