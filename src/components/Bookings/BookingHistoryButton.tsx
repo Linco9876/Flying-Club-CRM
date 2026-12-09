@@ -1,3 +1,4 @@
+import { formatPhoneNumber } from '../../utils/phoneNumbers';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { History } from 'lucide-react';
@@ -101,10 +102,11 @@ export function BookingHistoryButton({ bookingId, flightLogId, iconOnly = false 
     return () => { active = false; };
   }, [open, canViewHistory, bookingId, flightLogId, retry]);
   if (!canViewHistory || (!bookingId && !flightLogId)) return null;
-  const valueLabel = (value: unknown) => {
+  const valueLabel = (value: unknown, field?: string) => {
     if (value == null || value === '') return 'Not recorded';
     if (typeof value === 'boolean') return value ? 'Yes' : 'No';
     if (typeof value === 'string') {
+      if (field === 'guest_phone') return formatPhoneNumber(value) || 'Not recorded';
       if (names[value]) return names[value];
       if (/^[0-9a-f-]{36}$/i.test(value)) return 'Record unavailable';
       if (/^\d{4}-\d{2}-\d{2}T/.test(value) && !Number.isNaN(Date.parse(value))) return new Date(value).toLocaleString('en-AU');
@@ -131,7 +133,7 @@ export function BookingHistoryButton({ bookingId, flightLogId, iconOnly = false 
           const fields = entry.fields || [];
           return <details key={entry.id} className="mt-3 rounded-lg border p-3">
             <summary className="cursor-pointer text-sm"><strong>{entry.source} {historyActionLabel(entry).replace(/^./, letter => letter.toLowerCase())}</strong><br />{new Date(entry.at).toLocaleString('en-AU')} · {entry.actor ? names[entry.actor] || 'Staff member (name unavailable)' : entry.action.startsWith('Created') ? 'Creator not recorded in this event' : 'System / actor not recorded'}{historyActionDetails(entry).map((detail, index) => <span key={index} className="mt-1 block whitespace-pre-wrap break-words text-gray-700">{detail}</span>)}<span className="mt-2 block text-xs text-gray-500">Expand for change details</span></summary>
-            <dl className="mt-3 space-y-3 text-sm">{fields.map(field => <div key={field}><dt className="font-semibold">{historyFieldLabel(field)}</dt><dd className="whitespace-pre-wrap break-words">Before: {valueLabel(entry.before?.[field])}<br />After: {valueLabel(entry.after?.[field])}</dd></div>)}</dl>
+            <dl className="mt-3 space-y-3 text-sm">{fields.map(field => <div key={field}><dt className="font-semibold">{historyFieldLabel(field)}</dt><dd className="whitespace-pre-wrap break-words">Before: {valueLabel(entry.before?.[field], field)}<br />After: {valueLabel(entry.after?.[field], field)}</dd></div>)}</dl>
             {entry.metadata && Object.keys(entry.metadata).length > 0 && <dl className="mt-3 space-y-2 text-sm">{Object.entries(entry.metadata).map(([key, value]) => <div key={key}><dt className="font-semibold">{historyFieldLabel(key)}</dt><dd>{valueLabel(value)}</dd></div>)}</dl>}
             <details className="mt-3 text-xs"><summary className="cursor-pointer font-medium">Full audit snapshots</summary><pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-gray-50 p-3">{JSON.stringify({ before: entry.before, after: entry.after }, null, 2)}</pre></details>
           </details>;

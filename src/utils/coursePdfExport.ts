@@ -1,3 +1,4 @@
+import { formatPhoneNumber } from './phoneNumbers';
 import { loadFlightTestsForExport, testResultLabel } from './flightTestExportData';
 import { linkedTestCommentSections } from './linkedTestPresentation';
 import { Student, StudentExamResult, TrainingModule, TrainingRecord, User } from '../types';
@@ -805,10 +806,10 @@ export async function exportCoursePdf({
     ['Medical Valid Until', student.medicalValidityMode === 'until_age'
       ? `Age ${student.medicalValidUntilAge || 'not configured'}`
       : formatDate(student.medicalExpiry)],
-    ['Mobile', student.mobilePhone || student.phone || 'Not recorded'],
+    ['Mobile', formatPhoneNumber(student.mobilePhone || student.phone) || 'Not recorded'],
     ['Address', student.address || 'Not recorded'],
     ['Date of Birth', formatDate(student.dateOfBirth)],
-    ['Emergency Contact', student.emergencyContact ? `${student.emergencyContact.name} - ${student.emergencyContact.phone}` : 'Not recorded'],
+    ['Emergency Contact', student.emergencyContact ? `${student.emergencyContact.name} - ${formatPhoneNumber(student.emergencyContact.phone)}` : 'Not recorded'],
   ];
   drawLabelValueGrid(detailRows, { columns: 4, rowHeight: 36, valueSize: 8.5 });
 
@@ -822,7 +823,7 @@ export async function exportCoursePdf({
       [
         ['Required', 'Yes - student under 18'],
         ['Relationship', courseEnrolment?.guardianDeclarationRelationship || 'Not recorded'],
-        ['Contact', [courseEnrolment?.guardianDeclarationEmail, courseEnrolment?.guardianDeclarationPhone].filter(Boolean).join(' / ') || 'Not recorded'],
+        ['Contact', [courseEnrolment?.guardianDeclarationEmail, formatPhoneNumber(courseEnrolment?.guardianDeclarationPhone)].filter(Boolean).join(' / ') || 'Not recorded'],
         ['Version', String(courseEnrolment?.guardianDeclarationVersion ?? course.flyingDeclarationVersion ?? 1)],
       ],
       guardianDeclarationSigned

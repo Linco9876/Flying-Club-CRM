@@ -1,3 +1,5 @@
+import { PhoneInput } from '../common/PhoneNumber';
+import { formatPhoneNumber } from '../../utils/phoneNumbers';
 import { mergeVerifiedVisitorHistory } from '../../lib/mergeVerifiedVisitorHistory';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Loader2, Lock, Mail, Plane, ShieldCheck } from 'lucide-react';
@@ -150,7 +152,7 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
     setForm(current => ({
       ...current,
       name: user.name || '',
-      phone: user.mobilePhone || '',
+      phone: formatPhoneNumber(user.mobilePhone),
       dateOfBirth: user.dateOfBirth ? new Date(user.dateOfBirth).toISOString().slice(0, 10) : '',
       residentialAddress: user.address || '',
       serviceAddress: user.address || '',
@@ -484,7 +486,7 @@ export const MembershipJoinPage: React.FC<MembershipJoinPageProps> = ({ intent }
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <label className="text-sm font-medium sm:col-span-2">Full name *<input autoComplete="name" value={form.name} onChange={e => update('name', e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3" /></label>
                 <label className="text-sm font-medium">Email *<span className="relative mt-1 block"><input type="email" autoComplete="email" value={form.email} readOnly={Boolean(user)} onChange={e => !user && update('email', e.target.value)} className={`w-full rounded-xl border border-slate-300 px-3 py-3 ${user ? 'bg-slate-100 pr-10 text-slate-600' : ''}`} />{user && <Lock aria-label="Login email cannot be changed here" className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />}</span>{user && <span className="mt-1 block text-xs font-normal text-slate-500">This is your verified login email and cannot be changed here.</span>}</label>
-                <label className="text-sm font-medium">Mobile<input type="tel" autoComplete="mobile tel" value={form.phone} onChange={e => update('phone', e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3" /></label>
+                <label className="text-sm font-medium">Mobile<PhoneInput autoComplete="mobile tel" value={form.phone} onValueChange={value => update('phone', value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3" /></label>
                 {!user && <><label className="text-sm font-medium">Password *<input type={showPassword ? 'text' : 'password'} autoComplete="new-password" minLength={12} value={form.password} onChange={e => update('password', e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3" /><span className="mt-1 block text-xs font-normal text-slate-500">Use at least 12 characters.</span></label>
                 <label className="text-sm font-medium">Confirm password *<input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={form.confirmPassword} onChange={e => update('confirmPassword', e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3" /></label>
                 <label className="flex items-center gap-2 text-xs sm:col-span-2"><input type="checkbox" checked={showPassword} onChange={e => setShowPassword(e.target.checked)} /> Show password</label></>}

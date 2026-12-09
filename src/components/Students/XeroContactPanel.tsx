@@ -1,3 +1,4 @@
+import { PhoneLink } from '../common/PhoneNumber';
 import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Search } from 'lucide-react';
 import { Student } from '../../types';
@@ -99,7 +100,7 @@ export function XeroContactPanel({ student, canManage, onChanged }: { student: S
     <p className="text-xs text-sky-800">Contact changes use saved profile details. Save any changes in Edit Info first. Billing and payment settings are unchanged.</p>
     {confirmSync && <div role="alertdialog" aria-label="Confirm Xero contact update" className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
       <p>{contactId ? `Update ${contactName} in Xero` : 'Create a Xero contact'} using the saved name, email, mobile and street address for {student.name}?</p>
-      <p className="break-words">{student.name} · {student.email}<br />{student.mobilePhone || student.phone || 'No mobile saved'}<br />{student.address || 'No street address saved'}</p>
+      <p className="break-words">{student.name} · {student.email}<br /><PhoneLink value={student.mobilePhone || student.phone} fallback="No mobile saved" /><br />{student.address || 'No street address saved'}</p>
       <p>Other Xero contact settings are preserved. This does not create invoices or take payments.</p>
       <button type="button" className={button} disabled={disabled} onClick={sync}>Confirm contact changes</button>{' '}
       <button type="button" className={button} disabled={!!busy} onClick={() => setConfirmSync(false)}>Cancel contact changes</button>

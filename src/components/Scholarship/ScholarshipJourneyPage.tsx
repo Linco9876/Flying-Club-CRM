@@ -4,6 +4,8 @@ import { type Candidate, applicationFields, when, button, primary, field, openMa
 import { ScholarshipClockControls, initialClock } from './ScholarshipClockControls';
 import { scholarshipNextTask } from './scholarshipNextTask';
 import ScholarshipPanel from './ScholarshipPanel';
+import { PhoneInput } from '../common/PhoneNumber';
+import { formatPhoneNumber } from '../../utils/phoneNumbers';
 
 export default function ScholarshipJourneyPage(){
   const query=new URLSearchParams(window.location.search);
@@ -20,9 +22,13 @@ function Journey({yearParam,preview}:{yearParam:string|null;preview:boolean}){
   const [clock,setClock]=useState(initialClock);
   const [expanded,setExpanded]=useState<number|null>(null);
   const sequence=useRef(0),mutating=useRef(false),dirtyForm=useRef(false),dirtyExam=useRef(false);
+  const updateApplicationField = (key: string, value: string) => {
+    dirtyForm.current = true;
+    setForm(current => ({ ...current, [key]: value }));
+  };
   const apply=useCallback((d:Candidate,background=false)=>{
     setHome(d);
-    if(!background || !dirtyForm.current || d.submitted_at){setForm(d.form||{});dirtyForm.current=false;}
+    if(!background || !dirtyForm.current || d.submitted_at){setForm({...d.form,phone:formatPhoneNumber(d.form?.phone)});dirtyForm.current=false;}
     if(!background || !dirtyExam.current || !d.questions){setAnswers(d.questions?.map((_,i)=>d.answers?.[i]??null)||[]);dirtyExam.current=false;}
   },[]);
   const load=useCallback(async(background=false)=>{
@@ -126,7 +132,22 @@ function Journey({yearParam,preview}:{yearParam:string|null;preview:boolean}){
         {home.application_opens && <p>Opened {when(home.application_opens)}</p>}{home.study_at && <p>Application deadline: {when(home.study_at)}</p>}
         {home.submitted_at?<><p>Submitted {when(home.submitted_at)}</p><details><summary>Your application</summary>{applicationFields.map(([k,l])=><p key={k} className="mt-2 whitespace-pre-line"><strong>{l}</strong><br/>{form[k]}</p>)}</details></>
         :((preview||session) && home.applications_open && !home.legacy)?<form className="grid gap-3 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();void run(()=>save('application-submit',form,'Application submitted.'));}}>
-          {applicationFields.map(([k,l],i)=><label key={k} className={i>=4?'sm:col-span-2':''}>{l}{i>=4?<textarea required className={field} maxLength={5000} value={form[k]||''} onChange={e=>{dirtyForm.current=true;setForm({...form,[k]:e.target.value});}}/>:<input required className={field} type={k==='age'?'number':k==='phone'?'tel':'text'} min={k==='age'?1:undefined} max={k==='age'?120:undefined} value={form[k]||''} onChange={e=>{dirtyForm.current=true;setForm({...form,[k]:e.target.value});}}/>}</label>)}
+          {applicationFields.map(([key, label], index) => (
+            <label key={key} className={index >= 4 ? 'sm:col-span-2' : ''}>
+              {label}
+              {index >= 4 ? (
+                <textarea required className={field} maxLength={5000} value={form[key] || ''}
+                  onChange={event => updateApplicationField(key, event.target.value)} />
+              ) : key === 'phone' ? (
+                <PhoneInput required className={field} value={form.phone || ''}
+                  onValueChange={value => updateApplicationField(key, value)} />
+              ) : (
+                <input required className={field} type={key === 'age' ? 'number' : 'text'}
+                  min={key === 'age' ? 1 : undefined} max={key === 'age' ? 120 : undefined}
+                  value={form[key] || ''} onChange={event => updateApplicationField(key, event.target.value)} />
+              )}
+            </label>
+          ))}
           <div className="flex gap-2 sm:col-span-2"><button className={button} type="button" disabled={busy||preview} onClick={()=>void run(()=>save('application-save',form,'Draft saved.'))}>Save draft</button><button disabled={busy||preview} className={primary}>Submit application</button></div>
         </form>:<p>{home.applications_open?'Applications close when the reading period begins.':'Applications are currently closed.'}</p>}
       </>)}

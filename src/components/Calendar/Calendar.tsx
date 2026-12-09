@@ -1,4 +1,5 @@
 import { defaultCalendarFilters, type CalendarFilters } from '../../utils/calendarFilterPreferences';
+import { phoneSearchValues } from '../../utils/phoneNumbers';
 import { calendarDayWindow, clipCalendarPeriod, getCalendarGridPosition } from '../../utils/calendarDayWindow';
 import { MobileCalendarDateStrip, MobileCalendarNavigation } from './MobileCalendarNavigation';
 import { offsetDateInputValue, toLocalDateTimeInputValue } from '../../utils/logDateTime';
@@ -1594,7 +1595,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       getInstructorName(booking),
       getAircraftName(booking),
       booking.location,
-      ...(canSeePrivateBookingDetails(booking) ? [booking.guestEmail, booking.guestPhone, booking.notes] : []),
+      ...(canSeePrivateBookingDetails(booking) ? [booking.guestEmail, ...phoneSearchValues(booking.guestPhone), booking.notes] : []),
       isKioskMode && (booking.status === 'pending_approval' || booking.status === 'pending_supervision')
         ? 'pending' : booking.status.replaceAll('_', ' '),
     ].filter(Boolean).join(' '),

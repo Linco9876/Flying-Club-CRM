@@ -1,4 +1,5 @@
 import type { BookingPurpose } from '../types';
+import { phoneSearchValues } from './phoneNumbers.ts';
 
 export interface PastVisitor {
   id: string;
@@ -91,7 +92,7 @@ export const filterPastVisitors = (
     const haystack = normaliseVisitorSearch([
       visitor.name,
       visitor.email,
-      visitor.phone || '',
+      ...phoneSearchValues(visitor.phone),
       visitor.portalProfileName || '',
       visitor.portalProfileEmail || '',
     ].join(' '));

@@ -1,3 +1,5 @@
+import { PhoneInput } from '../common/PhoneNumber';
+import { formatPhoneNumber } from '../../utils/phoneNumbers';
 import React from 'react';
 import { CheckCircle, FileSignature, Loader2, ShieldAlert } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -54,7 +56,7 @@ export const DeclarationSigningPage: React.FC = () => {
           setSignatureName(nextRequest.recipientType === 'student' ? nextRequest.studentName || '' : '');
           setMemberNumber(nextRequest.memberNumber || '');
           setGuardianEmail(nextRequest.recipientEmail || '');
-          setGuardianPhone(nextRequest.recipientPhone || '');
+          setGuardianPhone(formatPhoneNumber(nextRequest.recipientPhone));
         }
       } catch (error) {
         console.error('Failed to load declaration signing request:', error);
@@ -223,9 +225,9 @@ export const DeclarationSigningPage: React.FC = () => {
                   </label>
                   <label className="block">
                     <span className="text-sm font-semibold text-slate-700">Phone</span>
-                    <input
+                    <PhoneInput
                       value={guardianPhone}
-                      onChange={(event) => setGuardianPhone(event.target.value)}
+                      onValueChange={setGuardianPhone}
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                       placeholder="Optional"
                     />

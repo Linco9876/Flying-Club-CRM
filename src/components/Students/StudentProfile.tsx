@@ -1,3 +1,5 @@
+import { PhoneInput, PhoneLink } from '../common/PhoneNumber';
+import { formatPhoneNumber } from '../../utils/phoneNumbers';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { readEmergencyContact, readMemberBirthdate } from '../../utils/memberProfileReadFields';
 import React, { useState } from 'react';
@@ -79,14 +81,14 @@ export const StudentProfile: React.FC = () => {
       const data: ProfileData = {
         name: u?.name || '',
         email: u?.email || '',
-        phone: u?.phone || '',
+        phone: formatPhoneNumber(u?.phone),
         dateOfBirth: readMemberBirthdate(u, s) || '',
         raausId: s?.raaus_id || '',
         casaId: s?.casa_id || '',
         occupation: s?.occupation || '',
-        alternatePhone: s?.alternate_phone || '',
+        alternatePhone: formatPhoneNumber(s?.alternate_phone),
         emergencyContactName: readEmergencyContact(u, s)?.name || '',
-        emergencyContactPhone: readEmergencyContact(u, s)?.phone || '',
+        emergencyContactPhone: formatPhoneNumber(readEmergencyContact(u, s)?.phone),
         emergencyContactRelationship: readEmergencyContact(u, s)?.relationship || '',
         medicalType: s?.medical_type || '',
         medicalExpiry: s?.medical_expiry || '',
@@ -178,7 +180,14 @@ export const StudentProfile: React.FC = () => {
         {icon && <span className="inline-flex items-center mr-1.5">{icon}</span>}
         {label}
       </label>
-      <input
+      {type === 'tel' ? (
+        editMode && !readOnly ? (
+          <PhoneInput aria-label={label} value={draft[key]} onValueChange={value => setDraft(prev => ({ ...prev, [key]: value }))}
+            className="w-full rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm focus:border-transparent focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        ) : (
+          <PhoneLink value={value} fallback="Not recorded" className="inline-flex min-h-9 items-center text-sm text-blue-700 dark:text-blue-300" />
+        )
+      ) : <input
         type={type}
         value={editMode ? draft[key] : value}
         onChange={editMode ? (e) => setDraft(prev => ({ ...prev, [key]: e.target.value })) : undefined}
@@ -188,7 +197,7 @@ export const StudentProfile: React.FC = () => {
             ? 'border-blue-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent'
             : 'border-gray-200 bg-gray-50 text-gray-700 cursor-default'
         }`}
-      />
+      />}
     </div>
   );
 

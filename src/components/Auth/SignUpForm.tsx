@@ -1,3 +1,4 @@
+import { PhoneInput } from '../common/PhoneNumber';
 import { endorsementDisplayName } from '../../utils/pilotStatus';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { EndorsementPicker } from '../common/EndorsementPicker';
@@ -308,14 +309,14 @@ export const SignUpForm: React.FC<SignUpFormProps> = ({ onBackToLogin }) => {
               <label htmlFor="phone" className="block text-sm font-medium text-gray-700 mb-2">
                 Mobile (Optional)
               </label>
-              <input
+              <PhoneInput
                 id="phone"
                 name="phone"
-                type="tel"
+                autoComplete="tel"
                 value={formData.phone}
-                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                onValueChange={phone => setFormData(current => ({ ...current, phone }))}
                 className="w-full rounded-md border border-gray-300 px-3 py-3 shadow-sm placeholder-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="+61 400 000 000"
+                placeholder="0400 000 000"
               />
             </div>
 

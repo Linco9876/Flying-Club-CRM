@@ -1,3 +1,4 @@
+import { PhoneLink } from '../common/PhoneNumber';
 import React, { useMemo, useState } from 'react';
 import { Check, Loader2, Shield, UserCheck, Users, X } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -219,7 +220,7 @@ export const RolesPermissionsSettings: React.FC<RolesPermissionsSettingsProps> =
                             <StudentFileLink studentId={user.id} name={user.name} />
                           </div>
                           <div className="text-sm text-gray-500">{user.email}</div>
-                          {user.phone && <div className="text-xs text-gray-400">{user.phone}</div>}
+                          {(user.mobilePhone || user.phone || user.homePhone || user.workPhone) && <div className="text-xs text-gray-500 dark:text-gray-400"><PhoneLink value={user.mobilePhone || user.phone || user.homePhone || user.workPhone} /></div>}
                         </td>
                         <td className="px-4 py-4">
                           <div className="flex flex-wrap gap-1">

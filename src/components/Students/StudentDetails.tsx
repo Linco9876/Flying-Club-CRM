@@ -1,3 +1,4 @@
+import { PhoneLink } from '../common/PhoneNumber';
 import { endorsementDisplayName } from '../../utils/pilotStatus';
 import React from 'react';
 import { X, User, FileText, AlertTriangle, Award, Clock } from 'lucide-react';
@@ -63,7 +64,7 @@ export const StudentDetails: React.FC<StudentDetailsProps> = ({ isOpen, onClose,
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Phone</label>
-                <p className="text-sm text-gray-900 bg-gray-50 p-2 rounded">{student.phone || 'Not provided'}</p>
+                <p className="text-sm text-gray-900 bg-gray-50 p-2 rounded"><PhoneLink value={student.mobilePhone || student.phone || student.homePhone || student.workPhone || student.alternatePhone} fallback="Not provided" /></p>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Date of Birth</label>
@@ -152,7 +153,7 @@ export const StudentDetails: React.FC<StudentDetailsProps> = ({ isOpen, onClose,
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Phone</label>
-                  <p className="text-sm text-gray-900 bg-gray-50 p-2 rounded">{student.emergencyContact.phone}</p>
+                  <p className="text-sm text-gray-900 bg-gray-50 p-2 rounded"><PhoneLink value={student.emergencyContact.phone} /></p>
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Relationship</label>

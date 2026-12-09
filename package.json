@@ -107,7 +107,7 @@
     "test:xero-pricing-policy": "npx --yes deno test --node-modules-dir=false supabase/functions/_shared/pricingPolicy.test.ts",
     "test:xero-safety": "npx --yes deno test --node-modules-dir=false supabase/functions/_shared/xeroSafety.test.ts",
     "typecheck": "tsc -p tsconfig.app.json --noEmit",
-    "test:member-profile-write": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test src/utils/memberProfileWritePayload.test.ts",
+    "test:member-profile-write": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test src/utils/memberProfileWritePayload.test.ts src/utils/phoneNumbers.test.ts",
     "lint": "eslint . --quiet",
     "audit:dependencies": "node scripts/audit-dependencies.mjs",
     "quality:ratchet": "node scripts/quality-ratchet.mjs",
