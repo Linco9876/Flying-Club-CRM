@@ -16,6 +16,9 @@ import { calculateFlightCost, isPrepaidPaymentMethod, isVoucherPaymentMethod } f
 import { fetchUserPrepaidLedgerBalance } from '../../lib/prepaidLedger';
 import { StudentFileLink } from '../Students/StudentFileLink';
 import { useLatestEffect } from '../../hooks/useLatestEffect';
+import { useAuth } from '../../context/AuthContext';
+import { can } from '../../utils/rbac';
+import { AircraftFlightLogPayment, type FlightLogPaymentRecord, type FlightLogReceipt } from './AircraftFlightLogPayment';
 import {
   defaultFlightTimeAllocation,
   updateFlightTimeAllocation,
@@ -58,6 +61,8 @@ interface FlightLog {
   instructor_name: string | null;
   xero_linked: boolean;
   total_cost: number | null;
+  recorded_payment?: FlightLogPaymentRecord;
+  recorded_receipts?: FlightLogReceipt[];
 }
 
 interface EditLogForm {
@@ -115,11 +120,15 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
   quickView?: AircraftFlightLogsProps['quickView'];
 }) {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { deleteFlightLog, getFlightLogDeleteImpact } = useFlightLogs(undefined, { loadList: false });
   const isQuickView = Boolean(quickView);
+  const canViewAllPayments = can(user, 'view-billing');
+  const ownBillingId = can(user, 'view-billing', 'own') ? user?.id : undefined;
   const [flightLogs, setFlightLogs] = useState<FlightLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [paymentError, setPaymentError] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState<string>(
     toLogbookDateKey(new Date().toISOString()).slice(0, 7)
   );
@@ -157,6 +166,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
     try {
       setLoading(true);
       setError(null);
+      setPaymentError(false);
 
       const { data: logsData, error: logsError } = await loadPagedQuery((from, to) => {
         const query = supabase
@@ -169,6 +179,25 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
 
       if (!current()) return;
       if (logsError) throw logsError;
+
+      const paymentLogIds = isQuickView
+        ? (logsData ?? []).filter(log => canViewAllPayments || (ownBillingId && log.student_id === ownBillingId)).map(log => log.id)
+        : [];
+      const paymentQueries = Promise.all([
+        loadBatchedQuery<FlightLogPaymentRecord>(paymentLogIds, (batchIds, from, to) => supabase
+          .from('flight_logs')
+          .select('id,payment_type,payment_status,total_cost,calculated_cost,xero_invoice_number,xero_invoice_status')
+          .eq('aircraft_id', aircraftId).in('id', batchIds).not('is_test_mode', 'is', true)
+          .order('id').range(from, to)),
+        loadBatchedQuery<FlightLogReceipt>(paymentLogIds, (batchIds, from, to) => {
+          const query = supabase.from('account_transactions')
+            .select('id,flight_log_id,amount,verified_status,payment_methods(name)')
+            .in('flight_log_id', batchIds).eq('type', 'flight_charge')
+            .in('verified_status', ['verified', 'pending']).not('is_test_mode', 'is', true);
+          if (!canViewAllPayments && ownBillingId) query.eq('user_id', ownBillingId);
+          return query.order('created_at').order('id').range(from, to).overrideTypes<FlightLogReceipt[], { merge: false }>();
+        }),
+      ]);
 
       const studentIds = [...new Set(logsData?.map((log: any) => log.student_id) || [])];
       const instructorIds = [...new Set(
@@ -209,6 +238,17 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
       const { data: ratesData } = linkedLogIds.length > 0
         ? await supabase.from('aircraft_rates').select('*, flight_types(name)').eq('aircraft_id', aircraftId)
         : { data: null };
+
+      const [payments, receipts] = await paymentQueries;
+      if (!current()) return;
+      setPaymentError(Boolean(payments.error || receipts.error));
+      const paymentsByLog = new Map((payments.data ?? []).map(payment => [payment.id, payment]));
+      const receiptsByLog = new Map<string, FlightLogReceipt[]>();
+      for (const receipt of receipts.data ?? []) {
+        const receiptsForLog = receiptsByLog.get(receipt.flight_log_id) ?? [];
+        receiptsForLog.push(receipt);
+        receiptsByLog.set(receipt.flight_log_id, receiptsForLog);
+      }
 
       const combinedLogs: FlightLog[] = (logsData || []).map((log: any) => {
         const financial = financialByLog.get(log.id) as any;
@@ -271,7 +311,9 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
           student_profile_id: flightLogPerson(log, {id:log.student_id,name:usersMap.get(log.student_id)}).id,
           instructor_name: log.instructor_id ? usersMap.get(log.instructor_id) || 'Unknown' : null,
           xero_linked: xeroLinked,
-          total_cost: calculatedCost
+          total_cost: calculatedCost,
+          recorded_payment: paymentsByLog.get(log.id),
+          recorded_receipts: receiptsByLog.get(log.id),
         };
       });
 
@@ -291,7 +333,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
   useLatestEffect(() => {
     void fetchFlightLogs();
     return () => { requestId.current += 1; };
-  }, [aircraftId, isQuickView ? selectedMonth : null]);
+  }, [aircraftId, isQuickView ? selectedMonth : null, canViewAllPayments, ownBillingId]);
 
   useEffect(() => {
     if (isQuickView && editingLog) editTitle.current?.focus();
@@ -830,6 +872,9 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
           {!monthLoading && error && <p role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
             Flight logs could not be loaded. <button type="button" className="font-semibold underline" onClick={() => void fetchFlightLogs()}>Try again</button>
           </p>}
+          {!monthLoading && !error && paymentError && <p role="status" className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+            Some payment details could not be loaded. <button type="button" className="font-semibold underline" onClick={() => void fetchFlightLogs()}>Try again</button>
+          </p>}
           {!monthLoading && !error && !visibleLogs.length && <p className="mt-3 rounded-xl bg-slate-50 p-4 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">No flight logs for this month.</p>}
           {!!visibleLogs.length && <ul className="mt-3 divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
             {visibleLogs.map(log => {
@@ -845,6 +890,12 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
                       Number.isFinite(log.flight_duration) ? `${log.flight_duration.toFixed(1)} h` : null,
                       log.hobbs_end != null ? `Airswitch: ${log.hobbs_end.toFixed(1)}` : null].filter(Boolean).join(' · ')}
                   </p>
+                  <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
+                    <div><dt className="text-slate-600 dark:text-slate-300">Start tach</dt><dd className="font-semibold">{Number.isFinite(log.start_tach) ? log.start_tach.toFixed(1) : '—'}</dd></div>
+                    <div><dt className="text-slate-600 dark:text-slate-300">End tach</dt><dd className="font-semibold">{Number.isFinite(log.end_tach) ? log.end_tach.toFixed(1) : '—'}</dd></div>
+                    <div><dt className="text-slate-600 dark:text-slate-300">Landings</dt><dd className="font-semibold">{log.landings}</dd></div>
+                  </dl>
+                  {(canViewAllPayments || (ownBillingId && log.student_id === ownBillingId)) && <AircraftFlightLogPayment payment={log.recorded_payment} receipts={log.recorded_receipts} />}
                   {log.observations && <p className="mt-1 line-clamp-2 break-words text-xs text-slate-600 dark:text-slate-300">{log.observations}</p>}
                 </div>
                 <button type="button" aria-label={`Edit flight log for ${log.student_name}, ${when}`} onClick={() => openEditLog(log)} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-slate-800">
