@@ -84,5 +84,98 @@ do $$declare n int;begin
  update students set medical_expiry='2031-01-01' where id='00000000-0000-0000-0000-000000000002';
  assert (select count(*) from member_medicals where user_id='00000000-0000-0000-0000-000000000002')=n,'Legacy profile save cannot create duplicate';
 end $$;
+
+-- Exercise the current evidence rules and the narrow admin-only exception.
+alter table users add column is_active boolean not null default true;
+create function public.current_user_is_admin() returns boolean language sql stable security definer set search_path=public as
+$$select exists(select 1 from users where id=auth.uid() and role='admin')$$;
+create or replace function public.current_user_has_staff_role() returns boolean language sql stable security definer set search_path=public as
+$$select exists(select 1 from users where id=auth.uid() and role in ('admin','instructor'))$$;
+insert into users (id,role,date_of_birth,name,is_active) values
+ ('00000000-0000-0000-0000-000000000021','pilot','2000-01-01','Evidence fixture',true),
+ ('00000000-0000-0000-0000-000000000022','pilot',null,'Age fixture',true),
+ ('00000000-0000-0000-0000-000000000023','instructor','1980-01-01','Instructor fixture',true),
+ ('00000000-0000-0000-0000-000000000024','admin','1980-01-01','Archived admin fixture',false);
+insert into student_documents values ('00000000-0000-0000-0000-000000000025','00000000-0000-0000-0000-000000000021');
+\ir ../../supabase/migrations/20261114021000_require_medical_evidence_except_age_declarations.sql
+\ir ../../supabase/migrations/20261209193924_allow_admin_incomplete_medicals.sql
+
+create function pg_temp.assert_medical_rejected(payload jsonb, reason text) returns void language plpgsql as $$
+begin
+ begin
+   perform public.save_member_medical(payload);
+   raise exception 'Rejected save unexpectedly succeeded';
+ exception when others then
+   if sqlerrm not like reason||'%' then raise; end if;
+ end;
+end $$;
+
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000021","role":"authenticated","aal":"aal1"}',true);
+set local role authenticated;
+select pg_temp.assert_medical_rejected(
+ '{"user_id":"00000000-0000-0000-0000-000000000021","type_id":"casa-class-2","save_incomplete":true,"expires_on":"2099-01-01"}',
+ 'Only an administrator');
+select pg_temp.assert_medical_rejected(
+ '{"user_id":"00000000-0000-0000-0000-000000000021","type_id":"casa-class-2","expires_on":"2099-01-01"}',
+ 'Upload medical evidence');
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000009","role":"authenticated","aal":"aal1"}',true);
+select pg_temp.assert_medical_rejected(
+ '{"user_id":"00000000-0000-0000-0000-000000000009","type_id":"casa-class-2","save_incomplete":true,"expires_on":"2099-01-01"}',
+ 'Only an administrator');
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000023","role":"authenticated","aal":"aal2"}',true);
+select pg_temp.assert_medical_rejected(
+ '{"user_id":"00000000-0000-0000-0000-000000000021","type_id":"casa-class-2","save_incomplete":true,"expires_on":"2099-01-01"}',
+ 'Only an administrator');
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000024","role":"authenticated","aal":"aal2"}',true);
+select pg_temp.assert_medical_rejected(
+ '{"user_id":"00000000-0000-0000-0000-000000000021","type_id":"casa-class-2","save_incomplete":true,"expires_on":"2099-01-01"}',
+ 'Only an administrator');
+
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000009","role":"authenticated","aal":"aal2"}',true);
+do $$
+declare
+ certificate member_medicals;
+ declaration member_medicals;
+ valid_medical member_medicals;
+ certificate_draft jsonb:='{"user_id":"00000000-0000-0000-0000-000000000021","type_id":"casa-class-2","save_incomplete":true}';
+ age_draft jsonb:='{"user_id":"00000000-0000-0000-0000-000000000022","type_id":"raaus-medical-declaration","save_incomplete":true,"request_id":"00000000-0000-0000-0000-000000000028"}';
+begin
+ perform pg_temp.assert_medical_rejected(certificate_draft,'Enter the medical expiry date');
+ certificate:=save_member_medical(certificate_draft||'{"expires_on":"2099-01-01"}');
+ assert certificate.status='incomplete' and certificate.review_state='changes_requested' and certificate.document_id is null,'An evidence-free certificate stays incomplete';
+ assert not coalesce((assess_member_medicals(certificate.user_id,current_date,'casa_private')->>'eligible')::boolean,false),'An incomplete certificate cannot confer eligibility';
+ perform pg_temp.assert_medical_rejected(to_jsonb(certificate)||'{"status":"active","review_action":"approve"}','Only authorised staff can review a current medical');
+ perform pg_temp.assert_medical_rejected(certificate_draft||'{"expires_on":"2099-01-01"}','A current medical');
+ assert exists(select 1 from member_medical_audit where medical_id=certificate.id and actor_id=auth.uid() and action='created_incomplete'),'Explicit incomplete save is audited';
+
+ valid_medical:=save_member_medical(certificate_draft-'save_incomplete'||'{"type_id":"raaus-medical-declaration"}');
+ assert (assess_member_medicals(valid_medical.user_id,current_date,'raaus_pilot')->>'eligible')::boolean,'An incomplete record does not prevent using another eligible medical';
+
+ declaration:=save_member_medical(age_draft);
+ assert declaration.status='incomplete' and declaration.expires_on is null and declaration.document_id is null and declaration.review_note like 'Date of birth is missing%','An age-based record can be saved before the age and evidence are known';
+ assert (save_member_medical(age_draft)).id=declaration.id,'Retry returns the original incomplete record';
+ assert not coalesce((assess_member_medicals(declaration.user_id,current_date,'raaus_pilot')->>'eligible')::boolean,false),'An incomplete declaration cannot confer eligibility';
+ perform pg_temp.assert_medical_rejected((to_jsonb(certificate)||'{"status":"active"}'),'Upload medical evidence');
+ certificate:=save_member_medical(to_jsonb(certificate)||'{"status":"active","document_id":"00000000-0000-0000-0000-000000000025"}');
+ assert certificate.status='active' and certificate.review_state='pending' and certificate.review_note is null,'Adding evidence completes the same certificate and starts the usual review';
+ assert (assess_member_medicals(certificate.user_id,current_date,'casa_private')->>'eligible')::boolean,'The completed record follows existing eligibility rules';
+end $$;
+reset role;
+
+
+update users set date_of_birth='2000-01-01' where id='00000000-0000-0000-0000-000000000022';
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000022","role":"authenticated","aal":"aal1"}',true);
+set local role authenticated;
+do $$
+declare r member_medicals;
+begin
+ select * into r from member_medicals where user_id=auth.uid() and status='incomplete';
+ assert not coalesce((assess_member_medicals(r.user_id,current_date,'raaus_pilot')->>'eligible')::boolean,false),
+   'Profile updates alone cannot activate an incomplete medical';
+ r:=save_member_medical(to_jsonb(r)||'{"status":"active"}');
+ assert r.status='active' and r.expires_on='2075-01-01' and r.review_state='not_required',
+   'The owner can complete the same record through the ordinary declaration path';
+end $$;
+reset role;
 rollback;
 \echo Medical corrections, renewals, retries, permissions and audit assertions passed

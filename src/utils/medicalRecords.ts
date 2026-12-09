@@ -31,6 +31,7 @@ export interface MedicalRecord {
     | "legacy"
     | "superseded"
     | "withdrawn"
+    | "incomplete"
     | "suspended";
   restrictions: string | null;
   document_id: string | null;
