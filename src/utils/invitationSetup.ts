@@ -20,11 +20,11 @@ export const clearPasswordSetupMarker = () => {
   getStorage()?.removeItem(PASSWORD_SETUP_MARKER_KEY);
 };
 
-export type PasswordSetupMode = 'invitation' | 'password-reset' | 'account-claim';
+export type PasswordSetupMode = 'invitation' | 'password-reset' | 'account-claim' | 'email-change';
 
 export const getPasswordSetupMode = (hash: string): PasswordSetupMode => {
   const mode = new URLSearchParams(hash.replace(/^#/, '')).get('mode');
-  if (mode === 'password-reset' || mode === 'account-claim') return mode;
+  if (mode === 'password-reset' || mode === 'account-claim' || mode === 'email-change') return mode;
   return 'invitation';
 };
 
@@ -64,8 +64,9 @@ export const getInvitationActionLink = (
     if (actionUrl.protocol !== 'https:') return null;
     if (actionUrl.origin !== expectedUrl.origin) return null;
     if (actionUrl.pathname !== '/auth/v1/verify') return null;
-    if (type !== 'invite' && type !== 'recovery') return null;
-    if (!actionUrl.searchParams.has('token')) return null;
+    const isEmailChange = getPasswordSetupMode(hash) === 'email-change';
+    if (isEmailChange ? type !== 'email_change' : type !== 'invite' && type !== 'recovery') return null;
+    if (!actionUrl.searchParams.get('token')) return null;
 
     return actionUrl.toString();
   } catch {

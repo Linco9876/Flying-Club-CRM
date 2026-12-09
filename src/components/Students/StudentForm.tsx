@@ -352,7 +352,7 @@ export const StudentForm: React.FC<StudentFormProps> = ({
                 />
                 {isEdit && canEditEmail && (
                   <p className="mt-1 text-xs text-amber-700">
-                    Changing this sends a verification link. Login changes after the new email is verified.
+                    Saving a new address emails a verification link to that address. The current login email stays active until the new address is verified.
                   </p>
                 )}
                 {isEdit && !canEditEmail && (
