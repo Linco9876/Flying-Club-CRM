@@ -44,7 +44,9 @@ export function MedicalRecordsPanel({
     error: settingsError,
   } = useTrainingSettings();
   const { records, loading, error } = useMedicalRecords(userId);
-  const staff = (user?.roles || [user?.role]).some((role) =>
+  const roles = user?.roles?.length ? user.roles : [user?.role];
+  const isAdmin = roles.includes("admin");
+  const staff = roles.some((role) =>
     ["admin", "cfi", "senior_instructor", "instructor"].includes(role || ""),
   );
   const [documents, setDocuments] = useState<
@@ -103,6 +105,9 @@ export function MedicalRecordsPanel({
         : undefined),
     dateOfBirth,
   );
+  const missingEvidence = requirements.documentRequired && !proof && !draft?.document_id;
+  const saveIncomplete = isAdmin && Boolean(draft?.type_id) && draft?.status === "active" &&
+    !draft.id && !draft.replaces_id && (requirements.missingDateOfBirth || missingEvidence);
   const set = (field: string, value: unknown) =>
     setDraft((previous) =>
       previous ? { ...previous, [field]: value } : previous,
@@ -129,7 +134,7 @@ export function MedicalRecordsPanel({
                 }
               : {}),
             status:
-              ["legacy", "verified", "pending"].includes(record.status) || renew
+              ["legacy", "verified", "pending", "incomplete"].includes(record.status) || renew
                 ? "active"
                 : record.status,
           }
@@ -144,18 +149,16 @@ export function MedicalRecordsPanel({
   const save = async () => {
     if (!draft || !user || saving.current || duplicate) return;
     if (draft.status === "active") {
-      if (requirements.missingDateOfBirth) {
+      if (requirements.missingDateOfBirth && !saveIncomplete) {
         toast.error("Add a date of birth to the profile first.");
         return;
       }
-      if (!requirements.automaticExpiry && !draft.expires_on) {
+      if (!requirements.automaticExpiry && !draft.expires_on && !(saveIncomplete && requirements.missingDateOfBirth)) {
         toast.error("Enter the medical expiry date.");
         return;
       }
-      if (requirements.documentRequired && !proof && !draft.document_id) {
-        toast.error(
-          "Upload or select a supporting document for this age-limited medical.",
-        );
+      if (missingEvidence && !saveIncomplete) {
+        toast.error("Upload or select a supporting medical document.");
         return;
       }
     }
@@ -208,6 +211,7 @@ export function MedicalRecordsPanel({
       const { error: saveError } = await supabase.rpc("save_member_medical", {
         p_record: {
           ...draft,
+          ...(saveIncomplete && { save_incomplete: true }),
           expires_on: requirements.automaticExpiry || draft.expires_on || null,
           document_id: documentId || null,
         },
@@ -216,7 +220,7 @@ export function MedicalRecordsPanel({
       setDraft(null);
       setAudit(null);
       window.dispatchEvent(new Event(MEDICALS_UPDATED));
-      toast.success("Medical record saved");
+      toast.success(saveIncomplete ? "Incomplete medical saved" : "Medical record saved");
     } catch (failure) {
       toast.error(
         failure instanceof Error
@@ -299,9 +303,11 @@ export function MedicalRecordsPanel({
                     </span>
                     <span className="flex shrink-0 items-center gap-2">
                       <span
-                        className={`text-xs ${(!reminderHidden && currency.state === "expired") || record.status === "suspended" ? "text-amber-700 dark:text-amber-300" : "text-slate-500 dark:text-slate-400"}`}
+                        className={`text-xs ${(!reminderHidden && currency.state === "expired") || record.status === "suspended" || record.status === "incomplete" ? "text-amber-700 dark:text-amber-300" : "text-slate-500 dark:text-slate-400"}`}
                       >
-                        {record.status === "suspended"
+                        {record.status === "incomplete"
+                          ? "Incomplete · "
+                          : record.status === "suspended"
                           ? "Suspended · "
                           : currency.state === "expired"
                             ? "Expired · "
@@ -337,7 +343,7 @@ export function MedicalRecordsPanel({
                               ? "Correction requested"
                               : "Self-declared - not staff verified"
                         : record.status}{" "}
-                      · {currency.label}
+                      · {record.status === "incomplete" ? "Complete the record before using it for bookings" : currency.label}
                     </p>
                     {record.review_note && (
                       <p className="mt-2 text-sm text-amber-700">
@@ -360,7 +366,7 @@ export function MedicalRecordsPanel({
                           View evidence
                         </button>
                       )}
-                      {canEdit && !history && record.status !== "suspended" && (
+                      {canEdit && !history && !["suspended", "incomplete"].includes(record.status) && (
                         <button
                           type="button"
                           onClick={() => start(record, true)}
@@ -375,6 +381,7 @@ export function MedicalRecordsPanel({
                             "verified",
                             "legacy",
                             "pending",
+                            "incomplete",
                             "withdrawn",
                           ].includes(record.status)) && (
                           <button type="button" onClick={() => start(record)}>
@@ -573,19 +580,19 @@ export function MedicalRecordsPanel({
                   onClick={() => start(duplicate)}
                 >
                   Update existing medical
-                </button>{" "}
-                or{" "}
-                <button
-                  type="button"
-                  className="underline"
-                  onClick={() => start(duplicate, true)}
-                >
-                  Renew medical
                 </button>
+                {duplicate.status !== "incomplete" && (
+                  <>
+                    {" or "}
+                    <button type="button" className="underline" onClick={() => start(duplicate, true)}>
+                      Renew medical
+                    </button>
+                  </>
+                )}
                 .
               </div>
             )}
-            {requirements.missingDateOfBirth && (
+            {requirements.missingDateOfBirth && !saveIncomplete && (
               <p
                 role="alert"
                 className="text-sm text-amber-700 dark:text-amber-300"
@@ -601,7 +608,7 @@ export function MedicalRecordsPanel({
                 className={inputClass}
                 value={requirements.automaticExpiry || draft.expires_on || ""}
                 readOnly={Boolean(requirements.automaticExpiry)}
-                required={!requirements.automaticExpiry}
+                required={!requirements.automaticExpiry && !(saveIncomplete && requirements.missingDateOfBirth)}
                 onChange={(event) =>
                   set("expires_on", event.target.value || null)
                 }
@@ -610,7 +617,9 @@ export function MedicalRecordsPanel({
             <p className="text-xs text-slate-600 dark:text-slate-300">
               {requirements.automaticExpiry
                 ? `Valid until age ${type?.validUntilAge || draft.valid_until_age}. This date is calculated from your date of birth. Correct your profile date of birth if it is wrong. No supporting document is required before that birthday.`
-                : requirements.documentRequired
+                : requirements.missingDateOfBirth
+                  ? "Add the member’s date of birth to determine which expiry and evidence rules apply."
+                  : type?.validityMode === "until_age" || draft.validity_mode === "until_age"
                   ? `From age ${type?.validUntilAge || draft.valid_until_age}, add a supporting document and its expiry date to keep using this medical type.`
                   : "Enter the expiry date shown on the medical and attach a supporting document."}
             </p>
@@ -631,7 +640,7 @@ export function MedicalRecordsPanel({
             </label>
             <label className="block text-sm">
               Supporting document{" "}
-              {requirements.documentRequired ? "(required)" : "(optional)"}
+              {requirements.documentRequired ? "(required for a complete record)" : "(optional)"}
               <input
                 type="file"
                 className={inputClass}
@@ -669,6 +678,19 @@ export function MedicalRecordsPanel({
               </label>
             )}
           </fieldset>
+          {saveIncomplete && (
+            <div role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+              <p className="font-semibold">Save as incomplete</p>
+              <p>
+                {requirements.missingDateOfBirth
+                  ? "The member’s date of birth is missing."
+                  : "Supporting medical evidence is missing."}
+                {requirements.missingDateOfBirth && missingEvidence
+                  ? " A document may be required once their age is known." : ""}
+                {" "}This record can be completed later and cannot satisfy booking medical requirements while incomplete.
+              </p>
+            </div>
+          )}
           <p className="text-xs">
             Currency and staff verification are shown separately. Evidence goes
             to staff for review; existing expiry and eligibility rules still
@@ -683,7 +705,7 @@ export function MedicalRecordsPanel({
                   draft.expires_on ||
                   "Not recorded"}
               </p>
-              <p>Status: {draft.status}</p>
+              <p>Status: {saveIncomplete ? "Incomplete" : draft.status}</p>
               <p>Notes: {draft.restrictions || "None"}</p>
               <p>
                 Document:{" "}
@@ -723,7 +745,7 @@ export function MedicalRecordsPanel({
             {busy
               ? "Saving…"
               : reviewing
-                ? "Confirm and save"
+                ? saveIncomplete ? "Save incomplete medical" : "Confirm and save"
                 : "Review changes"}
           </button>
         </div>
