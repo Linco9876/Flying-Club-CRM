@@ -139,7 +139,7 @@ export const deriveFinancialProviderCapabilities = (
       accountingAvailable: xeroConnected,
       postingAvailable: xeroPostingAvailable,
       manualSharedFlightBillingAvailable: xeroConnected &&
-        ['inventory_only', 'posting'].includes(xeroConnectionMode) && hasSharedFlightBillingScope(evidence.xeroScope),
+        ['inventory_only', 'draft_only', 'posting'].includes(xeroConnectionMode) && hasSharedFlightBillingScope(evidence.xeroScope),
       voucherSyncAvailable: Boolean(
         xeroConnected && evidence.xeroPostingEnabled && evidence.xeroVoucherSyncEnabled && xeroConnectionMode === "posting"
       ),

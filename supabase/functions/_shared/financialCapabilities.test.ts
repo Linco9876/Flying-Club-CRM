@@ -169,6 +169,7 @@ Deno.test("manual shared flight billing uses verified invoice and payment scopes
   assertEquals(state.xero.manualSharedFlightBillingAvailable, true);
   assertEquals(state.xero.postingAvailable, false);
   assertEquals(state.billingActionsEnabled, false);
+  assertEquals(deriveFinancialProviderCapabilities({ ...evidence, xeroConnectionMode: 'draft_only' }).xero.manualSharedFlightBillingAvailable, true);
   assertEquals(deriveFinancialProviderCapabilities({ ...evidence, xeroExpectedTenantId: "other" }).xero.manualSharedFlightBillingAvailable, false);
   assertEquals(deriveFinancialProviderCapabilities({ ...evidence, xeroScope: "accounting.invoices.read" }).xero.manualSharedFlightBillingAvailable, false);
 });

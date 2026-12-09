@@ -36,7 +36,7 @@ export async function processSharedFlightCharge(
     if (body.confirm !== true) throw new Error('Confirm this action for the selected payer.');
     // Like manual membership billing, these explicit actions are scoped to their own invoices.
     // They do not grant permission to the general posting or automatic flight billing paths.
-    if (!['inventory_only', 'posting'].includes(ctx.connection.connection_mode)
+    if (!['inventory_only', 'draft_only', 'posting'].includes(ctx.connection.connection_mode)
       || !hasSharedFlightBillingScope(ctx.connection.scope)) {
       throw new Error('Connect the verified club Xero organisation with invoice and payment permissions.');
     }
