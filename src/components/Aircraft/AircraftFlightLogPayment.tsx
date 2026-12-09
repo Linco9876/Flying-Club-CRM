@@ -28,15 +28,17 @@ export function AircraftFlightLogPayment({ payment, receipts }: {
   const cost = Number(payment?.calculated_cost ?? payment?.total_cost);
   const charge = Number.isFinite(cost) && cost > 0 ? cost : null;
   const method = payment?.payment_type?.trim() || null;
-  const paid = payment?.payment_status === 'paid' || payment?.xero_invoice_status?.toUpperCase() === 'PAID';
+  const paidInXero = payment?.xero_invoice_status?.toUpperCase() === 'PAID';
+  const paid = payment?.payment_status === 'paid';
   const voucher = isVoucherPaymentMethod(method);
   const verifiedTotal = recorded.reduce((total, receipt) =>
     receipt.verified_status === 'verified' ? total + Number(receipt.amount) : total, 0);
-  const paidAmount = verifiedTotal > 0 ? verifiedTotal : paid && !voucher ? charge : null;
+  const paidAmount = verifiedTotal > 0 ? verifiedTotal : paid && !paidInXero && !voucher ? charge : null;
 
-  if (!recorded.length && !payment?.payment_status && !payment?.xero_invoice_number && !method && charge === null) return null;
+  if (!recorded.length && !payment?.payment_status && !paidInXero && !payment?.xero_invoice_number && !method && charge === null) return null;
 
-  const status = paid ? (voucher ? 'Covered by voucher' : 'Paid')
+  const status = paidInXero ? 'Paid in Xero'
+    : paid ? (voucher ? 'Covered by voucher' : 'Paid')
     : payment?.payment_status === 'free' ? 'No charge'
     : ['pending', 'unpaid'].includes(payment?.payment_status || '') ? (paidAmount === null ? 'Payment pending' : 'Balance pending')
     : null;
@@ -45,7 +47,7 @@ export function AircraftFlightLogPayment({ payment, receipts }: {
     <div className="mt-2 space-y-1 text-xs text-slate-600 dark:text-slate-300">
       <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         {paidAmount !== null
-          ? <strong className="font-semibold text-slate-900 dark:text-slate-100">Paid {currency.format(paidAmount)}</strong>
+          ? <strong className="font-semibold text-slate-900 dark:text-slate-100">{paidInXero ? 'Verified portal receipts' : 'Paid'} {currency.format(paidAmount)}</strong>
           : charge !== null && !voucher
             ? <strong className="font-semibold text-slate-900 dark:text-slate-100">Recorded charge {currency.format(charge)}</strong>
             : null}
