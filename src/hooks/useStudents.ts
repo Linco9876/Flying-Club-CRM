@@ -481,6 +481,7 @@ export const useStudents = (options?: UseStudentsOptions) => {
       const nextEmail = String(studentData.email || '').trim().toLowerCase();
       let emailChangeLink: string | undefined;
       let emailChangeRequested = false;
+      let emailChangeSent = false;
       let reconciledOrphanAuth = false;
       let passwordResetEmailQueued = false;
 
@@ -526,6 +527,7 @@ export const useStudents = (options?: UseStudentsOptions) => {
         }
 
         emailChangeRequested = Boolean(result.changed);
+        emailChangeSent = Boolean(result.emailSent);
         emailChangeLink = result.manualLink;
         reconciledOrphanAuth = Boolean(result.reconciledOrphanAuth);
         passwordResetEmailQueued = Boolean(result.emailQueued);
@@ -562,9 +564,10 @@ export const useStudents = (options?: UseStudentsOptions) => {
           );
         }
       } else if (emailChangeRequested) {
-        toast.success('User updated. Email change requires verification before login changes.');
-        if (emailChangeLink) {
-          window.prompt('Send this email verification link to the member if they did not receive the Supabase email:', emailChangeLink);
+        if (emailChangeSent) {
+          toast.success('Verification email sent to the new address. The login will update after verification.');
+        } else {
+          toast.error('The email change is pending. Email delivery could not be confirmed. Re-enter the new address and save to send a fresh link.', { duration: 9000 });
         }
       } else {
         toast.success('User updated successfully');

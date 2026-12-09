@@ -27,5 +27,17 @@ test('distinguishes password resets from invitations without trusting arbitrary 
   assert.equal(getPasswordSetupMode('#mode=password-reset&setup=example'), 'password-reset');
   assert.equal(getPasswordSetupMode('#mode=account-claim&setup=example'), 'account-claim');
   assert.equal(getPasswordSetupMode('#mode=invitation&setup=example'), 'invitation');
+  assert.equal(getPasswordSetupMode('#mode=email-change&setup=example'), 'email-change');
   assert.equal(getPasswordSetupMode('#mode=unexpected&setup=example'), 'invitation');
+});
+
+test('accepts email-change verification only on the configured auth endpoint and in email-change mode', () => {
+  const verification = `${supabaseUrl}/auth/v1/verify?token=fixture&type=email_change`;
+  const emailChangeHash = (link: string) => `#mode=email-change&setup=${encodeURIComponent(link)}`;
+
+  assert.equal(getInvitationActionLink(emailChangeHash(verification), supabaseUrl), verification);
+  assert.equal(getInvitationActionLink(`#setup=${encodeURIComponent(verification)}`, supabaseUrl), null);
+  assert.equal(getInvitationActionLink(emailChangeHash(verification.replace('email_change', 'recovery')), supabaseUrl), null);
+  assert.equal(getInvitationActionLink(emailChangeHash(verification.replace(supabaseUrl, 'https://example.com')), supabaseUrl), null);
+  assert.equal(getInvitationActionLink(emailChangeHash(verification.replace('token=fixture', 'token=')), supabaseUrl), null);
 });

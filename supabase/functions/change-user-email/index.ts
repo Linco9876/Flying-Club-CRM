@@ -5,6 +5,10 @@ import {
   type User as AuthUser,
 } from "npm:@supabase/supabase-js@2";
 import { assessOrphanAuthReconciliation } from "../_shared/accountEmailReconciliation.ts";
+import {
+  getEmailChangeRedirect,
+  sendEmailChangeVerification,
+} from "../_shared/emailChangeVerification.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -475,12 +479,13 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    const verificationRedirect = getEmailChangeRedirect();
     const { data: linkData, error: linkError } = await adminClient.auth.admin
       .generateLink({
         type: "email_change_new",
         email: currentEmail,
         newEmail: cleanEmail,
-        options: cleanRedirectTo ? { redirectTo: cleanRedirectTo } : undefined,
+        options: { redirectTo: verificationRedirect },
       });
     if (linkError) {
       return jsonResponse({
@@ -496,13 +501,20 @@ Deno.serve(async (req: Request) => {
       }, 500);
     }
 
+    const emailSent = await sendEmailChangeVerification({
+      email: cleanEmail,
+      actionLink,
+      redirectTo: verificationRedirect,
+    });
+
     return jsonResponse({
       changed: true,
+      emailSent,
       oldEmail: currentEmail,
       newEmail: cleanEmail,
-      manualLink: actionLink,
-      message:
-        "Email change verification link generated. The CRM email will update after the new email is verified.",
+      message: emailSent
+        ? "Verification email sent. The login email will update after verification."
+        : "The email change is pending. Verification email delivery could not be confirmed.",
     });
   } catch (err) {
     console.error("change-user-email failed", err);
