@@ -42,6 +42,8 @@ jobs:
         run: npm run test:private-aircraft
       - name: Test active and archived kiosk booking members
         run: node --test tests/kiosk-booking-pilots.test.mjs
+      - name: Test overlapping calendar bookings and supervision markers
+        run: node --experimental-strip-types --test src/utils/calendarBookingLanes.test.ts src/utils/calendarSupervision.test.ts
       - name: Test casual contact promotion
         run: npm run test:casual-contacts && npx --yes deno test --node-modules-dir=false supabase/functions/_shared/promotionError.test.ts
       - name: Test instructor AI suggestions and safeguards

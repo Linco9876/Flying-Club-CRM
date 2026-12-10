@@ -2760,6 +2760,21 @@ html[data-portal-theme='dark'] .kiosk-app-surface[data-kiosk-theme='dark'] .bg-g
   max-height: 25%;
 }
 
+.calendar-booking-card[data-calendar-cancelled-booking] {
+  z-index: 9;
+  clip-path: var(--calendar-cancellation-clip, none);
+}
+
+.calendar-booking-card[data-calendar-cancelled-booking]:is(:hover, :focus-visible, .calendar-booking-notification-focus) {
+  z-index: 32;
+  clip-path: none;
+}
+
+.calendar-booking-card[data-calendar-cancelled-booking]:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+
 [data-calendar-layout][data-calendar-spacing='compact'] {
   --portal-week-day-heading: 1.125rem;
   --portal-week-resource-heading: 2.25rem;
