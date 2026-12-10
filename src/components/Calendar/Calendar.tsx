@@ -658,12 +658,15 @@ export const Calendar: React.FC<CalendarProps> = ({
     highlightDefault: calendarSettings?.highlight_unlogged_bookings ?? false,
   });
   const isDesktopFilterDialog = !isPhone && !isKioskMode;
-  const isCompactCalendar = isDesktopFilterDialog && (
-    filters.timeSpacing === 'compact' || (filters.timeSpacing === 'auto' && prefersCompactCalendar)
-  );
-  const dayResourceWidth = isPhone ? 140 : isKioskMode ? KIOSK_RESOURCE_MIN_WIDTH : isCompactCalendar ? (hasTouchPointer ? 116 : 92) : hasTouchPointer ? 144 : 100;
-  const timeColumnWidth = isPhone ? PHONE_TIME_COLUMN_WIDTH : isCompactCalendar ? 56 : 64;
-  const weekResourceColumnWidth = isKioskMode && !isPhone ? KIOSK_RESOURCE_MIN_WIDTH : isCompactCalendar ? 80 : 88;
+  const isTimelineView = viewMode === 'day' || viewMode === 'week';
+  const fitsTimeline = isTimelineView && filters.timeSpacing === 'compact';
+  const isComfortableTimeline = isTimelineView && filters.timeSpacing === 'comfortable';
+  const isCompactCalendar = fitsTimeline || (isDesktopFilterDialog && filters.timeSpacing === 'auto' && prefersCompactCalendar);
+  const automaticDayWidth = isPhone ? 140 : isKioskMode ? KIOSK_RESOURCE_MIN_WIDTH : isCompactCalendar ? (hasTouchPointer ? 116 : 92) : hasTouchPointer ? 144 : 100;
+  const automaticWeekWidth = isKioskMode && !isPhone ? KIOSK_RESOURCE_MIN_WIDTH : isCompactCalendar ? 80 : 88;
+  const dayResourceWidth = fitsTimeline ? 0 : isComfortableTimeline ? 176 : automaticDayWidth;
+  const weekResourceColumnWidth = fitsTimeline ? 0 : isComfortableTimeline ? 152 : automaticWeekWidth;
+  const timeColumnWidth = fitsTimeline ? (isPhone ? 30 : 40) : isPhone ? PHONE_TIME_COLUMN_WIDTH : isCompactCalendar ? 56 : 64;
   const listPilotFilter = filters.listPilotFilter;
   const setListPilotFilter = (value: React.SetStateAction<typeof listPilotFilter>) => setFilter('listPilotFilter', value);
   const listInstructorFilter = filters.listInstructorFilter;
@@ -950,7 +953,6 @@ export const Calendar: React.FC<CalendarProps> = ({
     if (!Number.isFinite(hour) || !Number.isFinite(minute)) return fallback;
     return roundUp && minute > 0 ? hour + 1 : hour;
   };
-  const isTimelineView = viewMode === 'day' || viewMode === 'week';
   const calendarStartHour = isTimelineView && show24Hours ? 0 : parseHour(organisationSettings?.booking_day_start, 6);
   const calendarEndHour = isTimelineView && show24Hours ? 24 : Math.max(calendarStartHour + 1, parseHour(organisationSettings?.booking_day_end, 20, true));
   const availableCalendarHours = calendarEndHour - calendarStartHour;
@@ -1288,6 +1290,39 @@ export const Calendar: React.FC<CalendarProps> = ({
       setSlotHeight(current => Math.abs(current - nextHeight) < 0.05 ? current : nextHeight);
     };
     const computeSlotHeight = () => {
+      if (fitsTimeline || isComfortableTimeline) {
+        const header = resourceCalendarHeaderRef.current;
+        const calendar = grid?.closest<HTMLElement>('[data-calendar-layout]');
+        const numSlots = availableCalendarHours * Math.ceil(60 / snapDuration);
+        if (!grid || !header || !calendar || numSlots <= 0) return;
+
+        const scale = getPortalScale();
+        const gridBounds = getPortalLayoutRect(grid, scale);
+        const fixedKioskGrid = isKioskMode && window.matchMedia('(min-width: 768px)').matches;
+        let gridHeight = grid.clientHeight;
+        if (!fixedKioskGrid) {
+          // The normal portal grid grows with its rows. Budget from the viewport and reserve the surrounding controls.
+          const calendarBounds = getPortalLayoutRect(calendar, scale);
+          const portalMain = calendar.closest('.portal-main');
+          const bottomNavigation = document.querySelector('.app-mobile-bottom-nav');
+          const kioskLogout = calendar.closest('.kiosk-app-surface')?.querySelector('.kiosk-calendar-logout');
+          const bottomControls = bottomNavigation
+            ? getPortalLayoutRect(bottomNavigation, scale).height
+            : kioskLogout ? getPortalLayoutRect(kioskLogout, scale).height + 12 : 0;
+          const spaceBelowCalendar = portalMain ? getPortalLayoutRect(portalMain, scale).bottom - calendarBounds.bottom : 0;
+          const pageBottom = isFullscreen ? 0 : Math.max(spaceBelowCalendar, bottomControls);
+          const scrollTop = isFullscreen ? calendar.scrollTop : window.scrollY / scale + (calendar.closest('.kiosk-app-surface')?.scrollTop ?? 0);
+          const gridTop = gridBounds.top + scrollTop;
+          const spaceBelowGrid = calendarBounds.bottom - gridBounds.bottom;
+          gridHeight = window.innerHeight / scale - gridTop - spaceBelowGrid - pageBottom;
+        }
+        const fittedHeight = (gridHeight - header.offsetHeight - 3) / numSlots;
+        const nextHeight = fitsTimeline
+          ? Math.max(0.01, Math.floor(fittedHeight * 100) / 100)
+          : Math.max(104 * snapDuration / 60, fittedHeight * 1.25) * (calendarSettings?.double_height_slots ? 2 : 1);
+        setSlotHeight(current => Math.abs(current - nextHeight) < 0.005 ? current : nextHeight);
+        return;
+      }
       if (isPhone && viewMode === 'day' && !isFullscreen) {
         setMeasuredSlotHeight(PHONE_DAY_HOUR_HEIGHT * snapDuration / 60);
         return;
@@ -1381,7 +1416,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       window.removeEventListener('resize', schedule);
     };
   }, [calendarSettings?.double_height_slots, calendarSettings?.snap_duration,
-    calendarStartHour, calendarEndHour, viewMode, initialCalendarLoading, isPhone, hasTouchPointer, isCompactCalendar, isKioskMode, isFullscreen, kioskMinimumSlotHeight]);
+    calendarStartHour, calendarEndHour, viewMode, initialCalendarLoading, isPhone, hasTouchPointer, isCompactCalendar, isKioskMode, isFullscreen, kioskMinimumSlotHeight, fitsTimeline, isComfortableTimeline]);
 
   const navigateDate = (direction: 'prev' | 'next') => {
     if (viewMode === 'day') {
@@ -2060,6 +2095,11 @@ export const Calendar: React.FC<CalendarProps> = ({
     const minute = (slot % slotsPerHour) * snapDuration;
     return { hour, minute };
   };
+
+  // Draw fewer time labels when an hour is too short to hold readable text.
+  const timeLabelSlotSpan = (slotsPerHour: number) => fitsTimeline
+    ? slotsPerHour * Math.ceil(13 / (slotsPerHour * slotHeight))
+    : slotsPerHour;
 
   const isTimeSlotOutsideDaylight = (slot: number, date: Date) => {
     if (!showDaylightOverlay) return false;
@@ -3972,7 +4012,7 @@ export const Calendar: React.FC<CalendarProps> = ({
         } });
       }
       if (isTimelineView && showSupervisionDetails && !values.showSupervisionBlocks) chips.push({ label: 'Supervision hidden', clear: () => change('showSupervisionBlocks', true) });
-      if (isDesktopFilterDialog && (viewMode === 'day' || viewMode === 'week') && values.timeSpacing !== 'auto') {
+      if (isTimelineView && values.timeSpacing !== 'auto') {
         chips.push({ label: values.timeSpacing === 'compact' ? 'Compact spacing' : 'Comfortable spacing', clear: () => change('timeSpacing', 'auto') });
       }
       return chips;
@@ -4047,11 +4087,12 @@ export const Calendar: React.FC<CalendarProps> = ({
       onApply: apply,
     };
     const activeChips = buildChips(filters, hiddenIds);
-    if (!isDesktopFilterDialog) return <CalendarFilterBar key={isPhone ? 'phone' : 'kiosk'} {...filterProps} chips={chips}
-      mobile={isPhone ? { ...draftActions, activeCount: activeChips.length } : undefined} />;
-
-    return <DesktopCalendarFilterBar {...filterProps} {...draftActions} chips={activeChips} canReset={chips.length > 0}
-      displayControls={(viewMode === 'day' || viewMode === 'week') && <fieldset className="mb-2 rounded-lg border border-slate-200 px-3 pb-3 dark:border-slate-700">
+    const spacingDescriptions = {
+      auto: 'Adapts the timeline to your window.',
+      compact: 'Fits all displayed columns and hours on one screen.',
+      comfortable: 'Gives each booking more space to show details.',
+    };
+    const displayControls = isTimelineView && <fieldset className="mb-2 rounded-lg border border-slate-200 px-3 pb-3 dark:border-slate-700">
         <legend className="px-1 text-sm font-semibold text-slate-800 dark:text-slate-100">Time spacing</legend>
         <div className="mt-1 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
           {([['auto', 'Auto'], ['compact', 'Compact'], ['comfortable', 'Comfortable']] as const).map(([value, label]) => (
@@ -4064,8 +4105,14 @@ export const Calendar: React.FC<CalendarProps> = ({
             </label>
           ))}
         </div>
-        <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Auto uses compact spacing in split-screen windows.</p>
-      </fieldset>} />;
+        <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">{spacingDescriptions[shown.timeSpacing]}</p>
+      </fieldset>;
+
+    if (!isDesktopFilterDialog) return <CalendarFilterBar key={isPhone ? 'phone' : 'kiosk'} {...filterProps} chips={chips}
+      displayControls={displayControls} mobile={isPhone ? { ...draftActions, activeCount: activeChips.length } : undefined} />;
+
+    return <DesktopCalendarFilterBar {...filterProps} {...draftActions} chips={activeChips} canReset={chips.length > 0}
+      displayControls={displayControls} />;
   };
 
   const selectMobileCalendarDate = (date: Date) => {
@@ -4078,7 +4125,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   const phoneTimeHeading = <span className="calendar-time-heading text-[10px] font-medium text-gray-600 dark:text-slate-300 md:hidden">Time</span>;
 
   const renderCalendarColumnScroll = () => {
-    if (!isDesktopFilterDialog || floatingHeader.maxScrollLeft <= 1 || (viewMode !== 'day' && viewMode !== 'week')) return null;
+    if (!isDesktopFilterDialog || fitsTimeline || floatingHeader.maxScrollLeft <= 1 || !isTimelineView) return null;
     const { scrollLeft, maxScrollLeft } = floatingHeader;
     const position = Math.max(0, Math.min(Math.round(scrollLeft), maxScrollLeft));
     const scrollByColumns = (direction: number, page: boolean) => {
@@ -4413,7 +4460,8 @@ export const Calendar: React.FC<CalendarProps> = ({
             style={{
               display: 'grid',
               gridTemplateColumns: `${timeColumnWidth}px repeat(${resources.length}, minmax(${dayResourceWidth}px, 1fr))`,
-              gridTemplateRows: `repeat(${timeSlots.length}, ${slotHeight}px)`,
+              gridTemplateRows: fitsTimeline ? `repeat(${timeSlots.length}, minmax(0, 1fr))` : `repeat(${timeSlots.length}, ${slotHeight}px)`,
+              height: fitsTimeline ? timeSlots.length * slotHeight : undefined,
               minWidth: `${timeColumnWidth + resources.length * dayResourceWidth}px`,
             }}
           >
@@ -4431,7 +4479,8 @@ export const Calendar: React.FC<CalendarProps> = ({
               const slotsPerHour = 60 / snapDuration;
               const { minute } = getTimeFromSlot(slot);
               const isHourStart = minute === 0;
-              const timeLabel = isHourStart ? formatHourLabel(slot) : '';
+              const labelSpan = timeLabelSlotSpan(slotsPerHour);
+              const timeLabel = isHourStart && (!fitsTimeline || slotIndex % labelSpan === 0) ? formatHourLabel(slot) : '';
               const resourceBorderClasses = `${
                 isHourStart ? ' border-t border-gray-200' : ''
               }`;
@@ -4439,20 +4488,16 @@ export const Calendar: React.FC<CalendarProps> = ({
               return (
                 <React.Fragment key={slot}>
                   {/* Time label */}
-                  {isHourStart && (
+                  {timeLabel && (
                     <div
                       className="calendar-time-label sticky left-0 z-30 bg-white border-r border-gray-200 border-t border-gray-200 pr-1 md:pr-2 flex items-start justify-end"
                       style={{
                         gridColumn: 1,
-                        gridRow: `${slotIndex + 1} / span ${slotsPerHour}`,
+                        gridRow: `${slotIndex + 1} / span ${fitsTimeline ? Math.min(labelSpan, timeSlots.length - slotIndex) : slotsPerHour}`,
                         paddingTop: isPhone ? 0 : 2,
                       }}
                     >
-                      {timeLabel && (
-                        <span className="text-[11px] font-semibold leading-none text-gray-600 dark:text-slate-300 md:text-xs">
-                          {timeLabel}
-                        </span>
-                      )}
+                      <span className="text-[11px] font-semibold leading-none text-gray-600 dark:text-slate-300 md:text-xs">{timeLabel}</span>
                     </div>
                   )}
 
@@ -4835,7 +4880,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     return (
       <div className={isKioskMode ? 'kiosk-calendar-grid-wrap p-2' : 'p-3 sm:p-6 md:p-2 xl:p-3'}>
         {renderCalendarColumnScroll()}
-        <p className="mb-2 text-xs text-gray-500 md:hidden">Swipe across for days and resources. Times stay on the left.</p>
+        {!fitsTimeline && <p className="mb-2 text-xs text-gray-500 md:hidden">Swipe across for days and resources. Times stay on the left.</p>}
         <div ref={resourceCalendarGridRef} role="region" aria-label="Booking calendar time grid" tabIndex={0} className={`resource-calendar-grid relative overflow-x-auto overflow-y-hidden rounded-lg border border-gray-200 bg-white dark:border-[#2c2f36] dark:bg-[#171a21] ${isKioskMode ? 'calendar-grid-kiosk' : ''}`}>
           {/* Fixed header */}
           <div ref={resourceCalendarHeaderRef} className="sticky top-0 z-40 border-b border-gray-200 bg-white">
@@ -4843,7 +4888,7 @@ export const Calendar: React.FC<CalendarProps> = ({
               className="grid"
               style={{
                 gridTemplateColumns: weekGridTemplateColumns,
-                gridTemplateRows: isKioskMode ? '32px 72px' : 'var(--portal-week-day-heading, 32px) var(--portal-week-resource-heading, 72px)',
+                gridTemplateRows: isKioskMode && !fitsTimeline ? '32px 72px' : 'var(--portal-week-day-heading, 32px) var(--portal-week-resource-heading, 72px)',
                 minWidth: `${timeColumnWidth + totalColumns * weekResourceColumnWidth}px`,
               }}
             >
@@ -4868,7 +4913,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                       gridRow: 1,
                     }}
                   >
-                    {format(day, 'EEE d MMM')}
+                    {fitsTimeline ? <span className="truncate">{format(day, 'EEE d')}</span> : format(day, 'EEE d MMM')}
                   </div>,
                 ];
                 let resourceColumnOffset = 0;
@@ -4878,7 +4923,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                     dayColumns.push(
                       <div
                         key={`${dayIndex}-aircraft`}
-                        className="flex min-w-0 flex-col justify-center border-r border-gray-200 bg-gray-50 px-1 py-2 text-center"
+                        className="calendar-week-resource-heading flex min-w-0 flex-col justify-center border-r border-gray-200 bg-gray-50 px-1 py-2 text-center"
                         style={{
                           gridColumn: firstColumn + resourceColumnOffset,
                           gridRow: 2,
@@ -4913,7 +4958,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                     dayColumns.push(
                       <div
                         key={`${dayIndex}-instructor`}
-                        className="flex min-w-0 flex-col justify-center border-r border-gray-200 bg-gray-50 px-1 py-2 text-center"
+                        className="calendar-week-resource-heading flex min-w-0 flex-col justify-center border-r border-gray-200 bg-gray-50 px-1 py-2 text-center"
                         style={{
                           gridColumn: firstColumn + resourceColumnOffset,
                           gridRow: 2,
@@ -4949,7 +4994,8 @@ export const Calendar: React.FC<CalendarProps> = ({
             style={{
               display: 'grid',
               gridTemplateColumns: weekGridTemplateColumns,
-              gridTemplateRows: `repeat(${timeSlots.length}, ${slotHeight}px)`,
+              gridTemplateRows: fitsTimeline ? `repeat(${timeSlots.length}, minmax(0, 1fr))` : `repeat(${timeSlots.length}, ${slotHeight}px)`,
+              height: fitsTimeline ? timeSlots.length * slotHeight : undefined,
               minWidth: `${timeColumnWidth + totalColumns * weekResourceColumnWidth}px`,
             }}
           >
@@ -4967,7 +5013,8 @@ export const Calendar: React.FC<CalendarProps> = ({
               const slotsPerHour = 60 / snapDuration;
               const { minute } = getTimeFromSlot(slot);
               const isHourStart = minute === 0;
-              const timeLabel = isHourStart ? formatHourLabel(slot) : '';
+              const labelSpan = timeLabelSlotSpan(slotsPerHour);
+              const timeLabel = isHourStart && (!fitsTimeline || slotIndex % labelSpan === 0) ? formatHourLabel(slot) : '';
               const resourceBorderClasses = `${
                 isHourStart ? ' border-t border-gray-200' : ''
               }`;
@@ -4975,20 +5022,16 @@ export const Calendar: React.FC<CalendarProps> = ({
               return (
                 <React.Fragment key={slot}>
                   {/* Time label */}
-                  {isHourStart && (
+                  {timeLabel && (
                     <div
                       className="calendar-time-label sticky left-0 z-30 bg-white border-r border-gray-200 border-t border-gray-200 pr-2 flex items-start justify-end"
                       style={{
                         gridColumn: 1,
-                        gridRow: `${slotIndex + 1} / span ${slotsPerHour}`,
+                        gridRow: `${slotIndex + 1} / span ${fitsTimeline ? Math.min(labelSpan, timeSlots.length - slotIndex) : slotsPerHour}`,
                         paddingTop: isPhone ? 0 : 2,
                       }}
                     >
-                      {timeLabel && (
-                        <span className="text-xs font-semibold text-gray-500 leading-none">
-                          {timeLabel}
-                        </span>
-                      )}
+                      <span className="text-xs font-semibold text-gray-500 leading-none">{timeLabel}</span>
                     </div>
                   )}
 
@@ -5972,11 +6015,12 @@ export const Calendar: React.FC<CalendarProps> = ({
         : `${format(start, 'MMM d, yyyy')} – ${format(end, 'MMM d, yyyy')}`;
     }
     if (viewMode === 'day') {
-      return format(currentDate, 'EEEE, MMMM d, yyyy');
+      return format(currentDate, fitsTimeline ? 'EEE d MMM yyyy' : 'EEEE, MMMM d, yyyy');
     } else if (viewMode === 'week') {
       const weekDays = getWeekDays();
       const start = weekDays[0];
       const end = weekDays[weekDays.length - 1];
+      if (fitsTimeline) return `${format(start, 'd MMM')} – ${format(end, 'd MMM')}`;
       return `${format(start, 'MMM d')} - ${format(end, 'MMM d, yyyy')}`;
     }
     return format(currentDate, 'MMMM yyyy');
@@ -6161,6 +6205,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           <div className="portal-calendar-actions flex min-w-0 flex-wrap items-center gap-2">
             <button
               onClick={() => onNewBooking(currentDate)}
+              aria-label="New Booking"
               className="inline-flex min-h-10 w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-blue-600 px-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-blue-700 sm:w-auto sm:gap-2 sm:px-4"
             >
               <Plus className="h-4 w-4 shrink-0" />
@@ -6169,6 +6214,7 @@ export const Calendar: React.FC<CalendarProps> = ({
             <button
               type="button"
               onClick={() => setShowNextAvailableSlot(true)}
+              aria-label="Find next slot"
               className="inline-flex min-h-10 w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-blue-200 bg-white px-3 text-sm font-bold text-blue-700 shadow-sm transition-colors hover:bg-blue-50 dark:border-blue-800 dark:bg-[#171a21] dark:text-blue-200 dark:hover:bg-blue-950/40 sm:w-auto"
             >
               <Search className="h-4 w-4 shrink-0" />
@@ -6224,6 +6270,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           <div className="flex flex-wrap gap-2">
             <button
               onClick={() => onNewBooking(currentDate)}
+              aria-label="New Booking"
               className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-blue-600 px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-blue-700"
             >
               <Plus className="h-4 w-4 shrink-0" />
@@ -6232,10 +6279,11 @@ export const Calendar: React.FC<CalendarProps> = ({
             <button
               type="button"
               onClick={() => setShowNextAvailableSlot(true)}
+              aria-label="Find next slot"
               className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-blue-200 bg-white px-4 text-sm font-bold text-blue-700 shadow-sm hover:bg-blue-50 dark:border-blue-800 dark:bg-[#171a21] dark:text-blue-200"
             >
               <Search className="h-4 w-4" />
-              Find next slot
+              <span>Find next slot</span>
             </button>
           </div>
         </div>
@@ -6341,7 +6389,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   );
 
   return (
-    <div data-calendar-layout data-calendar-density={isCompactCalendar ? 'compact' : undefined} data-calendar-fullscreen={isFullscreen ? 'true' : undefined} className={isKioskMode ? 'kiosk-calendar-layout flex min-h-0 select-none flex-col overflow-visible bg-white dark:bg-[#0f1117]' : 'portal-calendar-layout select-none overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-[#2c2f36] dark:bg-[#171a21]'}>
+    <div data-calendar-layout data-calendar-density={isCompactCalendar ? 'compact' : undefined} data-calendar-spacing={isTimelineView ? filters.timeSpacing : undefined} data-calendar-fullscreen={isFullscreen ? 'true' : undefined} className={isKioskMode ? 'kiosk-calendar-layout flex min-h-0 select-none flex-col overflow-visible bg-white dark:bg-[#0f1117]' : 'portal-calendar-layout select-none overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-[#2c2f36] dark:bg-[#171a21]'}>
       <div className={isKioskMode ? 'relative z-10 shrink-0 border-b border-gray-200 bg-white px-4 py-2.5 dark:border-[#2c2f36] dark:bg-[#0f1117]' : 'border-b border-gray-200 bg-white p-3 dark:border-[#2c2f36] dark:bg-[#171a21] sm:p-4 md:px-3 md:py-2.5'}>
         {isKioskMode && !isPhone ? renderKioskControls() : renderStandardControls()}
       </div>
@@ -6400,7 +6448,12 @@ export const Calendar: React.FC<CalendarProps> = ({
         )}
       </div>}
 
-      {renderCalendarColourLegend()}
+      {fitsTimeline ? (
+        <details className="shrink-0 border-t border-gray-200 bg-gray-50 dark:border-[#2c2f36] dark:bg-[#11141a]">
+          <summary className="cursor-pointer px-2 py-1 text-xs font-semibold text-gray-600 dark:text-gray-300">Calendar colour legend</summary>
+          {renderCalendarColourLegend()}
+        </details>
+      ) : renderCalendarColourLegend()}
 
       {(actionMenuBooking || bookingMenuLoading) && (
         <div
