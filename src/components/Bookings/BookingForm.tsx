@@ -498,6 +498,8 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
   const [kioskPilotsError, setKioskPilotsError] = useState<string | null>(null);
 
   const pilotOptions: BookingPilotOption[] = isKioskMode ? kioskPilots : users;
+  const existingBookingId = isEdit ? booking?.id : undefined;
+  const existingBookingMemberId = isEdit ? booking?.studentId : undefined;
 
 
 
@@ -521,7 +523,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
         const { data, error } = await supabase.functions.invoke('kiosk-access', {
 
-          body: { action: 'booking-members', sessionGrant },
+          body: { action: 'booking-members', sessionGrant, bookingId: existingBookingId },
 
         });
 
@@ -551,7 +553,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
     return () => { cancelled = true; };
 
-  }, [isOpen, isKioskMode]);
+  }, [isOpen, isKioskMode, existingBookingId]);
 
 
   const [loadingGuestVouchers, setLoadingGuestVouchers] = useState(false);
@@ -864,7 +866,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
   }).slice(0, 8);
 
-  const selectablePilots = pilotOptions.filter(member => isKioskMode || member.isActive !== false || member.id === formData.studentId);
+  const selectablePilots = pilotOptions.filter(member => member.isActive !== false || member.id === existingBookingMemberId);
 
   React.useEffect(() => {
 
@@ -1342,7 +1344,10 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
       }
 
-    } else if (isFieldRequired('pilot', userRole) && !formData.studentId) {
+    } else if (
+      (isFieldRequired('pilot', userRole) && !formData.studentId) ||
+      (isCopiedBooking && !selectablePilots.some(member => member.id === formData.studentId))
+    ) {
 
       toast.error('Select a pilot or student from the list before saving the booking.');
 
@@ -2710,7 +2715,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
                     {selectablePilots.map(member => (
                       <option key={member.id} value={member.id}
                         data-search-terms={[member.name, member.email, ...phoneSearchValues(member.phone, member.mobilePhone, member.homePhone, member.workPhone)].filter(Boolean).join('|')}>
-                        {isKioskMode ? member.name || 'Unnamed member' : getPilotSearchLabel(member)}
+                        {isKioskMode ? member.name || 'Unnamed member' : getPilotSearchLabel(member)}{member.isActive === false ? ' (Archived)' : ''}
                       </option>
                     ))}
                   </SearchableSelect>
