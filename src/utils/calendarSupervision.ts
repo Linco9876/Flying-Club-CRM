@@ -1,34 +1,11 @@
 import type { Booking } from '../types';
 import type { BrowserCalendarEvent } from './calendar';
 
-export interface SupervisionMarkerInput<T> {
-  item: T;
-  start: Date;
-  end: Date;
-}
-
-export interface SupervisionMarkerLayout<T> extends SupervisionMarkerInput<T> {
-  lane: number;
-}
-
-export const layoutSupervisionMarkers = <T>(
-  markers: SupervisionMarkerInput<T>[],
-): SupervisionMarkerLayout<T>[] => {
-  const laneEnds: number[] = [];
-
-  return [...markers]
-    .sort((left, right) => (
-      left.start.getTime() - right.start.getTime()
-      || left.end.getTime() - right.end.getTime()
-    ))
-    .map((marker) => {
-      const start = marker.start.getTime();
-      let lane = laneEnds.findIndex(end => end <= start);
-      if (lane === -1) lane = laneEnds.length;
-      laneEnds[lane] = marker.end.getTime();
-      return { ...marker, lane };
-    });
-};
+export {
+  layoutCalendarLanes as layoutSupervisionMarkers,
+  type CalendarLaneItem as SupervisionMarkerInput,
+  type CalendarLanePlacement as SupervisionMarkerLayout,
+} from './calendarTimeLanes.ts';
 
 export const supervisionToCalendarEvent = (
   booking: Booking,

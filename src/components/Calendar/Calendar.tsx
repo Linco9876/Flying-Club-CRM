@@ -1,6 +1,7 @@
 import { defaultCalendarFilters, type CalendarFilters } from '../../utils/calendarFilterPreferences';
 import { phoneSearchValues } from '../../utils/phoneNumbers';
 import { calendarDayWindow, clipCalendarPeriod, getCalendarGridPosition } from '../../utils/calendarDayWindow';
+import { getCalendarBookingLanes, isCancelledBooking } from '../../utils/calendarBookingLanes';
 import { MobileCalendarDateStrip, MobileCalendarNavigation } from './MobileCalendarNavigation';
 import { offsetDateInputValue, toLocalDateTimeInputValue } from '../../utils/logDateTime';
 import { AircraftCalendarMenu } from './AircraftCalendarMenu';
@@ -307,9 +308,6 @@ const KIOSK_CALENDAR_IDLE_MS = 10 * 60_000;
 const NO_WEEK_RESOURCE = 'none';
 const getWeekResourceChoice = (id: string, resources: { id: string }[]) =>
   id === NO_WEEK_RESOURCE || resources.some(resource => resource.id === id) ? id : '';
-
-const isCancelledBooking = (booking: Booking) =>
-  booking.status === 'cancelled' || Boolean(booking.deletedAt);
 
 export const Calendar: React.FC<CalendarProps> = ({
   bookings,
@@ -1709,13 +1707,14 @@ export const Calendar: React.FC<CalendarProps> = ({
     }, 80);
   }, []);
 
-  const getLoggedBookingActionProps = (booking: Booking): React.HTMLAttributes<HTMLDivElement> => {
-    if (!canViewLoggedBooking(booking)) return {};
+  const getBookingActionProps = (booking: Booking): React.HTMLAttributes<HTMLDivElement> => {
+    const cancelled = isCancelledBooking(booking);
+    if (!canViewLoggedBooking(booking) && !(cancelled && canUseBookingActions(booking))) return {};
     return {
       role: 'button',
       tabIndex: 0,
       'aria-haspopup': 'dialog',
-      'aria-label': `Actions for ${getHirerName(booking)}, ${formatBookingTimeRange(booking)}`,
+      'aria-label': `Actions for ${cancelled ? 'cancelled booking, ' : ''}${getHirerName(booking)}, ${formatBookingTimeRange(booking)}`,
       onKeyDown: event => {
         if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
         event.preventDefault();
@@ -1830,24 +1829,8 @@ export const Calendar: React.FC<CalendarProps> = ({
     return 'p-2';
   };
 
-  const getBookingLaneStyle = (booking: Booking, resourceBookings: Booking[]): React.CSSProperties => {
-    const waitlisted = Boolean(booking.hasConflict) && !isCancelledBooking(booking);
-    if (isKioskMode) {
-      const sharesSlot = resourceBookings.some(other =>
-        !isCancelledBooking(other) && Boolean(other.hasConflict) !== waitlisted
-        && new Date(other.startTime) < new Date(booking.endTime)
-        && new Date(booking.startTime) < new Date(other.endTime)
-      );
-      return {
-        width: sharesSlot ? '50%' : '80%',
-        justifySelf: waitlisted ? 'end' : 'start',
-      };
-    }
-    return {
-      width: waitlisted ? '20%' : '80%',
-      justifySelf: waitlisted ? 'end' : 'start',
-    };
-  };
+  const getBookingLanesForDay = (resourceBookings: Booking[], date: Date) =>
+    getCalendarBookingLanes(resourceBookings, calendarDayWindow(date, calendarStartHour, calendarEndHour), isKioskMode);
 
   const getBookingColorClasses = (booking: Booking) => {
     if (isCancelledBooking(booking)) return CALENDAR_BOOKING_COLOUR_CLASSES.cancelled;
@@ -4661,12 +4644,10 @@ export const Calendar: React.FC<CalendarProps> = ({
               : null)}
 
             {/* Render bookings as grid items */}
-            {resources.map((resource, resourceIndex) =>
-              getBookingsForResource(
-                resource.id,
-                resource.type,
-                currentDate
-              ).map((booking, _index, resourceBookings) => {
+            {resources.map((resource, resourceIndex) => {
+              const resourceBookings = getBookingsForResource(resource.id, resource.type, currentDate);
+              const lanes = getBookingLanesForDay(resourceBookings, currentDate);
+              return resourceBookings.map((booking) => {
                 const position = getBookingPosition(booking, currentDate);
                 if (!position) return null;
                 const canMoveBooking = !position.clipped && canUseBookingActions(booking) && canDragOrResizeBooking(booking);
@@ -4678,7 +4659,8 @@ export const Calendar: React.FC<CalendarProps> = ({
                     key={`${booking.id}-${resource.id}`}
                     data-booking-element
                     data-booking-id={booking.id}
-                    {...getLoggedBookingActionProps(booking)}
+                    {...getBookingActionProps(booking)}
+                    data-calendar-cancelled-booking={isCancelledBooking(booking) || undefined}
                     data-calendar-compact-booking={!isKioskMode && isPhone && bookingCardDensity === 'name-only' ? true : undefined}
                     aria-current={booking.id === notificationFocusBookingId ? 'true' : undefined}
                     className={`${getBookingColorClasses(booking)} ${getBookingAttentionClasses(booking)} ${getNotificationFocusClasses(booking)} calendar-booking-card relative text-xs ${getBookingCardPadding(bookingCardDensity)} rounded-md shadow-sm overflow-hidden cursor-move transition-colors z-10 border-2 ${
@@ -4691,7 +4673,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                       gridRow: `${position.gridRowStart} / ${position.gridRowEnd}`,
                       marginTop: position.marginTop,
                       ...getBookingBlockStyle(position),
-                      ...getBookingLaneStyle(booking, resourceBookings),
+                      ...lanes.get(booking.id),
                       touchAction: 'manipulation',
                     }}
                     title={getBookingCardTitle(booking)}
@@ -4793,8 +4775,8 @@ export const Calendar: React.FC<CalendarProps> = ({
                     {renderBookingContent(booking, resource.type, bookingCardDensity)}
                   </div>
                 );
-              })
-            )}
+              });
+            })}
 
             {/* Render drag preview */}
             {dragPreview && (draggedBooking || resizingBooking) && resources.map((resource, resourceIndex) => {
@@ -5360,8 +5342,9 @@ export const Calendar: React.FC<CalendarProps> = ({
                   'aircraft',
                   day
                 );
+                const lanes = getBookingLanesForDay(aircraftBookings, day);
 
-                aircraftBookings.forEach((booking, _index, resourceBookings) => {
+                aircraftBookings.forEach((booking) => {
                   const position = getBookingPosition(booking, day);
                   if (!position) return;
                   const canMoveBooking = !position.clipped && canUseBookingActions(booking) && canDragOrResizeBooking(booking);
@@ -5373,7 +5356,8 @@ export const Calendar: React.FC<CalendarProps> = ({
                       key={`${booking.id}-${dayIndex}-aircraft`}
                       data-booking-element
                       data-booking-id={booking.id}
-                      {...getLoggedBookingActionProps(booking)}
+                      {...getBookingActionProps(booking)}
+                      data-calendar-cancelled-booking={isCancelledBooking(booking) || undefined}
                       data-calendar-compact-booking={!isKioskMode && isPhone && bookingCardDensity === 'name-only' ? true : undefined}
                       aria-current={booking.id === notificationFocusBookingId ? 'true' : undefined}
                       className={`${getBookingColorClasses(booking)} ${getBookingAttentionClasses(booking)} ${getNotificationFocusClasses(booking)} calendar-booking-card relative text-xs ${getBookingCardPadding(bookingCardDensity)} rounded-md shadow-sm overflow-hidden cursor-move transition-colors z-10 border-2 ${
@@ -5384,7 +5368,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                         gridRow: `${position.gridRowStart} / ${position.gridRowEnd}`,
                         marginTop: position.marginTop,
                         ...getBookingBlockStyle(position),
-                        ...getBookingLaneStyle(booking, resourceBookings),
+                        ...lanes.get(booking.id),
                         touchAction: 'manipulation',
                       }}
                     title={getBookingCardTitle(booking)}
@@ -5485,8 +5469,9 @@ export const Calendar: React.FC<CalendarProps> = ({
                   'instructor',
                   day
                 );
+                const lanes = getBookingLanesForDay(instructorBookings, day);
 
-                instructorBookings.forEach((booking, _index, resourceBookings) => {
+                instructorBookings.forEach((booking) => {
                   const position = getBookingPosition(booking, day);
                   if (!position) return;
                   const canMoveBooking = !position.clipped && canUseBookingActions(booking) && canDragOrResizeBooking(booking);
@@ -5498,7 +5483,8 @@ export const Calendar: React.FC<CalendarProps> = ({
                       key={`${booking.id}-${dayIndex}-instructor`}
                       data-booking-element
                       data-booking-id={booking.id}
-                      {...getLoggedBookingActionProps(booking)}
+                      {...getBookingActionProps(booking)}
+                      data-calendar-cancelled-booking={isCancelledBooking(booking) || undefined}
                       data-calendar-compact-booking={!isKioskMode && isPhone && bookingCardDensity === 'name-only' ? true : undefined}
                       aria-current={booking.id === notificationFocusBookingId ? 'true' : undefined}
                       className={`${getBookingColorClasses(booking)} ${getBookingAttentionClasses(booking)} ${getNotificationFocusClasses(booking)} calendar-booking-card relative text-xs ${getBookingCardPadding(bookingCardDensity)} rounded-md shadow-sm overflow-hidden cursor-move transition-colors z-10 border-2 ${
@@ -5509,7 +5495,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                         gridRow: `${position.gridRowStart} / ${position.gridRowEnd}`,
                         marginTop: position.marginTop,
                         ...getBookingBlockStyle(position),
-                        ...getBookingLaneStyle(booking, resourceBookings),
+                        ...lanes.get(booking.id),
                         touchAction: 'manipulation',
                       }}
                       title={getBookingCardTitle(booking)}
