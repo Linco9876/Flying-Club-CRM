@@ -6,9 +6,10 @@ export interface CalendarFilterOption {
   icon?: LucideIcon;
   disabled?: boolean;
 }
-export function CalendarFilterBar({resources, resourceTabs, bookingOptions, displayOptions, daylight, chips, onReset, onRefresh, mobile}: {
+export function CalendarFilterBar({resources, resourceTabs, bookingOptions, displayOptions, displayControls, daylight, chips, onReset, onRefresh, mobile}: {
   resources: React.ReactNode; bookingOptions: CalendarFilterOption[]; displayOptions: CalendarFilterOption[];
   resourceTabs?: { selected: string; controls: React.ReactNode };
+  displayControls?: React.ReactNode;
   daylight: React.ReactNode; chips: {label:string; clear:()=>void}[]; onReset:()=>void; onRefresh?:()=>void;
   mobile?: { activeCount: number; onOpen: () => void; onApply: () => void; onClose: () => void };
 }) {
@@ -18,7 +19,7 @@ export function CalendarFilterBar({resources, resourceTabs, bookingOptions, disp
   const trigger = useRef<HTMLButtonElement>(null);
   const id=useId();
   const isMobile = Boolean(mobile);
-  const hasDisplayOptions = Boolean(displayOptions.length || daylight);
+  const hasDisplayOptions = Boolean(displayOptions.length || displayControls || daylight);
   useEffect(() => {
     if (!isMobile || !open) return;
     dialog.current?.showModal();
@@ -78,7 +79,7 @@ export function CalendarFilterBar({resources, resourceTabs, bookingOptions, disp
           </div>
           <div key={section === 'resources' ? resourceTabs?.selected ?? section : section} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-3">
             {resources && section === 'resources' ? resources : <>
-              {hasDisplayOptions && <div><h3 className="mb-1 text-sm font-semibold">Calendar display</h3>{displayOptions.map(option)}{daylight}</div>}
+              {hasDisplayOptions && <div><h3 className="mb-1 text-sm font-semibold">Calendar display</h3>{displayControls}{displayOptions.map(option)}{daylight}</div>}
               <div className={hasDisplayOptions ? 'border-t border-slate-200 pt-3 dark:border-slate-700' : ''}><h3 className="mb-1 text-sm font-semibold">Bookings</h3>{bookingOptions.map(option)}</div>
             </>}
           </div>
@@ -103,7 +104,7 @@ export function CalendarFilterBar({resources, resourceTabs, bookingOptions, disp
       <div className={`grid gap-6 p-4 sm:p-5 ${resources && hasDisplayOptions ? 'lg:grid-cols-3' : resources || hasDisplayOptions ? 'lg:grid-cols-2' : ''}`}>
         {resources && <div className="min-w-0 space-y-3"><h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Aircraft & instructors</h3><p className="text-xs text-slate-400">Choose which resources appear.</p>{resourceTabs?.controls}{resources}</div>}
         <div className="min-w-0"><h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Bookings</h3>{bookingOptions.map(option)}</div>
-        {hasDisplayOptions && <div className="min-w-0"><h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Calendar display</h3>{displayOptions.map(option)}{daylight && <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-700">{daylight}</div>}</div>}
+        {hasDisplayOptions && <div className="min-w-0"><h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Calendar display</h3>{displayControls}{displayOptions.map(option)}{daylight && <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-700">{daylight}</div>}</div>}
       </div>
       <div className="flex items-center justify-between rounded-b-xl border-t border-slate-100 bg-slate-50 px-4 py-2.5 dark:border-slate-700 dark:bg-slate-900"><p className="text-xs text-slate-500">Changes apply immediately.</p><button type="button" onClick={()=>setOpen(false)} className="min-h-10 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700">Done</button></div>
     </div>}

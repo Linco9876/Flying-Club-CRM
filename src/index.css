@@ -2760,6 +2760,144 @@ html[data-portal-theme='dark'] .kiosk-app-surface[data-kiosk-theme='dark'] .bg-g
   max-height: 25%;
 }
 
+[data-calendar-layout][data-calendar-spacing='compact'] {
+  --portal-week-day-heading: 1.125rem;
+  --portal-week-resource-heading: 2.25rem;
+}
+
+.portal-main > :has([data-calendar-spacing='compact']) {
+  min-height: 0;
+}
+
+[data-calendar-spacing='compact'] .resource-calendar-grid {
+  overflow: hidden;
+}
+
+[data-calendar-spacing='compact'] [data-calendar-day-grid] .calendar-day-resource-heading {
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+}
+
+[data-calendar-spacing='compact'] [data-calendar-day-grid] :is(.calendar-day-resource-heading, .calendar-time-corner) {
+  min-height: 0;
+  height: 2.75rem;
+  overflow: hidden;
+  padding: 1px 2px;
+}
+
+[data-calendar-spacing='compact'] :is(.calendar-day-resource-name, .calendar-week-resource-heading) {
+  overflow: hidden;
+  padding-block: 0;
+}
+
+[data-calendar-spacing='compact'] .calendar-week-resource-heading > div:first-child {
+  margin-bottom: 0;
+}
+
+[data-calendar-spacing='compact'] .calendar-week-resource-heading > div:nth-child(2) {
+  display: none;
+}
+
+[data-calendar-spacing='compact'] :is(.calendar-day-resource-name, .calendar-week-resource-heading) svg {
+  display: none;
+}
+
+[data-calendar-spacing='compact'] :is(.calendar-resource-title, .kiosk-aircraft-model, .calendar-day-resource-status) {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.6875rem;
+  line-height: 1.15;
+}
+
+[data-calendar-spacing='compact'] .calendar-resource-title > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-calendar-spacing='compact'] button.calendar-resource-title {
+  padding-inline: 1px;
+}
+
+[data-calendar-spacing='compact'] .calendar-time-label {
+  overflow: hidden;
+  padding-inline: 1px;
+}
+
+[data-calendar-spacing='compact'] .calendar-booking-card {
+  border-width: 1px;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+[data-calendar-spacing='compact'] .calendar-resize-handle {
+  max-height: 25%;
+}
+
+[data-calendar-spacing='compact'] .calendar-booking-name {
+  font-size: 0.6875rem;
+}
+
+[data-calendar-spacing='compact'].portal-calendar-layout .calendar-booking-card {
+  container-type: inline-size;
+}
+
+[data-calendar-spacing='compact'].portal-calendar-layout .calendar-booking-card :is(.calendar-booking-name, .calendar-booking-time, .calendar-booking-detail) {
+  font-size: clamp(8px, calc(7px + 5cqi), 11px);
+}
+
+[data-calendar-spacing='comfortable'].portal-calendar-layout .calendar-booking-name {
+  font-size: 0.9375rem;
+}
+
+[data-calendar-spacing='compact'] > :first-child {
+  padding-block: 0.375rem;
+}
+
+@container portal-calendar-toolbar (min-width: 43rem) {
+  [data-calendar-spacing='compact'] .portal-calendar-toolbar {
+    grid-template-areas: 'actions date views';
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+  }
+}
+
+@container portal-calendar-toolbar (min-width: 43rem) and (max-width: 52rem) {
+  [data-calendar-spacing='compact'] .portal-calendar-actions button > span {
+    display: none;
+  }
+}
+
+@media (min-width: 768px) {
+  [data-calendar-spacing='compact'] .kiosk-calendar-toolbar {
+    grid-template-areas: 'actions date views';
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+  }
+}
+
+@media (768px <= width < 900px) {
+  [data-calendar-spacing='compact'] .kiosk-calendar-actions button > span {
+    display: none;
+  }
+}
+
+[data-calendar-spacing='compact'] [aria-label='Calendar colour legend'] {
+  padding: 0.25rem 0.5rem;
+}
+
+[data-calendar-spacing='compact'] [aria-label='Calendar colour legend'] > div {
+  flex-wrap: wrap;
+  gap: 0.125rem 0.5rem;
+  overflow: visible;
+  padding-bottom: 0;
+  font-size: 0.625rem;
+}
+
 /* Compact controls and date navigation in the phone calendar. */
 @media (max-width: 767px) {
   [data-calendar-layout] button[data-calendar-compact-control] {
@@ -2786,6 +2924,10 @@ html[data-portal-theme='dark'] .kiosk-app-surface[data-kiosk-theme='dark'] .bg-g
     font-size: 10px;
     line-height: 1;
     font-variant-numeric: tabular-nums;
+  }
+  [data-calendar-spacing='compact'] .calendar-time-label > span {
+    writing-mode: horizontal-tb;
+    font-size: 9px;
   }
   [data-calendar-layout] [data-calendar-compact-booking]:has(.calendar-resize-handle) {
     padding-inline-end: min(25px, 28%);
