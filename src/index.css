@@ -2831,6 +2831,7 @@ html[data-portal-theme='dark'] .kiosk-app-surface[data-kiosk-theme='dark'] .bg-g
 }
 
 [data-calendar-spacing='compact'] .calendar-booking-card {
+  container-type: size;
   border-width: 1px;
   border-radius: 3px;
   padding: 0 2px;
@@ -2840,12 +2841,14 @@ html[data-portal-theme='dark'] .kiosk-app-surface[data-kiosk-theme='dark'] .bg-g
   max-height: 25%;
 }
 
-[data-calendar-spacing='compact'] .calendar-booking-name {
-  font-size: 0.6875rem;
+@container (max-height: 12px) {
+  [data-calendar-spacing='compact'] .calendar-resize-handle {
+    display: none;
+  }
 }
 
-[data-calendar-spacing='compact'].portal-calendar-layout .calendar-booking-card {
-  container-type: inline-size;
+[data-calendar-spacing='compact'] .calendar-booking-name {
+  font-size: 0.6875rem;
 }
 
 [data-calendar-spacing='compact'].portal-calendar-layout .calendar-booking-card :is(.calendar-booking-name, .calendar-booking-time, .calendar-booking-detail) {
