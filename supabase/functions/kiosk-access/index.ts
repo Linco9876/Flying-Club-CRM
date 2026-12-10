@@ -208,15 +208,29 @@ Deno.serve(async (req: Request) => {
       }
 
       if (action === "booking-members") {
-        // Only the names/IDs needed for booking selection leave the privileged client.
-        const members: Array<{ id: string; name: string }> = [];
-        for (let offset = 0; ; offset += 500) {
-          const { data: page, error } = await adminClient.from("users")
-            .select("id,name")
-            .or("portal_access_scope.is.null,portal_access_scope.neq.guest_placeholder")
-            .order("name").order("id").range(offset, offset + 499);
+        const bookingId = clean(body?.bookingId);
+        let existingMemberId: string | undefined;
+        if (bookingId) {
+          if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(bookingId)) {
+            return json(req, { error: "The booking ID is not valid." }, 400);
+          }
+          const { data: booking, error } = await adminClient.from("bookings")
+            .select("student_id").eq("id", bookingId).maybeSingle();
           if (error) throw error;
-          members.push(...(page || []));
+          existingMemberId = booking?.student_id;
+        }
+
+        const members: Array<{ id: string; name: string; isActive: boolean }> = [];
+        for (let offset = 0; ; offset += 500) {
+          const query = adminClient.from("users").select("id,name,is_active")
+            .or("portal_access_scope.is.null,portal_access_scope.neq.guest_placeholder");
+          // Keep the original member selectable when correcting an existing booking.
+          const available = existingMemberId
+            ? query.or(`is_active.eq.true,id.eq.${existingMemberId}`)
+            : query.eq("is_active", true);
+          const { data: page, error } = await available.order("name").order("id").range(offset, offset + 499);
+          if (error) throw error;
+          members.push(...(page || []).map(row => ({ id: row.id, name: row.name, isActive: row.is_active })));
           if (!page || page.length < 500) break;
         }
         return json(req, { members });
