@@ -147,7 +147,7 @@ export const ResourceManagerPanel: React.FC<ResourceManagerPanelProps> = ({
           {/* backdrop */}
           {!inline && <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />}
 
-          <div id={panelId} className={inline ? 'overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700' : 'resource-mobile-panel fixed inset-x-0 bottom-0 z-40 max-h-[75dvh] overflow-hidden rounded-t-3xl border border-gray-200 bg-white shadow-2xl sm:absolute sm:bottom-auto sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 sm:max-h-none sm:rounded-xl dark:border-[#363b45] dark:bg-[#171a21]'} role={inline ? undefined : 'dialog'} aria-modal={inline ? undefined : true} aria-label="Manage calendar resources">
+          <div id={panelId} className={inline ? 'overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700' : 'resource-mobile-panel fixed inset-x-0 bottom-0 z-40 max-h-[calc(var(--portal-viewport-height)*0.75)] overflow-hidden rounded-t-3xl border border-gray-200 bg-white shadow-2xl sm:absolute sm:bottom-auto sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 sm:max-h-none sm:rounded-xl dark:border-[#363b45] dark:bg-[#171a21]'} role={inline ? undefined : 'dialog'} aria-modal={inline ? undefined : true} aria-label="Manage calendar resources">
             {!desktopInline && <div className="px-4 py-3 border-b border-gray-100 bg-gray-50 dark:border-[#2c2f36] dark:bg-[#11141a]">
               <div className="flex items-start justify-between gap-3">
                 <div>

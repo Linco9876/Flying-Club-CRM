@@ -49,7 +49,7 @@ export const VisitorContactPicker = ({ onSelect, onClose }: {
       onCancel={event => { event.preventDefault(); onClose(); }}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
       className="m-auto w-[calc(100%-2rem)] max-w-xl rounded-xl p-0 shadow-xl backdrop:bg-black/50">
-      <div className="flex max-h-[85dvh] flex-col bg-white text-slate-900">
+      <div className="flex max-h-[calc(var(--portal-viewport-height)*0.85)] flex-col bg-white text-slate-900">
         <header className="flex items-center justify-between border-b p-4">
           <h2 id="visitor-contact-title" className="flex items-center gap-2 text-lg font-semibold"><Contact className="h-5 w-5" /> Visitor contacts</h2>
           <button type="button" onClick={onClose} aria-label="Close visitor contacts" className="rounded p-2 hover:bg-slate-100"><X className="h-5 w-5" /></button>

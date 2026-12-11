@@ -744,7 +744,7 @@ export const StudentRecordImportModal: React.FC<StudentRecordImportModalProps> =
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/70 p-3 sm:p-6" role="dialog" aria-modal="true" aria-labelledby="student-import-title" aria-describedby="student-import-description">
-      <div ref={dialogRef} className="flex max-h-[calc(100vh-1.5rem)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl sm:max-h-[calc(100vh-3rem)]">
+      <div ref={dialogRef} className="flex max-h-[calc(var(--portal-viewport-height)-1.5rem)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl sm:max-h-[calc(var(--portal-viewport-height)-3rem)]">
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-gray-200 bg-slate-900 px-5 py-4 text-white sm:px-6">
           <div className="min-w-0">
             <h2 id="student-import-title" className="break-words text-lg font-bold sm:text-xl">Import or export student records</h2>

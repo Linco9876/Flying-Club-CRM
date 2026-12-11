@@ -1127,10 +1127,10 @@ const CourseMatrixPanel: React.FC<CourseMatrixPanelProps> = ({
         </div>
       </div>
 
-      <div className="grid min-h-[calc(100vh-12rem)] items-start gap-4 xl:grid-cols-[18rem_minmax(0,1fr)]">
-        <div style={{ top: 'calc(var(--portal-header-height, 65px) + 12px)' }} className="course-matrix-navigation rounded-xl border border-slate-200 bg-white p-3 xl:sticky xl:max-h-[calc(100vh-8rem)] xl:overflow-hidden">
+      <div className="grid min-h-[calc(var(--portal-viewport-height)-12rem)] items-start gap-4 xl:grid-cols-[18rem_minmax(0,1fr)]">
+        <div style={{ top: 'calc(var(--portal-header-height, 65px) + 12px)' }} className="course-matrix-navigation rounded-xl border border-slate-200 bg-white p-3 xl:sticky xl:max-h-[calc(var(--portal-viewport-height)-8rem)] xl:overflow-hidden">
           <p className="px-2 pb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Lessons</p>
-          <div className="space-y-1 pr-1 xl:max-h-[calc(100vh-12rem)] xl:overflow-y-auto">
+          <div className="space-y-1 pr-1 xl:max-h-[calc(var(--portal-viewport-height)-12rem)] xl:overflow-y-auto">
             {course.lessons.map((lesson, index) => {
               const isActive = lesson.id === selectedLesson?.id;
               return (
@@ -1297,7 +1297,7 @@ const CourseMatrixPanel: React.FC<CourseMatrixPanelProps> = ({
                 />
               </div>
               {rowSearch.trim() && (
-                <div className="mt-3 space-y-2 pr-1 xl:max-h-[calc(100vh-24rem)] xl:overflow-y-auto">
+                <div className="mt-3 space-y-2 pr-1 xl:max-h-[calc(var(--portal-viewport-height)-24rem)] xl:overflow-y-auto">
                   {addableRows.length === 0 ? (
                     <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">No matching unused matrix rows.</p>
                   ) : (
@@ -4059,7 +4059,7 @@ export const TrainingCourseCatalog: React.FC = () => {
                 >
                 <div
                   ref={lessonFormRef}
-                  className="max-h-[calc(100vh-1rem)] w-full max-w-6xl overflow-y-auto rounded-2xl border border-blue-200 bg-blue-50 p-4 shadow-2xl sm:max-h-[calc(100vh-3rem)] sm:p-6"
+                  className="max-h-[calc(var(--portal-viewport-height)-1rem)] w-full max-w-6xl overflow-y-auto rounded-2xl border border-blue-200 bg-blue-50 p-4 shadow-2xl sm:max-h-[calc(var(--portal-viewport-height)-3rem)] sm:p-6"
                   role="dialog"
                   aria-modal="true"
                   aria-labelledby="lesson-editor-title"
@@ -4512,7 +4512,7 @@ export const TrainingCourseCatalog: React.FC = () => {
                   </div>
                   </div>
                   )}
-                  <div className="-mx-4 -mb-4 mt-6 flex flex-wrap justify-end gap-2 border-t border-blue-200 bg-blue-50/95 px-4 py-4 backdrop-blur dark:border-blue-400/25 dark:bg-blue-950/95 sm:-mx-6 sm:-mb-6 sm:px-6">
+                  <div className="sticky bottom-0 z-20 -mx-4 -mb-4 mt-6 flex flex-wrap justify-end gap-2 border-t border-blue-200 bg-blue-50/95 px-4 py-4 backdrop-blur dark:border-blue-400/25 dark:bg-blue-950/95 sm:-mx-6 sm:-mb-6 sm:px-6">
                     <button
                       onClick={handleCancelLesson}
                       className="rounded-lg border border-blue-200 px-4 py-2 text-sm font-medium text-blue-900 transition hover:bg-blue-100"
@@ -4921,7 +4921,7 @@ export const TrainingCourseCatalog: React.FC = () => {
           onMouseDown={() => setCourseReferenceModal(null)}
         >
           <div
-            className="flex max-h-[min(42rem,calc(100vh-2rem))] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            className="flex max-h-[min(42rem,calc(var(--portal-viewport-height)-2rem))] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
             role="dialog"
             aria-modal="true"
             aria-labelledby="course-reference-modal-title"

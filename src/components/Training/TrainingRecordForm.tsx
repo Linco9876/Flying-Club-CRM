@@ -370,7 +370,7 @@ export const TrainingRecordForm: React.FC<TrainingRecordFormProps> = ({
 
   return (
     <KeyboardDialogFrame className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="keyboard-aware-dialog bg-white rounded-lg shadow-xl max-w-6xl w-full max-h-[90vh] overflow-hidden flex flex-col">
+      <div className="keyboard-aware-dialog bg-white rounded-lg shadow-xl max-w-6xl w-full max-h-[calc(var(--portal-viewport-height)*0.9)] overflow-hidden flex flex-col">
         {/* Header */}
         <div className="shrink-0 flex justify-between items-center p-3 sm:p-6 border-b border-gray-200">
           <h2 className="text-xl font-semibold text-gray-900">

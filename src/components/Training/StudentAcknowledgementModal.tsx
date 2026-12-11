@@ -168,7 +168,7 @@ const StudentAcknowledgementContent: React.FC = () => {
     const isSigning = signingDeclarationId === activeDeclaration.enrolment.id;
     return (
       <KeyboardDialogFrame className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4">
-        <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
+        <div className="flex max-h-[calc(var(--portal-viewport-height)*0.9)] w-full max-w-3xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
           <div className="flex items-start justify-between gap-4 border-b border-gray-200 px-6 py-5">
             <div>
               <div className="flex items-center gap-2 text-amber-700">
@@ -275,7 +275,7 @@ const StudentAcknowledgementContent: React.FC = () => {
 
   return (
     <KeyboardDialogFrame className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4">
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
+      <div className="flex max-h-[calc(var(--portal-viewport-height)*0.9)] w-full max-w-3xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
         <div className="flex items-start justify-between gap-4 border-b border-gray-200 px-6 py-5">
           <div>
             <div className="flex items-center gap-2 text-amber-700">

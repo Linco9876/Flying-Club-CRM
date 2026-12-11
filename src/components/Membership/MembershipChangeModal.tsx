@@ -96,7 +96,7 @@ export const MembershipChangeModal: React.FC<MembershipChangeModalProps> = ({
 
   return (
     <KeyboardDialogFrame className="fixed inset-0 z-[95] flex items-center justify-center bg-black/55 p-3 sm:p-4">
-      <div className="portal-form-shell flex flex-col max-h-[92dvh] w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="portal-form-shell flex flex-col max-h-[calc(var(--portal-viewport-height)*0.92)] w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="shrink-0 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-blue-700">

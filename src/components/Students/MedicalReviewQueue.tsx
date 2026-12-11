@@ -209,7 +209,7 @@ export function MedicalReviewQueue() {
           aria-modal="true"
           aria-label="Review medical"
         >
-          <div className="max-h-[90vh] w-full max-w-5xl overflow-auto rounded-xl bg-white p-6 dark:bg-slate-900">
+          <div className="max-h-[calc(var(--portal-viewport-height)*0.9)] w-full max-w-5xl overflow-auto rounded-xl bg-white p-6 dark:bg-slate-900">
             <div className="mb-4 flex justify-between">
               <h3 className="font-semibold">
                 Review medical — {names[selected.user_id]}
@@ -242,13 +242,13 @@ export function MedicalReviewQueue() {
                       <iframe
                         title="Medical evidence"
                         src={evidence.url}
-                        className="mt-2 h-[55vh] w-full"
+                        className="mt-2 h-[calc(var(--portal-viewport-height)*0.55)] w-full"
                       />
                     ) : evidence.mime.startsWith("image/") ? (
                       <img
                         alt="Medical evidence"
                         src={evidence.url}
-                        className="mt-2 max-h-[55vh]"
+                        className="mt-2 max-h-[calc(var(--portal-viewport-height)*0.55)]"
                       />
                     ) : (
                       <p className="mt-3 text-sm">

@@ -98,7 +98,7 @@ export const ExistingMemberCsvImportModal: React.FC<ExistingMemberCsvImportModal
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-3 sm:p-5" role="dialog" aria-modal="true" aria-labelledby="existing-member-csv-title">
-      <div className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-slate-900">
+      <div className="flex max-h-[calc(var(--portal-viewport-height)*0.94)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-slate-900">
         <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-700">
           <div>
             <h2 id="existing-member-csv-title" className="flex items-center gap-2 text-xl font-bold text-slate-950 dark:text-white">
@@ -174,7 +174,7 @@ export const ExistingMemberCsvImportModal: React.FC<ExistingMemberCsvImportModal
               {validation.invalidRows.length > 0 && (
                 <p className="mt-2 text-sm text-red-700 dark:text-red-300">Correct every highlighted row and upload the CSV again. Nothing can be imported while errors remain.</p>
               )}
-              <div className="mt-3 max-h-[42vh] overflow-auto rounded-xl border border-slate-200 dark:border-slate-700">
+              <div className="mt-3 max-h-[calc(var(--portal-viewport-height)*0.42)] overflow-auto rounded-xl border border-slate-200 dark:border-slate-700">
                 <table className="min-w-full divide-y divide-slate-200 text-left text-sm dark:divide-slate-700">
                   <thead className="sticky top-0 z-10 bg-slate-100 text-xs uppercase tracking-wide text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                     <tr>

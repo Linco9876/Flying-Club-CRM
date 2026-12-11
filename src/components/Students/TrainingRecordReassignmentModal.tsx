@@ -193,7 +193,7 @@ export const TrainingRecordReassignmentModal: React.FC<TrainingRecordReassignmen
       aria-label="Reassign training record to another flight"
       onMouseDown={event => { if (event.target === event.currentTarget && !submitting) onClose(); }}
     >
-      <div className="flex max-h-[96dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl dark:bg-[#171a21] sm:max-h-[90vh] sm:rounded-2xl">
+      <div className="flex max-h-[calc(var(--portal-viewport-height)*0.96)] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl dark:bg-[#171a21] sm:max-h-[calc(var(--portal-viewport-height)*0.9)] sm:rounded-2xl">
         <header className="flex items-start justify-between gap-4 border-b border-gray-200 px-4 py-4 dark:border-[#2c2f36] sm:px-6">
           <div className="min-w-0">
             <h2 className="text-lg font-bold text-gray-950 dark:text-white">Reassign to another logged flight</h2>

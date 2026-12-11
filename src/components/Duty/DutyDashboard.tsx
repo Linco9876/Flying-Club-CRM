@@ -391,7 +391,7 @@ export const DutyDashboard: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 p-3 sm:p-6 dark:bg-[#0f1117]">
+    <div className="bg-gray-50 p-3 sm:p-6 dark:bg-[#0f1117]">
       <div className="mx-auto max-w-6xl space-y-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
@@ -569,7 +569,7 @@ export const DutyDashboard: React.FC = () => {
 
       {form && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-3">
-          <div className="flex max-h-[94vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+          <div className="flex max-h-[calc(var(--portal-viewport-height)*0.94)] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
             <div className="flex items-start justify-between border-b border-gray-200 px-5 py-4">
               <div><h2 className="text-lg font-bold text-gray-950">{form.id ? 'Edit duty period' : form.status === 'active' ? 'Start duty' : 'Add duty period'}</h2><p className="text-xs text-gray-500">{form.status === 'active' && !form.id ? 'Confirm you are fit, then record your start time.' : 'Enter when duty started and finished. Logged flight time is filled automatically.'}</p></div>
               <button type="button" onClick={() => setForm(null)} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"><X className="h-5 w-5" /></button>

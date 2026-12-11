@@ -101,7 +101,7 @@ const DefectDetailsModal: React.FC<DefectDetailsModalProps> = ({
 }) => {
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="defect-details-title" className="bg-white rounded-lg shadow-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto">
+      <div role="dialog" aria-modal="true" aria-labelledby="defect-details-title" className="bg-white rounded-lg shadow-xl max-w-3xl w-full max-h-[calc(var(--portal-viewport-height)*0.9)] overflow-y-auto">
         <div className="flex justify-between items-start p-6 border-b border-gray-200">
           <div>
             <p className="text-sm text-gray-500">{aircraftRegistration}</p>
@@ -457,7 +457,7 @@ const PhotoLightbox: React.FC<PhotoLightboxProps> = ({ photo, onClose }) => (
         <X className="h-5 w-5" />
       </button>
       {isImageFile(photo) ? (
-        <img src={photo} alt="Defect attachment" className="w-full h-[70vh] object-contain rounded" />
+        <img src={photo} alt="Defect attachment" className="w-full h-[calc(var(--portal-viewport-height)*0.7)] object-contain rounded" />
       ) : (
         <div className="flex flex-col items-center justify-center space-y-4 py-12">
           <ImageIcon className="h-12 w-12 text-gray-400" />
@@ -1111,7 +1111,7 @@ export const MaintenanceBoard: React.FC = () => {
               </button>
 
               {showFilterDropdown && (
-                <div className="absolute right-0 z-10 mt-2 w-[min(16rem,calc(100vw-2rem))] rounded-lg border border-gray-200 bg-white shadow-lg">
+                <div className="absolute right-0 z-10 mt-2 w-[min(16rem,calc(var(--portal-viewport-width)-2rem))] rounded-lg border border-gray-200 bg-white shadow-lg">
                   <div className="p-3 border-b border-gray-200 flex justify-between items-center">
                     <span className="font-medium text-sm text-gray-700">Filter Milestones</span>
                     <button
@@ -1507,7 +1507,7 @@ export const MaintenanceBoard: React.FC = () => {
 
       {showHistoryModal && selectedDefect && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full max-h-[calc(var(--portal-viewport-height)*0.9)] overflow-y-auto">
             <div className="flex justify-between items-start p-6 border-b border-gray-200">
               <div>
                 <h2 className="text-xl font-semibold text-gray-900">Defect History</h2>

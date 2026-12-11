@@ -325,7 +325,7 @@ export const SearchableSelect = ({
       <div
         ref={menuRef}
         className={phone
-          ? 'fixed inset-x-0 bottom-0 z-[999999] flex max-h-[min(72dvh,36rem)] flex-col rounded-t-3xl border border-slate-200 bg-white pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl dark:border-slate-700 dark:bg-slate-900'
+          ? 'fixed inset-x-0 bottom-0 z-[999999] flex max-h-[min(calc(var(--portal-viewport-height)*0.72),36rem)] flex-col rounded-t-3xl border border-slate-200 bg-white pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl dark:border-slate-700 dark:bg-slate-900'
           : 'fixed z-[999999] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900'}
         style={phone ? undefined : menuPosition as CSSProperties}
       >

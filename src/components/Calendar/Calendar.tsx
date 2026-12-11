@@ -5769,7 +5769,7 @@ export const Calendar: React.FC<CalendarProps> = ({
               <SearchableSelect
                 value={listPilotChoice}
                 onChange={(event) => setListPilotFilter(event.target.value)}
-                className="min-h-10 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
+                className="min-h-10 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
               >
                 <option value="">All pilots/students</option>
                 {user && !pilotOptions.some((pilot) => pilot.id === user.id) && (
@@ -5788,7 +5788,7 @@ export const Calendar: React.FC<CalendarProps> = ({
             <SearchableSelect
               value={listInstructorChoice}
               onChange={(event) => setListInstructorFilter(event.target.value)}
-              className="min-h-10 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
+              className="min-h-10 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
             >
               <option value="">All instructors</option>
               {displayInstructors.map((instructor) => (
@@ -5801,7 +5801,7 @@ export const Calendar: React.FC<CalendarProps> = ({
             <SearchableSelect
               value={listResourceChoice}
               onChange={(event) => setListResourceFilter(event.target.value)}
-              className="min-h-10 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
+              className="min-h-10 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
             >
               <option value="">All resources</option>
               <option value="ground">Ground sessions</option>
@@ -5820,7 +5820,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                 <SearchableSelect
                   value={listBookingTypeFilter}
                   onChange={(event) => setListBookingTypeFilter(event.target.value as CalendarListBookingType)}
-                  className="min-h-10 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
+                  className="min-h-10 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
                 >
                   <option value="all">All booking types</option>
                   <option value="flight">Flights</option>
@@ -5833,7 +5833,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                 <SearchableSelect
                   value={listStatusFilter}
                   onChange={(event) => setListStatusFilter(event.target.value as CalendarListStatus)}
-                  className="min-h-10 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
+                  className="min-h-10 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
                 >
                   <option value="all">All statuses</option>
                   <option value="confirmed">Confirmed</option>
@@ -5854,7 +5854,7 @@ export const Calendar: React.FC<CalendarProps> = ({
             <SearchableSelect
               value={listSort}
               onChange={(event) => setListSort(event.target.value as CalendarListSort)}
-              className="min-h-10 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
+              className="min-h-10 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-[#363b45] dark:bg-[#11141a] dark:text-gray-100 dark:focus:ring-blue-900"
             >
               <option value="ascending">Earliest first</option>
               <option value="descending">Latest first</option>
@@ -6029,7 +6029,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     return (
       <div
         ref={datePickerRef}
-        className="absolute left-1/2 top-full z-50 mt-3 w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-2xl dark:border-[#363b45] dark:bg-[#171a21]"
+        className="absolute left-1/2 top-full z-50 mt-3 w-[min(22rem,calc(var(--portal-viewport-width)-2rem))] -translate-x-1/2 rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-2xl dark:border-[#363b45] dark:bg-[#171a21]"
         role="dialog"
         aria-modal="false"
         aria-label="Choose calendar date"
@@ -6824,7 +6824,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           }}
         >
           <div
-            className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#363b45] dark:bg-[#171a21]"
+            className="max-h-[calc(var(--portal-viewport-height)-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#363b45] dark:bg-[#171a21]"
             role="dialog"
             aria-modal="true"
             aria-labelledby="downtime-editor-title"
@@ -7057,7 +7057,7 @@ export const Calendar: React.FC<CalendarProps> = ({
               }}
             >
               <div
-                className="max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#363b45] dark:bg-[#171a21]"
+                className="max-h-[calc(var(--portal-viewport-height)-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#363b45] dark:bg-[#171a21]"
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="recurring-downtime-title"

@@ -69,7 +69,7 @@ interface ModalShellProps {
 
 const ModalShell: React.FC<ModalShellProps> = ({ title, description, icon, onClose, children }) => (
   <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4" role="presentation">
-    <section className="max-h-[94dvh] w-full overflow-y-auto rounded-t-2xl bg-white shadow-2xl sm:max-w-2xl sm:rounded-2xl" role="dialog" aria-modal="true" aria-label={title}>
+    <section className="max-h-[calc(var(--portal-viewport-height)*0.94)] w-full overflow-y-auto rounded-t-2xl bg-white shadow-2xl sm:max-w-2xl sm:rounded-2xl" role="dialog" aria-modal="true" aria-label={title}>
       <header className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-gray-200 bg-white px-4 py-4 sm:px-5">
         <div className="flex min-w-0 items-start gap-3">
           <span className="rounded-xl bg-blue-100 p-2 text-blue-700">{icon}</span>
@@ -514,7 +514,7 @@ export const ExternalLogbookDialog: React.FC<ExternalLogbookDialogProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="External logbook hours"
-        className="max-h-[94dvh] w-full overflow-y-auto rounded-t-2xl bg-white shadow-2xl sm:max-w-5xl sm:rounded-2xl"
+        className="max-h-[calc(var(--portal-viewport-height)*0.94)] w-full overflow-y-auto rounded-t-2xl bg-white shadow-2xl sm:max-w-5xl sm:rounded-2xl"
       >
         <ExternalLogbookPanel {...panelProps} onClose={onClose} inDialog />
       </section>

@@ -11,7 +11,7 @@ test('lesson create and edit flows open in a focused dialog', () => {
   assert.match(source, /aria-labelledby="lesson-editor-title"/);
   assert.match(source, /fixed inset-0 z-\[65\]/);
   assert.match(source, /onClick=\{\(\) => handleEditLesson\(lesson\)\}/);
-  assert.match(source, /max-h-\[calc\(100vh-1rem\)\]/);
+  assert.match(source, /max-h-\[calc\(var\(--portal-viewport-height\)-1rem\)\]/);
   assert.match(source, /sticky bottom-0/);
 });
 

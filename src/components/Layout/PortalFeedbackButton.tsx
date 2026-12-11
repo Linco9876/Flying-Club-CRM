@@ -555,7 +555,7 @@ export const PortalFeedbackButton: React.FC = () => {
           aria-modal="true"
           aria-labelledby="portal-feedback-title"
         >
-          <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-[28px] border border-white/20 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+          <div className="flex max-h-[calc(var(--portal-viewport-height)*0.94)] w-full max-w-6xl flex-col overflow-hidden rounded-[28px] border border-white/20 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5 dark:border-slate-700">
               <div className="flex min-w-0 items-start gap-3">
                 <div className="mt-0.5 rounded-2xl bg-gradient-to-br from-violet-600 to-blue-700 p-2.5 text-white shadow-lg shadow-blue-700/20">
@@ -772,7 +772,7 @@ export const PortalFeedbackButton: React.FC = () => {
                       onPointerMove={onPointerMove}
                       onPointerUp={onPointerEnd}
                       onPointerCancel={onPointerEnd}
-                      className={`max-h-[57vh] max-w-full touch-none rounded-lg bg-white shadow-xl ${editorMode === 'crop' ? 'cursor-crosshair' : 'cursor-cell'}`}
+                      className={`max-h-[calc(var(--portal-viewport-height)*0.57)] max-w-full touch-none rounded-lg bg-white shadow-xl ${editorMode === 'crop' ? 'cursor-crosshair' : 'cursor-cell'}`}
                       aria-label="Captured screenshot editor"
                     />
                     <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 rounded-full bg-slate-950/80 px-3 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur">

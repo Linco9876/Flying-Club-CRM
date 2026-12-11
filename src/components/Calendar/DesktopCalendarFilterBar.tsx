@@ -112,7 +112,7 @@ export function DesktopCalendarFilterBar({
         aria-labelledby={id}
         onCancel={event => { event.preventDefault(); close(); }}
         onClick={event => { if (event.target === event.currentTarget) close(); }}
-        className="desktop-calendar-filter-dialog fixed inset-x-0 bottom-0 top-auto m-0 h-[min(85dvh,37rem)] max-h-none w-full max-w-none overflow-hidden rounded-t-2xl bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/45 dark:bg-[#171a21] dark:text-slate-100 md:inset-0 md:m-auto md:max-w-xl md:rounded-2xl"
+        className="desktop-calendar-filter-dialog fixed inset-x-0 bottom-0 top-auto m-0 h-[min(calc(var(--portal-viewport-height)*0.85),37rem)] max-h-none w-full max-w-none overflow-hidden rounded-t-2xl bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/45 dark:bg-[#171a21] dark:text-slate-100 md:inset-0 md:m-auto md:max-w-xl md:rounded-2xl"
       >
         <div className="flex h-full min-h-0 flex-col">
           <div className="shrink-0 border-b border-slate-200 px-4 pb-3 pt-2 dark:border-slate-700 md:px-5">

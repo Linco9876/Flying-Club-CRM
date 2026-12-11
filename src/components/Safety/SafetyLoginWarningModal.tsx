@@ -136,7 +136,7 @@ const SafetyLoginWarningCheck: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black bg-opacity-50 p-4">
-      <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-xl bg-white shadow-2xl">
+      <div className="max-h-[calc(var(--portal-viewport-height)*0.9)] w-full max-w-lg overflow-y-auto rounded-xl bg-white shadow-2xl">
         <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
           <div className="flex items-start gap-3">
             <div className="rounded-full bg-amber-100 p-2 text-amber-700">

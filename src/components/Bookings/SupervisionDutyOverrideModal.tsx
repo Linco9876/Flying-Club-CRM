@@ -20,7 +20,7 @@ export const SupervisionDutyOverrideModal: React.FC<{ request: SupervisionDutyOv
   return createPortal(
     <dialog ref={dialog} aria-labelledby="supervision-duty-title"
       onCancel={event => { event.preventDefault(); request.resolve(null); }}
-      className="m-auto w-[calc(100%-2rem)] max-h-[90dvh] max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/60 dark:bg-slate-900 dark:text-white">
+      className="m-auto w-[calc(100%-2rem)] max-h-[calc(var(--portal-viewport-height)*0.9)] max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/60 dark:bg-slate-900 dark:text-white">
       <h2 id="supervision-duty-title" className="text-lg font-bold">Supervision blocked by duty limits</h2>
       <p className="mt-2 text-sm">{request.supervisorName} · {request.bookingLabel}</p>
       <ul className="mt-4 list-disc space-y-2 rounded-xl bg-amber-50 p-4 pl-8 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">

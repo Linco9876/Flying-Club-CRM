@@ -385,7 +385,7 @@ export const LearningCentreDashboard: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid min-h-[70vh] lg:grid-cols-[260px_minmax(0,1fr)]">
+            <div className="grid min-h-[calc(var(--portal-viewport-height)*0.7)] lg:grid-cols-[260px_minmax(0,1fr)]">
               <nav className="border-b border-gray-200 bg-gray-50 p-3 lg:border-b-0 lg:border-r">
                 <div className="flex gap-2 overflow-x-auto lg:block lg:space-y-2">
                   {tabs.map((tab, index) => (
@@ -403,7 +403,7 @@ export const LearningCentreDashboard: React.FC = () => {
                 </div>
               </nav>
 
-              <div className="max-h-[78vh] overflow-y-auto p-4 sm:p-6">
+              <div className="max-h-[calc(var(--portal-viewport-height)*0.78)] overflow-y-auto p-4 sm:p-6">
                 {builderTab === 'basic' && (
                   <BuilderPanel title="Basic Info" description="Set the identity and public-facing summary for the program.">
                     <Field label="Program name"><input value={draftProgram.name || ''} onChange={event => updateDraft({ name: event.target.value })} className="input" /></Field>

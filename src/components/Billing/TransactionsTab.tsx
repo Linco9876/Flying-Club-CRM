@@ -155,7 +155,7 @@ const SplitPaymentModal: React.FC<{
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[92vh] overflow-y-auto">
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[calc(var(--portal-viewport-height)*0.92)] overflow-y-auto">
         <div className="p-5 border-b border-gray-100">
           <h3 className="text-base font-semibold text-gray-900">Split Payment</h3>
           <p className="text-sm text-gray-500 mt-0.5">
@@ -457,7 +457,7 @@ const XeroMatchModal: React.FC<{
           <p className="mt-2 text-sm text-gray-600">{formatBillingDescription(row.description)}</p>
           <p className="mt-1 text-sm font-semibold text-emerald-700">Amount ${Math.abs(row.amount ?? 0).toFixed(2)}</p>
         </div>
-        <div className="max-h-[60vh] overflow-y-auto p-5">
+        <div className="max-h-[calc(var(--portal-viewport-height)*0.6)] overflow-y-auto p-5">
           <div className="mb-4 flex justify-end">
             <button
               type="button"

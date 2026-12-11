@@ -152,7 +152,7 @@ export const NotificationBell: React.FC = () => {
             className="fixed inset-0 z-[90]"
             onClick={() => setIsOpen(false)}
           />
-          <div className="notification-mobile-panel fixed inset-x-0 bottom-0 z-[100] flex h-[min(82dvh,44rem)] flex-col rounded-t-3xl border border-gray-200 bg-white shadow-2xl dark:border-[#363b45] dark:bg-[#171a21] sm:bottom-auto sm:left-auto sm:right-6 sm:top-20 sm:h-auto sm:max-h-[32rem] sm:w-96 sm:rounded-xl lg:right-8" role="dialog" aria-modal="true" aria-label="Notifications">
+          <div className="notification-mobile-panel fixed inset-x-0 bottom-0 z-[100] flex h-[min(calc(var(--portal-viewport-height)*0.82),44rem)] flex-col rounded-t-3xl border border-gray-200 bg-white shadow-2xl dark:border-[#363b45] dark:bg-[#171a21] sm:bottom-auto sm:left-auto sm:right-6 sm:top-20 sm:h-auto sm:max-h-[min(32rem,calc(var(--portal-viewport-height)-6rem))] sm:w-96 sm:rounded-xl lg:right-8" role="dialog" aria-modal="true" aria-label="Notifications">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-4 py-3 dark:border-[#2c2f36]">
               <h3 className="min-w-0 flex-1 text-lg font-semibold text-gray-900 dark:text-gray-100">Notifications</h3>
               <div className="flex w-full items-center justify-end gap-1 min-[380px]:w-auto">

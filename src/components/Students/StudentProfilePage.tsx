@@ -3442,7 +3442,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
 
       {editingTrainingRecord && trainingEditForm && (
         <KeyboardDialogFrame className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[calc(var(--portal-viewport-height)*0.9)] overflow-y-auto">
             <div className="flex items-start justify-between p-6 border-b border-gray-200">
               <div>
                 <h2 className="text-xl font-semibold text-gray-900">Edit Training Record</h2>
@@ -3787,7 +3787,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
 
       {editingExamResult && examEditForm && (
         <KeyboardDialogFrame className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg shadow-xl max-w-xl w-full max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-lg shadow-xl max-w-xl w-full max-h-[calc(var(--portal-viewport-height)*0.9)] overflow-y-auto">
             <div className="flex items-start justify-between p-6 border-b border-gray-200">
               <div>
                 <h2 className="text-xl font-semibold text-gray-900">Edit Exam Result</h2>
@@ -4665,7 +4665,7 @@ const StudentCourseLessonLibrary: React.FC<{
             <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Course map</p>
             <p className="mt-1 text-xs leading-5 text-slate-600">Choose any lesson to read ahead or revise. Your recommended next lesson is highlighted.</p>
           </div>
-          <div className="max-h-[70vh] space-y-2 overflow-y-auto pr-1">
+          <div className="max-h-[calc(var(--portal-viewport-height)*0.7)] space-y-2 overflow-y-auto pr-1">
             {course.lessons.map((lesson, index) => {
               const isPassedByFlightTest = passedLessonIds.has(lesson.id);
               const isCompleted = completedLessonIds.has(lesson.id);

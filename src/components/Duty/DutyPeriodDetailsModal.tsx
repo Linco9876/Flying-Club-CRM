@@ -61,7 +61,7 @@ export const DutyPeriodDetailsModal: React.FC<Props> = ({ period, onClose }) => 
         if (event.currentTarget === event.target) onClose();
       }}
     >
-      <div className="flex max-h-[94vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-slate-900">
+      <div className="flex max-h-[calc(var(--portal-viewport-height)*0.94)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-slate-900">
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-700">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.14em] text-blue-600 dark:text-blue-300">Duty period details</p>

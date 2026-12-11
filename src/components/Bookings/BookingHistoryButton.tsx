@@ -123,7 +123,7 @@ export function BookingHistoryButton({ bookingId, flightLogId, iconOnly = false 
       {iconOnly ? <History className="h-4 w-4" aria-hidden="true" /> : 'History'}
     </button>
     {open && createPortal(<div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-4" onClick={event => event.stopPropagation()} onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); close(); } }}>
-      <section role="dialog" aria-modal="true" aria-label={flightLogId ? 'Booking and flight log history' : 'Booking history'} className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl bg-white p-5 text-gray-900 shadow-xl">
+      <section role="dialog" aria-modal="true" aria-label={flightLogId ? 'Booking and flight log history' : 'Booking history'} className="max-h-[calc(var(--portal-viewport-height)*0.9)] w-full max-w-3xl overflow-y-auto rounded-xl bg-white p-5 text-gray-900 shadow-xl">
         <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{flightLogId ? 'Booking and flight log history' : 'Booking history'}</h2><button autoFocus type="button" onClick={close} className="rounded border px-3 py-1.5">Close history</button></div>
         <p className="mt-2 text-sm text-gray-500">Booking and log changes are shown below. Routine system updates are hidden. Dates use your local timezone.</p>
         {loading && <p className="mt-4">Loading history…</p>}
