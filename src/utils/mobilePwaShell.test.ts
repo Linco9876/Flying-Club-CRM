@@ -11,7 +11,7 @@ test('authenticated portal keeps an app-style mobile shell', () => {
 
   assert.match(header, /app-header-safe-area/);
   assert.match(header, /aria-label="Open profile"/);
-  assert.match(header, /lg:flex/);
+  assert.match(header, /lg:block"\s+title="Logout"/);
   assert.match(sidebar, /aria-label="Primary navigation"/);
   assert.match(sidebar, /app-mobile-bottom-nav/);
   assert.match(sidebar, /app-mobile-drawer/);
@@ -31,27 +31,39 @@ test('mobile foundations preserve safe areas, touch sizing, sheets and readable 
   assert.match(css, /overscroll-behavior-y: contain/);
 });
 
+test('screen height utilities follow the scaled viewport at every breakpoint', () => {
+  const css = source('src/index.css');
+  const tailwind = source('tailwind.config.js');
+
+  assert.match(css, /--portal-viewport-height: calc\(100vh \/ var\(--portal-scale\)\)/);
+  assert.match(css, /--portal-viewport-height: calc\(100dvh \/ var\(--portal-scale\)\)/);
+  assert.match(tailwind, /screenHeight = 'var\(--portal-viewport-height\)'/);
+  for (const property of ['height', 'minHeight', 'maxHeight']) {
+    assert.match(tailwind, new RegExp(property + ': \\{ screen: screenHeight, dvh: screenHeight \\}'));
+  }
+});
+
 test('high-use mobile panels use phone-native navigation patterns', () => {
   const notifications = source('src/components/Layout/NotificationBell.tsx');
   const bookingActions = source('src/components/Bookings/BookingActionMenu.tsx');
   const settings = source('src/components/Settings/SettingsDashboard.tsx');
 
   assert.match(notifications, /notification-mobile-panel/);
-  assert.match(notifications, /h-\[min\(82dvh,44rem\)\]/);
+  assert.match(notifications, /h-\[min\(calc\(var\(--portal-viewport-height\)\*0\.82\),44rem\)\]/);
   assert.match(bookingActions, /booking-action-menu/);
   assert.match(bookingActions, /booking-action-backdrop/);
-  assert.match(settings, /mobile-settings-switcher/);
+  assert.match(settings, /settings-section-switcher/);
   assert.match(settings, /mobile-settings-save-bar/);
 });
 
 test('calendar filters stay compact and balanced on desktop', () => {
   const calendar = source('src/components/Calendar/Calendar.tsx');
+  const filters = source('src/components/Calendar/DesktopCalendarFilterBar.tsx');
 
-  assert.match(calendar, /sm:w-48 xl:w-52/);
-  assert.match(calendar, /aria-label="Calendar resource type"/);
-  assert.match(calendar, /lg:hidden/);
-  assert.match(calendar, /lg:flex/);
-  assert.match(calendar, /ml-auto flex shrink-0 items-center gap-2 border-l/);
+  assert.match(filters, /calendar-filter-trigger[^"\n]*md:flex-none/);
+  assert.match(filters, /aria-label="Filter sections"/);
+  assert.match(filters, /desktop-calendar-filter-dialog[^"\n]*md:max-w-xl/);
+  assert.match(filters, /overflow-y-auto/);
   assert.match(calendar, /Hide all-day unavailable/);
 });
 
@@ -68,7 +80,7 @@ test('both installable apps relaunch existing windows and Duty Clock remains key
   assert.equal(portalManifest.launch_handler.client_mode, 'navigate-existing');
   assert.equal(dutyManifest.display, 'standalone');
   assert.equal(dutyManifest.launch_handler.client_mode, 'navigate-existing');
-  assert.match(portalServiceWorker, /bfc-portal-shell-v3-mobile-app/);
+  assert.match(portalServiceWorker, /bfc-portal-shell-v\d+/);
   assert.match(portalServiceWorker, /fetch\(request, \{ cache: 'no-store' \}\)/);
   assert.match(portalHtml, /viewport-fit=cover/);
   assert.match(dutyLogin, /<ScrollView/);

@@ -203,7 +203,7 @@ export const MembershipAuditTrailModal: React.FC<MembershipAuditTrailModalProps>
         role="dialog"
         aria-modal="true"
         aria-labelledby="membership-history-title"
-        className="flex max-h-[96vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-slate-900 sm:max-h-[92vh]"
+        className="flex max-h-[calc(var(--portal-viewport-height)*0.96)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-slate-900 sm:max-h-[calc(var(--portal-viewport-height)*0.92)]"
       >
         <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-4 py-4 dark:border-slate-700 sm:px-6">
           <div className="flex min-w-0 items-start gap-3">

@@ -297,7 +297,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onViewChange }) =>
           />
           
           {/* Sidebar */}
-          <div className="app-sidebar app-mobile-drawer relative flex h-dvh max-h-dvh w-[min(21rem,88vw)] flex-col overflow-hidden bg-white shadow-2xl dark:bg-slate-950" role="dialog" aria-modal="true" aria-label="App navigation">
+          <div className="app-sidebar app-mobile-drawer relative flex h-dvh max-h-dvh w-[min(21rem,calc(var(--portal-viewport-width)*0.88))] flex-col overflow-hidden bg-white shadow-2xl dark:bg-slate-950" role="dialog" aria-modal="true" aria-label="App navigation">
             <div className="app-drawer-safe-area flex shrink-0 items-center justify-between border-b border-gray-200 px-4 pb-3 pt-4 dark:border-slate-800">
               <div className="flex min-w-0 items-center gap-3">
                 {organisationSettings?.logo_url ? (

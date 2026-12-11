@@ -106,8 +106,8 @@ export function PortalSearch() {
     </button>
     {open && createPortal(<dialog ref={dialog} onCancel={event => { event.preventDefault(); close(); }}
       onClick={event => { if (event.target === event.currentTarget) close(); }}
-      aria-labelledby="portal-search-title" className="m-auto w-[calc(100%-2rem)] max-w-2xl overflow-hidden rounded-2xl bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/60 dark:bg-slate-900 dark:text-white">
-      <div className="p-4">
+      aria-labelledby="portal-search-title" className="m-auto max-h-[calc(var(--portal-viewport-height)-2rem)] w-[calc(100%-2rem)] max-w-2xl flex-col overflow-hidden rounded-2xl bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/60 open:flex dark:bg-slate-900 dark:text-white">
+      <div className="shrink-0 p-4">
         <div className="mb-3 flex items-center justify-between"><h2 id="portal-search-title" className="font-bold">Search portal</h2><button type="button" onClick={close} aria-label="Close search" className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-slate-800"><X className="h-5 w-5" /></button></div>
         <input ref={input} value={query} onChange={event => setQuery(event.target.value)} placeholder="What would you like to do?"
           role="combobox" aria-label="Search pages, tasks, members and aircraft" aria-expanded="true" aria-controls="portal-search-results" aria-autocomplete="list"
@@ -119,7 +119,7 @@ export function PortalSearch() {
           className="min-h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-base outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 dark:border-slate-600 dark:bg-slate-950" />
         <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Try “book a flight”, “pay membership”{allowed.has('outstanding-records') ? ', “find my draft”' : ''}, or an aircraft registration{allowed.has('students') ? ' or member name' : ''}.</p>
       </div>
-      <div className="max-h-[55dvh] overflow-y-auto border-t border-slate-200 p-2 dark:border-slate-700">
+      <div className="min-h-0 max-h-[calc(var(--portal-viewport-height)*0.55)] overflow-y-auto border-t border-slate-200 p-2 dark:border-slate-700">
         {!query.trim() && <p className="px-3 py-2 text-xs font-semibold uppercase text-slate-500">{recent.length ? 'Recent pages & useful shortcuts' : 'Useful shortcuts'}</p>}
         <ul id="portal-search-results" role="listbox" aria-label="Search results">
           {results.map((item, index) => <li id={`portal-search-result-${index}`} key={item.id} role="option" aria-selected={selected === index}
@@ -132,7 +132,7 @@ export function PortalSearch() {
         {!busy && results.length === 0 && <p role="status" className="p-3 text-sm">No matches. Try a shorter task, member name or aircraft registration. Only results available to your account are shown.</p>}
         {lookupError && <p role="status" className="p-3 text-sm text-amber-700 dark:text-amber-300">Record search is temporarily unavailable. Page and task shortcuts still work; try again shortly.</p>}
       </div>
-      <p className="border-t border-slate-200 p-3 text-xs text-slate-500 dark:border-slate-700">↑ ↓ to browse · Enter to open · Esc to close. Search opens pages; it does not submit changes.</p>
+      <p className="shrink-0 border-t border-slate-200 p-3 text-xs text-slate-500 dark:border-slate-700">↑ ↓ to browse · Enter to open · Esc to close. Search opens pages; it does not submit changes.</p>
     </dialog>, document.body)}
   </>;
 }

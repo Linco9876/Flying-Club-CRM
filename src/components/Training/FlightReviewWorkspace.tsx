@@ -1743,7 +1743,7 @@ export const FlightReviewWorkspace: React.FC = () => {
                 </button>
               ))}
             </div>
-            <div className="max-h-[72vh] overflow-y-auto p-4 sm:p-6">
+            <div className="max-h-[calc(var(--portal-viewport-height)*0.72)] overflow-y-auto p-4 sm:p-6">
               {templateStep === "basic" && (
                 <div className="grid gap-4 sm:grid-cols-2">
                   <label className="text-sm font-medium text-gray-700 dark:text-gray-200">

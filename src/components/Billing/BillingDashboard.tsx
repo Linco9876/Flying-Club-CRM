@@ -1044,7 +1044,7 @@ export const BillingDashboard: React.FC<BillingDashboardProps> = ({ mode = 'auto
               role="dialog"
               aria-modal="true"
               aria-labelledby="saved-card-dialog-title"
-              className="max-h-[94vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#363b45] dark:bg-[#171a21]"
+              className="max-h-[calc(var(--portal-viewport-height)*0.94)] w-full max-w-2xl overflow-y-auto rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#363b45] dark:bg-[#171a21]"
               onMouseDown={event => event.stopPropagation()}
             >
               <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-gray-200 bg-white px-5 py-4 dark:border-[#2c2f36] dark:bg-[#171a21]">

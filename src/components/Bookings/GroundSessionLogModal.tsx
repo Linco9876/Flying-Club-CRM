@@ -251,7 +251,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
 
   return (
     <div {...keyboardDialog} className="keyboard-dialog-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="ground-session-log-title" className="keyboard-aware-dialog relative flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+      <div role="dialog" aria-modal="true" aria-labelledby="ground-session-log-title" className="keyboard-aware-dialog relative flex max-h-[calc(var(--portal-viewport-height)*0.9)] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
         {(isLoading || isSubmitting) && (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-white/85">
             <div className="flex flex-col items-center gap-3 rounded-xl border border-blue-100 bg-white px-5 py-4 shadow-lg">

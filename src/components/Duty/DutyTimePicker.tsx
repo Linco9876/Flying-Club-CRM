@@ -216,7 +216,7 @@ export const DutyTimePicker: React.FC<DutyTimePickerProps> = ({ label, value, de
 
       {open && (
         <div className="duty-time-picker-overlay fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-sm" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setOpen(false); }}>
-          <div role="dialog" aria-modal="true" aria-labelledby="duty-time-picker-title" className="duty-time-picker-dialog max-h-[96vh] w-full max-w-md overflow-y-auto rounded-[28px] bg-[#f7f8fb] shadow-2xl">
+          <div role="dialog" aria-modal="true" aria-labelledby="duty-time-picker-title" className="duty-time-picker-dialog max-h-full w-full max-w-md overflow-y-auto rounded-[28px] bg-[#f7f8fb] shadow-2xl">
             <div className="flex items-center justify-between px-5 pb-2 pt-5 sm:px-7 sm:pt-6">
               <div>
                 <p id="duty-time-picker-title" className="duty-time-picker-title text-lg font-bold text-slate-950">Select time</p>
@@ -265,7 +265,7 @@ export const DutyTimePicker: React.FC<DutyTimePickerProps> = ({ label, value, de
                 </div>
               ) : (
                 <div
-                  className="duty-time-picker-dial relative mx-auto mt-5 aspect-square w-[min(76vw,320px)] touch-none select-none rounded-full bg-slate-900 shadow-inner outline-none ring-blue-500 focus:ring-4"
+                  className="duty-time-picker-dial relative mx-auto mt-5 aspect-square w-full max-w-xs touch-none select-none rounded-full bg-slate-900 shadow-inner outline-none ring-blue-500 focus:ring-4"
                   onPointerDown={handleDialPointerDown}
                   onPointerMove={handleDialPointerMove}
                   onPointerUp={handleDialPointerUp}
@@ -285,13 +285,13 @@ export const DutyTimePicker: React.FC<DutyTimePickerProps> = ({ label, value, de
                   </div>
                   <span className="pointer-events-none absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-blue-500" />
                   {dialLabels.map(item => {
-                    const angle = phase === 'hour' ? (item % 12) * 30 : item * 6;
+                    const angle = (phase === 'hour' ? item / 12 : item / 60) * 2 * Math.PI;
                     const isSelected = phase === 'hour' ? item === hour12 : item === minute;
                     return (
                       <span
                         key={item}
-                        className={`duty-time-picker-dial-label pointer-events-none absolute left-1/2 top-1/2 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-lg font-semibold ${isSelected ? 'is-selected bg-blue-600 text-white' : 'text-white'}`}
-                        style={{ transform: `translate(-50%, -50%) rotate(${angle}deg) translateY(calc(min(76vw / var(--portal-scale, 1), 320px) * -0.39)) rotate(${-angle}deg)` }}
+                        className={`duty-time-picker-dial-label pointer-events-none absolute flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-lg font-semibold ${isSelected ? 'is-selected bg-blue-600 text-white' : 'text-white'}`}
+                        style={{ left: `${50 + Math.sin(angle) * 39}%`, top: `${50 - Math.cos(angle) * 39}%` }}
                       >
                         {phase === 'minute' ? pad(item) : item}
                       </span>

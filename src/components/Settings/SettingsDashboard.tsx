@@ -389,7 +389,7 @@ export const SettingsDashboard: React.FC = () => {
 
         {/* Right Content Pane */}
         <div
-          className={`flex min-h-[60vh] min-w-0 flex-1 flex-col rounded-2xl border border-gray-200 bg-white shadow-sm lg:rounded-lg lg:shadow-md ${requestedSettings.focus ? 'order-1 lg:order-2' : ''}`}
+          className={`flex min-h-[calc(var(--portal-viewport-height)*0.6)] min-w-0 flex-1 flex-col rounded-2xl border border-gray-200 bg-white shadow-sm lg:rounded-lg lg:shadow-md ${requestedSettings.focus ? 'order-1 lg:order-2' : ''}`}
           data-active-settings-section={activeSection}
           data-active-settings-focus={requestedSettings.focus || undefined}
         >

@@ -209,6 +209,10 @@ for (const role of roles) {
       .getByRole("button", { name: "Open navigation menu" })
       .click({ force: true });
     const mobileMenu = page.locator(".app-sidebar:visible");
+    await expect.poll(() => mobileMenu.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      return Math.abs(bounds.top) <= 1 && Math.abs(bounds.bottom - window.innerHeight) <= 1;
+    }), { message: "The navigation drawer should fill the scaled phone viewport" }).toBe(true);
     for (const item of expectedMenuItems[role]) {
       await expect(
         mobileMenu.getByRole("button", { name: item, exact: true }),
@@ -285,6 +289,12 @@ for (const role of roles) {
       await expect(primaryNavigation).toBeVisible();
       await expect(page.getByRole("heading", { name: "Something went wrong" })).toHaveCount(0);
       await page.waitForLoadState("networkidle");
+      expect(
+        await page.locator(".portal-app-shell").evaluate(element =>
+          element.getBoundingClientRect().bottom + window.scrollY >= window.innerHeight - 1,
+        ),
+        `${route} should fill the scaled viewport even with little content`,
+      ).toBe(true);
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,

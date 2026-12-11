@@ -18,7 +18,7 @@ export const StudentProfileSkeleton: React.FC<StudentProfileSkeletonProps> = ({
   studentName,
 }) => (
   <div
-    className="min-h-[calc(100vh-5rem)] p-3 sm:p-6"
+    className="min-h-[calc(var(--portal-viewport-height)-5rem)] p-3 sm:p-6"
     role="status"
     aria-live="polite"
     aria-busy="true"

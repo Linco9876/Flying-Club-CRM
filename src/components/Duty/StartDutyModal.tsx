@@ -205,7 +205,7 @@ export const StartDutyModal: React.FC<Props> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="start-duty-title"
-        className="flex max-h-[96dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-[28px] bg-[#f4f7f9] shadow-2xl dark:bg-[#0d151c] sm:max-h-[94vh] sm:rounded-[28px]"
+        className="flex max-h-[calc(var(--portal-viewport-height)*0.96)] w-full max-w-xl flex-col overflow-hidden rounded-t-[28px] bg-[#f4f7f9] shadow-2xl dark:bg-[#0d151c] sm:max-h-[calc(var(--portal-viewport-height)*0.94)] sm:rounded-[28px]"
       >
         <header className="flex items-start justify-between border-b border-slate-200 bg-white px-5 py-4 dark:border-slate-700 dark:bg-[#17232d] sm:px-6">
           <div>

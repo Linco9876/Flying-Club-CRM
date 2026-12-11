@@ -124,7 +124,7 @@ export const NextAvailableSlotModal: React.FC<NextAvailableSlotModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/55 p-4" role="dialog" aria-modal="true" aria-labelledby="next-slot-title">
-      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#363b45] dark:bg-[#171a21]">
+      <div className="flex max-h-[calc(var(--portal-viewport-height)*0.92)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#363b45] dark:bg-[#171a21]">
         <header className="flex items-start justify-between gap-4 border-b border-gray-200 px-5 py-4 dark:border-[#363b45]">
           <div>
             <h2 id="next-slot-title" className="text-lg font-bold text-gray-950 dark:text-white">

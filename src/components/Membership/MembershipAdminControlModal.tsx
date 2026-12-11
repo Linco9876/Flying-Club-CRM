@@ -111,7 +111,7 @@ export const MembershipAdminControlModal: React.FC<MembershipAdminControlModalPr
         role="dialog"
         aria-modal="true"
         aria-labelledby="membership-admin-title"
-        className="portal-form-shell flex flex-col max-h-[94dvh] w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-slate-900"
+        className="portal-form-shell flex flex-col max-h-[calc(var(--portal-viewport-height)*0.94)] w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-slate-900"
       >
         <header className="shrink-0 flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-5 py-4 dark:border-slate-700 dark:bg-slate-900">
           <div className="flex min-w-0 items-center gap-3">

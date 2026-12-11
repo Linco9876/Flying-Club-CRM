@@ -531,7 +531,7 @@ export const AircraftForm: React.FC<AircraftFormProps> = ({
 
   return (
     <KeyboardDialogFrame className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="portal-form-shell bg-slate-50 rounded-2xl shadow-2xl max-w-5xl w-full max-h-[92vh] overflow-hidden flex flex-col">
+      <div className="portal-form-shell bg-slate-50 rounded-2xl shadow-2xl max-w-5xl w-full max-h-[calc(var(--portal-viewport-height)*0.92)] overflow-hidden flex flex-col">
         <div className="shrink-0 flex justify-between items-start gap-4 p-4 sm:p-6 border-b border-gray-200 bg-white">
           <div className="flex items-start gap-3">
             <div className="rounded-xl bg-blue-50 p-3 text-blue-700">

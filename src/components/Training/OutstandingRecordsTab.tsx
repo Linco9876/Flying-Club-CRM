@@ -2083,7 +2083,7 @@ export const OutstandingRecordsTab: React.FC<OutstandingRecordsTabProps> = ({
           const last = controls[controls.length - 1];
           if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
           else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-        }} className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-xl border border-gray-200 bg-white p-4 shadow-xl dark:border-slate-700 dark:bg-[#171a21] sm:p-6">
+        }} className="max-h-[calc(var(--portal-viewport-height)*0.9)] w-full max-w-2xl overflow-y-auto rounded-xl border border-gray-200 bg-white p-4 shadow-xl dark:border-slate-700 dark:bg-[#171a21] sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 id="device-drafts-title" className="text-lg font-semibold text-gray-900 dark:text-gray-100">Drafts on this device</h3>
             <button ref={deviceDraftCloseRef} type="button" onClick={() => setDeviceDrafts(null)} className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 dark:border-slate-600 dark:text-gray-200">Close</button>

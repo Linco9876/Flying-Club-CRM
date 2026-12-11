@@ -9,11 +9,13 @@ export function useKeyboardDialog(enabled = true) {
     if (!enabled) return;
     const viewport = window.visualViewport;
     let frame = 0;
+    const updateBounds = () => {
+      if (!viewport) return;
+      const scale = getPortalScale();
+      setStyle({ top: viewport.offsetTop / scale, left: viewport.offsetLeft / scale, width: viewport.width / scale, height: viewport.height / scale, bottom: 'auto', right: 'auto' });
+    };
     const update = () => {
-      if (viewport) {
-        const scale = getPortalScale();
-        setStyle({ top: viewport.offsetTop / scale, left: viewport.offsetLeft / scale, width: viewport.width / scale, height: viewport.height / scale, bottom: 'auto', right: 'auto' });
-      }
+      updateBounds();
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const focused = document.activeElement;
@@ -24,10 +26,12 @@ export function useKeyboardDialog(enabled = true) {
     };
     update();
     viewport?.addEventListener('resize', update);
+    viewport?.addEventListener('scroll', updateBounds);
     window.addEventListener('resize', update);
     return () => {
       cancelAnimationFrame(frame);
       viewport?.removeEventListener('resize', update);
+      viewport?.removeEventListener('scroll', updateBounds);
       window.removeEventListener('resize', update);
     };
   }, [enabled]);

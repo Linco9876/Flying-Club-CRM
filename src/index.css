@@ -5,9 +5,14 @@
 @layer base {
   html {
     --portal-scale: 1;
-    --portal-viewport-height: calc(100dvh / var(--portal-scale));
+    --portal-viewport-height: calc(100vh / var(--portal-scale));
+    --portal-viewport-width: calc(100vw / var(--portal-scale));
     --portal-safe-area-top: calc(env(safe-area-inset-top, 0px) / var(--portal-scale));
     --portal-safe-area-bottom: calc(env(safe-area-inset-bottom, 0px) / var(--portal-scale));
+  }
+
+  @supports (height: 100dvh) {
+    html { --portal-viewport-height: calc(100dvh / var(--portal-scale)); }
   }
 
   @supports (zoom: 0.8) {
@@ -92,6 +97,7 @@
 
   .searchable-select-input {
     min-width: 0;
+    max-width: 100%;
     cursor: text;
     text-overflow: ellipsis;
   }
@@ -685,16 +691,6 @@
 
 @layer components {
   @media (max-width: 1023px) {
-    @supports (height: 100dvh) {
-      .min-h-screen {
-        min-height: var(--portal-viewport-height) !important;
-      }
-
-      .h-screen {
-        height: var(--portal-viewport-height) !important;
-      }
-    }
-
     .portal-main {
       width: 100%;
       padding-bottom: calc(5rem + var(--portal-safe-area-bottom));
@@ -2511,7 +2507,7 @@ html[data-portal-theme='dark'] .booking-action-items .hover\:bg-gray-100:hover {
 @media (max-width: 767px) { .booking-action-menu { max-width: 100% !important; } }
 
 /* Student editor: one scrolling content pane with persistent navigation/actions. */
-.student-info-dialog { max-width: 1120px; height: min(92dvh, 960px); border-radius: 20px; }
+.student-info-dialog { max-width: 1120px; height: min(calc(var(--portal-viewport-height) * 0.92), 960px); border-radius: 20px; }
 .student-info-content [data-student-section] { min-width: 0; scroll-margin-top: 20px; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background: white; box-shadow: 0 1px 2px rgb(15 23 42 / .025); }
 .student-info-content [data-student-section] h3 { font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
 .student-info-content h3 svg { color: #2563eb; }

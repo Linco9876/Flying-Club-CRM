@@ -62,8 +62,8 @@ export function CalendarFilterBar({resources, resourceTabs, bookingOptions, disp
       {onRefresh && <button type="button" onClick={onRefresh} aria-label="Refresh calendar" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-300"><RefreshCw className="h-4 w-4" /></button>}
       {open && <dialog ref={dialog} aria-labelledby={id} onCancel={event => { event.preventDefault(); close(); }}
         onClick={event => { if (event.target === event.currentTarget) close(); }}
-        className={`fixed inset-x-0 bottom-0 top-auto m-0 max-h-[90dvh] w-full max-w-none overflow-hidden rounded-t-2xl bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/45 dark:bg-[#171a21] dark:text-slate-100 ${resourceTabs ? 'h-[min(90dvh,42rem)]' : ''}`}>
-        <div className="flex h-full max-h-[90dvh] flex-col">
+        className={`fixed inset-x-0 bottom-0 top-auto m-0 max-h-[calc(var(--portal-viewport-height)*0.9)] w-full max-w-none overflow-hidden rounded-t-2xl bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/45 dark:bg-[#171a21] dark:text-slate-100 ${resourceTabs ? 'h-[min(calc(var(--portal-viewport-height)*0.9),42rem)]' : ''}`}>
+        <div className="flex h-full max-h-[calc(var(--portal-viewport-height)*0.9)] flex-col">
           <div className="shrink-0 border-b border-slate-200 px-4 pb-3 pt-2 dark:border-slate-700">
             <div className="flex items-center justify-between">
               <h2 id={id} className="text-base font-semibold">Filters &amp; display</h2>

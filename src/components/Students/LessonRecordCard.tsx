@@ -334,7 +334,7 @@ export const LessonRecordCard: React.FC<LessonRecordCardProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-6" onMouseDown={event => {
           if (event.target === event.currentTarget) setMoreInfoOpen(false);
         }}>
-          <div role="dialog" aria-modal="true" aria-labelledby={`lesson-record-info-${record.id}`} className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
+          <div role="dialog" aria-modal="true" aria-labelledby={`lesson-record-info-${record.id}`} className="max-h-[calc(var(--portal-viewport-height)*0.92)] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
             <header className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-gray-200 bg-white px-5 py-4">
               <div className="min-w-0">
                 <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Complete lesson record</p>

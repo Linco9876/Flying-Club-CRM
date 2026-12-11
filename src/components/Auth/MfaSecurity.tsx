@@ -267,7 +267,7 @@ export const MfaSetup: React.FC<{ onVerified?: () => void; compact?: boolean }> 
             role="dialog"
             aria-modal="true"
             aria-labelledby="large-mfa-qr-title"
-            className="max-h-[96vh] w-full max-w-3xl overflow-auto rounded-2xl bg-white p-4 shadow-2xl sm:p-6"
+            className="max-h-[calc(var(--portal-viewport-height)*0.96)] w-full max-w-3xl overflow-auto rounded-2xl bg-white p-4 shadow-2xl sm:p-6"
             onMouseDown={(event) => event.stopPropagation()}
           >
             <div className="mb-3 flex items-center justify-between gap-4">
