@@ -63,16 +63,16 @@ export const KioskLoginForm: React.FC<KioskLoginFormProps> = ({ sessionKey }) =>
   };
 
   return (
-    <div className="kiosk-login-surface relative min-h-screen overflow-hidden bg-[#f8fbff] lg:grid lg:grid-cols-2">
+    <div className="kiosk-login-surface auth-hero-surface relative flex flex-col overflow-hidden bg-[#f8fbff] lg:grid lg:grid-cols-2">
       <img
         src="/auth-aircraft-sunset.webp"
-        alt="Aircraft wing at sunset"
-        className="auth-hero-image absolute inset-0 h-full w-full object-cover object-left-center"
+        alt=""
+        className="auth-hero-image absolute inset-0 h-full w-full object-cover object-[12%_center] lg:object-left"
       />
       <div className="auth-hero-shade absolute inset-0 bg-gradient-to-br from-black/45 via-black/15 to-black/35" />
-      <div className="auth-login-wash pointer-events-none absolute inset-0" />
+      <div className="auth-login-wash pointer-events-none absolute inset-0 hidden lg:block" />
 
-      <div className="relative hidden min-h-screen lg:flex">
+      <div className="relative hidden lg:flex">
         <div className="relative z-10 flex w-full flex-col items-center justify-center px-12 text-center text-white">
           <div className="mb-6 flex h-14 w-14 items-center justify-center rounded-full bg-white/15 backdrop-blur">
             <Plane className="h-7 w-7" />
@@ -84,7 +84,7 @@ export const KioskLoginForm: React.FC<KioskLoginFormProps> = ({ sessionKey }) =>
         </div>
       </div>
 
-      <div className="relative flex min-h-screen items-center justify-center bg-transparent px-4 py-10 sm:px-6 lg:-ml-px lg:px-10">
+      <div className="relative flex flex-1 items-center justify-center bg-transparent px-4 py-10 sm:px-6 lg:-ml-px lg:px-10">
         <div className="relative z-20 w-full max-w-lg">
           <div className="auth-mobile-brand mb-8 text-center lg:hidden">
             <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-blue-600">

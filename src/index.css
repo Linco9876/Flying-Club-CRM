@@ -139,6 +139,11 @@
     to { transform: translateX(0); opacity: 1; }
   }
 
+  /* Match the visible viewport even when the portal applies page zoom. */
+  .auth-hero-surface {
+    min-height: var(--portal-viewport-height);
+  }
+
   .auth-hero-image,
   .auth-hero-shade {
     transform: translateZ(0);
