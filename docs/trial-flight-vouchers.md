@@ -74,18 +74,30 @@ The voucher function deployment workflow runs Deno checks before deploying. The 
 
 ## Stripe Setup
 
-- Use **Connect Stripe** in `/gift-vouchers` to open the Stripe API key screen.
-- Store all Stripe keys only as Supabase Edge Function secrets. Do not paste secret keys into the browser UI or database.
-- After a voucher product has been saved with a real AUD price, use **Create checkout price** in the product editor. The CRM creates and stores a separate Price ID for the active Test or Live mode.
-- Test mode must never reuse or fall back to a Live Price ID. Switch modes and create the matching price before enabling checkout in that mode.
-- Set the Stripe webhook endpoint to:
+1. In the Stripe Connect platform's OAuth settings, register the following redirect URI for the portal's Supabase project.
 
 ```text
-https://<supabase-project-url>/functions/v1/trial-voucher-stripe-webhook
+https://<project-ref>.supabase.co/functions/v1/stripe-connect
 ```
 
-- Configure the Test and Live webhook signing secrets separately.
-- At minimum, send checkout session completion/expiry related events to the webhook.
+2. Set `STRIPE_<MODE>_CONNECT_CLIENT_ID`, `STRIPE_<MODE>_SECRET_KEY`, `STRIPE_<MODE>_PUBLISHABLE_KEY` and `STRIPE_<MODE>_WEBHOOK_SECRET` in Supabase Edge Function secrets, where `<MODE>` is `TEST` or `LIVE`. Use the credentials of the Connect platform that owns the OAuth client ID. Test and Live each need their own matching values.
+3. In that platform, register a **Connected accounts** destination that delivers snapshot events to the following URL.
+
+```text
+https://<project-ref>.supabase.co/functions/v1/trial-voucher-stripe-webhook
+```
+
+Subscribe to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `payment_intent.succeeded`, `payment_intent.payment_failed`, `refund.created`, `refund.updated`, `refund.failed`, `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`, `charge.dispute.funds_withdrawn` and `charge.dispute.funds_reinstated`.
+
+With the Supabase CLI authenticated, PowerShell can upload the selected mode's secrets from an ignored local copy of `stripe-secrets.env.example`. If you already created the destination, fill in its signing secret. If you leave that field at its placeholder, the script creates the connected-account destination and saves the signing secret locally before uploading.
+
+```powershell
+.\scripts\setup-stripe-test-secrets.ps1 -ProjectRef <project-ref> -Mode test
+```
+
+4. In the portal, open **Settings → Integrations**, select the matching mode and choose **Connect Stripe**. Confirm the linked club account and the payment webhook status before enabling any billing actions.
+5. After saving a voucher product with a real AUD price, use **Create checkout price**. Create a separate price for each mode on the linked club account.
+6. Verify a sandbox payment, webhook delivery and refund before enabling live billing. Check the Xero payment mapping and reconciliation if the club will use both providers.
 
 ## Verification Before Live Sales
 
