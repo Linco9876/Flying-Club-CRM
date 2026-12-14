@@ -90,6 +90,11 @@ begin
   assert jsonb_array_length(bookings)=2,'Deleting a booking updates the digest and preserves its delivery record';
   update public.participant_booking_emails set status='sent' where id=schedule;
   assert not exists(select 1 from public.claim_instructor_schedule_emails()),'A sent digest does not resend when the calendar changes';
+  update public.user_preferences set booking_email_opt_in=true where user_id=opted_out;
+  insert into public.participant_booking_emails(booking_id,recipient_id,kind,start_time,status)
+    values(flight,opted_out,'day_prior_reminder',t+interval '16 hours','sent');
+  assert not exists(select 1 from public.claim_instructor_schedule_emails()),
+    'Cutover does not send a second email to an instructor who already received a reminder';
   assert not has_function_privilege('authenticated','public.instructor_schedule_email_details(uuid,integer)','execute');
 end $$;
 rollback;

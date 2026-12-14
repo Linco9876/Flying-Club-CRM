@@ -136,6 +136,7 @@ const sendBrevoEmail = async ({
   replyToEmail,
   businessName,
   headers,
+  acceptIdempotentReplay = false,
 }: {
   to: string;
   toName: string;
@@ -145,6 +146,7 @@ const sendBrevoEmail = async ({
   replyToEmail?: string;
   businessName?: string;
   headers?: Record<string, string>;
+  acceptIdempotentReplay?: boolean;
 }) => {
   const apiKey = clean(Deno.env.get("BREVO_API_KEY"), 4000);
   if (!apiKey) throw new Error("BREVO_API_KEY is not configured");
@@ -173,14 +175,18 @@ const sendBrevoEmail = async ({
   });
 
   const responseText = await response.text();
+  let responseBody: { code?: string; message?: string; messageId?: string } | null = null;
+  try {
+    responseBody = JSON.parse(responseText);
+  } catch {
+    // The HTTP status is still useful when the provider did not return JSON.
+  }
   if (!response.ok) {
+    if (acceptIdempotentReplay && headers?.idempotencyKey &&
+      responseBody?.code === "duplicate_parameter" && /idempotency/i.test(responseBody.message ?? "")) return null;
     throw new Error(responseText || `Brevo rejected the email with ${response.status}`);
   }
-  try {
-    return clean(JSON.parse(responseText)?.messageId, 500) || null;
-  } catch {
-    return null;
-  }
+  return clean(responseBody?.messageId, 500) || null;
 };
 
 async function processParticipantEmails(admin: any, businessName: string, replyToEmail: string, siteUrl: string) {
@@ -219,6 +225,7 @@ async function processParticipantEmails(admin: any, businessName: string, replyT
         result.provider_message_id = await sendBrevoEmail({
           to: validEmail(row.email), toName: row.recipient_name, ...message, replyToEmail, businessName,
           headers: { idempotencyKey: id },
+          acceptIdempotentReplay: schedule,
         });
         result.sent_at = new Date().toISOString();
         result.status = "sent";

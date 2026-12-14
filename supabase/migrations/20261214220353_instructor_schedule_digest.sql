@@ -19,12 +19,15 @@ create unique index participant_instructor_schedule_day_idx
 create view private.tomorrow_participant_schedule as
 select r.*,
   bool_or(
-    b.instructor_id is not distinct from r.recipient_id or u.role::text in ('instructor','senior_instructor','cfi')
+    b.instructor_id is not distinct from r.recipient_id or coalesce(u.role::text in ('instructor','senior_instructor','cfi'),false)
       or coalesce(u.is_senior_instructor,false) or exists (
         select 1 from public.user_roles ur where ur.user_id=u.id
           and ur.role::text in ('instructor','senior_instructor','cfi')
       )
   ) over (partition by r.recipient_id) as uses_schedule,
+  case when b.booking_kind='ground' then 'Ground session'
+    else coalesce(nullif(concat_ws(' ',b.private_aircraft_registration,b.private_aircraft_type),''),
+      r.aircraft_label,'Aircraft to be advised') end as schedule_aircraft_label,
   case when b.is_guest_booking then coalesce(nullif(b.guest_name,''),'Guest') else pilot.name end as pilot_name,
   case when b.has_conflict then 'Waitlisted'
     when b.status='pending_approval' then 'Pending approval'
@@ -114,7 +117,7 @@ language sql stable security definer set search_path='' as $$
   select d.schedule_date,r.email,r.recipient_name,
     jsonb_agg(jsonb_build_object(
       'startTime',r.start_time,'endTime',r.end_time,
-      'aircraftLabel',coalesce(r.aircraft_label,case when r.booking_kind='ground' then 'Ground session' else 'Aircraft to be advised' end),
+      'aircraftLabel',r.schedule_aircraft_label,
       'pilotName',r.pilot_name,'location',r.location,'status',r.booking_status
     ) order by r.start_time,r.end_time,r.booking_id)
   from public.participant_booking_emails d
