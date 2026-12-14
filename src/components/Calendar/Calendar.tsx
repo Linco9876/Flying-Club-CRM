@@ -1268,7 +1268,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       const duration = (new Date(booking.endTime).getTime() - start.getTime()) / 60_000;
       if (!Number.isFinite(duration) || duration <= 0) return height;
       const slots = Math.max(1, Math.ceil(duration / snapMinutes));
-      const hasDetails = booking.instructorId || booking.instructorName || booking.notes?.trim();
+      const hasDetails = booking.instructorId || booking.instructorName || booking.externalInstructorName || booking.notes?.trim();
       const labelHeight = hasDetails ? KIOSK_BOOKING_DETAILS_HEIGHT : KIOSK_BOOKING_LABEL_HEIGHT;
       // Keep the same per-slot limit for very short bookings.
       return Math.max(height, Math.min(labelHeight / slots, KIOSK_BOOKING_LABEL_HEIGHT));
