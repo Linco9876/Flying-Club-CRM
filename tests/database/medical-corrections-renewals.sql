@@ -177,5 +177,59 @@ begin
    'The owner can complete the same record through the ordinary declaration path';
 end $$;
 reset role;
+-- Admins can confirm current medical details without a file. Existing incomplete records
+-- still require somebody to confirm their details before they affect booking.
+\ir ../../supabase/migrations/20261214035326_admin_medical_optional_document.sql
+insert into users (id,role,date_of_birth,name,is_active) values
+ ('00000000-0000-0000-0000-000000000031','pilot','1940-01-01','Older fixture',true),
+ ('00000000-0000-0000-0000-000000000032','pilot','2000-01-01','Certificate fixture',true),
+ ('00000000-0000-0000-0000-000000000033','pilot',null,'Missing date fixture',true);
+
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000032","role":"authenticated","aal":"aal2"}',true);
+set local role authenticated;
+select pg_temp.assert_medical_rejected(
+ '{"user_id":"00000000-0000-0000-0000-000000000032","type_id":"casa-class-2","expires_on":"2099-01-01","admin_confirmed_without_document":true}',
+ 'Upload medical evidence');
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000023","role":"authenticated","aal":"aal2"}',true);
+select pg_temp.assert_medical_rejected(
+ '{"user_id":"00000000-0000-0000-0000-000000000032","type_id":"casa-class-2","expires_on":"2099-01-01"}',
+ 'Upload medical evidence');
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000009","role":"authenticated","aal":"aal1"}',true);
+select pg_temp.assert_medical_rejected(
+ '{"user_id":"00000000-0000-0000-0000-000000000009","type_id":"casa-class-2","expires_on":"2099-01-01"}',
+ 'Upload medical evidence');
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000024","role":"authenticated","aal":"aal2"}',true);
+select pg_temp.assert_medical_rejected(
+ '{"user_id":"00000000-0000-0000-0000-000000000032","type_id":"casa-class-2","expires_on":"2099-01-01"}',
+ 'Upload medical evidence');
+
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000009","role":"authenticated","aal":"aal2"}',true);
+do $$
+declare
+  r member_medicals;
+  draft jsonb:='{"user_id":"00000000-0000-0000-0000-000000000032","type_id":"casa-class-2"}';
+begin
+  perform pg_temp.assert_medical_rejected(draft,'Enter the medical expiry date');
+  r:=save_member_medical(draft||'{"expires_on":"2099-01-01"}');
+  assert r.status='active' and r.document_id is null and r.admin_confirmed_without_document and r.review_state='not_required';
+  assert (assess_member_medicals(r.user_id,'2099-01-01','casa_private')->>'eligible')::boolean;
+  assert not (assess_member_medicals(r.user_id,'2099-01-02','casa_private')->>'eligible')::boolean;
+  assert exists(select 1 from member_medical_audit where medical_id=r.id and actor_id=auth.uid()
+     and after_record->'admin_confirmed_without_document'='true'::jsonb);
+  perform pg_temp.assert_medical_rejected(to_jsonb(r)||'{"status":"suspended"}','Enter a reason');
+  r:=save_member_medical(to_jsonb(r)||'{"status":"suspended","restrictions":"Medical review required"}');
+  assert not (assess_member_medicals(r.user_id,current_date,'casa_private')->>'eligible')::boolean;
+
+  r:=save_member_medical('{"user_id":"00000000-0000-0000-0000-000000000031","type_id":"raaus-medical-declaration","expires_on":"2099-01-01","save_incomplete":true}');
+  assert r.status='incomplete' and not r.admin_confirmed_without_document;
+  assert not (assess_member_medicals(r.user_id,current_date,'raaus_pilot')->>'eligible')::boolean;
+  r:=save_member_medical(to_jsonb(r)||'{"status":"active"}');
+  assert r.status='active' and r.document_id is null and r.admin_confirmed_without_document;
+  assert (assess_member_medicals(r.user_id,current_date,'raaus_pilot')->>'eligible')::boolean;
+  perform pg_temp.assert_medical_rejected(
+    '{"user_id":"00000000-0000-0000-0000-000000000033","type_id":"raaus-medical-declaration","expires_on":"2099-01-01"}',
+    'Add a date of birth');
+end $$;
+reset role;
 rollback;
 \echo Medical corrections, renewals, retries, permissions and audit assertions passed
