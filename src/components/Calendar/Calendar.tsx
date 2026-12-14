@@ -1268,7 +1268,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       const duration = (new Date(booking.endTime).getTime() - start.getTime()) / 60_000;
       if (!Number.isFinite(duration) || duration <= 0) return height;
       const slots = Math.max(1, Math.ceil(duration / snapMinutes));
-      const hasDetails = booking.instructorId || booking.instructorName || booking.notes?.trim();
+      const hasDetails = booking.instructorId || booking.instructorName || booking.externalInstructorName || booking.notes?.trim();
       const labelHeight = hasDetails ? KIOSK_BOOKING_DETAILS_HEIGHT : KIOSK_BOOKING_LABEL_HEIGHT;
       // Keep the same per-slot limit for very short bookings.
       return Math.max(height, Math.min(labelHeight / slots, KIOSK_BOOKING_LABEL_HEIGHT));
@@ -1566,6 +1566,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     isStaffCalendarUser || isOwnBooking(booking);
 
   const getInstructorName = (booking: Booking) => {
+    if (booking.externalInstructorName) return booking.externalInstructorName;
     if (booking.instructorName) return booking.instructorName;
     if (!booking.instructorId) return '';
     return displayUsers.find((u) => u.id === booking.instructorId)?.name || 'Unknown Instructor';
@@ -1589,7 +1590,8 @@ export const Calendar: React.FC<CalendarProps> = ({
     Boolean(booking.flight_logged || booking.flightLog || booking.ground_session_logged || booking.groundSessionLog);
   const canViewLoggedBooking = (booking: Booking) =>
     !isKioskMode && canUseBookingActions(booking) && isBookingFlightLogged(booking);
-  const canDragOrResizeBooking = (booking: Booking) => !isBookingFlightLogged(booking);
+  const canDragOrResizeBooking = (booking: Booking) =>
+    !isBookingFlightLogged(booking) && (isStaffCalendarUser || !booking.externalInstructorName);
 
   const pilotOptions = displayUsers
     .filter((candidate) =>
@@ -6482,7 +6484,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           })()}
           position={actionMenuPosition}
           canDelete={canUseBookingActions(actionMenuBooking)}
-          canEdit={canUseBookingActions(actionMenuBooking)}
+          canEdit={canUseBookingActions(actionMenuBooking) && (isStaffCalendarUser || !actionMenuBooking.externalInstructorName)}
           onViewBooking={canViewLoggedBooking(actionMenuBooking)
             ? () => setViewedBooking(actionMenuBooking)
             : undefined}
@@ -6592,7 +6594,7 @@ export const Calendar: React.FC<CalendarProps> = ({
             }
           }}
           onRestore={
-            onRestoreBooking && (actionMenuBooking.status === 'cancelled' || actionMenuBooking.deletedAt)
+            onRestoreBooking && (isStaffCalendarUser || !actionMenuBooking.externalInstructorName) && (actionMenuBooking.status === 'cancelled' || actionMenuBooking.deletedAt)
               ? () => {
                   const bookingToRestore = actionMenuBooking;
                   void Promise.resolve(onRestoreBooking(bookingToRestore.id))

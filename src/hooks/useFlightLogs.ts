@@ -39,6 +39,7 @@ export interface FlightLog {
   private_aircraft_type?: string;
   student_id: string;
   instructor_id?: string;
+  external_instructor_name?: string | null;
   start_time: string;
   end_time: string;
   start_tach: number;
@@ -88,6 +89,7 @@ export interface FlightLog {
 }
 
 export interface CreateFlightLogData {
+  external_instructor_name?: string | null;
   booking_id?: string;
   aircraft_id: string;
   private_aircraft_registration?: string;
@@ -529,7 +531,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         durationHours: normalisedLogData.flight_duration,
         dualTime: normalisedLogData.dual_time,
         soloTime: normalisedLogData.solo_time,
-        hasInstructor: Boolean(normalisedLogData.instructor_id),
+        hasInstructor: Boolean(normalisedLogData.instructor_id || normalisedLogData.external_instructor_name),
       });
       if (allocationError) throw new Error(allocationError);
       const prepaidPaymentAcknowledged = normalisedLogData.flight_billing_choice === 'pending_topup' && Boolean(normalisedLogData.declared_topup);
@@ -572,14 +574,15 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         rate: selectedRate as any,
         durationHours: normalisedLogData.flight_duration,
         isDual: !!normalisedLogData.instructor_id,
+        externalInstructorName: normalisedLogData.external_instructor_name,
         dualHours: normalisedLogData.dual_time,
         soloHours: normalisedLogData.solo_time,
         passengerCount: normalisedLogData.passengers,
         startTime: normalisedLogData.start_time,
-        timeZone: sharedCharge || isPrivateAircraft(normalisedLogData.aircraft_id) ? 'Australia/Sydney' : undefined,
+        timeZone: sharedCharge || normalisedLogData.external_instructor_name || isPrivateAircraft(normalisedLogData.aircraft_id) ? 'Australia/Sydney' : undefined,
       });
       let canOverrideCost = false;
-      if (requestedCostOverride !== undefined) {
+      if (requestedCostOverride !== undefined && !normalisedLogData.external_instructor_name) {
         const { data: roleRows } = await supabase
           .from('user_roles')
           .select('role')
@@ -816,7 +819,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
       ) {
         const { data: existingAllocation, error: allocationLookupError } = await supabase
           .from('flight_logs')
-          .select('flight_duration, dual_time, solo_time, instructor_id')
+          .select('flight_duration, dual_time, solo_time, instructor_id, external_instructor_name')
           .eq('id', id)
           .maybeSingle();
         if (allocationLookupError) throw allocationLookupError;
@@ -826,7 +829,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
           durationHours: Number(normalisedUpdates.flight_duration ?? existingAllocation.flight_duration ?? 0),
           dualTime: Number(normalisedUpdates.dual_time ?? existingAllocation.dual_time ?? 0),
           soloTime: Number(normalisedUpdates.solo_time ?? existingAllocation.solo_time ?? 0),
-          hasInstructor: Boolean(normalisedUpdates.instructor_id ?? existingAllocation.instructor_id),
+          hasInstructor: Boolean((normalisedUpdates.instructor_id ?? existingAllocation.instructor_id) || existingAllocation.external_instructor_name),
         });
         if (allocationError) throw new Error(allocationError);
       }

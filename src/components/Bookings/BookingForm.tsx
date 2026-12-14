@@ -85,6 +85,8 @@ import {
 
 
 
+const EXTERNAL_INSTRUCTOR_OPTION = 'external-instructor';
+
 interface BookingFormProps {
 
   isOpen: boolean;
@@ -147,6 +149,7 @@ interface BookingFormProps {
     casualContactId?: string;
 
     bookingPurpose?: Booking['bookingPurpose'];
+    externalInstructorName?: string;
 
     location?: string;
 
@@ -303,6 +306,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
         privateAircraftRegistration: booking.privateAircraftRegistration || '',
 
         instructorId: booking.instructorId || '',
+        externalInstructorName: booking.externalInstructorName,
 
         paymentType: booking.paymentType || '',
 
@@ -366,6 +370,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
       privateAircraftRegistration: prefilledData?.privateAircraftRegistration || '',
 
       instructorId: prefilledData?.instructorId || '',
+      externalInstructorName: prefilledData?.externalInstructorName,
 
       paymentType: prefilledData?.paymentType || '',
 
@@ -445,6 +450,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
     prefilledData?.casualContactId,
 
     prefilledData?.bookingPurpose,
+    prefilledData?.externalInstructorName,
 
     prefilledData?.location,
 
@@ -685,6 +691,9 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
   const isGroundSessionBooking = formData.bookingKind === 'ground';
 
   const isPrivateBooking = isPrivateAircraft(formData.aircraftId);
+  const usesExternalInstructor = formData.externalInstructorName !== undefined;
+  const canSelectExternalInstructor = isStaffUser && Boolean(formData.aircraftId) && !isGroundSessionBooking && !isPrivateBooking
+    && !formData.isGuestBooking && !formData.trialFlightVoucherId;
 
   const bookingRegistration = (data: typeof formData) =>
     isPrivateAircraft(data.aircraftId)
@@ -693,7 +702,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
   const isStandardAircraftBooking = (data: typeof formData) =>
     data.bookingKind === 'flight' && Boolean(data.aircraftId && data.studentId)
-    && !data.isGuestBooking && !data.trialFlightVoucherId && data.bookingPurpose === 'standard';
+    && !data.isGuestBooking && !data.trialFlightVoucherId && !data.externalInstructorName && data.bookingPurpose === 'standard';
 
   const isStandardVhBooking = (data: typeof formData) =>
     isStandardAircraftBooking(data) && /^VH[- ]/i.test(bookingRegistration(data)?.trim() || '');
@@ -782,7 +791,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
   }, [flightTypes, getPilotAccountPaymentType]);
 
-  const shouldShowInstructorField = isPrivateBooking || isFieldVisible('instructor', userRole) || isStudentOnlyUser || Boolean(formData.trialFlightVoucherId);
+  const shouldShowInstructorField = canSelectExternalInstructor || usesExternalInstructor || isPrivateBooking || isFieldVisible('instructor', userRole) || isStudentOnlyUser || Boolean(formData.trialFlightVoucherId);
 
   const instructors = useMemo(() => {
 
@@ -1294,6 +1303,12 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
 
 
+    if (usesExternalInstructor && (!formData.externalInstructorName?.trim() || effectiveGroundSession
+      || !formData.studentId || formData.isGuestBooking || isPrivateBooking || formData.trialFlightVoucherId)) {
+      toast.error('Enter the external instructor’s name for a member booking in a club aircraft.');
+      return;
+    }
+
     if (formData.isGuestBooking) {
 
       if (effectiveGroundSession) {
@@ -1473,7 +1488,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
     const isStudentOnlyUser = userRoles.includes('student') && !userRoles.some(role => ['pilot', 'instructor', 'senior_instructor', 'admin'].includes(role));
 
-    if ((isStudentOnlyUser || effectiveGroundSession) && !formData.instructorId) {
+    if ((isStudentOnlyUser || effectiveGroundSession) && !formData.instructorId && !usesExternalInstructor) {
 
       toast.error(effectiveGroundSession ? 'Instructor is required for ground sessions.' : 'Students need an instructor assigned. Pilots can book aircraft solo.');
 
@@ -1626,6 +1641,8 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
             ...data,
 
+            externalInstructorName: data.externalInstructorName?.trim(),
+
             ...billingSelection,
 
           };
@@ -1736,7 +1753,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
   const getEndorsementWarning = (data: typeof formData) => {
 
-    if (isKioskMode || data.instructorId || data.bookingKind === 'ground') return null;
+    if (isKioskMode || data.instructorId || data.externalInstructorName || data.bookingKind === 'ground') return null;
 
 
 
@@ -1936,7 +1953,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
         ...credentialContext,
 
-        hasInstructor: Boolean(data.instructorId),
+        hasInstructor: Boolean(data.instructorId || data.externalInstructorName),
 
         at: new Date(`${data.date}T${data.startTime}:00`),
 
@@ -2377,6 +2394,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
                         ...prev,
 
                         isGuestBooking: true,
+                        externalInstructorName: undefined,
 
                         studentId: '',
 
@@ -2909,7 +2927,12 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
                 value={formData.aircraftId}
                 aria-label="Aircraft"
 
-                onChange={(e) => setFormData(prev => ({ ...prev, aircraftId: e.target.value, bookingKind: e.target.value ? 'flight' : 'ground' }))}
+                onChange={(e) => setFormData(prev => ({
+                  ...prev,
+                  aircraftId: e.target.value,
+                  bookingKind: e.target.value ? 'flight' : 'ground',
+                  externalInstructorName: e.target.value && !isPrivateAircraft(e.target.value) ? prev.externalInstructorName : undefined,
+                }))}
 
                 className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
 
@@ -2989,10 +3012,18 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
               <SearchableSelect
 
-                value={formData.instructorId}
+                value={usesExternalInstructor ? EXTERNAL_INSTRUCTOR_OPTION : formData.instructorId}
                 aria-label="Instructor"
+                disabled={usesExternalInstructor && !isStaffUser}
 
-                onChange={(e) => setFormData(prev => ({ ...prev, instructorId: e.target.value }))}
+                onChange={event => {
+                  const external = event.target.value === EXTERNAL_INSTRUCTOR_OPTION;
+                  setFormData(previous => ({
+                    ...previous,
+                    instructorId: external ? '' : event.target.value,
+                    externalInstructorName: external ? previous.externalInstructorName ?? '' : undefined,
+                  }));
+                }}
 
                 className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
 
@@ -3001,6 +3032,8 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
               >
 
                 <option value="">{(isPrivateBooking || isStudentOnlyUser || formData.trialFlightVoucherId) ? 'Select instructor' : 'Solo flight'}</option>
+
+                {(canSelectExternalInstructor || usesExternalInstructor) && <option value={EXTERNAL_INSTRUCTOR_OPTION}>External Instructor</option>}
 
                 {instructors.map(instructor => (
 
@@ -3013,6 +3046,21 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
                 ))}
 
               </SearchableSelect>
+              {usesExternalInstructor && (
+                <label className="mt-2 block text-xs font-medium text-gray-600">
+                  External instructor name
+                  <input
+                    value={formData.externalInstructorName}
+                    onChange={event => setFormData(previous => ({ ...previous, externalInstructorName: event.target.value }))}
+                    readOnly={!isStaffUser}
+                    autoComplete="off"
+                    className="mt-1 w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm"
+                    required
+                    maxLength={120}
+                  />
+                </label>
+              )}
+
 
             </div>
 

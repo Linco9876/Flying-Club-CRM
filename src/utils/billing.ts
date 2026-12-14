@@ -7,6 +7,7 @@ export interface BillingCalculationInput {
   rate?: Pick<AircraftRate, 'chargeType' | 'soloRate' | 'dualRate' | 'flatSurcharge' | 'weekendSurcharge'> & { levies?: AircraftLevy[] } | null;
   durationHours: number;
   isDual: boolean;
+  externalInstructorName?: string | null;
   dualHours?: number | null;
   soloHours?: number | null;
   passengerCount?: number | null;
@@ -45,6 +46,7 @@ export const calculateFlightCost = ({
   rate,
   durationHours,
   isDual,
+  externalInstructorName,
   dualHours,
   soloHours,
   passengerCount,
@@ -53,8 +55,8 @@ export const calculateFlightCost = ({
 }: BillingCalculationInput) => {
   if (!rate || isNoChargeRate(rate.chargeType)) return 0;
 
-  const dualRate = Number(rate.dualRate) || 0;
   const soloRate = Number(rate.soloRate) || 0;
+  const dualRate = externalInstructorName ? soloRate : Number(rate.dualRate) || 0;
   const baseRate = isDual ? dualRate : soloRate;
   const flatSurcharge = Number(rate.flatSurcharge) || 0;
   const weekendSurcharge = isWeekend(startTime, timeZone) ? Number(rate.weekendSurcharge) || 0 : 0;

@@ -94,6 +94,7 @@ export const useBookings = (enabled = true, {
         'id',
         'student_id',
         'instructor_id',
+        'external_instructor_name',
         'aircraft_id',
         'medical_operation',
         'private_aircraft_type',
@@ -187,6 +188,7 @@ export const useBookings = (enabled = true, {
     trialFlightVoucherId: row.trial_flight_voucher_id || undefined,
     hirerName: row.guest_name || row.hirer_name || undefined,
     instructorName: row.instructor_name || undefined,
+    externalInstructorName: row.external_instructor_name || undefined,
     isGuestBooking: row.is_guest_booking || false,
     guestName: row.guest_name || undefined,
     guestEmail: row.guest_email || undefined,
@@ -641,10 +643,10 @@ export const useBookings = (enabled = true, {
 
       // Student-only users need approval; pilots can hire without instructor approval unless the organisation rule says otherwise.
       let needsApproval = isStudentOnlyUser ||
-        Boolean(bookingRules?.require_instructor_approval && !bookingData.instructorId);
+        Boolean(bookingRules?.require_instructor_approval && !bookingData.instructorId && !bookingData.externalInstructorName);
 
       validateTimingRules(bookingData.startTime, bookingData.endTime, {
-        enforceMinNotice: Boolean(bookingData.instructorId),
+        enforceMinNotice: Boolean(bookingData.instructorId || bookingData.externalInstructorName),
       });
       if (!options.silent && bookingData.startTime.getTime() < Date.now()) {
         toast('Warning: this booking is being created in the past.');
@@ -692,6 +694,7 @@ export const useBookings = (enabled = true, {
         instructor_id: bookingData.instructorId && bookingData.instructorId.trim() !== '' ? bookingData.instructorId : null,
         aircraft_id: effectiveKind === 'ground' ? null : bookingData.aircraftId,
         medical_operation: bookingData.medicalOperation || null,
+        ...(bookingData.externalInstructorName && { external_instructor_name: bookingData.externalInstructorName.trim() }),
         private_aircraft_type: bookingData.privateAircraftType?.trim() || null,
         private_aircraft_registration: normaliseAircraftRegistration(bookingData.privateAircraftRegistration) || null,
         start_time: bookingData.startTime.toISOString(),
@@ -827,7 +830,6 @@ export const useBookings = (enabled = true, {
       if (!currentBooking.recurrenceSeriesId || currentBooking.recurrenceOccurrenceIndex == null) {
         throw new Error('This booking is not linked to a recurring series.');
       }
-
       const newStartTime = bookingData.startTime
         ? new Date(bookingData.startTime)
         : new Date(currentBooking.startTime);
@@ -865,6 +867,10 @@ export const useBookings = (enabled = true, {
       const instructorId = bookingData.instructorId !== undefined
         ? bookingData.instructorId?.trim() || undefined
         : currentBooking.instructorId;
+      const requestedExternalName = bookingData.externalInstructorName?.trim();
+      const externalInstructorChange = requestedExternalName !== undefined
+        && requestedExternalName !== (currentBooking.externalInstructorName || '')
+        ? requestedExternalName : null;
       const requestedAircraftId = bookingData.aircraftId !== undefined
         ? bookingData.aircraftId?.trim() || undefined
         : currentBooking.aircraftId;
@@ -884,7 +890,7 @@ export const useBookings = (enabled = true, {
 
       for (const target of updatePlan) {
         validateTimingRules(target.startTime, target.endTime, {
-          enforceMinNotice: Boolean(instructorId),
+          enforceMinNotice: Boolean(instructorId || (externalInstructorChange ?? currentBooking.externalInstructorName)),
         });
       }
       await checkInstructorBookingAvailability(instructorId, updatePlan);
@@ -904,6 +910,7 @@ export const useBookings = (enabled = true, {
           p_new_end: newEndTime.toISOString(),
           p_student_id: resolvedStudentId,
           p_instructor_id: instructorId || null,
+          p_external_instructor_name: externalInstructorChange,
           p_aircraft_id: aircraftId || null,
           p_medical_operation: bookingData.medicalOperation === undefined
             ? currentBooking.medicalOperation ?? null
@@ -1023,6 +1030,14 @@ export const useBookings = (enabled = true, {
         ? currentBooking?.instructorId
         : bookingData.instructorId?.trim() || undefined;
       if (bookingData.instructorId !== undefined) updateData.instructor_id = effectiveInstructorId ?? null;
+      const externalInstructorName = effectiveInstructorId
+        ? undefined
+        : bookingData.externalInstructorName === undefined
+          ? currentBooking?.externalInstructorName
+          : bookingData.externalInstructorName.trim() || undefined;
+      if (bookingData.externalInstructorName !== undefined || (effectiveInstructorId && currentBooking?.externalInstructorName)) {
+        updateData.external_instructor_name = externalInstructorName ?? null;
+      }
       const hasAircraftUpdate = bookingData.aircraftId !== undefined;
       const blankAircraftUpdate = hasAircraftUpdate && (!bookingData.aircraftId || bookingData.aircraftId.trim() === '');
       const effectiveKind = bookingData.bookingKind || (blankAircraftUpdate ? 'ground' : currentBooking?.bookingKind || 'flight');
@@ -1082,7 +1097,7 @@ export const useBookings = (enabled = true, {
       }
 
       const candidateBooking = currentBooking
-        ? { ...currentBooking, ...bookingData, instructorId: effectiveInstructorId, ...(resolvedStudentId !== undefined ? { studentId: resolvedStudentId } : {}) }
+        ? { ...currentBooking, ...bookingData, instructorId: effectiveInstructorId, externalInstructorName, ...(resolvedStudentId !== undefined ? { studentId: resolvedStudentId } : {}) }
         : null;
       const conflicts = candidateBooking ? findConfirmedConflicts(candidateBooking, id) : [];
       const isWaitlisted = conflicts.length > 0;
@@ -1091,7 +1106,7 @@ export const useBookings = (enabled = true, {
         bookingData.endTime !== undefined
       )) {
         validateTimingRules(new Date(candidateBooking.startTime), new Date(candidateBooking.endTime), {
-          enforceMinNotice: Boolean(candidateBooking.instructorId),
+          enforceMinNotice: Boolean(candidateBooking.instructorId || candidateBooking.externalInstructorName),
         });
       }
       if (candidateBooking && (
@@ -1128,6 +1143,7 @@ export const useBookings = (enabled = true, {
                 ...existing,
                 ...bookingData,
                 instructorId: bookingData.instructorId === undefined ? existing.instructorId : effectiveInstructorId,
+                externalInstructorName,
                 instructorName: bookingData.instructorId !== undefined && existing.instructorId !== effectiveInstructorId
                   ? undefined : existing.instructorName,
                 hirerName: resolvedStudentId && existing.studentId !== resolvedStudentId ? undefined : existing.hirerName,
@@ -1323,7 +1339,6 @@ export const useBookings = (enabled = true, {
       if (!booking?.recurrenceSeriesId || booking.recurrenceOccurrenceIndex == null) {
         throw new Error('This booking is not linked to a recurring series.');
       }
-
       const { data, error: cancellationError } = await supabase.rpc(
         'cancel_recurring_booking_series_from_occurrence',
         {

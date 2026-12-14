@@ -93,3 +93,10 @@ test('empty personal flight history has no fabricated last flight', () => {
   assert.equal(summary.flightCount, 0);
   assert.equal(summary.lastFlightDate, undefined);
 });
+
+test('an external flight check gives the student dual time without a portal instructor ID', () => {
+  assert.deepEqual(calculateLogbookRoleHours({
+    student_id: 'student', instructor_id: null, external_instructor_name: 'Alex Smith',
+    flight_duration: 1.2, dual_time: 1.2, solo_time: 0,
+  }, 'student'), { dualHours: 1.2, picHours: 0 });
+});

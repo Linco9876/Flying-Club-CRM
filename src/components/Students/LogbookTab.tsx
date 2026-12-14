@@ -198,7 +198,9 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
   const enrichedLogs = useMemo(() => flightLogs.map(log => {
     const aircraft = log.aircraft || aircraftList.find(item => item.id === log.aircraft_id);
     const student = flightLogPerson(log, users.find(item => item.id === log.student_id));
-    const instructor = log.instructor || (log.instructor_id ? users.find(item => item.id === log.instructor_id) : null);
+    const instructor = log.external_instructor_name
+      ? { id: null, name: log.external_instructor_name }
+      : log.instructor || (log.instructor_id ? users.find(item => item.id === log.instructor_id) : null);
     const context = contextByFlightId[log.id] || emptyContext;
     const roleHours = calculateLogbookRoleHours(log, userId);
     const recordedDual = Number(log.dual_time || 0);
