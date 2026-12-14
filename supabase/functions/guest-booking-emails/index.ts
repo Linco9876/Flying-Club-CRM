@@ -4,6 +4,7 @@ import { brandPortalEmailHtml } from "../_shared/emailBranding.ts";
 import { corsHeadersForRequest, isAllowedBrowserOrigin } from "../_shared/edgeSecurity.ts";
 import {
   buildGuestBookingEmail,
+  buildInstructorScheduleEmail,
   buildGuestReviewRequestEmail,
   guestBookingEmailRetryDelaySeconds,
   shouldSuppressGuestReminder,
@@ -182,24 +183,39 @@ const sendBrevoEmail = async ({
   }
 };
 
-async function processParticipantEmails(admin: any, businessName: string, replyToEmail: string) {
+async function processParticipantEmails(admin: any, businessName: string, replyToEmail: string, siteUrl: string) {
   const { data: deliveries, error } = await admin.rpc("claim_participant_booking_emails");
   if (error) throw error;
-  for (const { delivery_id: id, attempt } of deliveries || []) {
+  const { data: schedules, error: scheduleError } = await admin.rpc("claim_instructor_schedule_emails");
+  // This worker is deployed before the database migration.
+  if (scheduleError && scheduleError.code !== "PGRST202") throw scheduleError;
+  const queue = [
+    ...(schedules || []).map((entry: { delivery_id: string; attempt: number }) => ({ ...entry, schedule: true })),
+    ...(deliveries || []),
+  ];
+  for (const { delivery_id: id, attempt, schedule } of queue) {
     const result: Record<string, unknown> = {};
     try {
-      const { data: row, error: lookupError } = await admin.rpc("participant_booking_email_details", {
-        p_id: id, p_attempt: attempt,
-      }).maybeSingle();
+      const { data: row, error: lookupError } = await admin.rpc(
+        schedule ? "instructor_schedule_email_details" : "participant_booking_email_details",
+        {
+          p_id: id, p_attempt: attempt,
+        },
+      ).maybeSingle();
       if (lookupError) throw lookupError;
       if (!row || !validEmail(row.email)) {
         result.status = "suppressed";
       } else {
-        const message = buildGuestBookingEmail({
-          kind: row.kind, startTime: row.start_time, endTime: row.end_time,
-          aircraftLabel: row.aircraft_label, instructorName: row.instructor_name,
-          location: row.location, businessName,
-        });
+        const message = schedule
+          ? buildInstructorScheduleEmail({
+            recipientName: row.recipient_name, scheduleDate: row.schedule_date, bookings: row.bookings,
+            businessName, calendarUrl: `${siteUrl}/calendar?date=${encodeURIComponent(row.schedule_date)}`,
+          })
+          : buildGuestBookingEmail({
+            kind: row.kind, startTime: row.start_time, endTime: row.end_time,
+            aircraftLabel: row.aircraft_label, instructorName: row.instructor_name,
+            location: row.location, businessName,
+          });
         result.provider_message_id = await sendBrevoEmail({
           to: validEmail(row.email), toName: row.recipient_name, ...message, replyToEmail, businessName,
           headers: { idempotencyKey: id },
@@ -216,7 +232,7 @@ async function processParticipantEmails(admin: any, businessName: string, replyT
       .eq("id", id).eq("attempts", attempt).eq("status", "processing");
     if (saveError) throw saveError;
   }
-  return deliveries?.length || 0;
+  return queue.length;
 }
 
 Deno.serve(async (req: Request) => {
@@ -529,7 +545,7 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  const participantClaimed = await processParticipantEmails(admin, businessName, replyToEmail);
+  const participantClaimed = await processParticipantEmails(admin, businessName, replyToEmail, siteUrl);
   return json(req, {
     ok: true,
     participantClaimed,

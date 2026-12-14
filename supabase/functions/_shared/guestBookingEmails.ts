@@ -115,6 +115,58 @@ export const shouldSuppressGuestReminder = (
   return now.getTime() - confirmationTime < 12 * 60 * 60 * 1000;
 };
 
+interface InstructorScheduleBooking {
+  startTime: string;
+  endTime: string;
+  aircraftLabel: string;
+  pilotName: string | null;
+  location: string | null;
+  status: string | null;
+}
+
+export const buildInstructorScheduleEmail = ({
+  recipientName,
+  scheduleDate,
+  bookings,
+  businessName,
+  calendarUrl,
+}: {
+  recipientName: string;
+  scheduleDate: string;
+  bookings: InstructorScheduleBooking[];
+  businessName: string;
+  calendarUrl: string;
+}) => {
+  const date = dateLabel(`${scheduleDate}T00:00:00Z`);
+  const subject = `${businessName} schedule for ${date}`;
+  const greeting = recipientName ? `Hi ${recipientName},` : "Hello,";
+  const entries = bookings.map(booking => {
+    const end = dateLabel(booking.startTime) === dateLabel(booking.endTime)
+      ? timeLabel(booking.endTime)
+      : `${dateLabel(booking.endTime)} at ${timeLabel(booking.endTime)}`;
+    return {
+      time: `${timeLabel(booking.startTime)} – ${end}`,
+      details: [booking.aircraftLabel, booking.pilotName, booking.location, booking.status].filter(Boolean).join(" · "),
+    };
+  });
+
+  return {
+    subject,
+    text: [greeting, "", `Your schedule for ${date}`, "",
+      ...entries.map(({ time, details }) => `${time} | ${details}`), "", `Open calendar: ${calendarUrl}`].join("\n"),
+    html: `<div style="max-width:640px;margin:auto;font-family:Arial,sans-serif;color:#0f172a">
+      <p>${escapeHtml(greeting)}</p>
+      <h1 style="font-size:24px">Your schedule for ${escapeHtml(date)}</h1>
+      <ul style="padding:0;list-style:none">
+        ${entries.map(({ time, details }) => `<li style="border-bottom:1px solid #e2e8f0;padding:12px 0">
+          <strong>${escapeHtml(time)}</strong><br>${escapeHtml(details)}
+        </li>`).join("")}
+      </ul>
+      <p><a href="${escapeHtml(calendarUrl)}">Open calendar</a></p>
+    </div>`,
+  };
+};
+
 export const buildGuestBookingEmail = (details: GuestBookingEmailDetails) => {
   const businessName = String(details.businessName || "").trim() || "Bendigo Flying Club";
   const reminder = details.kind === "day_prior_reminder";

@@ -1695,7 +1695,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
             {renderToggle({
     field: "booking_email_opt_in",
     label: "Email me about my bookings",
-    description: "Send booking confirmations and a day-before reminder when I’m the booked pilot or instructor."
+    description: "Send my booking confirmations and day-before reminders. Instructors get one email with their schedule for tomorrow."
 })}
             <CredentialReminderSettings userId={user?.id} />
           </div>
