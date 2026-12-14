@@ -6,7 +6,7 @@ import { endorsementAuthority, relevantEndorsements } from '../../utils/endorsem
 import { SearchableSelect } from '../common/SearchableSelect';
 import { SearchableSuggestionInput } from '../common/SearchableSuggestionInput';
 import React, { useEffect, useState, useRef, useId } from 'react';
-import { User, Phone, Save, Loader2, Shield, FileText, KeyRound, ShieldOff } from 'lucide-react';
+import { User, Phone, Save, Loader2, Shield, FileText, KeyRound, ShieldOff, Plus } from 'lucide-react';
 import { Student, Endorsement, Licence } from '../../types';
 import toast from 'react-hot-toast';
 import { useAircraft } from '../../hooks/useAircraft';
@@ -22,6 +22,7 @@ interface StudentFormProps {
   isEdit?: boolean;
   canEditEmail?: boolean;
   canManageCredentials: boolean;
+  onAddOwnLicence?: () => void;
   onSendPasswordReset?: (student: Student) => Promise<boolean>;
   passwordResetting?: boolean;
   mfaStatus?: {
@@ -72,6 +73,7 @@ export const StudentForm: React.FC<StudentFormProps> = ({
   isEdit = false,
   canEditEmail = true,
   canManageCredentials,
+  onAddOwnLicence,
   onSendPasswordReset,
   passwordResetting = false,
   mfaStatus,
@@ -587,9 +589,19 @@ export const StudentForm: React.FC<StudentFormProps> = ({
               <Shield className="mr-2 h-5 w-5 text-emerald-600" />
               Pilot Licences
             </h3>
-            <p className="mb-4 text-sm text-gray-600">{canManageCredentials
-              ? 'An active, current licence grants Pilot status. Only verified licences should be added here.'
-              : <>Submit new licence evidence in <a className="text-blue-700 underline" href="/settings?tab=account-info&accountTab=info&focus=licences">My Profile</a>.</>}</p>
+            {canManageCredentials && <p className="mb-4 text-sm text-gray-600">
+              An active, current licence grants Pilot status. Only verified licences should be added here.
+            </p>}
+            {!canManageCredentials && onAddOwnLicence && (
+              <button
+                type="button"
+                onClick={onAddOwnLicence}
+                className="mb-4 inline-flex min-h-11 items-center gap-2 rounded-md bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Add licence
+              </button>
+            )}
             {canManageCredentials && <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4">
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <label className="block">

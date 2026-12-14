@@ -208,6 +208,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
   const [profileForm, setProfileForm] = useState<ProfileFormData>(blankProfile);
   const [savedProfile, setSavedProfile] = useState<ProfileFormData>(blankProfile);
   const [profileLoading, setProfileLoading] = useState(true);
+  const profileLoadSequence = useRef(0);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
@@ -267,6 +268,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
   }, [hasFlyingRole]);
 
   const fetchProfile = async () => {
+    const loadSequence = ++profileLoadSequence.current;
     if (!user?.id) {
       setProfileLoading(false);
       return;
@@ -295,6 +297,8 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
           .order('created_at', { ascending: false }),
         supabase.auth.getUser(),
       ]);
+
+      if (loadSequence !== profileLoadSequence.current) return;
 
       if (userError) throw userError;
       if (studentError) throw studentError;
@@ -355,16 +359,18 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
       setPendingLicences([]);
       setProfileError(null);
     } catch (err: any) {
+      if (loadSequence !== profileLoadSequence.current) return;
       console.error('Failed to load account settings:', err);
       setProfileError(err?.message || 'Account settings could not be loaded');
       toast.error(err.message || 'Failed to load account settings');
     } finally {
-      setProfileLoading(false);
+      if (loadSequence === profileLoadSequence.current) setProfileLoading(false);
     }
   };
 
   useLatestEffect(() => {
-    fetchProfile();
+    void fetchProfile();
+    return () => { profileLoadSequence.current += 1; };
   }, [user?.id]);
 
   useEffect(() => {

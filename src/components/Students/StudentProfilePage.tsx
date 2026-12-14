@@ -3958,6 +3958,9 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ portalSe
           isEdit
           canEditEmail={isAdmin}
           canManageCredentials={canManageLicences}
+          onAddOwnLicence={isOwnStudentPortal
+            ? () => navigate('/settings?tab=account-info&accountTab=info&focus=licences')
+            : undefined}
           onSendPasswordReset={isAdmin ? sendPasswordReset : undefined}
           passwordResetting={resettingUserId === student.id}
           mfaStatus={mfaStatusByUserId[student.id]}
