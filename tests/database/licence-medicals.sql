@@ -297,4 +297,135 @@ begin
   assert not has_function_privilege('anon','public.check_aircraft_series_medicals(uuid,uuid,uuid,timestamptz[],integer,text)','EXECUTE'),
     'Anonymous users cannot call the series preflight';
 end $$;
+
+-- External checks use the actual solo-hire and billing triggers in this fixture.
+alter table users add column is_active boolean default true, add column portal_access_scope text default 'full';
+alter table aircraft add column is_archived boolean default false,
+  add column required_endorsement_types text[] not null default '{}',
+  add column required_endorsement_all_types text[] not null default '{}';
+create table endorsements(student_id uuid,type text,is_active boolean,expiry_date date);
+create table admin_audit_log(id uuid default gen_random_uuid(),occurred_at timestamptz default now(),
+  actor_id uuid,action text,area text,table_name text,record_id text,record_label text,
+  old_data jsonb,new_data jsonb,changed_fields text[],metadata jsonb,
+  constraint admin_audit_log_action_check check(action in ('UPDATE','DELETE')));
+create table aircraft_rates(id uuid default gen_random_uuid(),aircraft_id uuid,flight_type_id uuid,charge_type text,
+  solo_rate numeric,dual_rate numeric,flat_surcharge numeric default 0,weekend_surcharge numeric default 0,updated_at timestamptz);
+create table flight_types(id uuid primary key,name text,active boolean default true);
+create table trial_flight_voucher_products(id uuid,flight_type_id uuid);
+create table financial_operation_controls(id boolean,flight_invoicing_enabled boolean,flight_billing_enabled_at timestamptz);
+create table xero_sync_queue(entity_id uuid,payload jsonb,status text);
+create table flight_logs(id uuid primary key default gen_random_uuid(),booking_id uuid,student_id uuid,instructor_id uuid,aircraft_id uuid,flight_type_id uuid,
+  start_time timestamptz,end_time timestamptz,flight_duration numeric,dual_time numeric,solo_time numeric,passengers integer,
+  created_by uuid,created_at timestamptz default now(),training_record_status text default 'pending',
+  financial_capture_suppressed boolean not null default false,calculated_cost numeric,total_cost numeric,payment_status text,payment_type text,
+  flight_billing_choice text,declared_topup jsonb,charge_split jsonb,xero_invoice_id text,xero_payment_id text,xero_sync_status text,
+  stripe_checkout_session_id text,is_test_mode boolean,stripe_mode text,private_aircraft_registration text,private_aircraft_type text);
+create table training_records(flight_log_id uuid,booking_id uuid);
+create table account_transactions(flight_log_id uuid,amount numeric);
+create function public.current_user_is_admin() returns boolean language sql stable as $$select public.current_user_has_staff_role()$$;
+create function public.queue_xero_flight_invoice_sync() returns trigger language plpgsql as $$begin return new; end$$;
+create function private.queue_scoped_flight_billing() returns trigger language plpgsql as $$begin return new; end$$;
+create trigger queue_xero_flight_invoice_sync_trigger before insert or update on flight_logs for each row execute function public.queue_xero_flight_invoice_sync();
+create trigger queue_scoped_flight_billing after insert or update on flight_logs for each row execute function private.queue_scoped_flight_billing();
+-- The external instructor migration replaces the existing solo-hire function and trigger.
+create function public.enforce_aircraft_solo_hire_qualifications() returns trigger language plpgsql as $$begin return new; end$$;
+create trigger enforce_aircraft_solo_hire_qualifications_trigger
+before insert or update of student_id,instructor_id,aircraft_id,deleted_at on bookings
+for each row execute function public.enforce_aircraft_solo_hire_qualifications();
+\ir ../../supabase/migrations/20261127090000_aircraft_temporary_levies.sql
+\ir ../../supabase/migrations/20261207082517_fix_aircraft_levy_voucher_exemptions.sql
+\ir ../../supabase/migrations/20261209062627_flight_second_payer.sql
+create trigger aa_prepare_scoped_flight_billing before insert or update on flight_logs
+  for each row execute function private.prepare_scoped_flight_billing();
+alter table bookings add column ground_session_logged boolean, add column supervising_instructor_id uuid,
+  add column casual_contact_id uuid, add column location text, add column location_id uuid, add column duty_override_reason text,
+  add column membership_override_reason text, add column updated_at timestamptz;
+alter table organisation_settings add column updated_at timestamptz;
+create table ground_session_logs(booking_id uuid);
+create table senior_instructor_authorisations(instructor_id uuid,is_active boolean);
+create table notifications(user_id uuid,type text,title text,message text,booking_id uuid,metadata jsonb,is_read boolean);
+create function public.promote_available_resource_waitlist() returns void language plpgsql as $$begin return; end$$;
+\ir ../../supabase/migrations/20260910110000_recurring_booking_medical_framework.sql
+\ir ../../supabase/migrations/20261214020552_external_instructor_flight_checks.sql
+
+do $$
+declare
+  student uuid:='00000000-0000-0000-0000-000000000003';
+  staff uuid:='00000000-0000-0000-0000-000000000009';
+  payer uuid:='00000000-0000-0000-0000-000000000004';
+  archer uuid:='10000000-0000-0000-0000-000000000002';
+  payg uuid:=gen_random_uuid();
+  shared_check uuid;
+  series_id uuid:=gen_random_uuid();
+  series_anchor bookings;
+  b bookings;
+  l flight_logs;
+begin
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',student,'role','authenticated')::text,true);
+  begin
+    insert into bookings(student_id,aircraft_id,start_time,end_time,status,external_instructor_name)
+      values(student,archer,now()+interval '1 day',now()+interval '25 hours','confirmed','Alex Smith');
+    raise exception 'A student could name their own instructor';
+  exception when insufficient_privilege then null; end;
+
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',staff,'role','authenticated','aal','aal2')::text,true);
+  insert into bookings(student_id,aircraft_id,start_time,end_time,status,booking_kind,external_instructor_name)
+    values(student,archer,now()+interval '1 day',now()+interval '25 hours','confirmed','flight',E' Alex\tSmith  ') returning * into b;
+  assert b.external_instructor_name='Alex Smith' and b.instructor_id is null;
+  assert (public.check_booking_medicals(b.id,false)->'pilot'->>'eligible')::boolean;
+  assert b.medical_operation is null;
+  begin
+    update bookings set external_instructor_name=null where id=b.id;
+    raise exception 'Removing instructor did not restore solo requirements';
+  exception when others then assert sqlerrm like 'Pilot licence/medical:%',sqlerrm; end;
+
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',payer,'role','authenticated')::text,true);
+  assert (select external_instructor_name is null from calendar_booking_public where id=b.id);
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',student,'role','authenticated')::text,true);
+  assert (select external_instructor_name='Alex Smith' from calendar_booking_public where id=b.id);
+  begin
+    update bookings set start_time=start_time+interval '1 hour',end_time=end_time+interval '1 hour' where id=b.id;
+    raise exception 'Student changed the approved booking times';
+  exception when insufficient_privilege then null; end;
+  update bookings set status='cancelled' where id=b.id;
+  begin
+    update bookings set status='confirmed' where id=b.id;
+    raise exception 'Student restored without staff approval';
+  exception when insufficient_privilege then null; end;
+
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',staff,'role','authenticated','aal','aal2')::text,true);
+  update bookings set status='confirmed' where id=b.id;
+  insert into financial_operation_controls values(true,true,now()-interval '1 day');
+  insert into flight_types(id,name) values(payg,'PAYG');
+  insert into aircraft_rates(aircraft_id,flight_type_id,charge_type,solo_rate,dual_rate) values(archer,payg,'tach',345,500);
+  insert into aircraft_levies(aircraft_id,name,reason,amount,basis,starts_on,ends_on,flight_type_ids)
+    values(archer,'Fuel levy','Fixture fuel levy',15,'hour',current_date-5,current_date+5,array[payg]);
+  insert into flight_logs(booking_id,student_id,aircraft_id,start_time,end_time,flight_duration,dual_time,solo_time,flight_type_id,flight_billing_choice,
+    aircraft_levy_amount,external_instructor_name)
+    values(b.id,student,archer,b.start_time,b.end_time,1,1,0,payg,'payg_no_credit',15,'Forged name') returning * into l;
+  assert l.external_instructor_name='Alex Smith' and l.training_record_status='dismissed' and l.calculated_cost=360 and l.dual_time=1;
+  begin
+    update flight_logs set external_instructor_name='Someone Else' where id=l.id;
+    raise exception 'Saved instructor name was changed';
+  exception when others then assert sqlerrm like 'An external flight log keeps%',sqlerrm; end;
+
+  insert into bookings(student_id,aircraft_id,start_time,end_time,status,booking_kind,external_instructor_name)
+    values(student,archer,now()-interval '25 hours',now()-interval '24 hours','confirmed','flight','Alex Smith') returning id into shared_check;
+  insert into flight_logs(booking_id,created_by,student_id,aircraft_id,start_time,end_time,flight_duration,dual_time,solo_time,flight_type_id,aircraft_levy_amount,shared_charge_request)
+    values(shared_check,staff,student,archer,now()-interval '25 hours',now()-interval '24 hours',1,1,0,payg,15,
+      jsonb_build_object('payerId',payer,'amountCents',18000,'totalCents',36000)) returning * into l;
+  assert l.has_shared_charge and l.total_cost=360 and l.training_record_status='dismissed';
+
+  insert into bookings(student_id,aircraft_id,start_time,end_time,status,booking_kind,external_instructor_name,
+    recurrence_series_id,recurrence_occurrence_index,recurrence_occurrence_count)
+    values(student,archer,now()+interval '7 days',now()+interval '169 hours','confirmed','flight','Alex Smith',series_id,1,2)
+    returning * into series_anchor;
+  insert into bookings(student_id,aircraft_id,start_time,end_time,status,booking_kind,external_instructor_name,
+    recurrence_series_id,recurrence_occurrence_index,recurrence_occurrence_count)
+    values(student,archer,now()+interval '14 days',now()+interval '337 hours','confirmed','flight','Alex Smith',series_id,2,2);
+  perform public.update_recurring_booking_series_with_medicals(series_anchor.id,series_anchor.start_time,series_anchor.end_time,
+    student,null,archer,'',null,'flight',payg,false,null,null,null,null,null,'standard','Bendigo',null,
+    p_external_instructor_name=>'Jamie Jones');
+  assert (select count(*)=2 from bookings where recurrence_series_id=series_id and external_instructor_name='Jamie Jones');
+end $$;
 rollback;

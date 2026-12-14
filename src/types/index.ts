@@ -132,6 +132,7 @@ export interface Booking {
   pilotId?: string;
   studentId?: string;
   instructorId?: string;
+  externalInstructorName?: string;
   aircraftId?: string;
   startTime: Date;
   endTime: Date;

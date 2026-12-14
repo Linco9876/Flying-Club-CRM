@@ -1566,6 +1566,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     isStaffCalendarUser || isOwnBooking(booking);
 
   const getInstructorName = (booking: Booking) => {
+    if (booking.externalInstructorName) return booking.externalInstructorName;
     if (booking.instructorName) return booking.instructorName;
     if (!booking.instructorId) return '';
     return displayUsers.find((u) => u.id === booking.instructorId)?.name || 'Unknown Instructor';
@@ -1589,7 +1590,8 @@ export const Calendar: React.FC<CalendarProps> = ({
     Boolean(booking.flight_logged || booking.flightLog || booking.ground_session_logged || booking.groundSessionLog);
   const canViewLoggedBooking = (booking: Booking) =>
     !isKioskMode && canUseBookingActions(booking) && isBookingFlightLogged(booking);
-  const canDragOrResizeBooking = (booking: Booking) => !isBookingFlightLogged(booking);
+  const canDragOrResizeBooking = (booking: Booking) =>
+    !isBookingFlightLogged(booking) && (isStaffCalendarUser || !booking.externalInstructorName);
 
   const pilotOptions = displayUsers
     .filter((candidate) =>
@@ -6482,7 +6484,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           })()}
           position={actionMenuPosition}
           canDelete={canUseBookingActions(actionMenuBooking)}
-          canEdit={canUseBookingActions(actionMenuBooking)}
+          canEdit={canUseBookingActions(actionMenuBooking) && (isStaffCalendarUser || !actionMenuBooking.externalInstructorName)}
           onViewBooking={canViewLoggedBooking(actionMenuBooking)
             ? () => setViewedBooking(actionMenuBooking)
             : undefined}
@@ -6592,7 +6594,7 @@ export const Calendar: React.FC<CalendarProps> = ({
             }
           }}
           onRestore={
-            onRestoreBooking && (actionMenuBooking.status === 'cancelled' || actionMenuBooking.deletedAt)
+            onRestoreBooking && (isStaffCalendarUser || !actionMenuBooking.externalInstructorName) && (actionMenuBooking.status === 'cancelled' || actionMenuBooking.deletedAt)
               ? () => {
                   const bookingToRestore = actionMenuBooking;
                   void Promise.resolve(onRestoreBooking(bookingToRestore.id))

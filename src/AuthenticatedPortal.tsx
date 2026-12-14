@@ -87,6 +87,7 @@ const buildCopiedBookingFormData = (booking: Booking) => ({
   privateAircraftType: booking.privateAircraftType || '',
   privateAircraftRegistration: booking.privateAircraftRegistration || '',
   instructorId: booking.instructorId || '',
+  externalInstructorName: booking.externalInstructorName,
   paymentType: booking.paymentType || '',
   flightTypeId: booking.flightTypeId || '',
   notes: booking.notes || '',
@@ -434,6 +435,7 @@ export const KioskAuthenticatedRoute: React.FC<{
         const bookingUpdates = {
           studentId: bookingData.studentId,
           instructorId: bookingData.instructorId || '',
+          externalInstructorName: bookingData.externalInstructorName ?? '',
           aircraftId: bookingKind === 'ground' ? '' : bookingData.aircraftId,
           privateAircraftType: bookingData.privateAircraftType,
           privateAircraftRegistration: bookingData.privateAircraftRegistration,
@@ -480,6 +482,7 @@ export const KioskAuthenticatedRoute: React.FC<{
           await addBooking({
             studentId: bookingData.studentId,
             instructorId: bookingData.instructorId || undefined,
+            externalInstructorName: bookingData.externalInstructorName || undefined,
             aircraftId: bookingKind === 'ground' ? undefined : bookingData.aircraftId,
             privateAircraftType: bookingData.privateAircraftType,
             privateAircraftRegistration: bookingData.privateAircraftRegistration,
@@ -735,6 +738,7 @@ const AuthenticatedApp: React.FC<{
         const bookingUpdates = {
           studentId: bookingData.studentId,
           instructorId: bookingData.instructorId || '',
+          externalInstructorName: bookingData.externalInstructorName ?? '',
           aircraftId: bookingKind === 'ground' ? '' : bookingData.aircraftId,
           privateAircraftType: bookingData.privateAircraftType,
           privateAircraftRegistration: bookingData.privateAircraftRegistration,
@@ -781,6 +785,7 @@ const AuthenticatedApp: React.FC<{
           await addBooking({
             studentId: bookingData.studentId,
             instructorId: bookingData.instructorId || undefined,
+            externalInstructorName: bookingData.externalInstructorName || undefined,
             aircraftId: bookingKind === 'ground' ? undefined : bookingData.aircraftId,
             privateAircraftType: bookingData.privateAircraftType,
             privateAircraftRegistration: bookingData.privateAircraftRegistration,

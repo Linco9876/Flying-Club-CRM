@@ -34,3 +34,18 @@ test('incomplete dates cannot crash zoned price previews', () => {
     assert.equal(calculateFlightCost({ rate: tachRate, durationHours: 1, isDual: false, startTime: value, timeZone: 'Australia/Sydney' }), 200);
   }
 });
+
+test('an external flight check bills aircraft hire and the fuel levy for all dual hours', () => {
+  const rate = { ...tachRate, levies: [{
+    id: 'fuel', name: 'Fuel levy', reason: '', amount: 15, basis: 'hour' as const,
+    starts_on: '2026-01-01', ends_on: '2026-12-31', enabled: true, flight_type_ids: ['payg'],
+  }] };
+  const flight = { rate, durationHours: 1.2, isDual: true, dualHours: 1.2, soloHours: 0, startTime: '2026-12-14' };
+  assert.equal(calculateFlightCost({ ...flight, externalInstructorName: 'Alex Smith' }), 258);
+  assert.equal(calculateFlightCost(flight), 378);
+  assert.equal(calculateFlightCost({
+    ...flight,
+    rate: { ...tachRate, chargeType: 'flat' },
+    externalInstructorName: 'Alex Smith',
+  }), 200);
+});

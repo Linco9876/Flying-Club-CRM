@@ -22,3 +22,8 @@ test('guest logs retain the guest name and ordinary logs can use the directory',
   assert.equal(getBookingParticipantNames({ studentId: 'pilot-id', isGuestBooking: true, guestName: 'Guest Name' }, users).pilotName, 'Guest Name');
   assert.equal(getBookingParticipantNames({ studentId: 'pilot-id' }, users).pilotName, 'Directory Pilot');
 });
+
+test('the booking displays the external instructor by name without a directory entry', () => {
+  const booking = { studentId: 'student', hirerName: 'Test Pilot', externalInstructorName: 'Alex Smith' };
+  assert.deepEqual(getBookingParticipantNames(booking), { pilotName: 'Test Pilot', instructorName: 'Alex Smith' });
+});

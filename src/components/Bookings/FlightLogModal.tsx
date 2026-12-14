@@ -45,6 +45,7 @@ interface Booking {
   id: string;
   studentId: string;
   instructorId?: string;
+  externalInstructorName?: string;
   aircraftId: string;
   privateAircraftType?: string;
   privateAircraftRegistration?: string;
@@ -146,7 +147,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   const startTime = new Date(startTimeValue);
   const startTimeIso = Number.isFinite(startTimeValue) ? startTime.toISOString() : '';
   const endTime = booking.endTime instanceof Date ? booking.endTime : new Date(booking.endTime);
-  const isDualFlight = !!booking.instructorId;
+  const isDualFlight = Boolean(booking.instructorId || booking.externalInstructorName);
   const voucherPaymentType = 'Gift Voucher';
   const isVoucherBooking = !!booking.trialFlightVoucherId || isVoucherPaymentMethod(booking.paymentType);
   const defaultFlightTypeId = isVoucherBooking ? '' : (booking.flightTypeId || '');
@@ -259,7 +260,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   const isPaymentForced = isVoucherBooking || isPrepaidSelectedFlightType || (!isFree && !!selectedFlightType?.forcedPaymentMethodId);
   const isAdmin = currentUser?.role === 'admin' || currentUser?.roles?.includes('admin');
   // Each segment needs at least one tenth of an hour at the form's precision.
-  const canSplitFlightTime = !savedSharedCharge && isDualFlight && !isPrivateFlight && roundFlightDecimal(Number(formData.flight_duration)) >= 0.2;
+  const canSplitFlightTime = !savedSharedCharge && Boolean(booking.instructorId) && !isPrivateFlight && roundFlightDecimal(Number(formData.flight_duration)) >= 0.2;
   const flightTimeAllocationLabel = getFlightTimeAllocationLabel({
     dualTime: formData.dual_time,
     soloTime: formData.solo_time,
@@ -270,13 +271,14 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     rate: selectedRate ? {...selectedRate, levies: quotedLevies} : null,
     durationHours: formData.flight_duration === '' ? 0 : formData.flight_duration,
     isDual: isDualFlight,
+    externalInstructorName: booking.externalInstructorName,
     dualHours: formData.dual_time,
     soloHours: formData.solo_time,
     passengerCount: formData.passengers,
     startTime: formData.start_time,
-    timeZone: sharedCharge || isPrivateFlight ? 'Australia/Sydney' : undefined,
+    timeZone: sharedCharge || isPrivateFlight || booking.externalInstructorName ? 'Australia/Sydney' : undefined,
   });
-  const showAdminChargeOverride = !sharedCharge && !financialProviders.flightInvoicingEnabled && !isPrivateFlight && financialCaptureEnabled && mode === 'create' && isAdmin && !!formData.flight_type_id && formData.flight_duration !== '' && !isVoucherBooking;
+  const showAdminChargeOverride = !booking.externalInstructorName && !sharedCharge && !financialProviders.flightInvoicingEnabled && !isPrivateFlight && financialCaptureEnabled && mode === 'create' && isAdmin && !!formData.flight_type_id && formData.flight_duration !== '' && !isVoucherBooking;
   const finalCharge = showAdminChargeOverride && adminChargeOverride !== ''
     ? Number(adminChargeOverride)
     : estimatedCost;
@@ -946,6 +948,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
         private_aircraft_registration: isPrivateFlight ? normaliseAircraftRegistration(formData.private_aircraft_registration) : undefined,
         student_id: booking.studentId,
         instructor_id: booking.instructorId,
+        external_instructor_name: booking.externalInstructorName,
         start_time: formData.start_time,
         end_time: formData.end_time,
         start_tach: isPrivateFlight ? 0 : formData.start_tach,
@@ -956,7 +959,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
         takeoffs: isTakeoffsLandingsEnabled ? formData.takeoffs : undefined,
         comments: isFieldEnabled('comments') ? formData.comments || undefined : undefined,
         ...(mode === 'create' && {
-          training_record_status: bookingPurposeNeedsTrainingRecord(booking.bookingPurpose, Boolean(booking.isGuestBooking))
+          training_record_status: !booking.externalInstructorName && bookingPurposeNeedsTrainingRecord(booking.bookingPurpose, Boolean(booking.isGuestBooking))
             ? 'pending' as const
             : 'dismissed' as const,
         }),
@@ -1472,7 +1475,9 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                     {quotedLevyAmount > 0 && <span className="mt-1 block text-xs">Includes temporary aircraft levies: ${quotedLevyAmount.toFixed(2)}. These are added to the base aircraft rate.</span>}
                     {selectedRate && (
                       <span className="ml-2 text-xs text-blue-700">
-                        {isPrivateFlight && selectedRate.chargeType === 'tach'
+                        {booking.externalInstructorName
+                          ? 'Aircraft hire rate'
+                          : isPrivateFlight && selectedRate.chargeType === 'tach'
                           ? 'Flying instruction rate'
                           : selectedRate.chargeType === 'tach'
                           ? flightTimeAllocationLabel === 'Mixed dual / solo'

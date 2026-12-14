@@ -1,6 +1,7 @@
 export interface LogbookRoleHoursInput {
   student_id?: string | null;
   instructor_id?: string | null;
+  external_instructor_name?: string | null;
   flight_duration?: number | null;
   dual_time?: number | null;
   solo_time?: number | null;
@@ -44,7 +45,7 @@ export const calculateLogbookRoleHours = (
   }
 
   if (entry.student_id === logbookOwnerId) {
-    if (entry.instructor_id) {
+    if (entry.instructor_id || entry.external_instructor_name) {
       return {
         dualHours: hasRecordedAllocation ? recordedDual : flightHours,
         picHours: hasRecordedAllocation ? recordedSolo : 0,
