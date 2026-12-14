@@ -37,7 +37,7 @@ test('incomplete dates cannot crash zoned price previews', () => {
 
 test('an external flight check bills aircraft hire and the fuel levy for all dual hours', () => {
   const rate = { ...tachRate, levies: [{
-    id: 'fuel', name: 'Fuel levy', reason: '', amount: 15, basis: 'hour' as const,
+    id: 'fuel', aircraft_id: 'aircraft', name: 'Fuel levy', reason: '', amount: 15, basis: 'hour' as const,
     starts_on: '2026-01-01', ends_on: '2026-12-31', enabled: true, flight_type_ids: ['payg'],
   }] };
   const flight = { rate, durationHours: 1.2, isDual: true, dualHours: 1.2, soloHours: 0, startTime: '2026-12-14' };
