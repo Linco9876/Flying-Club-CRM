@@ -2,6 +2,7 @@ import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import {
   buildBookingScheduleChangeRows,
   buildGuestBookingEmail,
+  buildInstructorScheduleEmail,
   buildGuestReviewRequestEmail,
   guestBookingEmailRetryDelaySeconds,
   shouldSuppressGuestReminder,
@@ -232,4 +233,25 @@ Deno.test("database outbox is idempotent, scheduled and auditable", async () => 
   assertStringIncludes(reviewPreferences, "Essential booking confirmations and reminders are not affected");
   assertStringIncludes(deploymentWorkflow, "Pre-deploy guest email workers for a race-free migration");
   assertStringIncludes(worker, "schema cache");
+});
+
+
+Deno.test("instructor schedule uses Bendigo time and escapes the names from bookings", () => {
+  const email = buildInstructorScheduleEmail({
+    recipientName: "Avery <Instructor>",
+    businessName: "Bendigo Flying Club",
+    scheduleDate: "2026-12-16",
+    calendarUrl: "https://portal.bendigoflyingclub.com.au/calendar?date=2026-12-16",
+    bookings: [
+      { startTime: "2026-12-15T22:00:00Z", endTime: "2026-12-15T23:30:00Z", aircraftLabel: "VH-BIU", pilotName: "Pilot & Student", location: "Bendigo", status: null },
+      { startTime: "2026-12-16T02:00:00Z", endTime: "2026-12-16T03:00:00Z", aircraftLabel: "Ground session", pilotName: null, location: null, status: "Pending approval" },
+    ],
+  });
+  assertStringIncludes(email.subject, "16 December 2026");
+  assertStringIncludes(email.text, "9:00");
+  assertStringIncludes(email.text, "10:30");
+  assertStringIncludes(email.text, "Pending approval");
+  assertStringIncludes(email.html, "Pilot &amp; Student");
+  assertStringIncludes(email.html, "Avery &lt;Instructor&gt;");
+  assertStringIncludes(email.html, "calendar?date=2026-12-16");
 });

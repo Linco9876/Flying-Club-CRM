@@ -4,6 +4,7 @@ import { brandPortalEmailHtml } from "../_shared/emailBranding.ts";
 import { corsHeadersForRequest, isAllowedBrowserOrigin } from "../_shared/edgeSecurity.ts";
 import {
   buildGuestBookingEmail,
+  buildInstructorScheduleEmail,
   buildGuestReviewRequestEmail,
   guestBookingEmailRetryDelaySeconds,
   shouldSuppressGuestReminder,
@@ -135,6 +136,7 @@ const sendBrevoEmail = async ({
   replyToEmail,
   businessName,
   headers,
+  acceptIdempotentReplay = false,
 }: {
   to: string;
   toName: string;
@@ -144,6 +146,7 @@ const sendBrevoEmail = async ({
   replyToEmail?: string;
   businessName?: string;
   headers?: Record<string, string>;
+  acceptIdempotentReplay?: boolean;
 }) => {
   const apiKey = clean(Deno.env.get("BREVO_API_KEY"), 4000);
   if (!apiKey) throw new Error("BREVO_API_KEY is not configured");
@@ -172,37 +175,57 @@ const sendBrevoEmail = async ({
   });
 
   const responseText = await response.text();
+  let responseBody: { code?: string; message?: string; messageId?: string } | null = null;
+  try {
+    responseBody = JSON.parse(responseText);
+  } catch {
+    // The HTTP status is still useful when the provider did not return JSON.
+  }
   if (!response.ok) {
+    if (acceptIdempotentReplay && headers?.idempotencyKey &&
+      responseBody?.code === "duplicate_parameter" && /idempotency/i.test(responseBody.message ?? "")) return null;
     throw new Error(responseText || `Brevo rejected the email with ${response.status}`);
   }
-  try {
-    return clean(JSON.parse(responseText)?.messageId, 500) || null;
-  } catch {
-    return null;
-  }
+  return clean(responseBody?.messageId, 500) || null;
 };
 
-async function processParticipantEmails(admin: any, businessName: string, replyToEmail: string) {
+async function processParticipantEmails(admin: any, businessName: string, replyToEmail: string, siteUrl: string) {
   const { data: deliveries, error } = await admin.rpc("claim_participant_booking_emails");
   if (error) throw error;
-  for (const { delivery_id: id, attempt } of deliveries || []) {
+  const { data: schedules, error: scheduleError } = await admin.rpc("claim_instructor_schedule_emails");
+  // This worker is deployed before the database migration.
+  if (scheduleError && scheduleError.code !== "PGRST202") throw scheduleError;
+  const queue = [
+    ...(schedules || []).map((entry: { delivery_id: string; attempt: number }) => ({ ...entry, schedule: true })),
+    ...(deliveries || []),
+  ];
+  for (const { delivery_id: id, attempt, schedule } of queue) {
     const result: Record<string, unknown> = {};
     try {
-      const { data: row, error: lookupError } = await admin.rpc("participant_booking_email_details", {
-        p_id: id, p_attempt: attempt,
-      }).maybeSingle();
+      const { data: row, error: lookupError } = await admin.rpc(
+        schedule ? "instructor_schedule_email_details" : "participant_booking_email_details",
+        {
+          p_id: id, p_attempt: attempt,
+        },
+      ).maybeSingle();
       if (lookupError) throw lookupError;
       if (!row || !validEmail(row.email)) {
         result.status = "suppressed";
       } else {
-        const message = buildGuestBookingEmail({
-          kind: row.kind, startTime: row.start_time, endTime: row.end_time,
-          aircraftLabel: row.aircraft_label, instructorName: row.instructor_name,
-          location: row.location, businessName,
-        });
+        const message = schedule
+          ? buildInstructorScheduleEmail({
+            recipientName: row.recipient_name, scheduleDate: row.schedule_date, bookings: row.bookings,
+            businessName, calendarUrl: `${siteUrl}/calendar?date=${encodeURIComponent(row.schedule_date)}`,
+          })
+          : buildGuestBookingEmail({
+            kind: row.kind, startTime: row.start_time, endTime: row.end_time,
+            aircraftLabel: row.aircraft_label, instructorName: row.instructor_name,
+            location: row.location, businessName,
+          });
         result.provider_message_id = await sendBrevoEmail({
           to: validEmail(row.email), toName: row.recipient_name, ...message, replyToEmail, businessName,
           headers: { idempotencyKey: id },
+          acceptIdempotentReplay: schedule,
         });
         result.sent_at = new Date().toISOString();
         result.status = "sent";
@@ -216,7 +239,7 @@ async function processParticipantEmails(admin: any, businessName: string, replyT
       .eq("id", id).eq("attempts", attempt).eq("status", "processing");
     if (saveError) throw saveError;
   }
-  return deliveries?.length || 0;
+  return queue.length;
 }
 
 Deno.serve(async (req: Request) => {
@@ -529,7 +552,7 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  const participantClaimed = await processParticipantEmails(admin, businessName, replyToEmail);
+  const participantClaimed = await processParticipantEmails(admin, businessName, replyToEmail, siteUrl);
   return json(req, {
     ok: true,
     participantClaimed,

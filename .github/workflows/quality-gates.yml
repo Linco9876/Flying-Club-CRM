@@ -104,6 +104,10 @@ jobs:
         run: |
           createdb xc_test_hours
           psql -d xc_test_hours -v ON_ERROR_STOP=1 -f tests/database/xc-test-hours.sql
+      - name: Consolidate opt-in instructor schedule emails
+        run: |
+          createdb instructor_schedule_emails
+          psql -d instructor_schedule_emails -v ON_ERROR_STOP=1 -f tests/database/instructor-schedule-emails.sql
       - name: Exercise medical self-service and age boundaries
         run: |
           createdb medical_self_service
