@@ -106,8 +106,9 @@ export function MedicalRecordsPanel({
     dateOfBirth,
   );
   const missingEvidence = requirements.documentRequired && !proof && !draft?.document_id;
+  const documentRequired = requirements.documentRequired && !isAdmin;
   const saveIncomplete = isAdmin && Boolean(draft?.type_id) && draft?.status === "active" &&
-    !draft.id && !draft.replaces_id && (requirements.missingDateOfBirth || missingEvidence);
+    !draft.id && !draft.replaces_id && requirements.missingDateOfBirth;
   const set = (field: string, value: unknown) =>
     setDraft((previous) =>
       previous ? { ...previous, [field]: value } : previous,
@@ -157,7 +158,7 @@ export function MedicalRecordsPanel({
         toast.error("Enter the medical expiry date.");
         return;
       }
-      if (missingEvidence && !saveIncomplete) {
+      if (documentRequired && missingEvidence) {
         toast.error("Upload or select a supporting medical document.");
         return;
       }
@@ -341,7 +342,9 @@ export function MedicalRecordsPanel({
                             ? "Awaiting staff review"
                             : record.review_state === "changes_requested"
                               ? "Correction requested"
-                              : "Self-declared - not staff verified"
+                              : record.admin_confirmed_without_document
+                                ? "Entered by an administrator"
+                                : "Self-declared - not staff verified"
                         : record.status}{" "}
                       · {record.status === "incomplete" ? "Complete the record before using it for bookings" : currency.label}
                     </p>
@@ -619,9 +622,11 @@ export function MedicalRecordsPanel({
                 ? `Valid until age ${type?.validUntilAge || draft.valid_until_age}. This date is calculated from your date of birth. Correct your profile date of birth if it is wrong. No supporting document is required before that birthday.`
                 : requirements.missingDateOfBirth
                   ? "Add the member’s date of birth to determine which expiry and evidence rules apply."
-                  : type?.validityMode === "until_age" || draft.validity_mode === "until_age"
-                  ? `From age ${type?.validUntilAge || draft.valid_until_age}, add a supporting document and its expiry date to keep using this medical type.`
-                  : "Enter the expiry date shown on the medical and attach a supporting document."}
+                  : isAdmin
+                    ? "Enter the expiry date shown on the medical. You can attach a document for the member’s file."
+                    : type?.validityMode === "until_age" || draft.validity_mode === "until_age"
+                      ? `From age ${type?.validUntilAge || draft.valid_until_age}, add a supporting document and its expiry date to keep using this medical type.`
+                      : "Enter the expiry date shown on the medical and attach a supporting document."}
             </p>
             <label className="block text-sm">
               Existing evidence
@@ -640,7 +645,7 @@ export function MedicalRecordsPanel({
             </label>
             <label className="block text-sm">
               Supporting document{" "}
-              {requirements.documentRequired ? "(required for a complete record)" : "(optional)"}
+              {documentRequired ? "(required for a complete record)" : "(optional)"}
               <input
                 type="file"
                 className={inputClass}
@@ -682,14 +687,14 @@ export function MedicalRecordsPanel({
             <div role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
               <p className="font-semibold">Save as incomplete</p>
               <p>
-                {requirements.missingDateOfBirth
-                  ? "The member’s date of birth is missing."
-                  : "Supporting medical evidence is missing."}
-                {requirements.missingDateOfBirth && missingEvidence
-                  ? " A document may be required once their age is known." : ""}
-                {" "}This record can be completed later and cannot satisfy booking medical requirements while incomplete.
+                The member’s date of birth is missing. Add it to the profile and complete this medical before it can satisfy booking requirements.
               </p>
             </div>
+          )}
+          {isAdmin && draft.status === "active" && missingEvidence && !saveIncomplete && (
+            <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+              Confirm the medical type and expiry before saving without a supporting document.
+            </p>
           )}
           <p className="text-xs">
             Currency and staff verification are shown separately. Evidence goes

@@ -35,6 +35,7 @@ export interface MedicalRecord {
     | "suspended";
   restrictions: string | null;
   document_id: string | null;
+  admin_confirmed_without_document?: boolean;
   review_state?: "not_required" | "pending" | "approved" | "changes_requested";
   review_note?: string | null;
   supersedes_id?: string | null;
@@ -103,7 +104,7 @@ export const medicalRecordCurrency = (
     const birthday = birthdayAtAge(dateOfBirth, record.valid_until_age);
     const day = new Date(at.getFullYear(), at.getMonth(), at.getDate());
     if (day >= birthday) {
-      if (!record.document_id)
+      if (!record.document_id && !record.admin_confirmed_without_document)
         return {
           state: "missing_document",
           label: "Supporting document required",

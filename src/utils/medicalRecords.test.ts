@@ -202,6 +202,19 @@ test("age-limited medical remains valid after the birthday with evidence and an 
     "missing_expiry",
   );
 });
+test("an admin-confirmed age-limited medical without a file still expires", () => {
+  const olderDob = new Date(1951, 8, 10);
+  const confirmed = {
+    ...declaration,
+    status: "active" as const,
+    document_id: null,
+    admin_confirmed_without_document: true,
+    expires_on: "2027-09-10",
+  };
+  assert.equal(medicalRecordCurrency(confirmed, olderDob, at).state, "current");
+  assert.equal(medicalRecordCurrency(confirmed, olderDob, new Date(2027, 8, 11)).state, "expired");
+  assert.equal(medicalRecordCurrency(confirmed, null, at).state, "missing_date_of_birth");
+});
 test("entry requirements change on the configured birthday, including leap-day birthdays", () => {
   const definition = { validityMode: "until_age" as const, validUntilAge: 75 };
   assert.deepEqual(medicalEntryRequirements(definition, dob, at), {
