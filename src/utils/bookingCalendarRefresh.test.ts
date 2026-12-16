@@ -11,6 +11,10 @@ const useFlightLogsSource = readFileSync(
   new URL('../hooks/useFlightLogs.ts', import.meta.url),
   'utf8',
 );
+const flightLogModalSource = readFileSync(
+  new URL('../components/Bookings/FlightLogModal.tsx', import.meta.url),
+  'utf8',
+);
 const migration = readFileSync(
   new URL('../../supabase/migrations/20260817045950_refresh_calendar_and_rostered_supervision.sql', import.meta.url),
   'utf8',
@@ -29,6 +33,14 @@ test('all flight-log mutations request a booking calendar refresh', () => {
   assert.match(useFlightLogsSource, /reason:\s*'flight-log-created'/);
   assert.match(useFlightLogsSource, /reason:\s*'flight-log-updated'/);
   assert.match(useFlightLogsSource, /reason:\s*'flight-log-deleted'/);
+});
+
+test('a flight-log save requests a scoped reload without waiting for the calendar', () => {
+  assert.match(useBookingsSource, /scheduleBookingsRefresh\(detail\?\.reason\.startsWith\('flight-log-'\) \? detail\.bookingId/);
+  assert.match(useBookingsSource, /fetchBookings\(\{ silent: true, bookingIds: \[\.\.\.changedBookingIds\] \}\)/);
+  assert.match(useBookingsSource, /query\.eq\('id', bookingIds\[0\]\)/);
+  assert.doesNotMatch(flightLogModalSource, /await onSaved/);
+  assert.match(flightLogModalSource, /await checkTachOverlap\(/);
 });
 
 test('database keeps the booking marker and realtime row in sync with linked flight logs', () => {

@@ -446,12 +446,6 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
   ) => {
     if (!bookingId) return;
 
-    const { data: aircraft } = await supabase
-      .from('aircraft')
-      .select('registration, type, make, model')
-      .eq('id', logData.aircraft_id)
-      .maybeSingle();
-
     const { data: linkedRecords, error: linkedRecordsError } = await supabase
       .from('training_records')
       .select('id')
@@ -459,6 +453,12 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
 
     if (linkedRecordsError) throw linkedRecordsError;
     if (!linkedRecords || linkedRecords.length === 0) return;
+
+    const { data: aircraft } = await supabase
+      .from('aircraft')
+      .select('registration, type, make, model')
+      .eq('id', logData.aircraft_id)
+      .maybeSingle();
 
     const aircraftType = logData.private_aircraft_type || aircraft?.type
       || [aircraft?.make, aircraft?.model].filter(Boolean).join(' ')
@@ -493,26 +493,6 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
     }
   };
 
-  const findFlightLogForBooking = async (bookingId: string) => {
-    try {
-      const { data, error: lookupError } = await supabase
-        .from('flight_logs')
-        .select('id, booking_id')
-        .eq('booking_id', bookingId)
-        .limit(1)
-        .maybeSingle();
-
-      if (lookupError) throw lookupError;
-      return { data, error: null };
-    } catch (lookupError) {
-      const message = lookupError instanceof Error
-        ? lookupError.message
-        : 'The CRM could not check whether this booking already has a flight log.';
-      console.error('Error checking booking flight log:', lookupError);
-      return { data: null, error: message };
-    }
-  };
-
   const createFlightLog = async (logData: CreateFlightLogData) => {
     try {
       const sharedCharge = logData.shared_charge_request;
@@ -536,14 +516,6 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
       if (allocationError) throw new Error(allocationError);
       const prepaidPaymentAcknowledged = normalisedLogData.flight_billing_choice === 'pending_topup' && Boolean(normalisedLogData.declared_topup);
       delete (normalisedLogData as any).prepaid_payment_acknowledged;
-
-      if (normalisedLogData.booking_id) {
-        const existingLog = await findFlightLogForBooking(normalisedLogData.booking_id);
-        if (existingLog.error) throw new Error(existingLog.error);
-        if (existingLog.data) {
-          return { data: null, error: FLIGHT_LOG_ALREADY_EXISTS_MESSAGE };
-        }
-      }
 
       const requestedCostOverride = financialCaptureEnabled && !sharedCharge
         && typeof normalisedLogData.calculated_cost === 'number'
@@ -610,7 +582,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
       const splitRequested = Boolean(normalisedLogData.charge_split || sharedCharge);
       const voucherPayment = !splitRequested && financialCaptureEnabled && isVoucherPaymentMethod(normalisedLogData.payment_type);
       const prepaidPayment = !splitRequested && financialCaptureEnabled && !['payg_credit','payg_no_credit'].includes(normalisedLogData.flight_billing_choice || '') && isPrepaidPaymentMethod(normalisedLogData.payment_type);
-      if (financialCaptureEnabled && !sharedCharge && !paymentMethodId && normalisedLogData.payment_type) {
+      if (financialCaptureEnabled && !sharedCharge && !voucherPayment && !paymentMethodId && normalisedLogData.payment_type) {
         const query = supabase
           .from('payment_methods')
           .select('id, system_key, active')
@@ -680,6 +652,14 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
       if (insertError && !isDuplicateBookingFlightLogError(insertError)) throw new Error(insertError.message);
       if (insertError) throw insertError;
 
+      if (normalisedLogData.booking_id) {
+        // The flight-log trigger has already updated the booking's logged flag.
+        requestBookingCalendarRefresh({
+          bookingId: normalisedLogData.booking_id,
+          reason: 'flight-log-created',
+        });
+      }
+
       if (!financialProviders.flightInvoicingEnabled && financialCaptureEnabled && !voucherPayment && (initialPaymentStatus === 'paid' || prepaidPayment) && billableAmount > 0 && normalisedLogData.student_id) {
         const { error: txError } = await supabase
           .from('account_transactions')
@@ -721,30 +701,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
       }
 
       if (normalisedLogData.booking_id) {
-        const { error: updateError } = await supabase
-          .from('bookings')
-          .update({ flight_logged: true })
-          .eq('id', normalisedLogData.booking_id);
-
-        if (updateError) console.error('Error updating booking:', updateError);
-
-        const { error: approvalError } = await supabase
-          .from('bookings')
-          .update({
-            status: 'confirmed',
-            approved_by: user.id,
-            approved_at: new Date().toISOString(),
-          })
-          .eq('id', normalisedLogData.booking_id)
-          .eq('status', 'pending_approval');
-
-        if (approvalError) console.error('Error approving logged booking:', approvalError);
-
         await syncBookingTrainingRecordsToFlightLog(normalisedLogData.booking_id, data.id, normalisedLogData);
-        requestBookingCalendarRefresh({
-          bookingId: normalisedLogData.booking_id,
-          reason: 'flight-log-created',
-        });
       }
 
       const { error: aircraftUpdateError } = isPrivateAircraft(normalisedLogData.aircraft_id) ? { error: null } : await supabase
@@ -836,7 +793,12 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
 
       const { error: updateError } = await supabase
         .from('flight_logs')
-        .update(normalisedUpdates)
+        .update({
+          ...normalisedUpdates,
+          ...(normalisedUpdates.start_tach !== undefined && { tach_start: normalisedUpdates.start_tach }),
+          ...(normalisedUpdates.end_tach !== undefined && { tach_end: normalisedUpdates.end_tach }),
+          ...(normalisedUpdates.flight_duration !== undefined && { duration: normalisedUpdates.flight_duration }),
+        })
         .eq('id', id);
 
       if (updateError) throw updateError;
@@ -998,7 +960,6 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
     updateFlightLog,
     deleteFlightLog,
     getFlightLogDeleteImpact: buildDeleteImpact,
-    findFlightLogForBooking,
     checkTachOverlap,
     refetch: fetchFlightLogs,
   };

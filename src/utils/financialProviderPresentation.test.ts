@@ -87,7 +87,10 @@ test('booking and logging forms hide payment controls when financial capture is 
 
   assert.match(bookingForm, /financialCaptureEnabled && isFieldVisible\('paymentType'/);
   assert.match(flightLogModal, /const priceFlight = financialCaptureEnabled \|\| Boolean\(sharedCharge\)/);
-  assert.match(flightLogModal, /priceFlight && !savedSharedCharge && \(\s*<div className=\{`\$\{isVoucherBooking/);
+  assert.match(flightLogModal, /const loadPricing = priceFlight && !isVoucherBooking && !savedSharedCharge/);
+  assert.match(flightLogModal, /useBillingSettings\(\{ enabled: loadPricing \}\)/);
+  assert.match(flightLogModal, /useAircraftRates\(booking.aircraftId, loadPricing\)/);
+  assert.match(flightLogModal, /loadPricing && \(\s*<div className="grid/);
   assert.match(groundLogModal, /financialCaptureEnabled && \(\s*<div className="grid grid-cols-1 gap-4 md:grid-cols-2">\s*<label[\s\S]+Payment Type/);
   assert.match(flightLogModal, /!financialProvidersLoading && !financialProvidersError && !priceFlight/);
   assert.match(groundLogModal, /!financialCaptureEnabled/);

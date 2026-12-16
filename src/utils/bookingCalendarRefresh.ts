@@ -22,9 +22,8 @@ export interface BookingCalendarRefreshDetail {
 }
 
 /**
- * Tells every mounted calendar data source to reload its complete booking row.
- * A complete reload is intentional: Supabase realtime payloads do not include
- * the related student, instructor, aircraft, flight-log, or ground-log joins.
+ * Tells mounted calendar data sources that a booking or related record changed.
+ * Flight-log events identify the row to reload together with its related records.
  */
 export const requestBookingCalendarRefresh = (
   detail: BookingCalendarRefreshDetail,
