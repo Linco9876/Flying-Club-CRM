@@ -10,8 +10,6 @@ import React, { useState, useEffect } from 'react';
 import { AlertTriangle, X, Lock, Copy, ExternalLink, Mail, QrCode, Loader2 } from 'lucide-react';
 import { CreateFlightLogData, FlightPaymentLinkResult, useFlightLogs } from '../../hooks/useFlightLogs';
 import { useFlightLogSettings } from '../../hooks/useFlightLogSettings';
-import { useAircraft } from '../../hooks/useAircraft';
-import { useUsers } from '../../hooks/useUsers';
 import { useBillingSettings } from '../../hooks/useBillingSettings';
 import { useAircraftRates } from '../../hooks/useAircraftRates';
 import { useAuth } from '../../context/AuthContext';
@@ -32,6 +30,7 @@ import { useFinancialProviders } from '../../context/financialProviderState';
 import { shouldCaptureFlightFinancialDetails } from '../../utils/financialProviderPresentation';
 import { isPaymentMethodAvailable, isPaymentTypeAvailable } from '../../utils/paymentMethodAvailability';
 import { FLIGHT_LOG_ALREADY_EXISTS_MESSAGE } from '../../utils/flightLogBookingRules';
+import { requestBookingCalendarRefresh } from '../../utils/bookingCalendarRefresh';
 import {
   defaultFlightTimeAllocation,
   getFlightTimeAllocationLabel,
@@ -39,7 +38,7 @@ import {
   validateFlightTimeAllocation,
 } from '../../utils/flightTimeAllocation';
 import { bookingPurposeNeedsTrainingRecord } from '../../utils/casualContacts';
-import type { BookingPurpose } from '../../types';
+import type { Aircraft, BookingPurpose, User } from '../../types';
 
 interface Booking {
   id: string;
@@ -72,7 +71,8 @@ interface FlightLogModalProps {
   booking: Booking;
   onClose: () => void;
   onSuccess: () => void;
-  onSaved?: () => Promise<void> | void;
+  aircraft?: Aircraft;
+  users: User[];
   onApproveBooking?: (bookingId: string) => Promise<void> | void;
   mode?: 'create' | 'edit';
   flightLogId?: string;
@@ -97,30 +97,24 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   booking,
   onClose,
   onSuccess,
-  onSaved,
+  aircraft,
+  users,
   onApproveBooking,
   mode = 'create',
   flightLogId,
   isKioskMode = false,
 }) => {
   const keyboardDialog = useKeyboardDialog();
-  const { createFlightLog, updateFlightLog, checkTachOverlap } = useFlightLogs(undefined, { loadList: false });
+  const { createFlightLog, updateFlightLog, checkTachOverlap } = useFlightLogs(undefined, { loadList: false, loadFinancialProviders: false });
   const { user: currentUser } = useAuth();
   const [chargeSplit, setChargeSplit] = useState<FlightChargeSplit | null>(null);
   const [sharedCharge, setSharedCharge] = useState<SharedFlightChargeDraft | null>(null);
   const [savedSharedCharge, setSavedSharedCharge] = useState(false);
+  const [editRecordReady, setEditRecordReady] = useState(mode !== 'edit');
   const {
     effectiveSettings: settings,
     error: flightLogSettingsError,
   } = useFlightLogSettings(booking.aircraftId);
-  const { aircraft: aircraftList } = useAircraft({ includePrivateOption: true });
-  const {
-    flightTypes,
-    paymentMethods,
-    loading: billingSettingsLoading,
-    error: billingSettingsError,
-  } = useBillingSettings();
-  const { rates: aircraftRates, error: aircraftRatesError, loading: aircraftRatesLoading } = useAircraftRates(booking.aircraftId);
   const {
     capabilities: financialProviders,
     loading: financialProvidersLoading,
@@ -128,7 +122,17 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   } = useFinancialProviders();
   const financialCaptureEnabled = shouldCaptureFlightFinancialDetails(financialProviders);
   const priceFlight = financialCaptureEnabled || Boolean(sharedCharge);
-  const { users } = useUsers(!isKioskMode || financialCaptureEnabled);
+  const isVoucherBooking = !!booking.trialFlightVoucherId || isVoucherPaymentMethod(booking.paymentType);
+  const loadPricing = priceFlight && !isVoucherBooking && !savedSharedCharge && editRecordReady;
+  const {
+    flightTypes,
+    paymentMethods,
+    loading: billingSettingsLoading,
+    error: billingSettingsError,
+  } = useBillingSettings({ enabled: loadPricing });
+  const { rates: aircraftRates, error: aircraftRatesError, loading: aircraftRatesLoading } = useAircraftRates(booking.aircraftId, loadPricing);
+  const pricingLoading = loadPricing && (billingSettingsLoading || aircraftRatesLoading);
+  const pricingError = loadPricing ? billingSettingsError || aircraftRatesError : null;
   const { pilotName, instructorName } = useBookingParticipantNames(booking, users, isKioskMode);
   // This copy only controls choices in the flight form, never payment API permissions.
   const flightPaymentCapabilities = { ...financialProviders, billingActionsEnabled: financialProviders.billingActionsEnabled === true || financialProviders.flightInvoicingEnabled === true };
@@ -137,7 +141,6 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   const [topupDeclaration, setTopupDeclaration] = useState({ amount: '', method: 'Tyro EFTPOS', reference: '', paidOn: new Date().toLocaleDateString('en-CA') });
 
 
-  const aircraft = aircraftList.find((a) => a.id === booking.aircraftId);
   const isPrivateFlight = isPrivateAircraft(booking.aircraftId);
   const currentTach = isPrivateFlight ? 0 : aircraft?.totalHours || 0;
 
@@ -149,7 +152,6 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   const endTime = booking.endTime instanceof Date ? booking.endTime : new Date(booking.endTime);
   const isDualFlight = Boolean(booking.instructorId || booking.externalInstructorName);
   const voucherPaymentType = 'Gift Voucher';
-  const isVoucherBooking = !!booking.trialFlightVoucherId || isVoucherPaymentMethod(booking.paymentType);
   const defaultFlightTypeId = isVoucherBooking ? '' : (booking.flightTypeId || '');
   const currentRoles = currentUser?.roles?.length ? currentUser.roles : [currentUser?.role];
   const canShareCharge = mode === 'create' && !isKioskMode && !isVoucherBooking && !booking.isGuestBooking
@@ -290,6 +292,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     setTachAutoFilled(false);
     setHobbsAutoFilled(false);
     setLoadedFlightLogId(flightLogId || '');
+    setEditRecordReady(mode !== 'edit');
     setShowOverlapWarning(false);
     setAdminChargeOverride('');
     setAdminChargeTouched(false);
@@ -374,8 +377,6 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       }
       return;
     }
-    if (!flightTypes.length) return;
-
     if (isVoucherBooking) {
       setFormData(prev => (
         prev.flight_type_id === '' && prev.payment_type === voucherPaymentType
@@ -385,7 +386,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       return;
     }
 
-    if (!formData.flight_type_id) return;
+    if (!flightTypes.length || !formData.flight_type_id) return;
     const derived = derivePaymentType(formData.flight_type_id);
     setFormData(prev => ({ ...prev, payment_type: derived }));
   }, [formData.flight_type_id, flightTypes.length, aircraftRates.length, paymentMethods.length, isVoucherBooking, priceFlight, financialProvidersLoading, financialProvidersError, mode]);
@@ -462,6 +463,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
         maintenance_notes: data.maintenance_notes ?? '',
         passengers: data.passengers ?? undefined,
       });
+      setEditRecordReady(true);
     };
 
     loadExistingFlightLog();
@@ -753,20 +755,10 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     if (error) {
       toast.error(error);
       if (error === FLIGHT_LOG_ALREADY_EXISTS_MESSAGE) {
-        try {
-          await onSaved?.();
-        } catch (refreshError) {
-          console.error('Duplicate flight log found, but calendar refresh failed:', refreshError);
-        }
+        requestBookingCalendarRefresh({ bookingId: booking.id, reason: 'flight-log-created' });
         onClose();
       }
       return;
-    }
-
-    try {
-      await onSaved?.();
-    } catch (refreshError) {
-      console.error('Flight log saved, but calendar refresh failed:', refreshError);
     }
 
     const createdData = mode === 'create' && 'data' in result
@@ -786,7 +778,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       return;
     }
 
-    toast.success(sharedCharge ? 'Flight logged. Both payer shares are ready for manual invoicing.' : chargeSplit ? 'Flight logged. Split charges are awaiting admin approval; nothing has been charged.' : mode === 'edit' ? 'Flight log updated successfully' : financialProviders.flightInvoicingEnabled ? 'Flight logged. Xero invoicing is queued; payment remains pending until confirmed.' : 'Flight logged successfully');
+    toast.success(sharedCharge ? 'Flight logged. Both payer shares are ready for manual invoicing.' : chargeSplit ? 'Flight logged. Split charges are awaiting admin approval; nothing has been charged.' : mode === 'edit' ? 'Flight log updated successfully' : financialProviders.flightInvoicingEnabled && !isVoucherBooking ? 'Flight logged. Xero invoicing is queued; payment remains pending until confirmed.' : 'Flight logged successfully');
     onSuccess();
     onClose();
   };
@@ -915,13 +907,13 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (priceFlight && !savedSharedCharge && (aircraftRatesLoading || aircraftRatesError)) { toast.error('Wait for aircraft pricing to load, or reload the form before saving.'); return; }
+    if (isSubmitting || !editRecordReady || financialProvidersLoading || pricingLoading) return;
     try {
       if (financialProvidersError) {
         toast.error(isAdmin ? 'Financial service status could not be confirmed. Try again before saving the flight log.' : 'Try again before saving the flight log.');
         return;
       }
-      if (flightLogSettingsError || billingSettingsError) {
+      if (flightLogSettingsError || pricingError) {
         toast.error('Flight log settings could not be loaded. Try again before saving the flight log.');
         return;
       }
@@ -1063,7 +1055,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 sm:space-y-4 sm:p-4">
-            {(financialProvidersError || flightLogSettingsError || billingSettingsError) && (
+            {(financialProvidersError || flightLogSettingsError || pricingError) && (
               <div className="flex gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                 {financialProvidersError
@@ -1378,8 +1370,9 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             )}
 
             {/* Payment Type + Payment Method */}
-            {priceFlight && !savedSharedCharge && (
-            <div className={`${isVoucherBooking ? 'hidden' : 'grid'} grid-cols-1 md:grid-cols-2 gap-3`}>
+            {pricingLoading && <p role="status" className="text-sm text-slate-600 dark:text-slate-300">Loading aircraft pricing…</p>}
+            {loadPricing && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
                 <label className={labelClass}>
                   Payment Type <span className="text-red-500">*</span>
@@ -1402,7 +1395,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                       : ''
                   }`}
                   required
-                  disabled={isVoucherBooking}
+                  disabled={pricingLoading}
                 >
                   <option value="">Select payment type</option>
                   {availableFlightTypes.map(ft => (
@@ -1589,13 +1582,13 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
               type="button"
               onClick={onClose}
               className="min-h-11 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              disabled={isSubmitting || financialProvidersLoading || billingSettingsLoading}
+              disabled={isSubmitting}
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || financialProvidersLoading || billingSettingsLoading || Boolean(financialProvidersError) || Boolean(flightLogSettingsError) || Boolean(billingSettingsError)}
+              disabled={isSubmitting || !editRecordReady || financialProvidersLoading || pricingLoading || Boolean(financialProvidersError) || Boolean(flightLogSettingsError) || Boolean(pricingError)}
               className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}

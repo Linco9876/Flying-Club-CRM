@@ -15,6 +15,7 @@ import { shouldCaptureFinancialDetails } from '../utils/financialProviderPresent
 import {
   BOOKING_CALENDAR_REFRESH_EVENT,
   requestBookingCalendarRefresh,
+  type BookingCalendarRefreshDetail,
 } from '../utils/bookingCalendarRefresh';
 import { normaliseGuestBookingPurpose } from '../utils/casualContacts';
 import {
@@ -81,6 +82,10 @@ export const useBookings = (enabled = true, {
   const { settings: bookingRules } = useBookingRulesSettings(loadActionSettings);
   const { settings: calendarSettings } = useCalendarSettings(loadActionSettings);
   const bookingFetchSequenceRef = useRef(0);
+  const latestFullBookingFetchRef = useRef(0);
+  const appliedFullBookingFetchRef = useRef(0);
+  const scopedBookingRequestsRef = useRef(new Map<string, number>());
+  const appliedScopedBookingRequestsRef = useRef(new Map<string, number>());
   const missingOptionalBookingColumnsRef = useRef<Set<string>>(new Set());
 
   const isStudentOrPilot = user?.role === 'student' || user?.role === 'pilot';
@@ -387,8 +392,14 @@ export const useBookings = (enabled = true, {
     return { assessment, overrideReason: reason.trim() };
   };
 
-  const fetchBookings = async ({ silent = false }: { silent?: boolean } = {}) => {
+  const fetchBookings = async ({ silent = false, bookingIds }: { silent?: boolean; bookingIds?: string[] } = {}) => {
     const fetchSequence = ++bookingFetchSequenceRef.current;
+    if (bookingIds?.length === 0) return;
+    if (bookingIds) {
+      bookingIds.forEach(id => scopedBookingRequestsRef.current.set(id, fetchSequence));
+    } else {
+      latestFullBookingFetchRef.current = fetchSequence;
+    }
     if (!enabled) {
       setBookings([]);
       setLoading(false);
@@ -396,18 +407,25 @@ export const useBookings = (enabled = true, {
       return;
     }
 
+    const isCurrentFullFetch = () => !bookingIds && fetchSequence === latestFullBookingFetchRef.current;
+    const isCurrentScopedFetch = (id: string) =>
+      fetchSequence > appliedFullBookingFetchRef.current && scopedBookingRequestsRef.current.get(id) === fetchSequence;
+
     try {
-      if (!silent) setLoading(true);
+      if (!silent && !bookingIds) setLoading(true);
 
       const timeoutPromise = new Promise((_, reject) =>
         setTimeout(() => reject(new Error('Request timeout')), 15000)
       );
 
       const runBookingsQuery = async () => {
-        const bookingsPromise = loadPagedQuery((from, to) => supabase
+        let query = supabase
           .from(shouldUsePublicCalendarView ? 'calendar_booking_public' : 'bookings')
           // A left embed keeps every booking visible and applies each log table's existing RLS.
-          .select(`${getBookingSelectFields()},flight_logs(${flightLogCalendarFields}),ground_session_logs(${groundLogCalendarFields})`)
+          .select(`${getBookingSelectFields()},flight_logs(${flightLogCalendarFields}),ground_session_logs(${groundLogCalendarFields})`);
+        if (bookingIds?.length === 1) query = query.eq('id', bookingIds[0]);
+        else if (bookingIds) query = query.in('id', bookingIds);
+        const bookingsPromise = loadPagedQuery((from, to) => query
           .order('start_time', { ascending: false }).order('id').range(from, to));
 
         return Promise.race([
@@ -494,17 +512,40 @@ export const useBookings = (enabled = true, {
         mapBookingRow(b, flightLogsMap.get(b.id), groundSessionLogsMap.get(b.id))
       );
 
-      if (fetchSequence === bookingFetchSequenceRef.current) {
-        setBookings(combinedBookings);
+      if (bookingIds) {
+        // A later full refresh or a newer request for this row takes precedence.
+        const refreshedIds = new Set(bookingIds.filter(isCurrentScopedFetch));
+        if (!refreshedIds.size) return;
+        refreshedIds.forEach(id => appliedScopedBookingRequestsRef.current.set(id, fetchSequence));
+        setBookings(previous => [
+          ...previous.filter(booking => !refreshedIds.has(booking.id)),
+          ...combinedBookings.filter(booking => refreshedIds.has(booking.id)),
+        ].sort((a, b) => b.startTime.getTime() - a.startTime.getTime() || a.id.localeCompare(b.id)));
+      } else if (isCurrentFullFetch()) {
+        appliedFullBookingFetchRef.current = fetchSequence;
+        // Preserve scoped results received while this full refresh was in flight.
+        const newerIds = new Set<string>();
+        for (const [id, sequence] of appliedScopedBookingRequestsRef.current) {
+          if (sequence > fetchSequence) newerIds.add(id);
+          else appliedScopedBookingRequestsRef.current.delete(id);
+        }
+        setBookings(previous => newerIds.size ? [
+          ...combinedBookings.filter(booking => !newerIds.has(booking.id)),
+          ...previous.filter(booking => newerIds.has(booking.id)),
+        ].sort((a, b) => b.startTime.getTime() - a.startTime.getTime() || a.id.localeCompare(b.id)) : combinedBookings);
         setError(null);
       }
     } catch (err) {
       console.error('Error fetching bookings:', err);
-      if (fetchSequence === bookingFetchSequenceRef.current) {
+      if (isCurrentFullFetch() || bookingIds?.some(isCurrentScopedFetch)) {
         setError(err instanceof Error ? err.message : 'Failed to fetch bookings');
       }
     } finally {
-      if (fetchSequence === bookingFetchSequenceRef.current) setLoading(false);
+      if (bookingIds) {
+        bookingIds.forEach(id => {
+          if (scopedBookingRequestsRef.current.get(id) === fetchSequence) scopedBookingRequestsRef.current.delete(id);
+        });
+      } else if (isCurrentFullFetch()) setLoading(false);
     }
   };
 
@@ -1617,14 +1658,24 @@ export const useBookings = (enabled = true, {
 
     const channelId = `bookings_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleBookingsRefresh = () => {
+    let refreshAll = false;
+    const changedBookingIds = new Set<string>();
+    const scheduleBookingsRefresh = (bookingId?: string) => {
+      if (bookingId) changedBookingIds.add(bookingId);
+      else refreshAll = true;
       if (refreshTimer) clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => {
         refreshTimer = null;
-        void fetchBookings({ silent: true });
+        if (refreshAll || changedBookingIds.size > 100) void fetchBookings({ silent: true });
+        else void fetchBookings({ silent: true, bookingIds: [...changedBookingIds] });
+        refreshAll = false;
+        changedBookingIds.clear();
       }, 120);
     };
-    const handleRequestedRefresh = () => scheduleBookingsRefresh();
+    const handleRequestedRefresh = (event: Event) => {
+      const detail = (event as CustomEvent<BookingCalendarRefreshDetail>).detail;
+      scheduleBookingsRefresh(detail?.reason.startsWith('flight-log-') ? detail.bookingId : undefined);
+    };
 
     window.addEventListener(BOOKING_CALENDAR_REFRESH_EVENT, handleRequestedRefresh);
 
@@ -1633,23 +1684,32 @@ export const useBookings = (enabled = true, {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'bookings' },
-        scheduleBookingsRefresh
+        payload => scheduleBookingsRefresh(payload.eventType === 'DELETE' ? payload.old.id : payload.new.id)
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'flight_logs' },
-        scheduleBookingsRefresh
+        payload => {
+          const previousId = payload.eventType === 'INSERT' ? undefined : payload.old.booking_id;
+          const bookingId = payload.eventType === 'DELETE' ? previousId : payload.new.booking_id;
+          if (previousId && previousId !== bookingId) scheduleBookingsRefresh(previousId);
+          if (bookingId) scheduleBookingsRefresh(bookingId);
+          // Flight-log mutations also update the affected booking rows in the database.
+        }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'ground_session_logs' },
-        scheduleBookingsRefresh
+        () => scheduleBookingsRefresh()
       )
       .subscribe() : undefined;
 
     return () => {
       if (refreshTimer) clearTimeout(refreshTimer);
       window.removeEventListener(BOOKING_CALENDAR_REFRESH_EVENT, handleRequestedRefresh);
+      latestFullBookingFetchRef.current = 0;
+      appliedScopedBookingRequestsRef.current.clear();
+      scopedBookingRequestsRef.current.clear();
       if (bookingsSubscription) void supabase.removeChannel(bookingsSubscription);
     };
   }, [enabled, includeCalendarNames, listenForTableChanges, user?.id]);

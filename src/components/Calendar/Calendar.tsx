@@ -91,6 +91,7 @@ import toast from 'react-hot-toast';
 import { NextAvailableSlotModal, type NextAvailableSlot } from './NextAvailableSlotModal';
 import { useLatestEffect } from '../../hooks/useLatestEffect';
 import { FLIGHT_LOG_ALREADY_EXISTS_MESSAGE } from '../../utils/flightLogBookingRules';
+import { requestBookingCalendarRefresh } from '../../utils/bookingCalendarRefresh';
 import { buildCalendarTodaySearchParams, resolveCalendarNotificationFocus } from '../../utils/calendarNotificationFocus';
 import ScholarshipCalendarEditor from '../Scholarship/ScholarshipCalendarEditor';
 import { scholarshipApi } from '../Scholarship/scholarshipApi';
@@ -423,7 +424,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   const { aircraft, loading: aircraftLoading, refetch: refetchAircraft } = useAircraft({ participateInPageLoad: false, includePrivateOption: true, includeRates: false });
   const { users, loading: usersLoading } = useUsers();
   const [publicInstructorDirectory, setPublicInstructorDirectory] = useState<Array<{ id: string; name: string; email: string }>>([]);
-  const { deleteFlightLog, getFlightLogDeleteImpact, findFlightLogForBooking } = useFlightLogs(undefined, { participateInPageLoad: false, loadList: false, loadFinancialProviders: false });
+  const { deleteFlightLog, getFlightLogDeleteImpact } = useFlightLogs(undefined, { participateInPageLoad: false, loadList: false, loadFinancialProviders: false });
   const { deleteGroundSessionLog } = useGroundSessionLogs(undefined, { loadList: false, loadFinancialProviders: false });
   const bookingInstructorDirectory = useMemo(() => {
     const merged = new Map<string, { id: string; name: string; email: string }>();
@@ -1730,16 +1731,10 @@ export const Calendar: React.FC<CalendarProps> = ({
   const getBookingFlightLogId = (booking: Booking) => booking.flightLog?.id || '';
   const getBookingGroundSessionLogId = (booking: Booking) => booking.groundSessionLog?.id || '';
 
-  const openCreateFlightLog = async (booking: Booking) => {
-    const existingLog = await findFlightLogForBooking(booking.id);
-    if (existingLog.error) {
-      toast.error('The CRM could not confirm whether this booking is already logged. Refresh the calendar and try again.');
-      await refreshCalendarBookings();
-      return;
-    }
-    if (existingLog.data) {
+  const openCreateFlightLog = (booking: Booking) => {
+    if (isBookingFlightLogged(booking)) {
       toast.error(FLIGHT_LOG_ALREADY_EXISTS_MESSAGE);
-      await refreshCalendarBookings();
+      requestBookingCalendarRefresh({ bookingId: booking.id, reason: 'flight-log-created' });
       return;
     }
 
@@ -6563,7 +6558,7 @@ export const Calendar: React.FC<CalendarProps> = ({
               setShowGroundSessionLogModal(true);
               return;
             }
-            void openCreateFlightLog(actionMenuBooking);
+            openCreateFlightLog(actionMenuBooking);
           }}
           onEditFlightLog={() => {
             if (actionMenuBooking.bookingKind === 'ground') {
@@ -6753,8 +6748,9 @@ export const Calendar: React.FC<CalendarProps> = ({
             }}
             mode={flightLogMode}
             flightLogId={getBookingFlightLogId(flightLogBooking)}
+            aircraft={aircraft.find(resource => resource.id === flightLogBooking.aircraftId)}
+            users={users}
             onApproveBooking={onApproveBooking}
-            onSaved={refreshCalendarBookings}
             onClose={() => {
               setShowFlightLogModal(false);
               setFlightLogBooking(null);

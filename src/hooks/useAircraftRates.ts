@@ -35,15 +35,14 @@ export const useAircraftRates = (aircraftId?: string, enabled = true) => {
     if (!aircraftId) return;
 
     try {
+      setLoading(true);
       setError(null);
-      const { data, error } = await supabase
-        .from('aircraft_rates')
-        .select('*')
-        .eq('aircraft_id', aircraftId);
+      const [{ data, error }, { data: levies, error: levyError }] = await Promise.all([
+        supabase.from('aircraft_rates').select('*').eq('aircraft_id', aircraftId),
+        supabase.from('aircraft_levies').select('*').eq('aircraft_id', aircraftId),
+      ]);
 
       if (error) throw error;
-
-      const { data: levies, error: levyError } = await supabase.from('aircraft_levies').select('*').eq('aircraft_id', aircraftId);
       if (levyError) throw levyError;
       if (data) {
         setRates(data.map(r => ({
