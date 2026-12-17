@@ -20,9 +20,10 @@ export interface FlightLogReceipt {
 
 const currency = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
 
-export function AircraftFlightLogPayment({ payment, receipts }: {
+export function AircraftFlightLogPayment({ payment, receipts, emptyText }: {
   payment?: FlightLogPaymentRecord;
   receipts?: FlightLogReceipt[];
+  emptyText?: string;
 }) {
   const recorded = (receipts ?? []).filter(receipt => Number.isFinite(Number(receipt.amount)) && Number(receipt.amount) > 0);
   const cost = Number(payment?.calculated_cost ?? payment?.total_cost);
@@ -35,7 +36,9 @@ export function AircraftFlightLogPayment({ payment, receipts }: {
     receipt.verified_status === 'verified' ? total + Number(receipt.amount) : total, 0);
   const paidAmount = verifiedTotal > 0 ? verifiedTotal : paid && !paidInXero && !voucher ? charge : null;
 
-  if (!recorded.length && !payment?.payment_status && !paidInXero && !payment?.xero_invoice_number && !method && charge === null) return null;
+  if (!recorded.length && !payment?.payment_status && !paidInXero && !payment?.xero_invoice_number && !method && charge === null) {
+    return emptyText ? <p className="text-xs text-slate-600 dark:text-slate-300">{emptyText}</p> : null;
+  }
 
   const status = paidInXero ? 'Paid in Xero'
     : paid ? (voucher ? 'Covered by voucher' : 'Paid')
