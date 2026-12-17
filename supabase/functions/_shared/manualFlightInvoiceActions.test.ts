@@ -32,6 +32,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     posting_enabled: true, scope: 'accounting.invoices accounting.payments' } };
   const calls: string[] = [];
   let availableCredit = 500;
+  let stripeConfigured = true;
   const creditNotes: Record<string, unknown> = {};
   let xeroInvoice: any = options.existing ? {
     InvoiceID: id(40), InvoiceNumber: 'Existing', Date: '2026-12-10', Total: 345, AmountDue: 345, Status: 'AUTHORISED',
@@ -102,7 +103,10 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     confirmAccounting: async () => ({ accountCode: '280', taxType: 'OUTPUT', tracking: [] }),
     assertNoHold: async () => {},
     creditItems: async () => [{ amount: availableCredit }],
-    deliver: async (mode: string) => { calls.push('deliver ' + mode); },
+    prepareDelivery: async (mode: string) => {
+      if (mode === 'stripe_link' && !stripeConfigured) throw new Error('Stripe is not configured');
+      return { send: async () => { calls.push('deliver ' + mode); } };
+    },
     allocateCredit: async (_invoiceId: string, _contact: string, amount: number) => {
       calls.push('allocate prepaid');
       xeroInvoice.AmountDue -= amount;
@@ -115,6 +119,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   const approve = async (fingerprint: string, extra: Record<string, unknown> = {}) =>
     run('approve-manual-flight-invoice', { confirm: true, checkedExisting: true, fingerprint, ...extra });
   return { run, preview, approve, calls, rows, creditNotes, status: () => rows.manual_flight_invoice_reviews[0]?.status,
+    disconnectStripe: () => { stripeConfigured = false; },
     setCredit: (amount: number) => { availableCredit = amount; },
     list: () => listManualFlightInvoices(db, {}), setInvoiceDue: (amount: number) => {
       xeroInvoice.AmountDue = amount;
@@ -316,4 +321,15 @@ Deno.test('PAYG delivery requires a verified approved invoice and happens once',
   await send();
   await assertRejects(send, Error, 'Check the previous delivery');
   assertEquals(f.calls.filter(call => call === 'deliver stripe_link').length, 1);
+});
+
+Deno.test('an unavailable Stripe configuration leaves Xero email available', async () => {
+  const f = fixture();
+  await f.approve((await f.preview() as any).fingerprint);
+  f.disconnectStripe();
+  await assertRejects(() => f.run('deliver-manual-flight-invoice', { confirm: true, mode: 'stripe_link' }), Error, 'Stripe is not configured');
+  assertEquals(f.rows.manual_flight_invoice_reviews[0].delivery, undefined);
+  const result = await f.run('deliver-manual-flight-invoice', { confirm: true, mode: 'xero_email' }) as any;
+  assertEquals(result.review.deliveryStatus, 'sent');
+  assertEquals(f.calls.filter(call => call.startsWith('deliver ')), ['deliver xero_email']);
 });

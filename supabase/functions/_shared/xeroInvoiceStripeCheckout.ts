@@ -8,28 +8,11 @@ const dollarsToCents = (value: unknown) => {
   return Number.isFinite(amount) ? Math.round(amount * 100) : null;
 };
 
-export const createInvoicePaymentCheckout = async ({
-  adminClient,
-  member,
-  invoice,
-  amount,
-  successUrl,
-  cancelUrl,
-  requireLive = false,
-}: {
-  adminClient: SupabaseAdminClient;
-  member: any;
-  invoice: any;
-  amount: number;
-  successUrl: string;
-  cancelUrl: string;
-  requireLive?: boolean;
-}) => {
+export async function prepareStripeInvoiceCheckout(adminClient: SupabaseAdminClient, requireLive = false) {
   const stripeMode = await getActiveStripeMode(adminClient);
   if (requireLive && (stripeMode.mode !== 'live' || !getStripeSecretStatus().live.webhookSecret)) {
     throw new Error('Connect live Stripe and its webhook before sending a payment link.');
   }
-  const stripeSecretKey = stripeMode.secretKey;
 
   const connectedAccountId = await getConnectedStripeAccountId(adminClient);
   if (!connectedAccountId) throw new Error("Stripe is not connected for this club.");
@@ -44,6 +27,30 @@ export const createInvoicePaymentCheckout = async ({
     throw new Error("Activate Stripe Card Payment in Billing & Rates before taking invoice payments.");
   }
 
+  return { stripeMode, connectedAccountId, stripeMethod };
+}
+
+export const createInvoicePaymentCheckout = async ({
+  adminClient,
+  member,
+  invoice,
+  amount,
+  successUrl,
+  cancelUrl,
+  requireLive = false,
+  configuration,
+}: {
+  adminClient: SupabaseAdminClient;
+  member: any;
+  invoice: any;
+  amount: number;
+  successUrl: string;
+  cancelUrl: string;
+  requireLive?: boolean;
+  configuration?: Awaited<ReturnType<typeof prepareStripeInvoiceCheckout>>;
+}) => {
+  const { stripeMode, connectedAccountId, stripeMethod } = configuration ?? await prepareStripeInvoiceCheckout(adminClient, requireLive);
+  const stripeSecretKey = stripeMode.secretKey;
   const invoiceId = clean(invoice?.InvoiceID);
   const invoiceNumber = clean(invoice?.InvoiceNumber);
   const amountCents = dollarsToCents(amount);

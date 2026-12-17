@@ -11,7 +11,9 @@ interface Dependencies {
   confirmAccounting: (flight: any, type: any) => Promise<{ accountCode: string; taxType: string; tracking: unknown[] }>;
   assertNoHold: (flightId: string, invoiceId?: string) => Promise<void>;
   creditItems: (contactId: string) => Promise<{ amount: number }[]>;
-  deliver?: (mode: 'xero_email' | 'stripe_link', invoice: any, flight: any) => Promise<void>;
+  prepareDelivery?: (mode: 'xero_email' | 'stripe_link', invoice: any, flight: any) => Promise<{
+    send: () => Promise<void>; release?: () => Promise<void>;
+  }>;
   allocateCredit: (invoiceId: string, contactId: string, amount: number) => Promise<{ applied: number; allocations: Record<string, unknown>[] }>;
 }
 
@@ -373,7 +375,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
 
     if (action === 'deliver-manual-flight-invoice') {
       assertPosting();
-      if (body.confirm !== true || !deps.deliver || review?.status !== 'invoiced' || review.quote?.mode !== 'payg') {
+      if (body.confirm !== true || !deps.prepareDelivery || review?.status !== 'invoiced' || review.quote?.mode !== 'payg') {
         throw new Error('Approve the PAYG invoice before choosing how to send it.');
       }
       const mode = body.mode === 'stripe_link' ? 'stripe_link' : 'xero_email';
@@ -385,14 +387,19 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       if (current.totalCents !== locked.quote.totalCents || !current.dueCents || locked.quote.adjustments?.length ||
           current.invoice.Status !== 'AUTHORISED') throw new Error('Check the outstanding invoice in Xero before sending it.');
       await deps.assertNoHold(flightId, current.invoice.InvoiceID);
-      await update({ delivery: { mode, status: 'sending' } });
-      await record('invoice_delivery_requested', { mode, invoiceId: current.invoice.InvoiceID });
+      const delivery = await deps.prepareDelivery(mode, current.invoice, flight);
       try {
-        await deps.deliver(mode, current.invoice, flight);
-        return { review: summary(await update({ delivery: { mode, status: 'sent', sentAt: new Date().toISOString() }, last_error: null })) };
-      } catch (error) {
-        await update({ delivery: { mode, status: 'needs_review' } });
-        throw error;
+        await update({ delivery: { mode, status: 'sending' } });
+        try {
+          await record('invoice_delivery_requested', { mode, invoiceId: current.invoice.InvoiceID });
+          await delivery.send();
+          return { review: summary(await update({ delivery: { mode, status: 'sent', sentAt: new Date().toISOString() }, last_error: null })) };
+        } catch (error) {
+          await update({ delivery: { mode, status: 'needs_review' } });
+          throw error;
+        }
+      } finally {
+        await delivery.release?.().catch(console.error);
       }
     }
     const operations: Record<string, string> = {
