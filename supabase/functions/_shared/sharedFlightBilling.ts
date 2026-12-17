@@ -42,7 +42,7 @@ export function sharedFlightInvoiceLines({
 
 export function verifySharedFlightInvoice(
   invoice: any,
-  expected: { number: string; contactId: string; totalCents: number; invoiceId?: string | null },
+  expected: { number?: string; contactId: string; totalCents: number; invoiceId?: string | null },
 ) {
   const dueValue = invoice?.AmountDue;
   const totalValue = invoice?.Total;
@@ -50,7 +50,8 @@ export function verifySharedFlightInvoice(
   const totalCents = Math.round(Number(totalValue) * 100);
   if (!invoice?.InvoiceID || (expected.invoiceId && expected.invoiceId !== invoice.InvoiceID) ||
     invoice.HasValidationErrors || invoice.Type !== 'ACCREC' || invoice.CurrencyCode !== 'AUD' ||
-    invoice.InvoiceNumber !== expected.number || invoice.Contact?.ContactID !== expected.contactId ||
+    !String(invoice.InvoiceNumber ?? '').trim() || (expected.number && invoice.InvoiceNumber !== expected.number) ||
+    invoice.Contact?.ContactID !== expected.contactId ||
     totalValue == null || totalCents !== expected.totalCents || dueValue == null ||
     !Number.isSafeInteger(dueCents) || dueCents < 0 || dueCents > totalCents ||
     !['AUTHORISED', 'PAID'].includes(invoice.Status)) {

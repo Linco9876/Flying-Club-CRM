@@ -125,7 +125,7 @@ export function priceApprovedFlightSplit(flight: any, approval: any, rate: any) 
 export function verifyManualFlightInvoice(invoice: any, contactId: string, invoiceId?: string, invoiceNumber?: string) {
   const totalCents = flightMoneyCents(invoice?.Total);
   const dueCents = flightMoneyCents(invoice?.AmountDue);
-  if (!validFlightUuid(invoice?.InvoiceID) || (invoiceId && invoiceId !== invoice.InvoiceID) ||
+  if (!validFlightUuid(invoice?.InvoiceID) || !cleanFlightText(invoice.InvoiceNumber) || (invoiceId && invoiceId !== invoice.InvoiceID) ||
       (invoiceNumber && invoiceNumber !== invoice.InvoiceNumber) || invoice.Contact?.ContactID !== contactId ||
       invoice.HasValidationErrors || invoice.Type !== 'ACCREC' || invoice.CurrencyCode !== 'AUD' ||
       !['AUTHORISED','PAID'].includes(invoice.Status) || !Number.isSafeInteger(totalCents) || totalCents <= 0 ||

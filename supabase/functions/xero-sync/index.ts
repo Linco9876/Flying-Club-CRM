@@ -1,3 +1,4 @@
+import { flightHireDescription, flightInvoiceFields } from '../_shared/xeroFlightInvoiceFormat.ts';
 import { syncManualFlightInvoiceStatuses } from "../_shared/manualFlightStatusSync.ts";
 import { flightInvoiceDueDate, readFlightInvoicePolicy } from "../_shared/manualFlightInvoicePolicy.ts";
 import { createInvoicePaymentCheckout, prepareStripeInvoiceCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
@@ -195,7 +196,9 @@ const xeroRequest = async ({
         .eq("tenant_id", tenantId)
         .eq("operation_id", persistentOperationId)
         .maybeSingle();
-    if (lookupError) throw lookupError;
+    if (lookupError) {
+      throw Object.assign(lookupError, { xeroRequestNotSent: true });
+    }
     if (
       previousOperation?.status === "confirmed" &&
       previousOperation.response_summary?.apiPayload
@@ -205,7 +208,15 @@ const xeroRequest = async ({
   }
   const maxAttempts = 5;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    await waitForXeroApiSlot({ bypassLocalPause });
+    try {
+      await waitForXeroApiSlot({ bypassLocalPause });
+    } catch (error) {
+      // A slot failure happens before fetch. The only reason to enter
+      // another iteration is an explicit 429 rejection from Xero.
+      throw Object.assign(error instanceof Error ? error : new Error(getErrorMessage(error)), {
+        xeroRequestNotSent: true,
+      });
+    }
 
     const response = await fetch(`https://api.xero.com/api.xro/2.0/${path}`, {
       method,
@@ -3129,6 +3140,7 @@ const createOrUpdateFlightInvoice = async (
     Quantity: levy.quantity,
     UnitAmount: levy.unitAmount,
   }));
+  const documentFields = flightInvoiceFields(flightLogId);
   const invoicePayload: Record<string, unknown> = {
     Type: "ACCREC",
     Contact: { ContactID: contactResult.contactId },
@@ -3136,10 +3148,11 @@ const createOrUpdateFlightInvoice = async (
     DueDate: isoDate(flight.start_time),
     LineAmountTypes: XERO_SALES_LINE_AMOUNT_TYPE,
     Status: ctx.flightOnlyBilling ? "AUTHORISED" : ctx.settings?.default_invoice_status || "DRAFT",
-    Reference: buildFlightReference(flight),
+    ...(existingInvoice ? { Reference: clean(existingInvoice.Reference) || buildFlightReference(flight) } : documentFields),
     LineItems: [{
       ...accounting,
-      Description: description,
+      Description: existingInvoice && existingInvoice.Url !== documentFields.Url
+        ? description : flightHireDescription(flightType?.name),
       Quantity: amounts.hire.quantity,
       UnitAmount: amounts.hire.unitAmount,
       ...(clean(flightType?.xero_item_code)
@@ -6434,8 +6447,8 @@ const sharedFlightBillingDependencies = (adminClient: SupabaseAdminClient, ctx: 
   assertNoHold: (flightId: string) => assertNoPaymentReconciliationHold(adminClient, { flightId }),
   allocateCredit: (invoiceId: string, contactId: string, amount: number) =>
     applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount, membershipLocalDate()),
-  async makeInvoice(flight: any, share: any, { number, contactId, totalCents, shareCents }: {
-    number: string; contactId: string; totalCents: number; shareCents: number;
+  async makeInvoice(flight: any, share: any, { contactId, totalCents, shareCents, legacyNumber }: {
+    contactId: string; totalCents: number; shareCents: number; legacyNumber?: string;
   }) {
     const type = Array.isArray(flight.flight_types) ? flight.flight_types[0] : flight.flight_types;
     const { accountCode, taxType } = await checkFlightInvoiceAccounting(adminClient, ctx,
@@ -6451,14 +6464,17 @@ const sharedFlightBillingDependencies = (adminClient: SupabaseAdminClient, ctx: 
       flightHours: Number(flight.flight_duration),
       levyAmount: Number(flight.aircraft_levy_amount || 0), levySnapshot: flight.aircraft_levy_snapshot,
     }).map(line => ({
-      Description: [line.name || type?.name || 'Flight hire', aircraft?.registration, 'Shared flight charge'].filter(Boolean).join(' - '),
+      Description: legacyNumber
+        ? [line.name || type?.name || 'Flight hire', aircraft?.registration, 'Shared flight charge'].filter(Boolean).join(' - ')
+        : line.name ? [line.name, aircraft?.registration].filter(Boolean).join(' - ')
+          : `${flightHireDescription(type?.name)} (payer share)`,
       Quantity: 1, UnitAmount: line.amount, AccountCode: accountCode, Tracking: tracking,
       TaxType: taxType,
       ...(!line.name && type?.xero_item_code ? { ItemCode: type.xero_item_code } : {}),
     }));
     return {
       Type: 'ACCREC', Contact: { ContactID: contactId }, CurrencyCode: 'AUD',
-      InvoiceNumber: number, Reference: `${buildFlightReference(flight)} / ${flight.id}`,
+      ...(legacyNumber && { InvoiceNumber: legacyNumber, Reference: `${buildFlightReference(flight)} / ${flight.id}` }),
       Date: membershipLocalDate(new Date(flight.start_time)),
       DueDate: flightInvoiceDueDate(membershipLocalDate(), readFlightInvoicePolicy(ctx.settings).dueDays),
       Status: 'AUTHORISED', LineAmountTypes: XERO_SALES_LINE_AMOUNT_TYPE, LineItems: lines,

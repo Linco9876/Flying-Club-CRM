@@ -1,4 +1,6 @@
 import { ManualFlightReviewError } from './manualFlightInvoiceQuote.ts';
+import { flightInvoiceFields, readFlightInvoiceSubmission, recoverIssuedFlightInvoice, submitNumberedFlightInvoice } from './xeroFlightInvoiceFormat.ts';
+import { membershipLocalDate } from './membershipRenewal.ts';
 import { readFlightInvoicePolicy } from './manualFlightInvoicePolicy.ts';
 import { hasSharedFlightBillingScope, verifySharedFlightInvoice } from './sharedFlightBilling.ts';
 
@@ -10,7 +12,7 @@ interface SharedFlightBillingDependencies {
   allocateCredit: (invoiceId: string, contactId: string, amount: number) =>
     Promise<{ applied: number; allocations: Array<Record<string, unknown>> }>;
   makeInvoice: (flight: any, share: any, amounts: {
-    number: string; contactId: string; totalCents: number; shareCents: number;
+    contactId: string; totalCents: number; shareCents: number; legacyNumber?: string;
   }) => Promise<Record<string, unknown>>;
 }
 
@@ -85,7 +87,9 @@ export async function processSharedFlightCharge(
     }
     await assertNoHold(flight.id);
 
-    const number = `BFC-FS-${shareId}`;
+    const legacyNumber = `BFC-FS-${shareId}`;
+    const operation = { db: adminClient, tenantId, operationId: `flight-share-${shareId}`, request };
+    const fields = flightInvoiceFields(flight.id, shareId);
     let invoice = share.xero_invoice_id ? await getInvoice(share.xero_invoice_id) : null;
     if (!invoice && creating && !share.xero_invoice_id) {
       const { data: counterpart, error: counterpartError } = await adminClient.from('flight_charge_shares')
@@ -99,31 +103,40 @@ export async function processSharedFlightCharge(
       if (shareCents + Number(counterpart.amount_cents) !== totalCents) {
         throw new ManualFlightReviewError('The two shares no longer match the saved flight total.');
       }
-      // The invoice number is stable across retries, even if the first response was lost.
-      const found = await request({ path: `Invoices?where=${encodeURIComponent(`InvoiceNumber=="${number}"`)}` });
-      if (!Array.isArray(found?.Invoices) || found.Invoices.length > 1) {
-        throw new ManualFlightReviewError('Could not verify that the payer invoice is unique in Xero.');
-      }
-      invoice = found.Invoices[0];
+      // A previous fixed-number submission must finish with the number
+      // it started with. New submissions record their own durable marker.
+      const continueLegacy = share.invoiced_by && !await readFlightInvoiceSubmission(operation);
+      invoice = await recoverIssuedFlightInvoice({
+        ...operation, readInvoice: getInvoice, contactId,
+        flightDate: membershipLocalDate(new Date(flight.start_time)),
+        sourceUrl: continueLegacy ? undefined : fields.Url,
+        legacyNumber: continueLegacy ? legacyNumber : undefined,
+      });
       if (!invoice) {
         if (!policy.postingEnabled) throw new ManualFlightReviewError('Flight invoice posting is paused in Xero settings.');
         const contact = (await request({ path: `Contacts/${encodeURIComponent(contactId)}` }))?.Contacts?.[0];
         if (contact?.ContactID !== contactId || contact.ContactStatus !== 'ACTIVE') {
           throw new ManualFlightReviewError('The selected payer needs an active Xero contact.');
         }
-        const payload = await makeInvoice(flight, share, { number, contactId, totalCents, shareCents });
-        await saveShare({ xero_contact_id: contactId, xero_tenant_id: tenantId, invoiced_by: share.invoiced_by ?? actorId });
-        const created = await request({
-          method: 'POST', path: 'Invoices', idempotencyKey: `flight-share-${shareId}`,
-          body: { Invoices: [payload] },
+        const payload = await makeInvoice(flight, share, {
+          contactId, totalCents, shareCents, ...(continueLegacy && { legacyNumber }),
         });
-        invoice = created?.Invoices?.[0];
+        await saveShare({ xero_contact_id: contactId, xero_tenant_id: tenantId, invoiced_by: share.invoiced_by ?? actorId });
+        invoice = continueLegacy ? (await request({
+          method: 'POST', path: 'Invoices', idempotencyKey: operation.operationId, body: { Invoices: [payload] },
+        }))?.Invoices?.[0] : await submitNumberedFlightInvoice({
+          ...operation, payload: { ...payload, ...fields },
+        });
       }
     }
 
     if (!invoice) throw new ManualFlightReviewError('Create this payer’s Xero invoice before applying credit.');
-    const expected = { number, contactId, totalCents: shareCents, invoiceId: share.xero_invoice_id };
+    const expected = {
+      number: share.xero_invoice_number ?? (share.xero_invoice_id ? legacyNumber : undefined),
+      contactId, totalCents: shareCents, invoiceId: share.xero_invoice_id,
+    };
     let dueCents = verifySharedFlightInvoice(invoice, expected);
+    const invoiceNumber = invoice.InvoiceNumber;
     let creditApplied = 0;
     if (allocating && dueCents > 0) {
       if (!share.xero_invoice_id) throw new ManualFlightReviewError('Create the invoice before applying credit.');
@@ -144,7 +157,7 @@ export async function processSharedFlightCharge(
         credit_review_required: false,
       });
       invoice = await getInvoice(invoice.InvoiceID);
-      dueCents = verifySharedFlightInvoice(invoice, expected);
+      dueCents = verifySharedFlightInvoice(invoice, { ...expected, number: invoiceNumber });
     }
 
     await saveShare({
