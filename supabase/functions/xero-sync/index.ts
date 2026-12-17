@@ -1,6 +1,6 @@
 import { createInvoicePaymentCheckout, prepareStripeInvoiceCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
 import { sendFlightInvoicePaymentLink } from '../_shared/manualFlightInvoiceDelivery.ts';
-import { listManualFlightInvoices, manualFlightInvoiceAction } from '../_shared/manualFlightInvoiceActions.ts';
+import { FlightHireReviewError, listManualFlightInvoices, manualFlightInvoiceAction } from '../_shared/manualFlightInvoiceActions.ts';
 import { FLIGHT_INVOICE_CUTOVER, MANUAL_FLIGHT_ACTIONS } from '../_shared/manualFlightInvoiceQuote.ts';
 import { sharedFlightInvoiceLines } from "../_shared/sharedFlightBilling.ts";
 import { processSharedFlightCharge } from "../_shared/sharedFlightChargeActions.ts";
@@ -7555,6 +7555,7 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Unknown action" }, 400);
   } catch (error) {
     if (error instanceof XeroQueueControlError) return json({error:error.message},409);
+    if (error instanceof FlightHireReviewError) return json({ error: error.message }, 400);
     if (error instanceof AircraftTrackingValidationError) return json({error:error.message},400);
     if (error instanceof ManualMembershipInvoiceError) return json({error:error.message},409);
     if (error instanceof ManualMembershipCreditError) return json({error:error.message},409);

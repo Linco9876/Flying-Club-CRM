@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from 'jsr:@std/assert';
-import { listManualFlightInvoices, manualFlightInvoiceAction } from './manualFlightInvoiceActions.ts';
+import { FlightHireReviewError, listManualFlightInvoices, manualFlightInvoiceAction } from './manualFlightInvoiceActions.ts';
 import { priceApprovedFlightSplit, priceManualFlight, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
 
 const id = (end: number) => `00000000-0000-4000-8000-${String(end).padStart(12, '0')}`;
@@ -237,9 +237,19 @@ Deno.test('a lowered paid charge is closed only after its matching Xero credit n
 Deno.test('a pre-levy historical flight needs a reviewed hire amount', async () => {
   const f = fixture();
   f.rows.flight_logs[0].start_time = '2026-12-05T10:00:00+11:00';
-  await assertRejects(() => f.preview(), Error, 'no saved price');
-  const price = priceManualFlight(f.rows.flight_logs[0], rate, [], '2026-12-05', 34500);
-  assertEquals(price.totalCents, 34500);
+  f.rows.aircraft_levies = [];
+  const initial = await f.run('preview-manual-flight-invoice', { rateId: undefined }) as any;
+  assertEquals(initial.requiresReviewedHire, true);
+  await assertRejects(() => f.preview(), FlightHireReviewError, 'no saved price');
+  await assertRejects(() => f.run('preview-manual-flight-invoice', { reviewedHireCents: 34500 }), FlightHireReviewError, 'source or reason');
+  await assertRejects(() => f.run('preview-manual-flight-invoice', { reviewedHireCents: 0, reason: 'Paper receipt' }), FlightHireReviewError, 'valid aircraft hire');
+  await assertRejects(() => f.approve('missing-historical-price'), FlightHireReviewError, 'no saved price');
+  assertEquals(f.calls, []);
+  assertEquals(f.status(), undefined);
+  const preview = await f.run('preview-manual-flight-invoice', { reviewedHireCents: 34500, reason: 'Paper receipt' }) as any;
+  assertEquals(preview.requiresReviewedHire, true);
+  assertEquals(preview.quote.totalCents, 34500);
+  assertEquals(f.calls.some(call => call.startsWith('POST')), false);
 });
 
 Deno.test('an invoice with the approved total still needs the verified flight date and fuel levy', () => {
