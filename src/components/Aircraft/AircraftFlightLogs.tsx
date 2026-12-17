@@ -19,16 +19,14 @@ import { StudentFileLink } from '../Students/StudentFileLink';
 import { useLatestEffect } from '../../hooks/useLatestEffect';
 import { useAuth } from '../../context/AuthContext';
 import { can } from '../../utils/rbac';
+import { usesManualInvoiceReview } from '../../utils/flightInvoiceReviewDate';
+import { FlightLogPaymentDetails } from '../Billing/FlightLogPaymentDetails';
 import { AircraftFlightLogPayment, type FlightLogPaymentRecord, type FlightLogReceipt } from './AircraftFlightLogPayment';
 import {
   defaultFlightTimeAllocation,
   updateFlightTimeAllocation,
   validateFlightTimeAllocation,
 } from '../../utils/flightTimeAllocation';
-
-// From the Bendigo cutover, flight facts and invoice approvals are edited separately.
-const usesManualInvoiceReview = (start: string) =>
-  Date.parse(start) >= Date.parse('2026-12-01T00:00:00+11:00');
 
 interface FlightLog {
   aircraft_levy_snapshot: import('../../utils/aircraftLevies').AircraftLevy[];
@@ -67,6 +65,7 @@ interface FlightLog {
   instructor_name: string | null;
   xero_linked: boolean;
   has_shared_charge: boolean;
+  voucher_booking: boolean;
   total_cost: number | null;
   recorded_payment?: FlightLogPaymentRecord;
   recorded_receipts?: FlightLogReceipt[];
@@ -178,7 +177,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
       const { data: logsData, error: logsError } = await loadPagedQuery((from, to) => {
         const query = supabase
           .from('flight_logs')
-          .select('id,booking_id,aircraft_id,student_id,instructor_id,external_instructor_name,start_time,end_time,start_tach,end_tach,tach_start,tach_end,flight_duration,dual_time,solo_time,has_shared_charge,landings,observations,hobbs_start,hobbs_end,fuel_start,fuel_end,fuel_added,fuel_type,oil_start,oil_end,oil_added,aircraft_condition,maintenance_notes,created_at,passengers,booking:booking_id(is_guest_booking,guest_name,casual_contact:casual_contact_id(name))')
+          .select('id,booking_id,aircraft_id,student_id,instructor_id,external_instructor_name,start_time,end_time,start_tach,end_tach,tach_start,tach_end,flight_duration,dual_time,solo_time,has_shared_charge,landings,observations,hobbs_start,hobbs_end,fuel_start,fuel_end,fuel_added,fuel_type,oil_start,oil_end,oil_added,aircraft_condition,maintenance_notes,created_at,passengers,booking:booking_id(is_guest_booking,guest_name,trial_flight_voucher_id,casual_contact:casual_contact_id(name))')
           .eq('aircraft_id', aircraftId);
         if (monthBounds) query.gte('start_time', monthBounds[0]).lt('start_time', monthBounds[1]);
         return query.order('start_time', { ascending: false }).order('id', { ascending: false }).range(from, to);
@@ -322,6 +321,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
           instructor_name: log.external_instructor_name || (log.instructor_id ? usersMap.get(log.instructor_id) || 'Unknown' : null),
           xero_linked: xeroLinked,
           has_shared_charge: Boolean(log.has_shared_charge),
+          voucher_booking: Boolean(log.booking?.trial_flight_voucher_id),
           total_cost: calculatedCost,
           recorded_payment: paymentsByLog.get(log.id),
           recorded_receipts: receiptsByLog.get(log.id),
@@ -829,6 +829,10 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
         </label>
       </div>
 
+      <div className="px-4 pb-3 empty:hidden">
+        <FlightLogPaymentDetails key={editingLog.id} flightLogId={editingLog.id} startTime={editingLog.start_time}
+          studentId={editingLog.student_id} voucherBooking={editingLog.voucher_booking} />
+      </div>
       {editError && <p role="alert" className="mx-4 mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">{editError}</p>}
       <div className="flex justify-end gap-2 border-t border-gray-200 px-4 py-3 dark:border-slate-700">
         <button

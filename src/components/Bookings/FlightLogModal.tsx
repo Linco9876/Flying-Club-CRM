@@ -6,6 +6,8 @@ import { isPrivateAircraft, normaliseAircraftRegistration, privateAircraftValida
 import { SearchableSelect } from '../common/SearchableSelect';
 import { BookingHistoryButton } from './BookingHistoryButton';
 import { FinancialStatusRetry } from '../common/FinancialStatusRetry';
+import { FlightLogPaymentDetails } from '../Billing/FlightLogPaymentDetails';
+import { usesManualInvoiceReview } from '../../utils/flightInvoiceReviewDate';
 import React, { useState, useEffect } from 'react';
 import { AlertTriangle, X, Lock, Copy, ExternalLink, Mail, QrCode, Loader2 } from 'lucide-react';
 import { CreateFlightLogData, FlightPaymentLinkResult, useFlightLogs } from '../../hooks/useFlightLogs';
@@ -111,6 +113,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   const [sharedCharge, setSharedCharge] = useState<SharedFlightChargeDraft | null>(null);
   const [savedSharedCharge, setSavedSharedCharge] = useState(false);
   const [editRecordReady, setEditRecordReady] = useState(mode !== 'edit');
+  const [savedPaymentFlight, setSavedPaymentFlight] = useState<{ id: string; startTime: string; studentId: string }>();
   const {
     effectiveSettings: settings,
     error: flightLogSettingsError,
@@ -300,6 +303,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     setHobbsAutoFilled(false);
     setLoadedFlightLogId(flightLogId || '');
     setEditRecordReady(mode !== 'edit');
+    setSavedPaymentFlight(undefined);
     setShowOverlapWarning(false);
     setAdminChargeOverride('');
     setAdminChargeTouched(false);
@@ -407,17 +411,20 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
 
   useLatestEffect(() => {
     if (mode !== 'edit') return;
+    const request = new AbortController();
 
     const loadExistingFlightLog = async () => {
       const query = supabase
         .from('flight_logs')
         .select('*')
-        .limit(1);
+        .limit(1)
+        .abortSignal(request.signal);
 
       const { data, error } = flightLogId
         ? await query.eq('id', flightLogId).maybeSingle()
         : await query.eq('booking_id', booking.id).maybeSingle();
 
+      if (request.signal.aborted) return;
       if (error) {
         toast.error('Failed to load flight log');
         return;
@@ -430,6 +437,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
 
       const defaults = buildDefaultFormData();
       setLoadedFlightLogId(data.id);
+      setSavedPaymentFlight({ id: data.id, startTime: data.start_time, studentId: data.student_id });
       setSavedSharedCharge(Boolean(data.has_shared_charge));
       setSavedLevies(data.aircraft_levy_snapshot || []);
       const savedRate = data.private_aircraft_rate_snapshot;
@@ -476,6 +484,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     };
 
     loadExistingFlightLog();
+    return () => request.abort();
   }, [booking.id, flightLogId, mode]);
 
   useEffect(() => {
@@ -1382,7 +1391,11 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
               The saved shares lock the flight’s pricing fields. Administrators manage the invoices and prepaid credit in Financial Dashboard → Shared flight charges.
             </p>}
             {financialCaptureEnabled && !sharedCharge && !savedSharedCharge && <StripeTestModeBanner compact />}
-            {isAdmin && !financialProvidersLoading && !financialProvidersError && !priceFlight && !savedSharedCharge && (
+            {mode === 'edit' && editRecordReady && savedPaymentFlight && <FlightLogPaymentDetails
+              key={savedPaymentFlight.id} flightLogId={savedPaymentFlight.id} startTime={savedPaymentFlight.startTime}
+              studentId={savedPaymentFlight.studentId} voucherBooking={isVoucherBooking} />}
+            {isAdmin && !financialProvidersLoading && !financialProvidersError && !priceFlight && !savedSharedCharge &&
+              !(mode === 'edit' && savedPaymentFlight && usesManualInvoiceReview(savedPaymentFlight.startTime)) && (
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
                 This flight will be saved without payment details.
               </div>
