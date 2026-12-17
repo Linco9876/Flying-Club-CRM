@@ -46,7 +46,9 @@ export async function recoverIssuedFlightInvoice({
       .select('response_summary').eq('tenant_id', tenantId).eq('operation_id', operationId)
       .eq('status', 'confirmed').maybeSingle();
     if (error) throw error;
-    const invoiceId = issued?.response_summary?.apiPayload?.Invoices?.[0]?.InvoiceID;
+    const receiptId = issued?.response_summary?.apiPayload?.Invoices?.[0]?.InvoiceID;
+    const submission = uuid(receiptId) ? null : await readFlightInvoiceSubmission({ db, tenantId, operationId });
+    const invoiceId = uuid(receiptId) ? receiptId : submission?.xero_object_id;
     if (uuid(invoiceId)) {
       const invoice = await readInvoice(invoiceId);
       if (invoice?.InvoiceID !== invoiceId) throw new ManualFlightReviewError('Check the previously issued invoice in Xero.');
@@ -84,7 +86,7 @@ export async function recoverIssuedFlightInvoice({
 }
 
 export async function readFlightInvoiceSubmission({ db, tenantId, operationId }: Omit<InvoiceOperation, 'request'>) {
-  const { data, error } = await db.from('xero_operation_log').select('status')
+  const { data, error } = await db.from('xero_operation_log').select('status,xero_object_id')
     .eq('tenant_id', tenantId).eq('operation_id', `submission:${operationId}`).maybeSingle();
   if (error) throw error;
   return data;
@@ -117,11 +119,11 @@ export async function submitNumberedFlightInvoice({
   if (reserveError && reserveError.code !== '23505') throw reserveError;
   if (!reserved) throw new ManualFlightReviewError('Another invoice submission is in progress. Check Xero before trying again.');
 
+  let result;
   try {
-    const result = await request({
+    result = await request({
       method: 'POST', path: 'Invoices?unitdp=4', idempotencyKey: operationId, body: { Invoices: [payload] },
     });
-    return result?.Invoices?.[0];
   } catch (error) {
     const status = error instanceof Error && 'status' in error ? error.status : undefined;
     if (status === 400 || status === 401 || status === 403 || status === 422 || status === 429) {
@@ -132,4 +134,13 @@ export async function submitNumberedFlightInvoice({
     }
     throw error;
   }
+
+  const invoice = result?.Invoices?.[0];
+  if (uuid(invoice?.InvoiceID)) {
+    const { error } = await db.from('xero_operation_log').update({
+      status: 'confirmed', xero_object_type: 'invoice', xero_object_id: invoice.InvoiceID, updated_at: new Date().toISOString(),
+    }).eq('tenant_id', tenantId).eq('operation_id', markerId);
+    if (error) console.error('Could not record confirmed Xero invoice number', error.message);
+  }
+  return invoice;
 }
