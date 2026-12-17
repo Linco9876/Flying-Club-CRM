@@ -33,11 +33,13 @@ type Preview = {
   flightDate: string; fingerprint?: string; hold?: string; approvedSplit?: boolean; requiresReviewedHire?: boolean;
   candidates?: { id: string; number: string; totalCents: number; status: string }[];
   quote?: {
-    mode: string; rateName: string; contactName: string; hireCents: number; levyCents: number; totalCents: number;
+    mode: string; rateName: string; contactId: string; contactName: string; prepaidRequiredCents?: number | null; hireCents: number; levyCents: number; totalCents: number;
     soloRate: number; dualRate: number; reviewedHourlyRates?: ReviewedHourlyRates; clubFundedCents?: number | null; lines: { levies: { name: string; quantity: number; unitAmount: number }[] };
   };
 };
 type Credit = { invoiceNumber: string; dueCents: number; availableCents: number; maxCents: number };
+
+type PrepaidBalance = { availableCents: number; contactId: string } | { availableCents: null; contactId: null };
 
 const currency = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
 const money = (cents?: number | null) => cents == null ? '—' : currency.format(cents / 100);
@@ -172,12 +174,27 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
   const [existingInvoice, setExistingInvoice] = useState('');
   const [correctionDocument, setCorrectionDocument] = useState('');
   const [credit, setCredit] = useState<Credit>();
+  const [balance, setBalance] = useState<PrepaidBalance>();
+  const [balanceUnavailable, setBalanceUnavailable] = useState(false);
+  const [balanceRevision, setBalanceRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
   const status = flight.review?.status;
   const editable = !status || status === 'excluded' || status === 'correction_required';
+  const showBalance = editable && !flight.hold && !flight.review?.invoiceNumber;
+  const checkingBalance = !balance && !balanceUnavailable;
   const ready = Boolean(preview?.quote && preview.fingerprint);
+  const quote = preview?.quote;
+  const prepaidRequired = quote?.mode === 'prepaid' ? quote.prepaidRequiredCents ?? quote.totalCents : null;
+  const quotedBalance = balance && balance.contactId === quote?.contactId ? balance.availableCents : null;
+  const prepaidShortfall = prepaidRequired === null || quotedBalance === null ? null : Math.max(prepaidRequired - quotedBalance, 0);
+  const prepaidApprovalBlocked = prepaidRequired !== null && !existingInvoice && (prepaidShortfall === null || prepaidShortfall > 0);
+  const refreshBalance = () => {
+    setBalance(undefined);
+    setBalanceUnavailable(false);
+    setBalanceRevision(value => value + 1);
+  };
   const selectedRate = preview?.options.find(option => option.id === rate);
   const requiresReviewedHire = (selectedRate?.requiresReviewedHire ?? preview?.requiresReviewedHire) === true;
   const hourlyHours = preview?.hourlyHireHours;
@@ -212,6 +229,15 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
     return () => { active = false; };
   }, [flight.id, flight.review?.quote?.rateId, flight.suggestedRate?.id]);
 
+  useEffect(() => {
+    if (!showBalance) return;
+    let active = true;
+    request<PrepaidBalance>('get-manual-flight-prepaid-balance', { flightId: flight.id })
+      .then(result => { if (active) setBalance(result); })
+      .catch(() => { if (active) setBalanceUnavailable(true); });
+    return () => { active = false; };
+  }, [flight.id, showBalance, balanceRevision]);
+
   const run = async (operation: () => Promise<void>) => {
     setBusy(true);
     setError('');
@@ -241,6 +267,9 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
   const change = (action: string, payload: Record<string, unknown>, success: string) => void run(async () => {
     try {
       await request(action, { flightId: flight.id, confirm: true, ...payload });
+    } catch (error) {
+      if (action === 'approve-manual-flight-invoice' && prepaidRequired !== null && !existingInvoice) refreshBalance();
+      throw error;
     } finally {
       // A lost response may still have saved the approval or the Xero review state.
       onChanged();
@@ -254,6 +283,18 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
     <h3 className="font-semibold">Invoice review</h3>
     <p>{flight.hours} h total · {flight.dualHours ?? 0} dual · {flight.soloHours ?? 0} solo{flight.instructor && ` · ${flight.instructor}`}</p>
     {(preview?.hold || flight.hold) && <p>{preview?.hold || flight.hold}</p>}
+    {showBalance && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900">
+      <div role="status">
+        <p className="font-semibold">Available prepaid credit</p>
+        <p className="mt-1 text-gray-700 dark:text-slate-200">{checkingBalance ? 'Checking Xero…'
+          : balanceUnavailable ? 'Could not verify credit in Xero.'
+            : balance?.availableCents == null ? 'No active Xero contact linked to this payer.'
+              : <><strong>{money(balance.availableCents)}</strong> in Xero</>}</p>
+      </div>
+      <button type="button" className={actionClass} disabled={checkingBalance || busy} onClick={refreshBalance}>
+        <RefreshCw className="h-4 w-4" aria-hidden="true" /> Refresh credit
+      </button>
+    </div>}
     {flight.review?.lastError && <p className="text-amber-800 dark:text-amber-200">{flight.review.lastError}</p>}
     {flight.review?.invoiceNumber && <p>Xero {flight.review.invoiceNumber} · Approved {money(flight.review.approvedTotalCents)} · Due {money(flight.review.amountDueCents)}</p>}
     {status === 'excluded' && <p>{flight.review?.reason}</p>}
@@ -364,9 +405,19 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
             </option>)}
           </select>
         </label>}
+        {prepaidRequired !== null && !existingInvoice && <p role="status" className={prepaidShortfall === 0
+          ? 'text-emerald-800 dark:text-emerald-200' : 'text-amber-800 dark:text-amber-200'}>
+          {prepaidShortfall === 0 ? `Verified credit covers the ${money(prepaidRequired)} Pre-Paid charge.`
+            : prepaidShortfall !== null ? `Pre-Paid is short by ${money(prepaidShortfall)}. Wait for the top-up or review the PAYG rate.`
+              : checkingBalance ? 'Verifying credit for this Pre-Paid charge…'
+                : balance?.contactId && balance.contactId !== quote?.contactId
+                  ? 'The Xero payer changed. Refresh credit before approving.'
+                  : 'Verify the available credit before creating a Pre-Paid invoice.'}
+        </p>}
         <label className="flex items-start gap-2"><input className="mt-1" type="checkbox" checked={checkedExisting}
           onChange={e => setCheckedExisting(e.target.checked)} />I checked the rate, payer and any existing Xero invoice or receipt for this flight.</label>
-        <button className={primaryAction} disabled={busy || !checkedExisting} onClick={() => change('approve-manual-flight-invoice',
+        <button className={primaryAction} disabled={busy || !checkedExisting || prepaidApprovalBlocked || (!existingInvoice && showBalance && checkingBalance)}
+          onClick={() => change('approve-manual-flight-invoice',
           { ...amountFields(), fingerprint: preview.fingerprint, checkedExisting, existingInvoiceId: existingInvoice }, 'Approved and verified the invoice in Xero.')}>
           {existingInvoice ? 'Approve and link existing invoice' : 'Approve and create Xero invoice'}
         </button>
