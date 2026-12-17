@@ -51,12 +51,19 @@ export async function listManualFlightInvoices(db: any, body: any) {
   if (!Number.isSafeInteger(page) || page < 0 || page > 1000) throw new Error('Invalid page.');
   const pageSize = 50;
   const result = await db.from('flight_logs').select(
-    `id,start_time,flight_duration,dual_time,solo_time,private_aircraft_registration,has_shared_charge,charge_split_status,payment_status,xero_invoice_id,xero_payment_id,stripe_checkout_session_id,stripe_payment_intent_id,${flightJoins},review:manual_flight_invoice_reviews(${inlineFields})`,
+    `id,start_time,flight_duration,dual_time,solo_time,private_aircraft_registration,has_shared_charge,charge_split_status,payment_status,xero_invoice_id,xero_payment_id,stripe_checkout_session_id,stripe_payment_intent_id,invoice_rate_type_id,flight_type_id,${flightJoins},review:manual_flight_invoice_reviews(${inlineFields})`,
     { count: 'exact' },
   ).or(`start_time.gte.${new Date(FLIGHT_INVOICE_CUTOVER).toISOString()},review.not.is.null`).not('is_test_mode', 'is', true)
     .or('stripe_mode.is.null,stripe_mode.neq.test').order('start_time').order('id')
     .range(page * pageSize, (page + 1) * pageSize - 1);
   const flights = dataOf<any[]>(result) ?? [];
+  const suggestedRateId = (flight: any) => flight.charge_split_status === 'approved'
+    ? flight.flight_type_id : flight.invoice_rate_type_id ?? flight.flight_type_id;
+  const rateIds = [...new Set(flights.map(suggestedRateId).filter(uuid))];
+  const rates = rateIds.length
+    ? dataOf<{ id: string; name: string }[]>(await db.from('flight_types').select('id,name').in('id', rateIds).eq('active', true)) ?? []
+    : [];
+  const rateNames = new Map(rates.map(rate => [rate.id, rate.name]));
   return {
     total: result.count ?? 0, pageSize,
     flights: flights.map((flight: any) => ({
@@ -65,6 +72,8 @@ export async function listManualFlightInvoices(db: any, body: any) {
       aircraft: flight.private_aircraft_registration || one(flight.aircraft)?.registration || 'Aircraft pending',
       payer: one(flight.booking)?.guest_name || one(flight.student)?.name || 'Payer pending',
       instructor: one(flight.instructor)?.name || '', purpose: one(flight.booking)?.booking_purpose,
+      suggestedRate: rateNames.has(suggestedRateId(flight))
+        ? { id: suggestedRateId(flight), name: rateNames.get(suggestedRateId(flight)) } : null,
       hold: one(flight.review)?.xero_invoice_id ? '' : postingBlocked(flight) || (flight.xero_invoice_id ? 'Already linked to a Xero invoice.' : ''),
       review: summary(one(flight.review)),
     })),

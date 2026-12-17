@@ -121,15 +121,18 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     error: financialProvidersError,
   } = useFinancialProviders();
   const financialCaptureEnabled = shouldCaptureFlightFinancialDetails(financialProviders);
-  const priceFlight = financialCaptureEnabled || Boolean(sharedCharge);
   const isVoucherBooking = !!booking.trialFlightVoucherId || isVoucherPaymentMethod(booking.paymentType);
+  const suggestInvoiceRate = mode === 'create' && !isVoucherBooking && !financialCaptureEnabled && !sharedCharge
+    && financialProviders.xero.manualSharedFlightBillingAvailable === true
+    && financialProviders.xero.connectionMode === 'posting';
+  const priceFlight = financialCaptureEnabled || Boolean(sharedCharge) || suggestInvoiceRate;
   const loadPricing = priceFlight && !isVoucherBooking && !savedSharedCharge && editRecordReady;
   const {
     flightTypes,
     paymentMethods,
     loading: billingSettingsLoading,
     error: billingSettingsError,
-  } = useBillingSettings({ enabled: loadPricing });
+  } = useBillingSettings({ enabled: loadPricing, flightTypesOnly: suggestInvoiceRate });
   const { rates: aircraftRates, error: aircraftRatesError, loading: aircraftRatesLoading } = useAircraftRates(booking.aircraftId, loadPricing);
   const pricingLoading = loadPricing && (billingSettingsLoading || aircraftRatesLoading);
   const pricingError = loadPricing ? billingSettingsError || aircraftRatesError : null;
@@ -386,10 +389,10 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       return;
     }
 
-    if (!flightTypes.length || !formData.flight_type_id) return;
+    if (suggestInvoiceRate || !flightTypes.length || !formData.flight_type_id) return;
     const derived = derivePaymentType(formData.flight_type_id);
     setFormData(prev => ({ ...prev, payment_type: derived }));
-  }, [formData.flight_type_id, flightTypes.length, aircraftRates.length, paymentMethods.length, isVoucherBooking, priceFlight, financialProvidersLoading, financialProvidersError, mode]);
+  }, [formData.flight_type_id, flightTypes.length, aircraftRates.length, paymentMethods.length, isVoucherBooking, priceFlight, suggestInvoiceRate, financialProvidersLoading, financialProvidersError, mode]);
 
   useEffect(() => {
     if (!showAdminChargeOverride || adminChargeTouched) return;
@@ -657,8 +660,8 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       hasInstructor: isDualFlight,
     });
     if (allocationError) return allocationError;
-    if (priceFlight && isPrivateFlight && (!selectedRate || selectedRate.chargeType === 'not_used')) return 'Select a Payment Type with a configured private aircraft instruction rate.';
-    if (priceFlight && !isVoucherBooking && !formData.flight_type_id) return 'Please select a Payment Type';
+    if (!suggestInvoiceRate && priceFlight && isPrivateFlight && (!selectedRate || selectedRate.chargeType === 'not_used')) return 'Select a Payment Type with a configured private aircraft instruction rate.';
+    if (!suggestInvoiceRate && priceFlight && !isVoucherBooking && !formData.flight_type_id) return 'Please select a Payment Type';
     if (
       financialCaptureEnabled
       && !sharedCharge && !savedSharedCharge
@@ -778,7 +781,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       return;
     }
 
-    toast.success(sharedCharge ? 'Flight logged. Both payer shares are ready for manual invoicing.' : chargeSplit ? 'Flight logged. Split charges are awaiting admin approval; nothing has been charged.' : mode === 'edit' ? 'Flight log updated successfully' : financialProviders.flightInvoicingEnabled && !isVoucherBooking ? 'Flight logged. Xero invoicing is queued; payment remains pending until confirmed.' : 'Flight logged successfully');
+    toast.success(sharedCharge ? 'Flight logged. Both payer shares are ready for manual invoicing.' : chargeSplit ? 'Flight logged. Split charges are awaiting admin approval; nothing has been charged.' : mode === 'edit' ? 'Flight log updated successfully' : suggestInvoiceRate ? 'Flight logged for invoice review.' : financialProviders.flightInvoicingEnabled && !isVoucherBooking ? 'Flight logged. Xero invoicing is queued; payment remains pending until confirmed.' : 'Flight logged successfully');
     onSuccess();
     onClose();
   };
@@ -926,6 +929,9 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       setSubmissionMessage('Preparing the flight log...');
 
       const logData = {
+        ...(suggestInvoiceRate && availableFlightTypes.some(type => type.id === formData.flight_type_id) && {
+          invoice_rate_type_id: formData.flight_type_id,
+        }),
         ...(chargeSplit && { charge_split: chargeSplit }),
         ...(sharedCharge && payerAmounts.secondCents !== null && {
           shared_charge_request: {
@@ -1031,7 +1037,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   });
   const availableFlightTypes = flightTypes.filter(ft =>
     (!isPrivateFlight || ft.id === savedPrivateRate?.flightTypeId || aircraftRates.some(rate => rate.flightTypeId === ft.id && rate.chargeType !== 'not_used')) &&
-    ft.active && (sharedCharge
+    ft.active && (sharedCharge || suggestInvoiceRate
       ? aircraftRates.some(rate => rate.flightTypeId === ft.id && rate.chargeType !== 'free' && rate.chargeType !== 'not_used')
         && !/\b(tif|trial|voucher)\b/i.test(ft.name)
       : isPaymentTypeAvailable(ft, paymentMethods, flightPaymentCapabilities))
@@ -1375,17 +1381,18 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
                 <label className={labelClass}>
-                  Payment Type <span className="text-red-500">*</span>
+                  {suggestInvoiceRate ? 'Billing rate' : <>Payment Type <span className="text-red-500">*</span></>}
                 </label>
                 <SearchableSelect
-                  value={formData.flight_type_id}
+                  value={suggestInvoiceRate && !availableFlightTypes.some(type => type.id === formData.flight_type_id) ? '' : formData.flight_type_id}
+                  aria-label={suggestInvoiceRate ? 'Billing rate' : 'Payment type'}
                   onChange={(e) => {
                     if (!isVoucherBooking) {
                       const nextFlightTypeId = e.target.value;
                       setFormData(prev => ({
                         ...prev,
                         flight_type_id: nextFlightTypeId,
-                        payment_type: derivePaymentType(nextFlightTypeId),
+                        payment_type: suggestInvoiceRate ? '' : derivePaymentType(nextFlightTypeId),
                       }));
                     }
                   }}
@@ -1394,14 +1401,17 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                       ? 'border-amber-300 bg-amber-50 text-amber-900 cursor-not-allowed'
                       : ''
                   }`}
-                  required
+                  required={!suggestInvoiceRate}
                   disabled={pricingLoading}
                 >
-                  <option value="">Select payment type</option>
+                  <option value="">{suggestInvoiceRate ? 'Choose a rate or leave for admin review' : 'Select payment type'}</option>
                   {availableFlightTypes.map(ft => (
                     <option key={ft.id} value={ft.id}>{ft.name}</option>
                   ))}
                 </SearchableSelect>
+                {suggestInvoiceRate && <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                  An admin confirms the rate and amount before an invoice is created.
+                </p>}
                 {isFree && formData.flight_type_id && (
                   <p className="mt-1.5 text-xs text-green-700 bg-green-50 border border-green-200 rounded px-2 py-0.5 inline-block">
                     No charge — payment not required
@@ -1459,7 +1469,8 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             {mode === 'create' && financialCaptureEnabled && !sharedCharge && !isVoucherBooking && !isFree && (
               <FlightChargeSplitEditor value={chargeSplit} onChange={setChargeSplit} hours={Number(formData.flight_duration)} gross={finalCharge} methods={paymentMethods.filter(method => isPaymentMethodAvailable(method, flightPaymentCapabilities))} />
             )}
-            {priceFlight && !savedSharedCharge && !isVoucherBooking && formData.flight_type_id && formData.flight_duration !== '' && (
+            {priceFlight && !savedSharedCharge && !isVoucherBooking && formData.flight_type_id && formData.flight_duration !== '' &&
+              (!suggestInvoiceRate || availableFlightTypes.some(type => type.id === formData.flight_type_id)) && (
               <div className="rounded-lg border border-gray-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
                 <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
                   <div>
