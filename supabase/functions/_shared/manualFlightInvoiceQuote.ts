@@ -60,7 +60,7 @@ export function priceManualFlight(flight: any, rate: any, levies: any[], day: st
   const configuredHireCents = flightMoneyCents(hire);
   const hireCents = reviewedHireCents ?? configuredHireCents;
   const levyCents = flightMoneyCents(levies.reduce((sum, l) => sum + Number(l.amount) * (l.basis === 'hour' ? hours : 1), 0));
-  if (!Number.isSafeInteger(hireCents) || hireCents <= 0 || hireCents > 1_000_000 || !Number.isSafeInteger(levyCents) || levyCents < 0) {
+  if (!Number.isSafeInteger(hireCents) || hireCents <= 0 || !Number.isSafeInteger(levyCents) || levyCents < 0) {
     throw new Error('Enter a valid aircraft hire amount.');
   }
   const totalCents = hireCents + levyCents;
