@@ -2,7 +2,7 @@ import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { accountCreditSummary } from '../../utils/balancePresentation';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState } from 'react';
-import { User, ArrowUpDown, Eye, Plus, AlertCircle, CheckCircle } from 'lucide-react';
+import { User, ArrowUpDown, Eye, Plus, AlertCircle, CheckCircle, Search } from 'lucide-react';
 import { useBillingAccounts } from '../../hooks/useBillingAccounts';
 import { useBillingSettings } from '../../hooks/useBillingSettings';
 import { AccountHistoryModal } from './AccountHistoryModal';
@@ -121,6 +121,7 @@ const TopUpModal: React.FC<TopUpModalProps> = ({ userId, userName, onClose, onCo
 export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }) => {
   const { pilotAccounts, pilotAccountsLoading, addTopUp, xeroConnected } = billing;
   const { paymentMethods } = useBillingSettings();
+  const [search, setSearch] = useState('');
   const [sortField, setSortField] = useState<'name' | 'balance' | 'unpaidFlightCount'>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
@@ -135,7 +136,10 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
     }
   };
 
-  const sorted = [...pilotAccounts].sort((a, b) => {
+  const query = search.trim().toLowerCase();
+  const sorted = pilotAccounts.filter(account =>
+    !query || `${account.name} ${account.email}`.toLowerCase().includes(query)
+  ).sort((a, b) => {
     let av: any = a[sortField];
     let bv: any = b[sortField];
     if (sortField === 'name') { av = av.toLowerCase(); bv = bv.toLowerCase(); }
@@ -165,20 +169,20 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
   return (
     <div className="space-y-6">
       {/* Summary */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3 sm:p-5">
           <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Xero-linked accounts</p>
           <p className="text-2xl font-bold text-gray-900 mt-1">{linkedAccounts.length}</p>
           {unlinkedCount > 0 && <p className="mt-1 text-xs font-medium text-amber-700">{unlinkedCount} need setup</p>}
         </div>
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3 sm:p-5">
           <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{xeroConnected ? 'Prepaid credit held' : 'Xero credit unavailable'}</p>
           <p className={`text-2xl font-bold mt-1 ${totalBalance >= 0 ? 'text-gray-900' : 'text-red-600'}`}>
             {xeroConnected && balanceSummary.complete ? `$${totalBalance.toFixed(2)}` : 'Unavailable'}
           </p>
           {balanceSummary.missing > 0 && <p className="mt-1 text-xs text-amber-700">{balanceSummary.missing} linked account balances could not be confirmed. No partial total is shown.</p>}
         </div>
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3 sm:p-5">
           <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Low / Negative</p>
           <p className="text-2xl font-bold text-gray-900 mt-1">
             <span className="text-amber-500">{xeroConnected && balanceSummary.complete ? lowBalanceCount : '—'}</span>
@@ -186,7 +190,7 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
             <span className="text-red-500">{xeroConnected && balanceSummary.complete ? negativeCount : '—'}</span>
           </p>
         </div>
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3 sm:p-5">
           <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Unpaid Flights</p>
           <p className={`text-2xl font-bold mt-1 ${totalUnpaidFlights > 0 ? 'text-amber-600' : 'text-gray-900'}`}>
             {totalUnpaidFlights}
@@ -196,6 +200,17 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
 
       {/* Table */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-gray-200 p-4 dark:border-slate-700">
+          <label className="block w-full max-w-sm text-sm font-semibold">
+            Search pilot accounts
+            <span className="relative mt-1 block">
+              <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-gray-500" aria-hidden="true" />
+              <input type="search" value={search} onChange={event => setSearch(event.target.value)}
+                placeholder="Name or email" className="w-full rounded-lg border border-gray-300 py-2 pl-9 pr-3 font-normal focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-slate-700 dark:bg-slate-900" />
+            </span>
+          </label>
+          <p className="text-sm text-gray-600 dark:text-slate-300" aria-live="polite">{sorted.length} {sorted.length === 1 ? 'account' : 'accounts'}</p>
+        </div>
         <div className="overflow-x-auto">
           <table className="mobile-card-table min-w-full divide-y divide-gray-100">
             <thead>
@@ -226,7 +241,7 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
             <tbody className="divide-y divide-gray-100">
               {sorted.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-12 text-center text-sm text-gray-400">No pilots found</td>
+                  <td colSpan={6} className="px-5 py-12 text-center text-sm text-gray-400">{query ? 'No pilot accounts match your search.' : 'No pilot accounts found.'}</td>
                 </tr>
               ) : (
                 sorted.map(account => (

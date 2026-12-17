@@ -86,19 +86,19 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable }: {
   }
   const actionClass = 'min-h-10 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-slate-600';
   return (
-    <div className="mt-4 space-y-4">
+    <div className="space-y-4">
       <p className="text-sm text-slate-600 dark:text-slate-300">
         Create each invoice and apply prepaid credit in separate steps. The two payers share one flight log.
       </p>
       {!manualBillingAvailable && <p className="text-sm text-amber-800 dark:text-amber-200">
         Connect the verified club Xero organisation with invoice and payment permissions to use these controls.
       </p>}
-      {!groups.size && <p className="text-sm">There are no shared flight charges on this page.</p>}
+      {!groups.size && <p className="rounded-xl border border-dashed border-slate-300 bg-white p-5 text-center text-sm dark:border-slate-700 dark:bg-slate-900">There are no shared flight charges on this page.</p>}
       {[...groups].map(([flightId, flightShares]) => {
         const flight = flightShares[0]?.flight;
         if (!flight) return null;
-        return <section key={flightId} className="divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
-          <h3 className="px-4 py-2 font-semibold">
+        return <section key={flightId} className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:divide-slate-700 dark:border-slate-700 dark:bg-slate-900">
+          <h3 className="bg-slate-50 px-4 py-3 text-sm font-semibold dark:bg-slate-800">
             {flight.private_aircraft_registration || flight.aircraft?.registration || 'Flight'} · {flightDate.format(new Date(flight.start_time))}
           </h3>
           {flightShares.map(share => (
@@ -112,7 +112,7 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable }: {
                       : 'Awaiting invoice'}
                   </p>
                 </div>
-                <p className="font-semibold">{aud.format(share.amount_cents / 100)}</p>
+                <p className="font-semibold tabular-nums">{aud.format(share.amount_cents / 100)}</p>
               </div>
               <div className="flex flex-wrap gap-2">
                 {!share.xero_invoice_number ? <button type="button" className={actionClass}

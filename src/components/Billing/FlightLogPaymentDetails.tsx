@@ -102,7 +102,7 @@ export function FlightLogPaymentDetails({ flightLogId, startTime, studentId, vou
       {details && <>
         {details.rateName && <p>{details.proposed ? 'Proposed billing rate' : 'Billing rate'} <strong>{details.rateName}</strong></p>}
         {details.sharedCharge ? <p>Shared flight charge. {viewAll
-          ? <Link to="/financial-dashboard" className="font-medium underline">View payer invoices</Link>
+          ? <Link to="/financial-dashboard?view=shared-flights" className="font-medium underline">View payer invoices</Link>
           : <Link to="/billing" className="font-medium underline">View your invoice</Link>}</p> :
           <AircraftFlightLogPayment payment={details.payment} receipts={details.receipts}
             emptyText={voucherBooking ? 'Covered by linked voucher' : 'No payment recorded.'} />}
@@ -110,7 +110,7 @@ export function FlightLogPaymentDetails({ flightLogId, startTime, studentId, vou
           {details.delivery === 'stripe_link' ? 'Stripe payment link requested' : 'Xero invoice email requested'}
         </p>}
         {details.reviewNotes.map(note => <p key={note} className="break-words text-xs text-slate-600 dark:text-slate-300">{note}</p>)}
-        {viewAll && !voucherBooking && !details.sharedCharge && <Link to="/financial-dashboard" className="inline-block text-xs font-medium text-blue-700 underline dark:text-blue-300">
+        {viewAll && !voucherBooking && !details.sharedCharge && <Link to="/financial-dashboard?view=flight-invoices" className="inline-block text-xs font-medium text-blue-700 underline dark:text-blue-300">
           Review in Financial Dashboard
         </Link>}
       </>}
