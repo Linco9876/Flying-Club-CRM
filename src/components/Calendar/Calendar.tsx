@@ -770,6 +770,7 @@ export const Calendar: React.FC<CalendarProps> = ({
   const [pendingBookingDrag, setPendingBookingDrag] = useState<{
     booking: Booking;
     resourceType: 'aircraft' | 'instructor';
+    resizeHandle?: 'top' | 'bottom';
     startX: number;
     startY: number;
   } | null>(null);
@@ -2958,16 +2959,19 @@ export const Calendar: React.FC<CalendarProps> = ({
   const startBookingDragIntent = (
     e: React.MouseEvent,
     booking: Booking,
-    resourceType: 'aircraft' | 'instructor'
+    resourceType: 'aircraft' | 'instructor',
+    resizeHandle?: 'top' | 'bottom'
   ) => {
-    if (!canDragOrResizeBooking(booking)) {
+    if (e.button !== 0 || !canDragOrResizeBooking(booking)) {
       return;
     }
 
+    if (resizeHandle) e.preventDefault();
     setActionMenuBooking(null);
     setPendingBookingDrag({
       booking,
       resourceType,
+      resizeHandle,
       startX: e.clientX,
       startY: e.clientY,
     });
@@ -3011,7 +3015,6 @@ export const Calendar: React.FC<CalendarProps> = ({
   };
 
   const handleResizeStart = (
-    e: React.MouseEvent,
     booking: Booking,
     handle: 'top' | 'bottom',
     resourceType: 'aircraft' | 'instructor'
@@ -3021,11 +3024,10 @@ export const Calendar: React.FC<CalendarProps> = ({
       return;
     }
 
-    e.stopPropagation();
-    e.preventDefault();
     setWasResizing(true);
     setResizingBooking({ booking, handle });
     setDraggedBookingOriginal(booking);
+    setPendingBookingDrag(null);
     setHasBookingInteractionMoved(false);
     updateDragPreview({
       startTime: new Date(booking.startTime),
@@ -3039,9 +3041,10 @@ export const Calendar: React.FC<CalendarProps> = ({
     slot: number,
     resourceId: string,
     resourceType: 'aircraft' | 'instructor',
-    date: Date
+    date: Date,
+    resize = resizingBooking
   ) => {
-    if (!draggedBooking && !resizingBooking) return;
+    if (!draggedBooking && !resize) return;
 
     const snapDuration = calendarSettings?.snap_duration || 15;
 
@@ -3049,19 +3052,19 @@ export const Calendar: React.FC<CalendarProps> = ({
     const slotTime = new Date(date);
     slotTime.setHours(hour, minute, 0, 0);
 
-    if (resizingBooking) {
-      const originalStart = new Date(draggedBookingOriginal!.startTime);
-      const originalEnd = new Date(draggedBookingOriginal!.endTime);
+    if (resize) {
+      const originalStart = new Date(resize.booking.startTime);
+      const originalEnd = new Date(resize.booking.endTime);
       const minDuration = snapDuration * 60 * 1000;
 
-      if (resizingBooking.handle === 'top') {
+      if (resize.handle === 'top') {
         const newStartTime = slotTime;
         if (newStartTime.getTime() + minDuration <= originalEnd.getTime()) {
-          setHasBookingInteractionMoved(true);
+          setHasBookingInteractionMoved(newStartTime.getTime() !== originalStart.getTime());
           updateDragPreview({
             startTime: newStartTime,
             endTime: originalEnd,
-            resourceId: resourceType === 'aircraft' ? resizingBooking.booking.aircraftId || '' : resizingBooking.booking.instructorId || '',
+            resourceId: resourceType === 'aircraft' ? resize.booking.aircraftId || '' : resize.booking.instructorId || '',
             resourceType
           });
         }
@@ -3070,11 +3073,11 @@ export const Calendar: React.FC<CalendarProps> = ({
         newEndTime.setMinutes(newEndTime.getMinutes() + snapDuration);
 
         if (newEndTime.getTime() >= originalStart.getTime() + minDuration) {
-          setHasBookingInteractionMoved(true);
+          setHasBookingInteractionMoved(newEndTime.getTime() !== originalEnd.getTime());
           updateDragPreview({
             startTime: originalStart,
             endTime: newEndTime,
-            resourceId: resourceType === 'aircraft' ? resizingBooking.booking.aircraftId || '' : resizingBooking.booking.instructorId || '',
+            resourceId: resourceType === 'aircraft' ? resize.booking.aircraftId || '' : resize.booking.instructorId || '',
             resourceType
           });
         }
@@ -3267,13 +3270,22 @@ export const Calendar: React.FC<CalendarProps> = ({
     }
 
     const handleWindowMouseMove = (event: MouseEvent) => {
-      const distance = Math.hypot(
-        event.clientX - pendingBookingDrag.startX,
-        event.clientY - pendingBookingDrag.startY
-      );
+      const { booking, resourceType, resizeHandle, startX, startY } = pendingBookingDrag;
+      const distance = resizeHandle
+        ? Math.abs(event.clientY - startY)
+        : Math.hypot(event.clientX - startX, event.clientY - startY);
+      if (distance < BOOKING_DRAG_MOVE_THRESHOLD_PX) return;
 
-      if (distance >= BOOKING_DRAG_MOVE_THRESHOLD_PX) {
-        handleBookingDragStart(pendingBookingDrag.booking, pendingBookingDrag.resourceType);
+      if (resizeHandle) {
+        handleResizeStart(booking, resizeHandle, resourceType);
+        const target = findCalendarSlotFromPoint(event.clientX, event.clientY, true);
+        if (target) {
+          updateBookingPreviewForSlot(target.slot, target.resourceId, target.resourceType, target.date, {
+            booking, handle: resizeHandle,
+          });
+        }
+      } else {
+        handleBookingDragStart(booking, resourceType);
       }
     };
 
@@ -3661,12 +3673,7 @@ export const Calendar: React.FC<CalendarProps> = ({
       if (mode === 'move') {
         handleBookingDragStart(booking, resourceType);
       } else {
-        setWasResizing(true);
-        setResizingBooking({ booking, handle: mode === 'resize-top' ? 'top' : 'bottom' });
-        setDraggedBookingOriginal(booking);
-        setHasBookingInteractionMoved(false);
-        updateDragPreview({ startTime: new Date(booking.startTime), endTime: new Date(booking.endTime),
-          resourceId: resourceType === 'aircraft' ? booking.aircraftId || '' : booking.instructorId || '', resourceType });
+        handleResizeStart(booking, mode === 'resize-top' ? 'top' : 'bottom', resourceType);
       }
       navigator.vibrate?.(10);
     }, TOUCH_HOLD_TO_DRAG_MS);
@@ -4749,7 +4756,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                           className="calendar-resize-handle absolute top-0 left-0 right-0 h-4 cursor-ns-resize hover:bg-white hover:bg-opacity-30 z-20 pointer-events-auto md:h-2"
                           onMouseDown={(e) => {
                             e.stopPropagation();
-                            handleResizeStart(e, booking, 'top', resource.type);
+                            startBookingDragIntent(e, booking, resource.type, 'top');
                           }}
                           onPointerDown={(event) => {
                             handleTouchBookingPointerDown(event, booking, resource.type, 'resize-top');
@@ -4760,7 +4767,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                           className="calendar-resize-handle absolute bottom-0 left-0 right-0 h-4 cursor-ns-resize hover:bg-white hover:bg-opacity-30 z-20 pointer-events-auto md:h-2"
                           onMouseDown={(e) => {
                             e.stopPropagation();
-                            handleResizeStart(e, booking, 'bottom', resource.type);
+                            startBookingDragIntent(e, booking, resource.type, 'bottom');
                           }}
                           onPointerDown={(event) => {
                             handleTouchBookingPointerDown(event, booking, resource.type, 'resize-bottom');
@@ -5431,7 +5438,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                             className="calendar-resize-handle absolute top-0 left-0 right-0 h-4 cursor-ns-resize hover:bg-white hover:bg-opacity-30 z-20 pointer-events-auto md:h-2"
                             onMouseDown={(e) => {
                               e.stopPropagation();
-                              handleResizeStart(e, booking, 'top', 'aircraft');
+                              startBookingDragIntent(e, booking, 'aircraft', 'top');
                             }}
                             onPointerDown={(event) => {
                               handleTouchBookingPointerDown(event, booking, 'aircraft', 'resize-top');
@@ -5442,7 +5449,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                             className="calendar-resize-handle absolute bottom-0 left-0 right-0 h-4 cursor-ns-resize hover:bg-white hover:bg-opacity-30 z-20 pointer-events-auto md:h-2"
                             onMouseDown={(e) => {
                               e.stopPropagation();
-                              handleResizeStart(e, booking, 'bottom', 'aircraft');
+                              startBookingDragIntent(e, booking, 'aircraft', 'bottom');
                             }}
                             onPointerDown={(event) => {
                               handleTouchBookingPointerDown(event, booking, 'aircraft', 'resize-bottom');
@@ -5565,7 +5572,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                             className="calendar-resize-handle absolute top-0 left-0 right-0 h-4 cursor-ns-resize hover:bg-white hover:bg-opacity-30 z-20 pointer-events-auto md:h-2"
                             onMouseDown={(e) => {
                               e.stopPropagation();
-                              handleResizeStart(e, booking, 'top', 'instructor');
+                              startBookingDragIntent(e, booking, 'instructor', 'top');
                             }}
                             onPointerDown={(event) => {
                               handleTouchBookingPointerDown(event, booking, 'instructor', 'resize-top');
@@ -5576,7 +5583,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                             className="calendar-resize-handle absolute bottom-0 left-0 right-0 h-4 cursor-ns-resize hover:bg-white hover:bg-opacity-30 z-20 pointer-events-auto md:h-2"
                             onMouseDown={(e) => {
                               e.stopPropagation();
-                              handleResizeStart(e, booking, 'bottom', 'instructor');
+                              startBookingDragIntent(e, booking, 'instructor', 'bottom');
                             }}
                             onPointerDown={(event) => {
                               handleTouchBookingPointerDown(event, booking, 'instructor', 'resize-bottom');
