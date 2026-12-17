@@ -3,6 +3,7 @@ import { syncManualFlightInvoiceStatuses } from "../_shared/manualFlightStatusSy
 import { flightInvoiceDueDate, readFlightInvoicePolicy } from "../_shared/manualFlightInvoicePolicy.ts";
 import { createInvoicePaymentCheckout, prepareStripeInvoiceCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
 import { sendFlightInvoicePaymentLink } from '../_shared/manualFlightInvoiceDelivery.ts';
+import { getVisitorFlightContact, isVisitorFlightContact, verifyVisitorInvoiceReference, visitorFlightReference, visitorInvoiceEmail } from '../_shared/visitorFlightInvoice.ts';
 import { listManualFlightInvoices, manualFlightInvoiceAction } from '../_shared/manualFlightInvoiceActions.ts';
 import { FLIGHT_INVOICE_CUTOVER, MANUAL_FLIGHT_ACTIONS, ManualFlightReviewError } from '../_shared/manualFlightInvoiceQuote.ts';
 import { hasSharedFlightBillingScope, sharedFlightInvoiceLines } from "../_shared/sharedFlightBilling.ts";
@@ -6548,7 +6549,9 @@ Deno.serve(async (req: Request) => {
             if (data?.length) throw new Error('An existing payment needs reconciliation before applying prepaid credit.');
           }
         },
-        async prepareDelivery(mode, invoice, flight) {
+        async prepareDelivery(mode, invoice, flight, quote) {
+          const booking = getFlightBooking(flight);
+          const sharedVisitor = Boolean(quote.visitorReference);
           if (mode === 'xero_email') {
             if (invoice.SentToContact !== true) {
               const result = await xeroRequest({
@@ -6556,6 +6559,7 @@ Deno.serve(async (req: Request) => {
                 tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token,
               });
               const contact = result?.Contacts?.[0];
+              if (isVisitorFlightContact(contact)) throw new ManualFlightReviewError('Send an individual payment link for the visitor’s flight.');
               const addresses = [contact?.EmailAddress, ...(contact?.ContactPersons ?? [])
                 .filter((person: any) => person.IncludeInEmails).map((person: any) => person.EmailAddress)];
               if (!addresses.some(address => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean(address)))) {
@@ -6572,13 +6576,30 @@ Deno.serve(async (req: Request) => {
             } };
           }
 
-          const booking = Array.isArray(flight.booking) ? flight.booking[0] : flight.booking;
-          if (booking?.is_guest_booking || !flight.student_id) throw new ManualFlightReviewError('Send visitors their Xero invoice.');
-          const member = await getMember(adminClient, flight.student_id);
-          const email = clean(member.email);
-          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-              email.endsWith('.invalid') || clean(member.xero_contact_id) !== clean(invoice.Contact?.ContactID)) {
-            throw new ManualFlightReviewError('Verify the member email and linked Xero contact first.');
+          let payer: { visitor: { flightId: string; email: string } } | { member: { id: string; xero_contact_id: string; email: string } };
+          if (sharedVisitor) {
+            const email = visitorInvoiceEmail(booking?.guest_email);
+            const aircraft = Array.isArray(flight.aircraft) ? flight.aircraft[0] : flight.aircraft;
+            const aircraftName = flight.private_aircraft_registration || aircraft?.registration || 'Aircraft';
+            if (!booking?.is_guest_booking || visitorFlightReference(booking.guest_name, aircraftName) !== quote.visitorReference) {
+              throw new ManualFlightReviewError('The visitor or aircraft changed. Reconcile the approved invoice before sending it.');
+            }
+            if (!email || email !== body.expectedEmail) {
+              throw new ManualFlightReviewError('Verify the email on the visitor’s booking before sending its payment link.');
+            }
+            const contact = await getVisitorFlightContact(args => xeroRequest({
+              ...args, tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token,
+            }));
+            if (contact.ContactID !== quote.contactId) throw new ManualFlightReviewError('Verify the shared visitor contact in Xero.');
+            payer = { visitor: { flightId: flight.id, email } };
+          } else {
+            if (booking?.is_guest_booking || !flight.student_id) throw new ManualFlightReviewError('Send visitors with a named Xero contact their Xero invoice.');
+            const member = await getMember(adminClient, flight.student_id);
+            const email = visitorInvoiceEmail(member.email);
+            if (!email || clean(member.xero_contact_id) !== clean(invoice.Contact?.ContactID)) {
+              throw new ManualFlightReviewError('Verify the member email and linked Xero contact first.');
+            }
+            payer = { member: { id: member.id, xero_contact_id: member.xero_contact_id, email } };
           }
           if (!Deno.env.get('BREVO_API_KEY')) throw new ManualFlightReviewError('Portal email is unavailable.');
           const configuration = await prepareStripeInvoiceCheckout(adminClient, true);
@@ -6598,17 +6619,20 @@ Deno.serve(async (req: Request) => {
             if (pending.error) throw pending.error;
             if (pending.data?.length) throw new ManualFlightReviewError('A payment already needs review for this invoice.');
             const fresh = await getXeroInvoice(ctx, invoice.InvoiceID);
-            if (fresh?.Status !== 'AUTHORISED' || clean(fresh.Contact?.ContactID) !== clean(member.xero_contact_id) ||
+            verifyVisitorInvoiceReference(fresh, quote);
+            if (fresh?.Status !== 'AUTHORISED' || clean(fresh.Contact?.ContactID) !== clean(quote.contactId) ||
                 money(fresh.AmountDue) !== money(invoice.AmountDue)) {
               throw new ManualFlightReviewError('The Xero balance changed. Check the invoice before sending a payment link.');
             }
             return { release, async send() {
               const checkout = await createInvoicePaymentCheckout({
-                adminClient, member, invoice: fresh, amount: money(fresh.AmountDue), configuration,
-                successUrl: `${origin}/billing?xero_invoice=success`,
-                cancelUrl: `${origin}/billing?xero_invoice=cancelled`,
+                adminClient, ...payer, invoice: fresh, amount: money(fresh.AmountDue), configuration,
+                successUrl: sharedVisitor ? `${origin}/visitor-flight-payment?checkout=complete` : `${origin}/billing?xero_invoice=success`,
+                cancelUrl: sharedVisitor ? `${origin}/visitor-flight-payment?checkout=cancelled` : `${origin}/billing?xero_invoice=cancelled`,
               });
-              await sendFlightInvoicePaymentLink(email, clean(invoice.InvoiceNumber), checkout.checkoutUrl);
+              await sendFlightInvoicePaymentLink('visitor' in payer ? payer.visitor.email : payer.member.email,
+                clean(invoice.InvoiceNumber), checkout.checkoutUrl,
+                sharedVisitor ? { reference: quote.visitorReference, amount: money(fresh.AmountDue) } : undefined);
             } };
           } catch (error) {
             await release();

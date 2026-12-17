@@ -33,6 +33,7 @@ export async function prepareStripeInvoiceCheckout(adminClient: SupabaseAdminCli
 export const createInvoicePaymentCheckout = async ({
   adminClient,
   member,
+  visitor,
   invoice,
   amount,
   successUrl,
@@ -41,7 +42,8 @@ export const createInvoicePaymentCheckout = async ({
   configuration,
 }: {
   adminClient: SupabaseAdminClient;
-  member: any;
+  member?: { id: string; xero_contact_id: string; email?: string };
+  visitor?: { flightId: string; email: string };
   invoice: any;
   amount: number;
   successUrl: string;
@@ -54,13 +56,17 @@ export const createInvoicePaymentCheckout = async ({
   const invoiceId = clean(invoice?.InvoiceID);
   const invoiceNumber = clean(invoice?.InvoiceNumber);
   const amountCents = dollarsToCents(amount);
+  const contactId = clean(visitor ? invoice?.Contact?.ContactID : member?.xero_contact_id);
+  if (Boolean(member) === Boolean(visitor) || !contactId || !invoiceId || (visitor && stripeMode.mode !== 'live')) {
+    throw new Error('Verify the payer and live visitor invoice before creating checkout.');
+  }
   if (!amountCents || amountCents <= 0) throw new Error("Invoice payment amount must be greater than $0.");
 
   const { data: paymentRecord, error: recordError } = await adminClient
     .from("xero_invoice_portal_payments")
     .insert({
-      user_id: member.id,
-      xero_contact_id: clean(member.xero_contact_id),
+      ...(visitor ? { visitor_flight_log_id: visitor.flightId } : { user_id: member!.id }),
+      xero_contact_id: contactId,
       xero_invoice_id: invoiceId,
       xero_invoice_number: invoiceNumber || null,
       amount,
@@ -79,15 +85,19 @@ export const createInvoicePaymentCheckout = async ({
   form.set("line_items[0][price_data][product_data][name]", invoiceNumber ? `Xero invoice ${invoiceNumber}` : "Xero invoice payment");
   form.set("line_items[0][price_data][product_data][description]", `Bendigo Flying Club invoice payment`);
   form.set("line_items[0][quantity]", "1");
-  form.set("success_url", `${successUrl}${successUrl.includes("?") ? "&" : "?"}session_id={CHECKOUT_SESSION_ID}`);
+  form.set("success_url", visitor ? successUrl : `${successUrl}${successUrl.includes("?") ? "&" : "?"}session_id={CHECKOUT_SESSION_ID}`);
   form.set("cancel_url", cancelUrl);
   form.set("client_reference_id", paymentRecord.id);
-  if (clean(member.email)) form.set("customer_email", clean(member.email));
+  const email = clean(visitor?.email ?? member?.email);
+  if (email) form.set("customer_email", email);
   form.set("metadata[crm_payment_type]", "xero_invoice_payment");
   addStripeModeMetadata(form, stripeMode.mode);
   form.set("metadata[payment_record_id]", paymentRecord.id);
-  form.set("metadata[user_id]", member.id);
-  form.set("metadata[xero_contact_id]", clean(member.xero_contact_id));
+  if (visitor) {
+    form.set("metadata[visitor_flight_log_id]", visitor.flightId);
+    form.append("payment_method_types[]", "card");
+  } else form.set("metadata[user_id]", member!.id);
+  form.set("metadata[xero_contact_id]", contactId);
   form.set("metadata[xero_invoice_id]", invoiceId);
   form.set("metadata[xero_invoice_number]", invoiceNumber);
   form.set("metadata[payment_method_id]", stripeMethod.id);

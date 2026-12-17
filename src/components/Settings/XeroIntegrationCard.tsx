@@ -905,6 +905,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
             </label>
           </div>
           <p className="text-xs">Ordinary flight invoices require Xero posting mode. Aircraft rates and levies are managed in the aircraft’s pricing settings. Revenue accounts and GST treatment are reviewed below.</p>
+          <p className="text-xs"><strong>One-off visitor flights.</strong> Use one active Xero contact named BFC Visitor Flights. Leave its billing email and invoice recipients blank, and keep Xero reminders off for this contact. Each approved PAYG invoice carries the visitor’s name and aircraft in its reference. Staff can match clubhouse EFTPOS by invoice number or email an individual link when live Stripe is ready.</p>
         </section>
 
         <div className="mt-6 rounded-xl border border-gray-200 bg-gray-50 p-4">

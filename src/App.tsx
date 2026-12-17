@@ -56,6 +56,13 @@ const AppContent: React.FC = () => {
     return <Suspense fallback={<PageLoader />}><ScholarshipPage /></Suspense>;
   }
 
+  if (normalisedPathname === '/visitor-flight-payment') {
+    const outcome = new URLSearchParams(location.search).get('checkout');
+    return <PortalRouteMessage title="Visitor flight payment" detail={outcome === 'complete'
+      ? 'Check your email for the Stripe receipt. The club will confirm the payment against your flight invoice.'
+      : 'You can reopen the payment link in your email or contact the club for help.'} />;
+  }
+
   if (normalisedPathname === '/declaration-sign') {
     return (
       <PageLoadGate routeKey="declaration-sign">

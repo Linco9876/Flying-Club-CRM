@@ -1,4 +1,5 @@
 import { ManualFlightReviewError, verifyManualFlightInvoice, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
+import { verifyVisitorInvoiceReference } from './visitorFlightInvoice.ts';
 
 export function compareFlightInvoiceStatus(review: any, invoice: any) {
   const quote = review.quote;
@@ -10,6 +11,7 @@ export function compareFlightInvoiceStatus(review: any, invoice: any) {
     return { issue: 'The linked invoice was voided or deleted in Xero. Review the replacement.' };
   }
   try {
+    verifyVisitorInvoiceReference(invoice, quote);
     const verified = verifyManualFlightInvoice(invoice, quote.contactId, review.xero_invoice_id, review.xero_invoice_number);
     if (verified.totalCents !== (quote.rootInvoiceTotalCents ?? quote.totalCents) ||
         xeroFlightInvoiceDay(invoice) !== quote.flightDate) {
