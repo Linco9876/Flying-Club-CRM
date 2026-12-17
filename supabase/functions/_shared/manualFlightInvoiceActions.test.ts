@@ -12,7 +12,7 @@ const flight = {
   student: { name: 'Fixture Pilot', xero_contact_id: id(4), xero_tenant_id: id(9) },
 };
 
-function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; hideIssuedInvoice?: boolean; rejectOnce?: boolean; existing?: boolean; expectedHire?: number } = {}) {
+function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; hideIssuedInvoice?: boolean; rejectOnce?: 400 | 'local-unavailable' | 'remote-unavailable'; existing?: boolean; expectedHire?: number } = {}) {
   const log = structuredClone(flight);
   if (options.split) Object.assign(log, { flight_type_id: id(5), charge_split_status: 'approved',
     charge_split_gross: 345, calculated_cost: 172.5, aircraft_levy_amount: 15, aircraft_levy_snapshot: [levy] });
@@ -99,7 +99,14 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       if (args.method === 'POST') {
         const payload = args.body.Invoices[0];
         if (rejectionPending) {
-          rejectionPending = false;
+          const rejection = rejectionPending;
+          rejectionPending = undefined;
+          if (rejection === 'local-unavailable') {
+            throw Object.assign(new Error('Xero request scheduling is unavailable.'), { status: 503, xeroRequestNotSent: true });
+          }
+          if (rejection === 'remote-unavailable') {
+            throw Object.assign(new Error('Xero service is unavailable.'), { status: 503 });
+          }
           throw Object.assign(new Error('Xero rejected the request'), { status: 400 });
         }
         assertEquals(payload.InvoiceNumber, undefined);
@@ -567,7 +574,7 @@ Deno.test('uncertain submission with no remote match cannot create another numbe
 });
 
 Deno.test('a definitive Xero rejection allows the approved invoice to be retried', async () => {
-  const f = fixture({ rejectOnce: true });
+  const f = fixture({ rejectOnce: 400 });
   await assertRejects(async () => f.approve((await f.preview() as any).fingerprint), Error, 'Xero rejected');
   const result = await f.run('retry-manual-flight-invoice', { confirm: true }) as any;
   assertEquals(result.review.invoiceNumber, 'INV-11650');
@@ -581,4 +588,17 @@ Deno.test('an already approved fixed-number invoice still recovers without a sec
   const result = await f.run('retry-manual-flight-invoice', { confirm: true }) as any;
   assertEquals(result.review.invoiceNumber, `BFC-FL-${id(1)}`);
   assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+});
+
+
+Deno.test('local scheduling failure allows a retry while an HTTP 503 from Xero remains uncertain', async () => {
+  const local = fixture({ rejectOnce: 'local-unavailable' });
+  await assertRejects(async () => local.approve((await local.preview() as any).fingerprint), Error, 'scheduling is unavailable');
+  const retried = await local.run('retry-manual-flight-invoice', { confirm: true }) as any;
+  assertEquals(retried.review.invoiceNumber, 'INV-11650');
+
+  const remote = fixture({ rejectOnce: 'remote-unavailable' });
+  await assertRejects(async () => remote.approve((await remote.preview() as any).fingerprint), Error, 'service is unavailable');
+  await assertRejects(() => remote.run('retry-manual-flight-invoice', { confirm: true }), ManualFlightReviewError, 'still unconfirmed');
+  assertEquals(remote.calls.filter(call => call.startsWith('POST')).length, 1);
 });

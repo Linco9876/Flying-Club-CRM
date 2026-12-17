@@ -196,7 +196,9 @@ const xeroRequest = async ({
         .eq("tenant_id", tenantId)
         .eq("operation_id", persistentOperationId)
         .maybeSingle();
-    if (lookupError) throw lookupError;
+    if (lookupError) {
+      throw Object.assign(lookupError, { xeroRequestNotSent: true });
+    }
     if (
       previousOperation?.status === "confirmed" &&
       previousOperation.response_summary?.apiPayload
@@ -206,7 +208,15 @@ const xeroRequest = async ({
   }
   const maxAttempts = 5;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    await waitForXeroApiSlot({ bypassLocalPause });
+    try {
+      await waitForXeroApiSlot({ bypassLocalPause });
+    } catch (error) {
+      // A slot failure happens before fetch. The only reason to enter
+      // another iteration is an explicit 429 rejection from Xero.
+      throw Object.assign(error instanceof Error ? error : new Error(getErrorMessage(error)), {
+        xeroRequestNotSent: true,
+      });
+    }
 
     const response = await fetch(`https://api.xero.com/api.xro/2.0/${path}`, {
       method,

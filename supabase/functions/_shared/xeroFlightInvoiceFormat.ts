@@ -126,7 +126,9 @@ export async function submitNumberedFlightInvoice({
     });
   } catch (error) {
     const status = error instanceof Error && 'status' in error ? error.status : undefined;
-    if (status === 400 || status === 401 || status === 403 || status === 422 || status === 429) {
+    const notSent = typeof error === 'object' && error !== null &&
+      'xeroRequestNotSent' in error && error.xeroRequestNotSent === true;
+    if (notSent || status === 400 || status === 401 || status === 403 || status === 422 || status === 429) {
       const { error: markError } = await db.from('xero_operation_log').update({
         status: 'failed', updated_at: new Date().toISOString(),
       }).eq('tenant_id', tenantId).eq('operation_id', markerId);
