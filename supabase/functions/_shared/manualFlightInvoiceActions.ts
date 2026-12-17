@@ -84,6 +84,12 @@ export async function listManualFlightInvoices(db: any, body: any) {
     ? dataOf<{ id: string; name: string }[]>(await db.from('flight_types').select('id,name').in('id', rateIds).eq('active', true)) ?? []
     : [];
   const rateNames = new Map(rates.map(rate => [rate.id, rate.name]));
+  const visitorIds = flights.filter(flight => one(flight.review)?.quote?.visitorReference).map(flight => flight.id);
+  const visitorPayments = visitorIds.length
+    ? dataOf<{ visitor_flight_log_id: string; xero_invoice_number: string }[]>(await db.from('xero_invoice_portal_payments')
+      .select('visitor_flight_log_id,xero_invoice_number').in('visitor_flight_log_id', visitorIds).eq('status', 'needs_review')) ?? []
+    : [];
+  const visitorPaymentHolds = new Map(visitorPayments.map(payment => [payment.visitor_flight_log_id, payment.xero_invoice_number]));
   return {
     total: result.count ?? 0, pageSize,
     flights: flights.map(flight => {
@@ -102,6 +108,7 @@ export async function listManualFlightInvoices(db: any, body: any) {
         visitor: booking?.is_guest_booking ? {
           usesSharedContact: useVisitorContact,
           email: useVisitorContact ? visitorInvoiceEmail(booking.guest_email) : null,
+          ...(visitorPaymentHolds.has(flight.id) && { paymentNeedsReview: visitorPaymentHolds.get(flight.id) }),
         } : null,
         suggestedRate: rateName && (!useVisitorContact || manualFlightRateMode(rateName) === 'payg')
           ? { id: rateId, name: rateName } : null,

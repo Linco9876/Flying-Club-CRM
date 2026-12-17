@@ -1,4 +1,4 @@
-import { ManualFlightReviewError, cleanFlightText as clean, validFlightUuid } from './manualFlightInvoiceQuote.ts';
+import { ManualFlightReviewError, cleanFlightText as clean, flightMoneyCents, validFlightUuid } from './manualFlightInvoiceQuote.ts';
 
 export const visitorFlightContactName = 'BFC Visitor Flights';
 
@@ -51,4 +51,16 @@ export function visitorPaymentMatchesCheckout(record: any, session: any, session
     Boolean(sessionId && (!record.stripe_checkout_session_id || sessionId === record.stripe_checkout_session_id)) &&
     String(session.currency).toUpperCase() === record.currency &&
     session.amount_total === Math.round(Number(record.amount) * 100);
+}
+
+export function visitorInvoiceCanAcceptPayment(record: any, review: any, invoice: any, tenantId: string) {
+  const quote = review?.quote;
+  return record.xero_tenant_id === tenantId && quote?.tenantId === tenantId &&
+    Boolean(quote?.visitorReference) && quote.contactId === record.xero_contact_id && quote.mode === 'payg' &&
+    review.status === 'invoiced' && !quote.adjustments?.length &&
+    invoice?.InvoiceID === record.xero_invoice_id && invoice.Contact?.ContactID === record.xero_contact_id &&
+    invoice.Type === 'ACCREC' && invoice.CurrencyCode === record.currency && invoice.Status === 'AUTHORISED' &&
+    invoice.InvoiceNumber === review.xero_invoice_number && invoice.InvoiceNumber === record.xero_invoice_number &&
+    invoice.Reference === quote.visitorReference && flightMoneyCents(invoice.Total) === quote.totalCents &&
+    flightMoneyCents(invoice.AmountDue) === flightMoneyCents(record.amount);
 }

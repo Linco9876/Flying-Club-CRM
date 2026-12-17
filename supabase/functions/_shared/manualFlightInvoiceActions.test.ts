@@ -22,7 +22,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     charge_split_gross: 345, calculated_cost: 172.5, aircraft_levy_amount: 15, aircraft_levy_snapshot: [levy] });
   const rows: Record<string, any[]> = {
     flight_logs: [log], manual_flight_invoice_reviews: [], manual_flight_invoice_events: [], xero_operation_log: [],
-    flight_charge_shares: [], ground_session_logs: [], membership_financial_periods: [],
+    flight_charge_shares: [], ground_session_logs: [], membership_financial_periods: [], xero_invoice_portal_payments: [],
     manual_flight_invoice_adjustments: [], aircraft_rates: [{ ...rate, flight_type_id: id(5),
       flight_types: { name: options.prepaid ? 'Pre-Paid' : 'PAYG', active: true } }],
     aircraft_levies: [{ ...levy, aircraft_id: id(2), enabled: true, flight_type_ids: [id(5)],
@@ -92,6 +92,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
         if (review) return { error: new Error('Already approved') };
         review = { flight_log_id: params.p_flight_id, operation_token: params.p_token, status: 'issuing', quote: params.p_quote };
         rows.manual_flight_invoice_reviews.push(review);
+        Object.assign(log, { review });
       } else Object.assign(review, { operation_token: params.p_token });
       return { data: structuredClone(review), error: null };
     },
@@ -631,6 +632,8 @@ Deno.test('one-off visitor uses one PAYG invoice with a distinct Xero reference 
   assertEquals(f.calls.some(call => call.startsWith('read credit') || call === 'deliver xero_email'), false);
   await f.run('deliver-manual-flight-invoice', { confirm: true, mode: 'stripe_link' });
   assertEquals(f.calls.includes('deliver stripe_link'), true);
+  f.rows.xero_invoice_portal_payments.push({ visitor_flight_log_id: id(1), xero_invoice_number: 'INV-11650', status: 'needs_review' });
+  assertEquals((await f.list()).flights[0].visitor?.paymentNeedsReview, 'INV-11650');
   f.setInvoiceDue(0);
   assertEquals((await f.run('refresh-manual-flight-invoice') as any).review.amountDueCents, 0);
 });

@@ -1,4 +1,4 @@
-import { visitorPaymentMatchesCheckout } from '../_shared/visitorFlightInvoice.ts';
+import { visitorInvoiceCanAcceptPayment, visitorPaymentMatchesCheckout } from '../_shared/visitorFlightInvoice.ts';
 import { verifyStripeSignature } from "../_shared/stripeWebhookSignature.ts";
 import { resolveRawReceiptAccount } from '../_shared/paymentAccountMapping.ts';
 import { isReversalEvent, ingestStripeReversal } from '../_shared/paymentReconciliation.ts';
@@ -916,7 +916,10 @@ const handleXeroInvoicePaymentStripeEvent = async ({
     if (!visitorPayment || !visitorPaymentMatchesCheckout(record, session, sessionId, event.livemode === true)) {
       throw new Error('Visitor payment did not match its recorded checkout.');
     }
-    if (record.xero_payment_id) return json({ received: true, duplicate: true, paymentRecordId });
+    if (record.xero_payment_id || record.status === 'needs_review' ||
+        (record.stripe_payment_intent_id && session.payment_status !== 'paid')) {
+      return json({ received: true, duplicate: true, paymentRecordId });
+    }
   }
   if (record.xero_payment_id && record.status === "paid") {
     const ctx=await getXeroPaymentContext(adminClient, stripeModeFromEvent(event));
@@ -964,20 +967,34 @@ const handleXeroInvoicePaymentStripeEvent = async ({
     return json({ received: true, paymentRecordId, status: "pending" });
   }
 
+  // Keep the signed receipt even if the invoice has since changed or Xero is unavailable.
+  const visitorReceipt = {
+    stripe_payment_intent_id: asString(session.payment_intent?.id || session.payment_intent),
+    stripe_checkout_session_id: sessionId,
+    updated_at: new Date().toISOString(),
+  };
+  if (visitorPayment) {
+    const { error } = await adminClient.from('xero_invoice_portal_payments')
+      .update(visitorReceipt).eq('id', record.id).is('xero_payment_id', null);
+    if (error) throw error;
+  }
   const ctx = await getXeroPaymentContext(adminClient, stripeModeFromEvent(event));
   const invoiceResult = await xeroRequest({
     path: `Invoices/${encodeURIComponent(invoiceId)}`,
     tenantId: ctx.connection.tenant_id,
     accessToken: ctx.connection.access_token,
+  }).catch(error => {
+    if (visitorPayment && error?.status === 404) return null;
+    throw error;
   });
   const invoice = Array.isArray(invoiceResult?.Invoices)
     ? invoiceResult.Invoices[0]
     : null;
-  if (!invoice) throw new Error("Xero invoice not found for Stripe payment.");
+  if (!visitorPayment && !invoice) throw new Error("Xero invoice not found for Stripe payment.");
   const invoiceContactId = asString(
     invoice?.Contact?.ContactID || invoice?.ContactID,
   );
-  if (invoiceContactId !== asString(record.xero_contact_id)) {
+  if (!visitorPayment && invoiceContactId !== asString(record.xero_contact_id)) {
     throw new Error(
       "Xero invoice contact no longer matches the CRM payment record.",
     );
@@ -992,28 +1009,20 @@ const handleXeroInvoicePaymentStripeEvent = async ({
       .select('quote,status,xero_invoice_number').eq('flight_log_id', record.visitor_flight_log_id)
       .eq('xero_invoice_id', invoiceId).maybeSingle();
     if (error) throw error;
-    const quote = review?.quote;
-    if (record.xero_tenant_id !== ctx.connection.tenant_id || quote?.tenantId !== record.xero_tenant_id ||
-        !quote?.visitorReference || quote.contactId !== record.xero_contact_id || quote.mode !== 'payg' ||
-        invoice.InvoiceID !== invoiceId || invoice.Type !== 'ACCREC' || invoice.CurrencyCode !== record.currency ||
-        invoice.InvoiceNumber !== review?.xero_invoice_number || invoice.InvoiceNumber !== record.xero_invoice_number) {
-      throw new Error('The visitor’s Xero invoice no longer matches the approved checkout.');
-    }
-    const existing = (invoice.Payments ?? []).find((payment: any) =>
+    const verifiedInvoice = record.xero_tenant_id === ctx.connection.tenant_id &&
+      invoice?.InvoiceID === invoiceId && invoiceContactId === record.xero_contact_id;
+    const existing = verifiedInvoice && (invoice.Payments ?? []).find((payment: any) =>
       payment.Reference === reference && money(payment.Amount) === amountPaidToStripe && payment.PaymentID);
     if (existing) {
       const { error: recoveredError } = await adminClient.from('xero_invoice_portal_payments')
-        .update({ status: 'paid', xero_payment_id: existing.PaymentID, stripe_payment_intent_id: asString(session.payment_intent),
-          stripe_checkout_session_id: sessionId, error: null, updated_at: new Date().toISOString() }).eq('id', record.id);
+        .update({ ...visitorReceipt, status: 'paid', xero_payment_id: existing.PaymentID, error: null }).eq('id', record.id);
       if (recoveredError) throw recoveredError;
       return json({ received: true, duplicate: true, paymentRecordId });
     }
-    if (review.status !== 'invoiced' || quote.adjustments?.length || invoice.Status !== 'AUTHORISED' ||
-        money(invoice.Total) !== quote.totalCents / 100 || invoice.Reference !== quote.visitorReference || amountDue !== amountPaidToStripe) {
+    if (!visitorInvoiceCanAcceptPayment(record, review, invoice, ctx.connection.tenant_id)) {
       const { error: holdError } = await adminClient.from('xero_invoice_portal_payments')
-        .update({ status: 'needs_review', stripe_payment_intent_id: asString(session.payment_intent),
-          stripe_checkout_session_id: sessionId, error: 'Visitor paid through Stripe after the invoice changed. Reconcile in Xero.',
-          updated_at: new Date().toISOString() }).eq('id', record.id).is('xero_payment_id', null);
+        .update({ ...visitorReceipt, status: 'needs_review', error: 'Visitor paid through Stripe after the invoice changed. Reconcile in Xero.' })
+        .eq('id', record.id).is('xero_payment_id', null);
       if (holdError) throw holdError;
       return json({ received: true, paymentRecordId, status: 'needs_review' });
     }

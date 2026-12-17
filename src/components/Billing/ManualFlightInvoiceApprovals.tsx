@@ -27,7 +27,7 @@ type Flight = {
   hours: number; dualHours: number; soloHours: number; hold?: string; review?: Review;
   suggestedRate?: { id: string; name: string } | null;
   deliveryPreference?: 'xero_email' | 'stripe_link';
-  visitor?: { usesSharedContact: boolean; email: string | null } | null;
+  visitor?: { usesSharedContact: boolean; email: string | null; paymentNeedsReview?: string } | null;
 };
 type Preview = {
   options: { id: string; label: string; chargeType?: string; soloRate?: number; dualRate?: number; requiresReviewedHire?: boolean }[];
@@ -71,6 +71,7 @@ const message = (error: unknown) => error instanceof Error ? error.message : 'Tr
 
 function displayStatus(flight: Flight) {
   const r = flight.review;
+  if (flight.visitor?.paymentNeedsReview) return 'Stripe payment needs review';
   if (r?.status === 'correction_required') return 'Invoice correction required';
   if (r?.status === 'issuing') return 'Approved · check Xero posting';
   if (r?.status === 'excluded') return 'No invoice';
@@ -81,7 +82,7 @@ function displayStatus(flight: Flight) {
 
 function statusTone(flight: Flight) {
   const review = flight.review;
-  if (flight.hold || review?.status === 'correction_required' || review?.status === 'issuing' || review?.creditReviewRequired) {
+  if (flight.visitor?.paymentNeedsReview || flight.hold || review?.status === 'correction_required' || review?.status === 'issuing' || review?.creditReviewRequired) {
     return 'bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-200';
   }
   if (review?.status === 'invoiced' && review.amountDueCents === 0) return 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200';
@@ -306,7 +307,10 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
       <p><strong>{flight.payer}</strong> · One-off visitor PAYG</p>
       <p>Xero contact BFC Visitor Flights. The invoice reference identifies this visitor and aircraft.</p>
       {flight.review?.quote?.visitorReference && <p className="break-words"><strong>{flight.review.quote.visitorReference}</strong></p>}
-      {flight.review?.invoiceNumber && (flight.review.amountDueCents ?? 0) > 0 && <p>
+      {flight.visitor?.paymentNeedsReview && <p className="font-semibold text-amber-800 dark:text-amber-200">
+        Reconcile the collected Stripe payment against Xero invoice {flight.visitor.paymentNeedsReview}.
+      </p>}
+      {flight.review?.invoiceNumber && (flight.review.amountDueCents ?? 0) > 0 && !flight.visitor?.paymentNeedsReview && <p>
         {flight.review.deliveryStatus ? 'Check Stripe and Xero before accepting another payment.' : `For clubhouse EFTPOS, match the receipt in Xero to ${flight.review.invoiceNumber}.`}
       </p>}
       {preview && !preview.options.length && !flight.review?.invoiceNumber && <p>No PAYG rate is configured for this aircraft.</p>}
