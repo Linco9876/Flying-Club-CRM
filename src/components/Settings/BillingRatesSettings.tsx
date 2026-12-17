@@ -10,6 +10,7 @@ import { useAircraft } from '../../hooks/useAircraft';
 import { GroundSessionDescriptionOption, UserRole } from '../../types';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
+import { readXeroReference } from '../../lib/xeroReadCache';
 import { TAX_INCLUSIVE_NOTICE } from '../../utils/pricingPolicy';
 import toast from 'react-hot-toast';
 import { useFinancialProviders } from '../../context/financialProviderState';
@@ -21,6 +22,9 @@ interface BillingRatesSettingsProps {
   canEdit: boolean;
   onFormChange: () => void;
 }
+
+type XeroIncomeAccount = { code: string; name: string; status: string; type: string };
+type XeroAccountChoices = { defaultCode?: string; incomeAccounts: XeroIncomeAccount[] };
 
 const allRoles: UserRole[] = ['admin', 'instructor', 'pilot', 'student'];
 const inputClass = 'w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50';
@@ -45,8 +49,32 @@ export const BillingRatesSettings: React.FC<BillingRatesSettingsProps> = ({ canE
     error: providersError,
     refresh: refreshProviders,
   } = useFinancialProviders();
+  const xeroLinked = capabilities.xero.connected;
+  const [xeroAccountChoices, setXeroAccountChoices] = useState<XeroAccountChoices | null>(null);
   const [xeroItemSyncingId, setXeroItemSyncingId] = useState<string | null>(null);
   const [draftGroundSessionDescriptions, setDraftGroundSessionDescriptions] = useState<GroundSessionDescriptionOption[]>([]);
+
+  useEffect(() => {
+    if (providersLoading) return;
+    let current = true;
+    void Promise.allSettled([
+      supabase.functions.invoke<{ syncSettings?: { revenue_account_code?: string | null } }>('xero-connect', {
+        body: { action: 'status' },
+      }),
+      xeroLinked ? readXeroReference<{ accounts?: XeroIncomeAccount[] }>('list-accounts') : Promise.resolve({ accounts: [] }),
+    ]).then(([status, chart]) => {
+      if (!current) return;
+      const defaultCode = status.status === 'fulfilled' && !status.value.error
+        ? status.value.data?.syncSettings?.revenue_account_code?.trim() ?? ''
+        : undefined;
+      const accounts = chart.status === 'fulfilled' ? chart.value.accounts ?? [] : [];
+      const incomeAccounts = accounts.filter(account =>
+        account.code && account.status === 'ACTIVE' && ['REVENUE', 'SALES', 'OTHERINCOME'].includes(account.type),
+      );
+      setXeroAccountChoices({ defaultCode, incomeAccounts });
+    });
+    return () => { current = false; };
+  }, [providersLoading, xeroLinked]);
 
   useEffect(() => {
     setDraftFlightTypes(flightTypes);
@@ -284,6 +312,13 @@ export const BillingRatesSettings: React.FC<BillingRatesSettingsProps> = ({ canE
   const xeroConnected = capabilities.xero.accountingAvailable;
   const stripeLoading = providersLoading;
   const xeroLoading = providersLoading;
+  const incomeAccounts = xeroAccountChoices?.incomeAccounts ?? [];
+  const defaultAccountCode = xeroAccountChoices?.defaultCode;
+  const defaultAccountName = incomeAccounts.find(account => account.code === defaultAccountCode)?.name;
+  const defaultAccountLabel = [defaultAccountCode, defaultAccountName].filter(Boolean).join(' ');
+  const defaultChoiceLabel = `Use default · ${defaultAccountLabel || (
+    xeroAccountChoices === null ? 'loading account…' : defaultAccountCode === '' ? 'no account configured' : 'account unavailable'
+  )}`;
 
   const ensureFlightTypeXeroItem = async (type: FlightType) => {
     if (!canEdit || !xeroConnected) return;
@@ -611,19 +646,34 @@ export const BillingRatesSettings: React.FC<BillingRatesSettingsProps> = ({ canE
                   </p>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">
-                    Accounting Code
+                  <label htmlFor={`payment-type-${type.id}-xero-account`} className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">
+                    Xero income account
                   </label>
-                  <input
-                    value={type.xeroAccountCode ?? ''}
-                    onChange={event => updateFlightType(type.id, { xeroAccountCode: event.target.value.toUpperCase() })}
+                  <SearchableSelect
+                    id={`payment-type-${type.id}-xero-account`}
+                    aria-label={`Xero income account for ${type.name}`}
+                    value={type.xeroAccountCode?.trim() || ''}
+                    onChange={event => updateFlightType(type.id, { xeroAccountCode: event.target.value || null })}
                     disabled={!canEdit}
                     className={inputClass}
-                    placeholder={xeroConnected ? 'Example: 200' : 'Connect Xero to use account codes'}
-                  />
-                  <p className="mt-1 text-xs text-gray-500">
-                    Xero revenue account for this payment type. Leave blank to use the integration default.
-                  </p>
+                  >
+                    <option value="" data-search-terms={`default|${defaultAccountLabel}`}>{defaultChoiceLabel}</option>
+                    {type.xeroAccountCode?.trim() && !incomeAccounts.some(account => account.code === type.xeroAccountCode?.trim()) && (
+                      <option value={type.xeroAccountCode.trim()}>{type.xeroAccountCode.trim()} · saved code</option>
+                    )}
+                    {incomeAccounts.map(account => (
+                      <option key={account.code} value={account.code}>{account.code} · {account.name}</option>
+                    ))}
+                  </SearchableSelect>
+                  {canEdit && xeroAccountChoices && incomeAccounts.length === 0 && (
+                    <input
+                      aria-label={`Manual Xero income account code for ${type.name}`}
+                      value={type.xeroAccountCode ?? ''}
+                      onChange={event => updateFlightType(type.id, { xeroAccountCode: event.target.value.toUpperCase() || null })}
+                      className={`${inputClass} mt-2`}
+                      placeholder="Enter account code manually"
+                    />
+                  )}
                 </div>
                 <button
                   type="button"
