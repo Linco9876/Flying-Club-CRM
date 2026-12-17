@@ -4,6 +4,7 @@ import {
   flightHireHours, manualFlightRateMode, priceApprovedFlightSplit, priceManualFlight, type ReviewedHourlyRates, validFlightUuid as uuid,
   verifyManualFlightInvoice, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay,
 } from './manualFlightInvoiceQuote.ts';
+import { flightHireDescription, flightInvoiceFields, recoverIssuedFlightInvoice, submitNumberedFlightInvoice } from './xeroFlightInvoiceFormat.ts';
 import { hasSharedFlightBillingScope } from './sharedFlightBilling.ts';
 
 export { FlightHireReviewError };
@@ -129,7 +130,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   const needsReviewedHire = (levies: ApplicableLevy[], rateId: string) => beforeOriginalLevyRollout &&
     !levies.some(levy => levy.name === 'Fuel levy' && levy.basis === 'hour' && levy.flight_type_ids.includes(rateId));
   const hourlyHireHours = flightHireHours(flight);
-  const number = `BFC-FL-${flightId}`;
+  const operationId = `manual-flight-invoice-${flightId}`;
   const token = crypto.randomUUID();
   const claim = async (operation: string, quote?: any, reason?: string) =>
     dataOf(await db.rpc('claim_manual_flight_invoice_review', {
@@ -411,11 +412,11 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       if (!existingId) await assertPrepaidCoverage(quote);
       const { accountCode, taxType, tracking } = await deps.confirmAccounting(flight, quote.type);
       const accounting = { AccountCode: accountCode, TaxType: taxType, Tracking: tracking };
-      const description = [quote.rateName, `Aircraft ${aircraftName}`, `${Number(flight.flight_duration).toFixed(1)} hr`, one(flight.instructor)?.name].filter(Boolean).join(' - ');
       const payload = {
-        Type: 'ACCREC', CurrencyCode: 'AUD', Contact: { ContactID: quote.contactId }, InvoiceNumber: number,
-        Date: flightDate, DueDate: quote.dueDate, Status: 'AUTHORISED', LineAmountTypes: 'Inclusive', Reference: `BFC flight ${flightId}`,
-        LineItems: [{ ...accounting, Description: description, Quantity: quote.lines.hire.quantity, UnitAmount: quote.lines.hire.unitAmount,
+        Type: 'ACCREC', CurrencyCode: 'AUD', Contact: { ContactID: quote.contactId },
+        Date: flightDate, DueDate: quote.dueDate, Status: 'AUTHORISED', LineAmountTypes: 'Inclusive',
+        ...flightInvoiceFields(flightId),
+        LineItems: [{ ...accounting, Description: flightHireDescription(quote.rateName), Quantity: quote.lines.hire.quantity, UnitAmount: quote.lines.hire.unitAmount,
           ...(quote.type.xero_item_code ? { ItemCode: quote.type.xero_item_code } : {}) },
         ...quote.lines.levies.map(levy => ({ ...accounting, Description: `${levy.name} - ${aircraftName}`,
           Quantity: levy.quantity, UnitAmount: levy.unitAmount }))],
@@ -430,14 +431,18 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     if (locked) {
       const quote = locked.quote;
       if (quote.tenantId !== tenantId) throw new ManualFlightReviewError('This approval belongs to a different Xero organisation.');
+      const operation = { db, tenantId, operationId, request: deps.request };
+      // Previously approved payloads can still recover or post with the
+      // number that was originally reserved for them.
+      const legacyNumber = clean(quote.payload?.InvoiceNumber) || undefined;
       let invoice;
       if (quote.existingId) {
         invoice = await deps.invoice(quote.existingId);
       } else {
-        const where = encodeURIComponent(`InvoiceNumber=="${number}"`);
-        const existing = (await deps.request({ path: `Invoices?where=${where}` }))?.Invoices;
-        if (!Array.isArray(existing) || existing.length > 1) throw new ManualFlightReviewError('Could not verify a unique invoice number in Xero.');
-        invoice = existing[0];
+        invoice = await recoverIssuedFlightInvoice({
+          ...operation, readInvoice: deps.invoice, contactId: quote.contactId, flightDate: quote.flightDate,
+          sourceUrl: quote.payload?.Url, legacyNumber,
+        });
         if (!invoice) {
           assertPosting(policy.postingEnabled, 'Flight invoice posting');
           if (contactId !== quote.contactId) throw new ManualFlightReviewError('The linked payer changed. Reconcile the approved invoice before retrying.');
@@ -445,14 +450,14 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
             throw new ManualFlightReviewError('Another Xero invoice now matches the approved charge. Reconcile the existing invoice before retrying.');
           }
           if (action === 'retry-manual-flight-invoice') await assertPrepaidCoverage(quote);
-          await record('invoice_submission_started', { invoiceNumber: number });
-          invoice = (await deps.request({
-            method: 'POST', path: 'Invoices?unitdp=4', idempotencyKey: `manual-flight-invoice-${flightId}`,
+          await record('invoice_submission_started', legacyNumber ? { invoiceNumber: legacyNumber } : { sourceUrl: quote.payload.Url });
+          invoice = legacyNumber ? (await deps.request({
+            method: 'POST', path: 'Invoices?unitdp=4', idempotencyKey: operationId,
             body: { Invoices: [quote.payload] },
-          }))?.Invoices?.[0];
+          }))?.Invoices?.[0] : await submitNumberedFlightInvoice({ ...operation, payload: quote.payload });
         }
       }
-      const verified = verifyManualFlightInvoice(invoice, quote.contactId, quote.existingId, quote.existingId ? undefined : number);
+      const verified = verifyManualFlightInvoice(invoice, quote.contactId, quote.existingId, quote.existingId ? undefined : legacyNumber);
       if (xeroFlightInvoiceDay(invoice) !== quote.flightDate) {
         throw new ManualFlightReviewError('The invoice date in Xero differs from the flight date reviewed in the portal.');
       }

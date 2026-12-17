@@ -3,6 +3,7 @@ import { processSharedFlightCharge } from './sharedFlightChargeActions.ts';
 import { hasSharedFlightBillingScope, sharedFlightInvoiceLines } from './sharedFlightBilling.ts';
 
 const payerOne = '00000000-0000-0000-0000-000000000001';
+const invoiceId = (sequence: number) => `00000000-0000-4000-8000-${String(sequence).padStart(12, '0')}`;
 const payerTwo = '00000000-0000-0000-0000-000000000002';
 
 function fixture() {
@@ -11,17 +12,18 @@ function fixture() {
   const shares = [payerOne, payerTwo].map((id, index) => ({
     id, flight_log_id: 'flight', payer_id: `payer-${index}`, payer_order: index + 1,
     amount_cents: index === 0 ? 17251 : 17250, credit_allocations: [],
-    operation_token: null, credit_review_required: false, xero_invoice_id: null, amount_due_cents: null,
+    invoiced_by: null as string | null, operation_token: null, credit_review_required: false, xero_invoice_id: null, amount_due_cents: null,
   }));
   const members = shares.map((share, index) => ({ id: share.payer_id, is_active: true, xero_contact_id: `contact-${index}`, xero_tenant_id: 'club' }));
   const invoices: any[] = [];
   const payments: unknown[] = [];
+  const operations: any[] = [];
   const calls: string[] = [];
   let loseNextInvoiceResponse = false;
   let loseNextCreditResponse = false;
   const db = {
     from(table: string) {
-      let rows: any[] = table === 'flight_charge_shares' ? shares : members;
+      let rows: any[] = table === 'flight_charge_shares' ? shares : table === 'xero_operation_log' ? operations : members;
       let changes: Record<string, unknown> | undefined;
       const finish = () => {
         const row = rows[0];
@@ -31,6 +33,11 @@ function fixture() {
       };
       const query = {
         select() { return query; },
+        insert(value: Record<string, unknown>) {
+          operations.push(value);
+          rows = [value];
+          return query;
+        },
         update(value: Record<string, unknown>) { changes = value; return query; },
         eq(key: string, value: unknown) { rows = rows.filter(row => row[key] === value); return query; },
         neq(key: string, value: unknown) { rows = rows.filter(row => row[key] !== value); return query; },
@@ -43,19 +50,22 @@ function fixture() {
     },
   };
   const deps = {
-    getFlight: () => Promise.resolve({ id: 'flight', has_shared_charge: true, calculated_cost: 345.01 }),
+    getFlight: () => Promise.resolve({ id: 'flight', has_shared_charge: true, calculated_cost: 345.01, start_time: '2026-12-18T02:00:00Z' }),
     getInvoice: (id: string) => Promise.resolve(invoices.find(invoice => invoice.InvoiceID === id)),
     assertNoHold: () => Promise.resolve(),
-    async request({ path, body }: { path: string; body?: Record<string, unknown> }) {
+    async request({ path, body, method }: { path: string; body?: Record<string, unknown>; method?: string }) {
       if (path.startsWith('Contacts/')) {
         return { Contacts: [{ ContactID: path.split('/')[1], ContactStatus: 'ACTIVE' }] };
       }
-      if (path.startsWith('Invoices?')) {
-        return { Invoices: invoices.filter(invoice => decodeURIComponent(path).includes(invoice.InvoiceNumber)) };
+      if (method !== 'POST' && path.startsWith('Invoices?')) {
+        const byNumber = decodeURIComponent(path).match(/InvoiceNumber=="([^"]+)"/)?.[1];
+        return { Invoices: invoices.filter(invoice => !byNumber || invoice.InvoiceNumber === byNumber) };
       }
       const payload = (body?.Invoices as any[])[0];
-      calls.push(payload.InvoiceNumber);
-      const invoice = { ...payload, InvoiceID: `invoice-${invoices.length + 1}`, AmountDue: payload.Total };
+      if (!payload.InvoiceNumber) assertEquals(payload.Reference, 'Flight');
+      calls.push(payload.Url ?? payload.InvoiceNumber);
+      const invoice = { ...payload, InvoiceID: invoiceId(invoices.length + 1),
+        InvoiceNumber: payload.InvoiceNumber ?? `INV-${11651 + invoices.length}`, AmountDue: payload.Total };
       invoices.push(invoice);
       if (loseNextInvoiceResponse) {
         loseNextInvoiceResponse = false;
@@ -63,8 +73,9 @@ function fixture() {
       }
       return { Invoices: [invoice] };
     },
-    makeInvoice: (_flight: any, _share: any, { number, contactId, shareCents }: any) => Promise.resolve({
-      InvoiceNumber: number, Contact: { ContactID: contactId }, Total: shareCents / 100,
+    makeInvoice: (_flight: any, _share: any, { contactId, shareCents, legacyNumber }: any) => Promise.resolve({
+      ...(legacyNumber && { InvoiceNumber: legacyNumber }),
+      Contact: { ContactID: contactId }, Total: shareCents / 100,
       Type: 'ACCREC', Status: 'AUTHORISED', CurrencyCode: 'AUD',
     }),
     allocateCredit: async (invoiceId: string, contact: string, amount: number) => {
@@ -101,7 +112,9 @@ Deno.test('explicit invoice creation is separate for each payer and each credit 
   await f.run('create-shared-flight-invoice', payerTwo, 17250);
   assertEquals(f.calls.length, 2);
   const credited = await f.run('apply-shared-flight-credit', payerTwo, 17250);
-  assertEquals(f.payments, [['invoice-2', 'contact-1', 172.5]]);
+  assertEquals(f.invoices.map(invoice => invoice.InvoiceNumber), ['INV-11651', 'INV-11652']);
+  assertEquals(f.calls.map(url => new URL(url).searchParams.get('share')), [payerOne, payerTwo]);
+  assertEquals(f.payments, [[invoiceId(2), 'contact-1', 172.5]]);
   assertEquals(credited.amountDueCents, 7250);
   assertEquals(f.shares[0].amount_due_cents, 17251);
 });
@@ -130,4 +143,13 @@ Deno.test('split levies and hire add to the original line amounts at an odd cent
   assertEquals(hasSharedFlightBillingScope('accounting.transactions.read'), false);
   assertEquals(hasSharedFlightBillingScope('accounting.transactions'), true);
   assertEquals(hasSharedFlightBillingScope('accounting.invoices accounting.payments'), true);
+});
+
+
+Deno.test('a shared payer submission begun before Xero numbering keeps its reserved invoice number', async () => {
+  const f = fixture();
+  f.shares[0].invoiced_by = 'earlier-admin';
+  const result = await f.run('create-shared-flight-invoice', payerOne, 17251);
+  assertEquals(result.invoiceNumber, `BFC-FS-${payerOne}`);
+  assertEquals(f.calls.length, 1);
 });

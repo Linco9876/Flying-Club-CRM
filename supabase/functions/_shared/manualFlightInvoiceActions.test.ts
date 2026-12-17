@@ -12,12 +12,12 @@ const flight = {
   student: { name: 'Fixture Pilot', xero_contact_id: id(4), xero_tenant_id: id(9) },
 };
 
-function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; existing?: boolean; expectedHire?: number } = {}) {
+function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; hideIssuedInvoice?: boolean; rejectOnce?: boolean; existing?: boolean; expectedHire?: number } = {}) {
   const log = structuredClone(flight);
   if (options.split) Object.assign(log, { flight_type_id: id(5), charge_split_status: 'approved',
     charge_split_gross: 345, calculated_cost: 172.5, aircraft_levy_amount: 15, aircraft_levy_snapshot: [levy] });
   const rows: Record<string, any[]> = {
-    flight_logs: [log], manual_flight_invoice_reviews: [], manual_flight_invoice_events: [],
+    flight_logs: [log], manual_flight_invoice_reviews: [], manual_flight_invoice_events: [], xero_operation_log: [],
     flight_charge_shares: [], ground_session_logs: [], membership_financial_periods: [],
     manual_flight_invoice_adjustments: [], aircraft_rates: [{ ...rate, flight_type_id: id(5),
       flight_types: { name: options.prepaid ? 'Pre-Paid' : 'PAYG', active: true } }],
@@ -39,6 +39,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   const calls: string[] = [];
   let availableCredit = 500;
   let stripeConfigured = true;
+  let rejectionPending = options.rejectOnce;
   const creditNotes: Record<string, unknown> = {};
   let xeroInvoice: any = options.existing ? {
     InvoiceID: id(40), InvoiceNumber: 'Existing', Date: '2026-12-10', Total: 345, AmountDue: 345, Status: 'AUTHORISED',
@@ -54,7 +55,8 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
         const matching = rows[table].filter(row => filters.every(filter => filter(row)));
         if (operation === 'update') matching.forEach(row => Object.assign(row, value));
         if (operation === 'insert') rows[table].push(value);
-        return { data: structuredClone(single ? matching[0] ?? null : matching), error: null, count: matching.length };
+        const output = operation === 'insert' ? [value] : matching;
+        return { data: structuredClone(single ? output[0] ?? null : output), error: null, count: output.length };
       };
       const chain: any = {
         select: () => chain, order: () => chain, range: () => chain,
@@ -96,17 +98,27 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       if (args.path.startsWith('Contacts/')) return { Contacts: [{ ContactID: id(4), ContactStatus: 'ACTIVE', Name: 'Fixture Pilot' }] };
       if (args.method === 'POST') {
         const payload = args.body.Invoices[0];
+        if (rejectionPending) {
+          rejectionPending = false;
+          throw Object.assign(new Error('Xero rejected the request'), { status: 400 });
+        }
+        assertEquals(payload.InvoiceNumber, undefined);
+        assertEquals(payload.Reference, 'Flight');
+        assertEquals(new URL(payload.Url).searchParams.get('flight'), id(1));
         assertEquals(payload.LineItems.map((line: any) => [line.Description, line.UnitAmount]), [
-          [`${options.prepaid ? 'Pre-Paid' : 'PAYG'} - Aircraft VH-BIU - 1.0 hr`, options.expectedHire ?? (options.split ? 165 : 330)],
+          [options.prepaid ? 'Aircraft Hire Prepaid' : 'Aircraft Hire PAYG', options.expectedHire ?? (options.split ? 165 : 330)],
           ['Fuel levy - VH-BIU', options.split ? 7.5 : 15],
         ]);
         assertEquals(payload.LineAmountTypes, 'Inclusive');
         const total = options.expectedHire === undefined ? (options.split ? 172.5 : 345) : options.expectedHire + 15;
-        xeroInvoice = { ...payload, InvoiceID: id(7), Total: total, AmountDue: total };
+        xeroInvoice = { ...payload, InvoiceID: id(7), InvoiceNumber: 'INV-11650', Total: total, AmountDue: total };
         if (options.lostResponse) throw new Error('Xero timed out');
         return { Invoices: [xeroInvoice] };
       }
-      return { Invoices: xeroInvoice ? [xeroInvoice] : [] };
+      if (options.hideIssuedInvoice) return { Invoices: [] };
+      const where = decodeURIComponent(args.path);
+      const byNumber = where.match(/InvoiceNumber=="([^"]+)"/)?.[1];
+      return { Invoices: xeroInvoice && (!byNumber || xeroInvoice.InvoiceNumber === byNumber) ? [xeroInvoice] : [] };
     },
     invoice: async () => structuredClone(xeroInvoice),
     checkAccounting: async () => {
@@ -137,6 +149,12 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   return { run, preview, approve, calls, rows, creditNotes, settings,
     setAccountingIssue: (issue: string) => { accountingIssue = issue; }, status: () => rows.manual_flight_invoice_reviews[0]?.status,
     disconnectStripe: () => { stripeConfigured = false; },
+    useLegacyNumber: () => {
+      const payload = rows.manual_flight_invoice_reviews[0].quote.payload;
+      delete payload.Url;
+      payload.InvoiceNumber = `BFC-FL-${id(1)}`;
+      xeroInvoice.InvoiceNumber = payload.InvoiceNumber;
+    },
     setCredit: (amount: number) => { availableCredit = amount; },
     list: () => listManualFlightInvoices(db, {}), setInvoiceDue: (amount: number) => {
       xeroInvoice.AmountDue = amount;
@@ -204,7 +222,7 @@ Deno.test('the configured fuel schedule enables the covered rate from the first 
   assertEquals(f.calls.some(call => call.startsWith('POST')), false);
 });
 
-Deno.test('Xero timeout is recovered by the stable invoice number without a second POST', async () => {
+Deno.test('Xero timeout is recovered by the source URL without a second POST', async () => {
   const f = fixture({ lostResponse: true });
   const quote = await f.preview() as any;
   await assertRejects(() => f.approve(quote.fingerprint), Error, 'Xero timed out');
@@ -381,7 +399,7 @@ Deno.test('an invoiced flight corrected to November stays available for Xero rec
   f.rows.manual_flight_invoice_reviews[0].status = 'correction_required';
   const result = await f.run('refresh-manual-flight-invoice') as any;
   assertEquals(result.review.status, 'correction_required');
-  assertEquals(result.review.invoiceNumber, 'BFC-FL-' + id(1));
+  assertEquals(result.review.invoiceNumber, 'INV-11650');
 });
 
 Deno.test('a previously approved member allocation can be invoiced with its proportional fuel levy', () => {
@@ -538,4 +556,29 @@ Deno.test('credit and delivery pauses are independent of approval', async () => 
     confirm: true, mode: 'xero_email',
   }), ManualFlightReviewError, 'delivery is paused');
   assertEquals(payg.status(), 'invoiced');
+});
+
+
+Deno.test('uncertain submission with no remote match cannot create another numbered invoice', async () => {
+  const f = fixture({ lostResponse: true, hideIssuedInvoice: true });
+  await assertRejects(async () => f.approve((await f.preview() as any).fingerprint), Error, 'Xero timed out');
+  await assertRejects(() => f.run('retry-manual-flight-invoice', { confirm: true }), ManualFlightReviewError, 'still unconfirmed');
+  assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+});
+
+Deno.test('a definitive Xero rejection allows the approved invoice to be retried', async () => {
+  const f = fixture({ rejectOnce: true });
+  await assertRejects(async () => f.approve((await f.preview() as any).fingerprint), Error, 'Xero rejected');
+  const result = await f.run('retry-manual-flight-invoice', { confirm: true }) as any;
+  assertEquals(result.review.invoiceNumber, 'INV-11650');
+  assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 2);
+});
+
+Deno.test('an already approved fixed-number invoice still recovers without a second write', async () => {
+  const f = fixture({ lostResponse: true });
+  await assertRejects(async () => f.approve((await f.preview() as any).fingerprint), Error, 'Xero timed out');
+  f.useLegacyNumber();
+  const result = await f.run('retry-manual-flight-invoice', { confirm: true }) as any;
+  assertEquals(result.review.invoiceNumber, `BFC-FL-${id(1)}`);
+  assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
 });
