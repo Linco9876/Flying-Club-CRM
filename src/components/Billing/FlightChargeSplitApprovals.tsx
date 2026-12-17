@@ -41,7 +41,7 @@ export function FlightChargeSplitApprovals({ billing, allowCollection = true }: 
     if (!window.confirm(`Approve the split charges for ${row.student?.name || 'this member'}? This releases the approved member amount for billing. Payment collection remains a separate action.`)) return;
     setBusy(row.id);
     const { error } = await supabase.rpc('approve_flight_charge_split', { p_flight_log_id: row.id });
-    if (error) toast.error(error.message); else { toast.success(allowCollection ? 'Split approved. Collect the allocated payments from Transactions.' : 'Split approved. Flight invoicing and eligible prepaid allocation are queued.'); await load(); }
+    if (error) toast.error(error.message); else { toast.success(allowCollection ? 'Split approved. Collect the allocated payments from Transactions.' : 'Split approved. Review the member charge in Flight invoice approvals.'); await load(); }
     setBusy('');
   };
   const collect = async (row: Request, methodId: string, amount: number) => {

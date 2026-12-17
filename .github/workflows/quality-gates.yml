@@ -88,6 +88,10 @@ jobs:
         run: |
           psql -v ON_ERROR_STOP=1 -c 'create role anon; create role authenticated; create role service_role;'
           psql -v ON_ERROR_STOP=1 -f tests/database/rpc-review-schema.sql -f supabase/migrations/20260912020000_unify_rpc_flight_tests.sql -f tests/database/rpc-review-workflow.sql
+      - name: Verify the manual flight invoice approval guards
+        run: |
+          createdb manual_flight_invoice_test
+          psql -d manual_flight_invoice_test -v ON_ERROR_STOP=1 -f tests/database/manual-flight-invoice-approval.sql -f supabase/migrations/20261217000000_manual_flight_invoice_approval.sql -f tests/database/manual-flight-invoice-approval-checks.sql
       - name: Keep scholarship interview pairs together during profile promotion
         run: |
           createdb scholarship_profile_promotion
