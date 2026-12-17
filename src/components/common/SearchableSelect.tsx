@@ -23,6 +23,7 @@ type OptionElementProps = {
   'data-search-terms'?: string;
   value?: string | number;
   disabled?: boolean;
+  className?: string;
   children?: ReactNode;
 };
 
@@ -48,7 +49,7 @@ const textFromNode = (node: ReactNode): string => {
 };
 
 const collectOptions = (children: ReactNode) => {
-  const options: SearchableSelectOption[] = [];
+  const options: (SearchableSelectOption & { className?: string })[] = [];
 
   const visit = (nodes: ReactNode, group?: string, groupDisabled = false) => {
     Children.forEach(nodes, child => {
@@ -70,6 +71,7 @@ const collectOptions = (children: ReactNode) => {
         label,
         searchTerms: props['data-search-terms']?.split('|').filter(Boolean),
         disabled: groupDisabled || Boolean(props.disabled),
+        className: props.className,
         group,
       });
     });
@@ -378,7 +380,7 @@ export const SearchableSelect = ({
                   onPointerDown={event => { if (!phone) event.preventDefault(); }}
                   onMouseEnter={() => setActiveIndex(index)}
                   onClick={() => chooseOption(option)}
-                  className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition ${index === activeIndex ? 'bg-blue-50 text-blue-950 dark:bg-blue-950/60 dark:text-blue-100' : 'text-slate-800 hover:bg-slate-50 dark:text-slate-100 dark:hover:bg-slate-800'} ${option.disabled ? 'cursor-not-allowed opacity-45' : ''}`}
+                  className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition ${index === activeIndex ? 'bg-blue-50 text-blue-950 dark:bg-blue-950/60 dark:text-blue-100' : 'text-slate-800 hover:bg-slate-50 dark:text-slate-100 dark:hover:bg-slate-800'} ${option.disabled ? 'cursor-not-allowed opacity-45' : ''} ${option.className ?? ''}`}
                 >
                   <span className="min-w-0 flex-1 break-words">{option.label}</span>
                   {selected ? <Check className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" /> : null}

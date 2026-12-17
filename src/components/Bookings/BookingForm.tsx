@@ -3033,8 +3033,6 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
                 <option value="">{(isPrivateBooking || isStudentOnlyUser || formData.trialFlightVoucherId) ? 'Select instructor' : 'Solo flight'}</option>
 
-                {(canSelectExternalInstructor || usesExternalInstructor) && <option value={EXTERNAL_INSTRUCTOR_OPTION}>External Instructor</option>}
-
                 {instructors.map(instructor => (
 
                   <option key={instructor.id} value={instructor.id}>
@@ -3044,6 +3042,15 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
                   </option>
 
                 ))}
+
+                {(canSelectExternalInstructor || usesExternalInstructor) && (
+                  <option
+                    value={EXTERNAL_INSTRUCTOR_OPTION}
+                    className="mt-1 border-t border-slate-200 font-medium first:mt-0 first:border-t-0 dark:border-slate-700"
+                  >
+                    External Instructor
+                  </option>
+                )}
 
               </SearchableSelect>
               {usesExternalInstructor && (
