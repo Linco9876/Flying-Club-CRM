@@ -92,6 +92,10 @@ jobs:
         run: |
           createdb manual_flight_invoice_test
           psql -d manual_flight_invoice_test -v ON_ERROR_STOP=1 -f tests/database/manual-flight-invoice-approval.sql -f supabase/migrations/20261217000000_manual_flight_invoice_approval.sql -f tests/database/manual-flight-invoice-approval-checks.sql
+      - name: Verify flight log VDO readings stay in sync
+        run: |
+          createdb flight_log_vdo_test
+          psql -d flight_log_vdo_test -v ON_ERROR_STOP=1 -f tests/database/flight-log-vdo-sync.sql
       - name: Keep scholarship interview pairs together during profile promotion
         run: |
           createdb scholarship_profile_promotion
