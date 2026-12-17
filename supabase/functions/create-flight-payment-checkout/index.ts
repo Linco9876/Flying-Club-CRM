@@ -1,3 +1,4 @@
+import { FLIGHT_INVOICE_CUTOVER } from "../_shared/manualFlightInvoiceQuote.ts";
 import { reusableFlightCheckout } from "../_shared/stripeCheckoutSafety.ts";
 import { assertNoPaymentReconciliationHold } from "../_shared/paymentReconciliation.ts";
 import { assertBillingActionsEnabled } from '../_shared/billingActions.ts';
@@ -223,6 +224,9 @@ Deno.serve(async (req: Request) => {
         private_aircraft_registration,
         private_aircraft_type,
         calculated_cost,
+        has_shared_charge,
+        charge_split_status,
+        xero_invoice_id,
         payment_status,
         payment_type,
         stripe_checkout_session_id,
@@ -240,6 +244,12 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
     if (flightError) throw flightError;
     if (!flightLog) return json({ error: "Flight log not found." }, 404);
+    if (flightLog.has_shared_charge || flightLog.xero_invoice_id) {
+      return json({ error: "Use the Xero invoice to collect payment for this flight." }, 409);
+    }
+    if (Date.parse(flightLog.start_time) >= Date.parse(FLIGHT_INVOICE_CUTOVER) && flightLog.charge_split_status !== "approved") {
+      return json({ error: "Approve the flight invoice before requesting payment." }, 409);
+    }
     await assertNoPaymentReconciliationHold(adminClient, { flightId: flightLog.id });
     if (flightLog.payment_status === "paid") return json({ error: "This flight is already marked as paid." }, 409);
 

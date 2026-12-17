@@ -114,7 +114,9 @@ export function FinancialDashboard() {
             <Suspense fallback={<PortalSectionLoader message={`Opening ${activeSection.label.toLowerCase()}`} />}>
               {view === 'flight-invoices' && <div className={`${cardClass} p-4 sm:p-5`}><ManualFlightInvoiceApprovals /></div>}
               {view === 'shared-flights' && <SharedFlightCharges xeroConnected={capabilities.xero.accountingAvailable}
-                manualBillingAvailable={capabilities.xero.manualSharedFlightBillingAvailable === true} />}
+                manualBillingAvailable={capabilities.xero.manualSharedFlightBillingAvailable === true}
+                postingPaused={capabilities.flightInvoicePolicy?.postingEnabled === false}
+                creditPaused={capabilities.flightInvoicePolicy?.creditEnabled === false} />}
               {view === 'split-approvals' && <div className={`${cardClass} p-4 sm:p-5`}><FlightChargeSplitApprovals billing={billing} allowCollection={billingEnabled} /></div>}
               {view === 'transactions' && <TransactionsTab billing={billing} />}
               {view === 'accounts' && (billingEnabled && capabilities.financeEnabled ? <PilotAccountsTab billing={billing} /> :
@@ -173,6 +175,13 @@ function FinanceOverview({ capabilities, refresh }: { capabilities: FinancialPro
             tone={!capabilities.stripe.connected ? 'off' : capabilities.stripe.mode === 'test' ? 'limited' : 'active'} />
           <ConnectionStatus label="General billing" value={billingEnabled ? 'Enabled' : 'Paused'}
             tone={billingEnabled ? 'active' : 'off'} />
+          {capabilities.flightInvoicePolicy && <>
+            <ConnectionStatus label="Flight invoice posting"
+              value={capabilities.flightInvoicePolicy.postingEnabled && capabilities.flightInvoicePolicy.xeroPostingEnabled ? 'Manual approval' : 'Paused'}
+              tone={capabilities.flightInvoicePolicy.postingEnabled && capabilities.flightInvoicePolicy.xeroPostingEnabled ? 'active' : 'off'} />
+            <ConnectionStatus label="Xero flight status checks" value={capabilities.flightInvoicePolicy.statusSyncEnabled ? 'Automatic' : 'Manual refresh'}
+              tone={capabilities.flightInvoicePolicy.statusSyncEnabled ? 'active' : 'limited'} />
+          </>}
         </dl>
         <Link to="/settings?tab=integrations" className={`${focusClass} mt-2 inline-flex min-h-10 items-center gap-2 rounded-md text-sm font-semibold text-blue-700 hover:underline dark:text-blue-300`}>
           Manage integrations <ArrowUpRight className="h-4 w-4" aria-hidden="true" />

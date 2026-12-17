@@ -1,3 +1,4 @@
+import { parseFlightInvoiceSettings } from "../_shared/manualFlightInvoicePolicy.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
@@ -382,8 +383,15 @@ Deno.serve(async (req: Request) => {
       if (syncAccountTopups && (!topupReceipt || topupReceipt.toUpperCase() === "TOPUPRCPT")) {
         return json({ error: "Select an existing active Xero bank account for top-up receipts." }, 400);
       }
+      let flightInvoiceSettings;
+      try {
+        flightInvoiceSettings = parseFlightInvoiceSettings(settings);
+      } catch (error) {
+        return json({ error: (error as Error).message }, 400);
+      }
       const payload = {
         id: true,
+        ...flightInvoiceSettings,
         create_contacts: Boolean(settings.createContacts),
         sync_flight_charges: false,
         sync_account_topups: false,

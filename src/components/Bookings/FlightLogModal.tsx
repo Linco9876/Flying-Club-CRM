@@ -123,19 +123,22 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     loading: financialProvidersLoading,
     error: financialProvidersError,
   } = useFinancialProviders();
-  const financialCaptureEnabled = shouldCaptureFlightFinancialDetails(financialProviders);
   const isVoucherBooking = !!booking.trialFlightVoucherId || isVoucherPaymentMethod(booking.paymentType);
-  const suggestInvoiceRate = mode === 'create' && !isVoucherBooking && !financialCaptureEnabled && !sharedCharge
-    && financialProviders.xero.manualSharedFlightBillingAvailable === true
-    && financialProviders.xero.connectionMode === 'posting';
-  const priceFlight = financialCaptureEnabled || Boolean(sharedCharge) || suggestInvoiceRate;
+  const bookingStart = booking.startTime instanceof Date ? booking.startTime.toISOString() : booking.startTime;
+  const manualInvoiceReview = !isVoucherBooking && usesManualInvoiceReview(savedPaymentFlight?.startTime ?? bookingStart);
+  const captureAvailable = shouldCaptureFlightFinancialDetails(financialProviders);
+  const financialCaptureEnabled = !manualInvoiceReview && captureAvailable;
+  const canRecordSplit = mode === 'create' && captureAvailable && !isVoucherBooking && !sharedCharge;
+  const suggestInvoiceRate = mode === 'create' && !sharedCharge && !chargeSplit &&
+    manualInvoiceReview && financialProviders.xero.accountingAvailable;
+  const priceFlight = financialCaptureEnabled || Boolean(sharedCharge || chargeSplit) || suggestInvoiceRate;
   const loadPricing = priceFlight && !isVoucherBooking && !savedSharedCharge && editRecordReady;
   const {
     flightTypes,
     paymentMethods,
     loading: billingSettingsLoading,
     error: billingSettingsError,
-  } = useBillingSettings({ enabled: loadPricing, flightTypesOnly: suggestInvoiceRate });
+  } = useBillingSettings({ enabled: loadPricing, flightTypesOnly: suggestInvoiceRate && !canRecordSplit });
   const { rates: aircraftRates, error: aircraftRatesError, loading: aircraftRatesLoading } = useAircraftRates(booking.aircraftId, loadPricing);
   const pricingLoading = loadPricing && (billingSettingsLoading || aircraftRatesLoading);
   const pricingError = loadPricing ? billingSettingsError || aircraftRatesError : null;
@@ -146,7 +149,9 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   const [invoiceDelivery, setInvoiceDelivery] = useState<'xero_email' | 'stripe_link'>('xero_email');
   const [showTopupDetails, setShowTopupDetails] = useState(false);
   const canRequestStripeLink = financialProviders.stripe.connected &&
-    financialProviders.stripe.mode === 'live' && !booking.isGuestBooking;
+    financialProviders.stripe.mode === 'live' && !booking.isGuestBooking
+    && financialProviders.flightInvoicePolicy?.deliveryEnabled !== false
+    && financialProviders.flightInvoicePolicy?.stripeDeliveryConfigured !== false;
   const [savedBilling, setSavedBilling] = useState<{ flight_billing_choice?: CreateFlightLogData["flight_billing_choice"]; declared_topup?: CreateFlightLogData["declared_topup"] }>({});
   const [topupDeclaration, setTopupDeclaration] = useState({ amount: '', method: 'Clubhouse EFTPOS', reference: '', paidOn: new Date().toLocaleDateString('en-CA') });
 
@@ -266,8 +271,8 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     : aircraftRates.find(r => r.flightTypeId === formData.flight_type_id) ?? null;
   const isFree = selectedRate?.chargeType === 'free' || selectedRate?.chargeType === 'not_used';
   useEffect(() => {
-    if (!financialCaptureEnabled || isVoucherBooking || isFree) setChargeSplit(null);
-  }, [financialCaptureEnabled, isVoucherBooking, isFree]);
+    if (!canRecordSplit || isFree) setChargeSplit(null);
+  }, [canRecordSplit, isFree]);
   const isPrepaidSelectedFlightType = isPrepaidFlightType(selectedFlightType?.name);
   const isPaymentForced = isVoucherBooking || isPrepaidSelectedFlightType || (!isFree && !!selectedFlightType?.forcedPaymentMethodId);
   const isAdmin = currentUser?.role === 'admin' || currentUser?.roles?.includes('admin');
@@ -916,7 +921,11 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       setTopUpLinkResult(null);
       setTopUpQrDataUrl('');
       const logData = {
-        ...(chargeSplit && { charge_split: chargeSplit }),
+        ...(chargeSplit && {
+          charge_split: chargeSplit,
+          flight_type_id: formData.flight_type_id,
+          aircraft_levy_amount: quotedLevyAmount,
+        }),
         ...pendingPrepaidLogData,
         ...(!suggestInvoiceRate && {
           prepaid_payment_acknowledged: true,
@@ -962,7 +971,11 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             invoice_delivery_preference: canRequestStripeLink ? invoiceDelivery : 'xero_email',
           }),
         }),
-        ...(chargeSplit && { charge_split: chargeSplit }),
+        ...(chargeSplit && {
+          charge_split: chargeSplit,
+          flight_type_id: formData.flight_type_id,
+          aircraft_levy_amount: quotedLevyAmount,
+        }),
         ...(sharedCharge && payerAmounts.secondCents !== null && {
           shared_charge_request: {
             payerId: sharedCharge.payerId, amountCents: payerAmounts.secondCents, totalCents: payerAmounts.totalCents,
@@ -1492,7 +1505,8 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             </div>
             )}
 
-            {suggestInvoiceRate && selectedFlightType?.name?.toLowerCase() === 'payg' && (
+            {suggestInvoiceRate && financialProviders.flightInvoicePolicy?.deliveryEnabled !== false &&
+              selectedFlightType?.name?.toLowerCase() === 'payg' && (
               canRequestStripeLink ? <label className={labelClass}>
                 How would you like to pay?
                 <select className={fieldClass} value={invoiceDelivery}
@@ -1500,7 +1514,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                   <option value="xero_email">Email the Xero invoice</option>
                   <option value="stripe_link">Email a Stripe payment link</option>
                 </select>
-              </label> : <p className="text-sm text-slate-600 dark:text-slate-300">Pay the emailed Xero invoice by card, or pay by EFTPOS at the clubhouse.</p>
+              </label> : <p className="text-sm text-slate-600 dark:text-slate-300">Once approved, the invoice can be emailed for card payment. You can also pay by EFTPOS at the clubhouse.</p>
             )}
             {financialCaptureEnabled && !chargeSplit && !sharedCharge && !savedSharedCharge && selectedFlightType?.name?.toLowerCase() === 'payg' && (
               <label className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
@@ -1510,7 +1524,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             )}
             {sharedCharge && <SharedFlightChargeEditor draft={sharedCharge} onChange={setSharedCharge}
               pilotName={pilotName} members={secondPayers} total={finalCharge} />}
-            {mode === 'create' && financialCaptureEnabled && !sharedCharge && !isVoucherBooking && !isFree && (
+            {canRecordSplit && !isFree && (
               <FlightChargeSplitEditor value={chargeSplit} onChange={setChargeSplit} hours={Number(formData.flight_duration)} gross={finalCharge} methods={paymentMethods.filter(method => isPaymentMethodAvailable(method, flightPaymentCapabilities))} />
             )}
             {priceFlight && !savedSharedCharge && !isVoucherBooking && formData.flight_type_id && formData.flight_duration !== '' &&

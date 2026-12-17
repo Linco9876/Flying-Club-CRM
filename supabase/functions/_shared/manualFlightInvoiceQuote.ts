@@ -28,7 +28,8 @@ export function manualFlightRateMode(name: unknown) {
   return value === 'prepaid' ? 'prepaid' : value === 'payg' ? 'payg' : 'other';
 }
 
-export class FlightHireReviewError extends Error {}
+export class ManualFlightReviewError extends Error {}
+export class FlightHireReviewError extends ManualFlightReviewError {}
 
 export type ReviewedHourlyRates = { soloCents?: number; dualCents?: number };
 
@@ -47,22 +48,22 @@ export function priceManualFlight(
   if (!Number.isFinite(hours) || hours <= 0 || !Number.isFinite(dual) || !Number.isFinite(solo) ||
       dual < 0 || solo < 0 || Math.abs(dual + solo - hours) > 0.051 ||
       (dual > 0 && !flight.instructor_id && !flight.external_instructor_name)) {
-    throw new Error('Correct the logged hours and dual/solo split before invoicing.');
+    throw new ManualFlightReviewError('Correct the logged hours and dual/solo split before invoicing.');
   }
   if (!rate || !['tach', 'flat', 'per_pax'].includes(rate.charge_type)) {
-    throw new Error('Choose a billable aircraft rate or mark the flight as no invoice.');
+    throw new ManualFlightReviewError('Choose a billable aircraft rate or mark the flight as no invoice.');
   }
   if (rate.charge_type === 'tach' && (flight.start_tach == null || flight.end_tach == null ||
       !Number.isFinite(Number(flight.start_tach)) || !Number.isFinite(Number(flight.end_tach)) ||
       Math.abs(Number(flight.end_tach) - Number(flight.start_tach) - hours) > 0.051)) {
-    throw new Error('Check the start and end tach readings against the billable hours.');
+    throw new ManualFlightReviewError('Check the start and end tach readings against the billable hours.');
   }
   const soloRate = Number(rate.solo_rate);
   const dualRate = flight.external_instructor_name ? soloRate : Number(rate.dual_rate);
   const flat = Number(rate.flat_surcharge ?? 0);
   const weekend = Number(rate.weekend_surcharge ?? 0);
   if ([soloRate, dualRate, flat, weekend].some(value => !Number.isFinite(value) || value < 0)) {
-    throw new Error('Check the saved aircraft pricing.');
+    throw new ManualFlightReviewError('Check the saved aircraft pricing.');
   }
   const weekday = new Date(day + 'T00:00:00Z').getUTCDay();
   const surcharge = flat + ([0, 6].includes(weekday) ? weekend : 0);
@@ -83,7 +84,7 @@ export function priceManualFlight(
   }
   const levyCents = flightMoneyCents(levies.reduce((sum, l) => sum + Number(l.amount) * (l.basis === 'hour' ? hours : 1), 0));
   if (!Number.isSafeInteger(hireCents) || hireCents <= 0 || !Number.isSafeInteger(levyCents) || levyCents < 0) {
-    throw new Error('Enter a valid aircraft hire amount.');
+    throw new ManualFlightReviewError('Enter a valid aircraft hire amount.');
   }
   const totalCents = hireCents + levyCents;
   const lines = flightInvoiceAmounts({
@@ -107,7 +108,7 @@ export function priceApprovedFlightSplit(flight: any, approval: any, rate: any) 
       memberCents > grossCents || hours !== Number(approval?.flight_hours) || !Array.isArray(approval?.allocations) ||
       memberCents !== approval.allocations.filter((line: any) => line.destination === 'payment')
         .reduce((sum: number, line: any) => sum + flightMoneyCents(line.amount), 0)) {
-    throw new Error('The approved member allocation no longer matches the flight. Review the split before invoicing.');
+    throw new ManualFlightReviewError('The approved member allocation no longer matches the flight. Review the split before invoicing.');
   }
   const lines = flightInvoiceAmounts({
     cost: memberCents / 100, quantity: memberHours ?? hours, flightHours: hours,
@@ -130,7 +131,7 @@ export function verifyManualFlightInvoice(invoice: any, contactId: string, invoi
       !['AUTHORISED','PAID'].includes(invoice.Status) || !Number.isSafeInteger(totalCents) || totalCents <= 0 ||
       !Number.isSafeInteger(dueCents) || dueCents < 0 || dueCents > totalCents ||
       (invoice.Status === 'PAID' && dueCents !== 0)) {
-    throw new Error('Check the invoice contact, currency, status and balance in Xero.');
+    throw new ManualFlightReviewError('Check the invoice contact, currency, status and balance in Xero.');
   }
   return { totalCents, dueCents };
 }
@@ -148,7 +149,21 @@ export function xeroFlightInvoiceDay(invoice: any) {
 export function verifyManualFlightInvoiceLines(invoice: any, quote: any) {
   const date = xeroFlightInvoiceDay(invoice);
   if (date !== quote.flightDate || invoice.LineAmountTypes !== 'Inclusive' || !Array.isArray(invoice.LineItems)) {
-    throw new Error('Verify the flight date and GST-inclusive invoice lines in Xero.');
+    throw new ManualFlightReviewError('Verify the flight date and GST-inclusive invoice lines in Xero.');
+  }
+  if (quote.payload?.LineItems && quote.dueDate) {
+    const dueDate = xeroFlightInvoiceDay({ DateString: invoice.DueDateString, Date: invoice.DueDate });
+    if (dueDate !== quote.dueDate) throw new ManualFlightReviewError('The invoice due date in Xero differs from the approved payment terms.');
+    const expectedLines = quote.payload.LineItems;
+    const verifiedLines = invoice.LineItems.map((line: any) => [
+      cleanFlightText(line.Description), cleanFlightText(line.AccountCode), cleanFlightText(line.TaxType), cleanFlightText(line.ItemCode),
+    ].join('\n')).sort();
+    const approvalLines = expectedLines.map((line: any) => [
+      cleanFlightText(line.Description), cleanFlightText(line.AccountCode), cleanFlightText(line.TaxType), cleanFlightText(line.ItemCode),
+    ].join('\n')).sort();
+    if (JSON.stringify(verifiedLines) !== JSON.stringify(approvalLines)) {
+      throw new ManualFlightReviewError('Check the Xero invoice line accounts, GST codes and item codes against the approved charge.');
+    }
   }
   const expectations = quote.lines.levies.map((line: any) => ({
     name: line.name, cents: flightMoneyCents(line.quantity * line.unitAmount),
@@ -157,9 +172,9 @@ export function verifyManualFlightInvoiceLines(invoice: any, quote: any) {
   for (const expected of expectations) {
     const index = lines.findIndex(item => cleanFlightText(item.Description).toLowerCase().includes(expected.name.toLowerCase()) &&
       flightMoneyCents(Number(item.Quantity) * Number(item.UnitAmount)) === expected.cents);
-    if (index === -1) throw new Error('The Xero invoice is missing an approved levy line.');
+    if (index === -1) throw new ManualFlightReviewError('The Xero invoice is missing an approved levy line.');
     lines.splice(index, 1);
   }
   const hireCents = lines.reduce((sum, line) => sum + flightMoneyCents(Number(line.Quantity) * Number(line.UnitAmount)), 0);
-  if (hireCents !== quote.hireCents) throw new Error('The Xero hire line differs from the reviewed charge.');
+  if (hireCents !== quote.hireCents) throw new ManualFlightReviewError('The Xero hire line differs from the reviewed charge.');
 }

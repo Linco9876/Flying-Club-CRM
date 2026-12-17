@@ -105,3 +105,33 @@ jobs:
               sleep 3
             fi
           done
+
+      - name: Refresh linked flight invoice balances
+        if: github.event_name != 'push' && !cancelled()
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_AU_URL }}
+          INTEGRATION_WORKER_SECRET: ${{ secrets.INTEGRATION_WORKER_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$SUPABASE_URL"
+          test -n "$INTEGRATION_WORKER_SECRET"
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          http_code="$(
+            curl --silent --show-error --max-time 90 \
+              --request POST \
+              --header "Content-Type: application/json" \
+              --header "X-Integration-Worker-Secret: ${INTEGRATION_WORKER_SECRET}" \
+              --data '{"action":"refresh-flight-invoice-statuses"}' \
+              --output "$response_file" \
+              --write-out "%{http_code}" \
+              "${SUPABASE_URL%/}/functions/v1/xero-sync"
+          )"
+          # Scheduled workflows can update before the protected function deployment.
+          if [ "$http_code" = "403" ] && jq -e '.error == "The integration worker is not authorised for this action."' "$response_file" >/dev/null; then
+            echo "Waiting for the flight invoice status action to be deployed."
+            exit 0
+          fi
+          cat "$response_file"
+          test "$http_code" = "200"
+          jq -e '.processed | type == "number"' "$response_file" >/dev/null
