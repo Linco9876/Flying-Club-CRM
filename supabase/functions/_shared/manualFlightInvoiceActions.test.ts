@@ -18,8 +18,11 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     charge_split_gross: 345, calculated_cost: 172.5, aircraft_levy_amount: 15, aircraft_levy_snapshot: [levy] });
   const rows: Record<string, any[]> = {
     flight_logs: [log], manual_flight_invoice_reviews: [], manual_flight_invoice_events: [],
-    manual_flight_invoice_adjustments: [], aircraft_rates: [{ ...rate, flight_type_id: id(5) }],
-    aircraft_levies: [levy], flight_types: [{ id: id(5), name: options.prepaid ? 'Pre-Paid' : 'PAYG' }],
+    manual_flight_invoice_adjustments: [], aircraft_rates: [{ ...rate, flight_type_id: id(5),
+      flight_types: { name: options.prepaid ? 'Pre-Paid' : 'PAYG', active: true } }],
+    aircraft_levies: [{ ...levy, aircraft_id: id(2), enabled: true, flight_type_ids: [id(5)],
+      starts_on: '2026-12-07', ends_on: '9999-12-31' }],
+    flight_types: [{ id: id(5), name: options.prepaid ? 'Pre-Paid' : 'PAYG' }],
     payment_methods: [{ id: id(51), system_key: 'pilot_account', active: true }],
     flight_charge_split_approvals: [{ flight_log_id: id(1), gross: 345, flight_hours: 1, member_amount: 172.5,
       proposal: { basis: 'amount' }, allocations: [
@@ -51,9 +54,11 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
         return { data: structuredClone(single ? matching[0] ?? null : matching), error: null, count: matching.length };
       };
       const chain: any = {
-        select: () => chain, order: () => chain, range: () => chain, gte: () => chain, lte: () => chain,
-        or: () => chain, limit: () => chain, not: () => chain, contains: () => chain,
-        eq: (field: string, v: unknown) => { if (table !== 'aircraft_rates' && table !== 'aircraft_levies' && field !== 'active') filters.push(r => r[field] === v); return chain; },
+        select: () => chain, order: () => chain, range: () => chain,
+        gte: (field: string, v: string) => { if (table === 'aircraft_levies') filters.push(r => r[field] >= v); return chain; },
+        lte: (field: string, v: string) => { if (table === 'aircraft_levies') filters.push(r => r[field] <= v); return chain; },
+        or: () => chain, limit: () => chain, not: () => chain,
+        eq: (field: string, v: unknown) => { if (!(table === 'aircraft_rates' && field === 'aircraft_id') && field !== 'active') filters.push(r => r[field] === v); return chain; },
         neq: (field: string, v: unknown) => { filters.push(r => r[field] !== v); return chain; },
         in: (field: string, v: unknown[]) => { filters.push(r => v.includes(r[field])); return chain; },
         maybeSingle: () => { single = true; return chain; },
@@ -162,6 +167,30 @@ Deno.test('a suggested rate never substitutes for verified historic hire', async
   });
   await assertRejects(f.preview, Error, 'Enter the actual hire amount');
   assertEquals(f.status(), undefined);
+});
+
+Deno.test('the configured fuel schedule enables the covered rate from the first local day', async () => {
+  const f = fixture({ prepaid: true });
+  Object.assign(f.rows.flight_logs[0], {
+    start_time: '2026-11-30T13:00:00Z', invoice_rate_type_id: id(5), flight_duration: 0.9,
+    solo_time: 0, dual_time: 0.9, start_tach: 100, end_tach: 100.9, instructor_id: id(10),
+  });
+  f.rows.aircraft_rates[0].dual_rate = 470;
+  f.rows.aircraft_rates.push({ ...rate, flight_type_id: id(20), flight_types: { name: 'PAYG', active: true } });
+  f.rows.flight_types.push({ id: id(20), name: 'PAYG' });
+  f.rows.aircraft_levies[0].starts_on = '2026-12-01';
+  const initial = await f.run('preview-manual-flight-invoice', { rateId: undefined }) as any;
+  assertEquals(initial.flightDate, '2026-12-01');
+  assertEquals(initial.options.map((option: any) => [option.id, option.requiresReviewedHire]), [[id(5), false], [id(20), true]]);
+  await assertRejects(() => f.run('preview-manual-flight-invoice', { rateId: id(20) }), FlightHireReviewError, 'no saved price');
+  const preview = await f.preview() as any;
+  assertEquals(preview.requiresReviewedHire, false);
+  assertEquals(preview.quote.hireCents, 42300);
+  assertEquals(preview.quote.levyCents, 1350);
+  assertEquals(preview.quote.totalCents, 43650);
+  assertEquals(preview.quote.lines.levies, [{ name: 'Fuel levy', quantity: 0.9, unitAmount: 15 }]);
+  assertEquals(f.status(), undefined);
+  assertEquals(f.calls.some(call => call.startsWith('POST')), false);
 });
 
 Deno.test('Xero timeout is recovered by the stable invoice number without a second POST', async () => {

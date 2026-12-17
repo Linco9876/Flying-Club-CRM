@@ -20,6 +20,8 @@ interface Dependencies {
   allocateCredit: (invoiceId: string, contactId: string, amount: number) => Promise<{ applied: number; allocations: Record<string, unknown>[] }>;
 }
 
+type ApplicableLevy = { id: string; name: string; amount: number; basis: string; flight_type_ids: string[] };
+
 const dataOf = <T,>(response: { data: T; error: unknown }): T => {
   if (response.error) throw response.error;
   return response.data;
@@ -109,7 +111,16 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   const payerName = booking?.guest_name || payer?.name || 'Payer pending';
   const aircraftName = flight.private_aircraft_registration || aircraft?.registration || 'Aircraft';
   const flightDate = deps.day(new Date(flight.start_time));
-  const requiresReviewedHire = !flight.flight_type_id && flightDate < '2026-12-07';
+  // Flights without captured pricing before the original levy itemisation need
+  // a reviewed price unless the selected rate is covered by the fuel schedule.
+  const beforeOriginalLevyRollout = !flight.flight_type_id && flightDate < '2026-12-07';
+  let levyRequest: Promise<ApplicableLevy[]> | undefined;
+  const activeLevies = () => levyRequest ??= Promise.resolve(
+    db.from('aircraft_levies').select('id,name,amount,basis,flight_type_ids').eq('aircraft_id', flight.aircraft_id)
+      .eq('enabled', true).lte('starts_on', flightDate).gte('ends_on', flightDate).order('id'),
+  ).then(result => (dataOf(result) ?? []) as ApplicableLevy[]);
+  const needsReviewedHire = (levies: ApplicableLevy[], rateId: string) => beforeOriginalLevyRollout &&
+    !levies.some(levy => levy.name === 'Fuel levy' && levy.basis === 'hour' && levy.flight_type_ids.includes(rateId));
   const hourlyHireHours = flightHireHours(flight);
   const number = `BFC-FL-${flightId}`;
   const token = crypto.randomUUID();
@@ -146,6 +157,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     if (!uuid(contactId) || (!booking?.is_guest_booking && payer?.xero_tenant_id && payer.xero_tenant_id !== tenantId)) {
       throw new Error('Link the payer to their existing club Xero contact before approving an invoice.');
     }
+    const requiresReviewedHire = beforeOriginalLevyRollout && needsReviewedHire(await activeLevies(), body.rateId);
     const reviewedHireCents = body.reviewedHireCents ?? undefined;
     const hourlyOverride: unknown = body.reviewedHourlyRates ?? undefined;
     if (approvedSplit && (body.rateId !== flight.flight_type_id || reviewedHireCents !== undefined || hourlyOverride !== undefined)) {
@@ -188,9 +200,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       db.from('flight_types').select('id,name,xero_item_code,xero_account_code').eq('id', body.rateId).eq('active', true).maybeSingle().then(dataOf),
       db.from('aircraft_rates').select('charge_type,solo_rate,dual_rate,flat_surcharge,weekend_surcharge')
         .eq('aircraft_id', flight.aircraft_id).eq('flight_type_id', body.rateId).maybeSingle().then(dataOf),
-      db.from('aircraft_levies').select('id,name,amount,basis').eq('aircraft_id', flight.aircraft_id)
-        .contains('flight_type_ids', [body.rateId]).eq('enabled', true).lte('starts_on', flightDate).gte('ends_on', flightDate)
-        .order('id').then(dataOf),
+      activeLevies().then(rows => rows.filter(levy => levy.flight_type_ids.includes(body.rateId))),
       deps.request({ path: `Contacts/${contactId}` }).then(result => result?.Contacts?.[0]),
     ]) as any[];
     if (!type || !rate) throw new Error('This aircraft has no active rate for that payment type.');
@@ -302,7 +312,11 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   };
 
   if (action === 'preview-manual-flight-invoice') {
-    const options = await optionRows();
+    const [rates, levies] = await Promise.all([optionRows(), beforeOriginalLevyRollout ? activeLevies() : []]);
+    const options = rates.map(rate => ({ ...rate, requiresReviewedHire: needsReviewedHire(levies, rate.id) }));
+    const requiresReviewedHire = beforeOriginalLevyRollout && (body.rateId
+      ? needsReviewedHire(levies, body.rateId)
+      : options.every(option => option.requiresReviewedHire));
     const hold = review?.xero_invoice_id ? '' : postingBlocked(flight) || (!review && flight.xero_invoice_id ? 'Already linked to a Xero invoice.' : '');
     if (!body.rateId || (hold && !review?.xero_invoice_id)) return { options, hold, review: summary(review), flightDate, approvedSplit, requiresReviewedHire, hourlyHireHours };
     const quote = await makeQuote();

@@ -27,7 +27,7 @@ type Flight = {
   deliveryPreference?: 'xero_email' | 'stripe_link';
 };
 type Preview = {
-  options: { id: string; label: string; chargeType?: string; soloRate?: number; dualRate?: number }[];
+  options: { id: string; label: string; chargeType?: string; soloRate?: number; dualRate?: number; requiresReviewedHire?: boolean }[];
   hourlyHireHours?: { solo: number; dual: number };
   topup?: { amount: number; method: string; reference: string; paidOn: string } | null;
   flightDate: string; fingerprint?: string; hold?: string; approvedSplit?: boolean; requiresReviewedHire?: boolean;
@@ -178,8 +178,8 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
   const status = flight.review?.status;
   const editable = !status || status === 'excluded' || status === 'correction_required';
   const ready = Boolean(preview?.quote && preview.fingerprint);
-  const requiresReviewedHire = preview?.requiresReviewedHire === true;
   const selectedRate = preview?.options.find(option => option.id === rate);
+  const requiresReviewedHire = (selectedRate?.requiresReviewedHire ?? preview?.requiresReviewedHire) === true;
   const hourlyHours = preview?.hourlyHireHours;
   const hourlyAvailable = Boolean(!preview?.approvedSplit && selectedRate?.chargeType === 'tach' &&
     hourlyHours && (hourlyHours.solo > 0 || hourlyHours.dual > 0));
