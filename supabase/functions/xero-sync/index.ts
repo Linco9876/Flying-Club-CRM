@@ -1,3 +1,5 @@
+import { listManualFlightInvoices, manualFlightInvoiceAction } from '../_shared/manualFlightInvoiceActions.ts';
+import { FLIGHT_INVOICE_CUTOVER, MANUAL_FLIGHT_ACTIONS } from '../_shared/manualFlightInvoiceQuote.ts';
 import { sharedFlightInvoiceLines } from "../_shared/sharedFlightBilling.ts";
 import { processSharedFlightCharge } from "../_shared/sharedFlightChargeActions.ts";
 import { loadAccountingReview, approvedAccountingReview, assertAccountingReview, reviewState, stable } from '../_shared/accountingSettingsReview.ts';
@@ -2983,6 +2985,9 @@ const createOrUpdateFlightInvoice = async (
 ) => {
   await markQueue(adminClient, queueId, { status: "processing" });
   const flight = await getFlightLog(adminClient, flightLogId);
+  if (Date.parse(flight.start_time) >= Date.parse(FLIGHT_INVOICE_CUTOVER) && !flight.has_shared_charge) {
+    throw makeXeroNeedsReviewError('Approve this charge in Flight invoice approvals before creating an invoice.');
+  }
   await splitPaymentLimit(adminClient, flightLogId);
   await assertAccountingReview(adminClient,ctx,await reviewXeroAccounts(ctx),[`flight:${flight.flight_type_id}`]);
   const linkedVoucher = await getLinkedVoucherForFlight(
@@ -3194,6 +3199,9 @@ const applyFlightPayments = async (
 ) => {
   await markQueue(adminClient, queueId, { status: "processing" });
   const flight = await getFlightLog(adminClient, flightLogId);
+  if (Date.parse(flight.start_time) >= Date.parse(FLIGHT_INVOICE_CUTOVER) && !flight.has_shared_charge) {
+    throw makeXeroNeedsReviewError('Manage this flight’s receipts or prepaid credit in Flight invoice approvals.');
+  }
   await splitPaymentLimit(adminClient, flightLogId);
   const invoiceId = clean(flight.xero_invoice_id);
   if (!invoiceId) {
@@ -6464,6 +6472,45 @@ Deno.serve(async (req: Request) => {
 
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || "");
+    if (MANUAL_FLIGHT_ACTIONS.has(action)) {
+      if (auth.actorType === 'worker' || !auth.userId) return json({ error: 'Administrator login required.' }, 403);
+      if (action === 'list-manual-flight-invoices') return json(await listManualFlightInvoices(adminClient, body));
+      const ctx: any = action === 'exclude-manual-flight-invoice' ? null
+        : await getConnectionAndSettings(adminClient, { allowInventory: true });
+      return json(await manualFlightInvoiceAction(adminClient, ctx, action, body, auth.userId, {
+        day: membershipLocalDate,
+        request: args => xeroRequest({ ...args, tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token }),
+        invoice: id => getXeroInvoice(ctx, id),
+        assertNoHold: async (flightId, invoiceId) => {
+          await assertNoPaymentReconciliationHold(adminClient, { flightId });
+          if (invoiceId) {
+            await assertNoPaymentReconciliationHold(adminClient, { invoiceId });
+            const { data, error } = await adminClient.from('xero_invoice_portal_payments').select('id')
+              .eq('xero_invoice_id', invoiceId).in('status', ['pending','needs_review']).limit(1);
+            if (error) throw error;
+            if (data?.length) throw new Error('An existing payment needs reconciliation before applying prepaid credit.');
+          }
+        },
+        creditItems: contactId => fetchContactCreditItems(ctx, contactId),
+        allocateCredit: (invoiceId, contactId, amount) => applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount, membershipLocalDate()),
+        async confirmAccounting(flight, type) {
+          const accountCode = clean(type.xero_account_code) || clean(ctx.settings.revenue_account_code);
+          if (!accountCode) throw new Error('Approve the flight accounting mapping before posting.');
+          const taxType = clean(ctx.settings.tax_type) || 'OUTPUT';
+          const key = `flight:${type.id}`;
+          await assertAccountingReview(adminClient, ctx, await reviewXeroAccounts(ctx), [key], {
+            [key]: { accountCode, taxType },
+          });
+          const aircraft = Array.isArray(flight.aircraft) ? flight.aircraft[0] : flight.aircraft;
+          const tracking = await invoiceAreaSnapshot(adminClient, {
+            entityType: 'flight', entityId: flight.id, tenantId: ctx.connection.tenant_id,
+            instructorId: flightTrackingInstructor(flight), aircraftTracking: buildAircraftTrackingPayload(aircraft),
+            categories: () => listXeroTrackingCategories(ctx),
+          });
+          return { accountCode, taxType, tracking };
+        },
+      }));
+    }
     const scopedVoucherAction = ['process-voucher-next', 'set-voucher-sync', 'ensure-stripe-clearing-account'].includes(action);
     if (!scopedVoucherAction && action !== "retry-item" && !sharedFlightActions.has(action)) {
       if(action !== 'process-flight-billing' && !readOnlyXeroActions.has(action) && !['manage-member-contact','manual-membership-invoice','preview-membership-credit','apply-membership-credit','clean-membership-reference','process-membership-applications','retry-reviewed-membership-applications'].includes(action)) await assertBillingActionsEnabled(adminClient);
@@ -7298,6 +7345,10 @@ Deno.serve(async (req: Request) => {
       }
       const mode = clean(body.mode || "auto").toLowerCase();
       if (!flightLogId) return json({ error: "Missing flightLogId" }, 400);
+      const { data: approval, error: approvalLookupError } = await adminClient.from('manual_flight_invoice_reviews')
+        .select('flight_log_id').eq('flight_log_id', flightLogId).maybeSingle();
+      if (approvalLookupError) throw approvalLookupError;
+      if (approval) return json({ error: 'Resolve the approved flight invoice in Flight invoice approvals.' }, 409);
       const resolvedMode = mode === "credit-note"
         ? "credit-note"
         : mode === "void-delete"

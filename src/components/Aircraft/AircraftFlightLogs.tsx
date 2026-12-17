@@ -26,6 +26,10 @@ import {
   validateFlightTimeAllocation,
 } from '../../utils/flightTimeAllocation';
 
+// From the Bendigo cutover, flight facts and invoice approvals are edited separately.
+const usesManualInvoiceReview = (start: string) =>
+  Date.parse(start) >= Date.parse('2026-12-01T00:00:00+11:00');
+
 interface FlightLog {
   aircraft_levy_snapshot: import('../../utils/aircraftLevies').AircraftLevy[];
   id: string;
@@ -516,7 +520,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
     saving.current = true;
     setSavingLog(true);
     try {
-      if (!editingLog.xero_linked || editingLog.has_shared_charge) {
+      if (!editingLog.xero_linked || editingLog.has_shared_charge || usesManualInvoiceReview(editingLog.start_time)) {
         const { error: updateError } = await supabase
           .from('flight_logs')
           .update({
@@ -804,7 +808,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
             className="mt-1 min-w-0 w-full rounded-md border border-gray-300 bg-white dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </label>
-        {editingLog.xero_linked && !editingLog.has_shared_charge && <label className="text-sm font-medium text-gray-700 dark:text-slate-200">
+        {editingLog.xero_linked && !editingLog.has_shared_charge && !usesManualInvoiceReview(editingLog.start_time) && <label className="text-sm font-medium text-gray-700 dark:text-slate-200">
           Payment Method
           <input
             type="text"

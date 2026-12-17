@@ -1,0 +1,86 @@
+import { flightInvoiceAmounts } from './xeroFlightInvoiceAmounts.ts';
+
+export const FLIGHT_INVOICE_CUTOVER = '2026-12-01T00:00:00+11:00';
+export const MANUAL_FLIGHT_ACTIONS = new Set([
+  'list-manual-flight-invoices', 'preview-manual-flight-invoice', 'approve-manual-flight-invoice',
+  'exclude-manual-flight-invoice', 'retry-manual-flight-invoice', 'refresh-manual-flight-invoice',
+  'preview-manual-flight-credit', 'apply-manual-flight-credit', 'confirm-manual-flight-credit-review',
+  'resolve-manual-flight-invoice-correction',
+]);
+
+export const cleanFlightText = (value: unknown) => String(value ?? '').trim();
+export const flightMoneyCents = (value: unknown) => value == null || value === '' ? NaN : Math.round(Number(value) * 100);
+export const validFlightUuid = (value: unknown) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(cleanFlightText(value));
+const epoch = (value: unknown) => value == null ? null : new Date(String(value)).getTime() / 1000;
+const optionalNumber = (value: unknown) => value == null ? null : Number(value);
+
+export function flightInvoiceBasis(f: any) {
+  return [f.booking_id, f.student_id, f.aircraft_id, f.instructor_id,
+    epoch(f.start_time), epoch(f.end_time), optionalNumber(f.start_tach), optionalNumber(f.end_tach),
+    optionalNumber(f.flight_duration), optionalNumber(f.dual_time), optionalNumber(f.solo_time), optionalNumber(f.passengers),
+    f.external_instructor_name, f.private_aircraft_registration, f.private_aircraft_type, f.payment_type, f.flight_type_id,
+    optionalNumber(f.calculated_cost), optionalNumber(f.total_cost), optionalNumber(f.aircraft_levy_amount), f.aircraft_levy_snapshot,
+    f.has_shared_charge, f.charge_split_status, f.is_test_mode, f.stripe_mode, f.xero_payment_id, f.stripe_payment_intent_id, f.financial_capture_suppressed, f.charge_split];
+}
+
+export function manualFlightRateMode(name: unknown) {
+  const value = cleanFlightText(name).toLowerCase().replace(/[\s_-]/g, '');
+  return value === 'prepaid' ? 'prepaid' : value === 'payg' ? 'payg' : 'other';
+}
+
+export function priceManualFlight(flight: any, rate: any, levies: any[], day: string, reviewedHireCents?: number) {
+  const hours = Number(flight.flight_duration);
+  const dual = Number(flight.dual_time);
+  const solo = Number(flight.solo_time);
+  if (!Number.isFinite(hours) || hours <= 0 || !Number.isFinite(dual) || !Number.isFinite(solo) ||
+      dual < 0 || solo < 0 || Math.abs(dual + solo - hours) > 0.051 ||
+      (dual > 0 && !flight.instructor_id && !flight.external_instructor_name)) {
+    throw new Error('Correct the logged hours and dual/solo split before invoicing.');
+  }
+  if (!rate || !['tach', 'flat', 'per_pax'].includes(rate.charge_type)) {
+    throw new Error('Choose a billable aircraft rate or mark the flight as no invoice.');
+  }
+  if (rate.charge_type === 'tach' && (flight.start_tach == null || flight.end_tach == null ||
+      !Number.isFinite(Number(flight.start_tach)) || !Number.isFinite(Number(flight.end_tach)) ||
+      Math.abs(Number(flight.end_tach) - Number(flight.start_tach) - hours) > 0.051)) {
+    throw new Error('Check the start and end tach readings against the billable hours.');
+  }
+  const soloRate = Number(rate.solo_rate);
+  const dualRate = flight.external_instructor_name ? soloRate : Number(rate.dual_rate);
+  const flat = Number(rate.flat_surcharge ?? 0);
+  const weekend = Number(rate.weekend_surcharge ?? 0);
+  if ([soloRate, dualRate, flat, weekend].some(value => !Number.isFinite(value) || value < 0)) {
+    throw new Error('Check the saved aircraft pricing.');
+  }
+  const weekday = new Date(day + 'T00:00:00Z').getUTCDay();
+  const baseRate = flight.instructor_id && !flight.external_instructor_name ? dualRate : soloRate;
+  const hire = (rate.charge_type === 'flat' ? baseRate : rate.charge_type === 'per_pax'
+    ? baseRate * Math.max(1, Number(flight.passengers ?? 1)) : solo * soloRate + dual * dualRate)
+    + flat + ([0, 6].includes(weekday) ? weekend : 0);
+  const configuredHireCents = flightMoneyCents(hire);
+  const hireCents = reviewedHireCents ?? configuredHireCents;
+  const levyCents = flightMoneyCents(levies.reduce((sum, l) => sum + Number(l.amount) * (l.basis === 'hour' ? hours : 1), 0));
+  if (!Number.isSafeInteger(hireCents) || hireCents <= 0 || hireCents > 1_000_000 || !Number.isSafeInteger(levyCents) || levyCents < 0) {
+    throw new Error('Enter a valid aircraft hire amount.');
+  }
+  const totalCents = hireCents + levyCents;
+  const lines = flightInvoiceAmounts({
+    cost: totalCents / 100, quantity: rate.charge_type === 'tach' ? hours : 1,
+    flightHours: hours, levyAmount: levyCents / 100, levySnapshot: levies, splitGross: null,
+  });
+  return { configuredHireCents, hireCents, levyCents, totalCents, lines, soloRate, dualRate };
+}
+
+export function verifyManualFlightInvoice(invoice: any, contactId: string, invoiceId?: string, invoiceNumber?: string) {
+  const totalCents = flightMoneyCents(invoice?.Total);
+  const dueCents = flightMoneyCents(invoice?.AmountDue);
+  if (!validFlightUuid(invoice?.InvoiceID) || (invoiceId && invoiceId !== invoice.InvoiceID) ||
+      (invoiceNumber && invoiceNumber !== invoice.InvoiceNumber) || invoice.Contact?.ContactID !== contactId ||
+      invoice.HasValidationErrors || invoice.Type !== 'ACCREC' || invoice.CurrencyCode !== 'AUD' ||
+      !['AUTHORISED','PAID'].includes(invoice.Status) || !Number.isSafeInteger(totalCents) || totalCents <= 0 ||
+      !Number.isSafeInteger(dueCents) || dueCents < 0 || dueCents > totalCents ||
+      (invoice.Status === 'PAID' && dueCents !== 0)) {
+    throw new Error('Check the invoice contact, currency, status and balance in Xero.');
+  }
+  return { totalCents, dueCents };
+}

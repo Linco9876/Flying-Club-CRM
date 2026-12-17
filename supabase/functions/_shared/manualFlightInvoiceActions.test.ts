@@ -1,0 +1,195 @@
+import { assertEquals, assertRejects } from 'jsr:@std/assert';
+import { listManualFlightInvoices, manualFlightInvoiceAction } from './manualFlightInvoiceActions.ts';
+import { priceManualFlight } from './manualFlightInvoiceQuote.ts';
+
+const id = (end: number) => `00000000-0000-4000-8000-${String(end).padStart(12, '0')}`;
+const rate = { charge_type: 'tach', solo_rate: 330, dual_rate: 485 };
+const levy = { id: id(8), name: 'Fuel levy', basis: 'hour', amount: 15 };
+const flight = {
+  id: id(1), start_time: '2026-12-10T23:00:00+11:00', end_time: '2026-12-11T00:00:00+11:00',
+  aircraft_id: id(2), student_id: id(3), instructor_id: null, flight_duration: 1, solo_time: 1, start_tach: 100, end_tach: 101,
+  dual_time: 0, financial_capture_suppressed: true, aircraft: { registration: 'VH-BIU' },
+  student: { name: 'Fixture Pilot', xero_contact_id: id(4), xero_tenant_id: id(9) },
+};
+
+function fixture(options: { prepaid?: boolean; lostResponse?: boolean; existing?: boolean } = {}) {
+  const log = structuredClone(flight);
+  const rows: Record<string, any[]> = {
+    flight_logs: [log], manual_flight_invoice_reviews: [], manual_flight_invoice_events: [],
+    manual_flight_invoice_adjustments: [], aircraft_rates: [{ ...rate, flight_type_id: id(5) }],
+    aircraft_levies: [levy], flight_types: [{ id: id(5), name: options.prepaid ? 'Pre-Paid' : 'PAYG' }],
+  };
+  const ctx = { connection: { tenant_id: id(9), expected_tenant_id: id(9), connection_mode: 'posting',
+    posting_enabled: true, scope: 'accounting.invoices accounting.payments' } };
+  const calls: string[] = [];
+  const creditNotes: Record<string, unknown> = {};
+  let xeroInvoice: any = options.existing ? {
+    InvoiceID: id(40), InvoiceNumber: 'Existing', Total: 345, AmountDue: 345, Status: 'AUTHORISED',
+    Contact: { ContactID: id(4) }, Type: 'ACCREC', CurrencyCode: 'AUD',
+  } : null;
+  const db = {
+    from(table: string) {
+      const filters: ((row: any) => boolean)[] = [];
+      let operation: 'read'|'update'|'insert' = 'read';
+      let value: any;
+      let single = false;
+      const result = () => {
+        const matching = rows[table].filter(row => filters.every(filter => filter(row)));
+        if (operation === 'update') matching.forEach(row => Object.assign(row, value));
+        if (operation === 'insert') rows[table].push(value);
+        return { data: structuredClone(single ? matching[0] ?? null : matching), error: null, count: matching.length };
+      };
+      const chain: any = {
+        select: () => chain, order: () => chain, range: () => chain, gte: () => chain, lte: () => chain,
+        or: () => chain, limit: () => chain, not: () => chain, contains: () => chain,
+        eq: (field: string, v: unknown) => { if (table !== 'aircraft_rates' && table !== 'aircraft_levies' && field !== 'active') filters.push(r => r[field] === v); return chain; },
+        neq: (field: string, v: unknown) => { filters.push(r => r[field] !== v); return chain; },
+        in: (field: string, v: unknown[]) => { filters.push(r => v.includes(r[field])); return chain; },
+        maybeSingle: () => { single = true; return chain; },
+        update: (v: any) => { operation = 'update'; value = v; return chain; },
+        insert: (v: any) => { operation = 'insert'; value = v; return chain; },
+        then: (resolve: (result: any) => void) => Promise.resolve(result()).then(resolve),
+      };
+      return chain;
+    },
+    rpc(_name: string, params: any) {
+      let [review] = rows.manual_flight_invoice_reviews;
+      if (params.p_action === 'approve') {
+        if (review) return { error: new Error('Already approved') };
+        review = { flight_log_id: params.p_flight_id, operation_token: params.p_token, status: 'issuing', quote: params.p_quote };
+        rows.manual_flight_invoice_reviews.push(review);
+      } else Object.assign(review, { operation_token: params.p_token });
+      return { data: structuredClone(review), error: null };
+    },
+  };
+  const deps = {
+    day: (date?: Date) => date ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', dateStyle: 'short' }).format(date) : '2026-12-17',
+    request: async (args: any) => {
+      calls.push(`${args.method || 'GET'} ${args.path}`);
+      if (args.path.startsWith('CreditNotes/')) return { CreditNotes: [creditNotes[args.path.split('/').at(-1)]] };
+      if (args.path.startsWith('Contacts/')) return { Contacts: [{ ContactID: id(4), ContactStatus: 'ACTIVE', Name: 'Fixture Pilot' }] };
+      if (args.method === 'POST') {
+        const payload = args.body.Invoices[0];
+        assertEquals(payload.LineItems.map((line: any) => [line.Description, line.UnitAmount]), [
+          [`${options.prepaid ? 'Pre-Paid' : 'PAYG'} - Aircraft VH-BIU - 1.0 hr`, 330], ['Fuel levy - VH-BIU', 15],
+        ]);
+        assertEquals(payload.LineAmountTypes, 'Inclusive');
+        xeroInvoice = { ...payload, InvoiceID: id(7), Total: 345, AmountDue: 345 };
+        if (options.lostResponse) throw new Error('Xero timed out');
+        return { Invoices: [xeroInvoice] };
+      }
+      return { Invoices: xeroInvoice ? [xeroInvoice] : [] };
+    },
+    invoice: async () => structuredClone(xeroInvoice),
+    confirmAccounting: async () => ({ accountCode: '280', taxType: 'OUTPUT', tracking: [] }),
+    assertNoHold: async () => {},
+    creditItems: async () => [{ amount: 300 }],
+    allocateCredit: async (_invoiceId: string, _contact: string, amount: number) => {
+      calls.push('allocate prepaid');
+      xeroInvoice.AmountDue -= amount;
+      return { applied: amount, allocations: [{ amount }] };
+    },
+  };
+  const run = (action: string, body: any = {}) =>
+    manualFlightInvoiceAction(db, ctx, action, { flightId: id(1), rateId: id(5), ...body }, id(6), deps);
+  const preview = () => run('preview-manual-flight-invoice');
+  const approve = async (fingerprint: string, extra: Record<string, unknown> = {}) =>
+    run('approve-manual-flight-invoice', { confirm: true, checkedExisting: true, fingerprint, ...extra });
+  return { run, preview, approve, calls, rows, creditNotes, status: () => rows.manual_flight_invoice_reviews[0]?.status,
+    list: () => listManualFlightInvoices(db, {}), setInvoiceDue: (amount: number) => {
+      xeroInvoice.AmountDue = amount;
+      xeroInvoice.Status = amount === 0 ? 'PAID' : 'AUTHORISED';
+    } };
+}
+
+Deno.test('queue and preview remain local/read-only; one explicit approval posts the two invoice lines', async () => {
+  const f = fixture();
+  assertEquals((await f.list()).total, 1);
+  const quote = await f.preview() as any;
+  assertEquals(f.calls.some(call => call.startsWith('POST')), false);
+  assertEquals(quote.quote.totalCents, 34500);
+  await assertRejects(() => f.approve('stale'), Error, 'details changed');
+  assertEquals(f.status(), undefined);
+  await f.approve(quote.fingerprint);
+  assertEquals(f.status(), 'invoiced');
+  assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+  await assertRejects(() => f.run('preview-manual-flight-credit'), Error, 'Review the prepaid invoice');
+  f.setInvoiceDue(0);
+  const updated = await f.run('refresh-manual-flight-invoice') as any;
+  assertEquals(updated.review.amountDueCents, 0);
+  assertEquals(f.rows.flight_logs[0].payment_status, 'paid');
+});
+
+Deno.test('Xero timeout is recovered by the stable invoice number without a second POST', async () => {
+  const f = fixture({ lostResponse: true });
+  const quote = await f.preview() as any;
+  await assertRejects(() => f.approve(quote.fingerprint), Error, 'Xero timed out');
+  assertEquals(f.status(), 'issuing');
+  await f.run('retry-manual-flight-invoice', { confirm: true });
+  assertEquals(f.status(), 'invoiced');
+  assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+});
+
+Deno.test('same-date Xero candidate must be deliberately linked and sends no POST', async () => {
+  const f = fixture({ existing: true });
+  const quote = await f.preview() as any;
+  await assertRejects(() => f.approve(quote.fingerprint), Error, 'already matches');
+  const result = await f.approve(quote.fingerprint, { existingInvoiceId: id(40) }) as any;
+  assertEquals(result.review.invoiceNumber, 'Existing');
+  assertEquals(f.calls.some(call => call.startsWith('POST')), false);
+});
+
+Deno.test('prepaid credit is a separate write on a verified invoice', async () => {
+  const f = fixture({ prepaid: true });
+  const quote = await f.preview() as any;
+  await f.approve(quote.fingerprint);
+  assertEquals(f.calls.includes('allocate prepaid'), false);
+  const credit = await f.run('preview-manual-flight-credit') as any;
+  assertEquals(credit.maxCents, 30000);
+  await assertRejects(() => f.run('apply-manual-flight-credit', {
+    confirm: true, expectedDueCents: 34400, amountCents: 30000,
+  }), Error, 'balance changed');
+  const result = await f.run('apply-manual-flight-credit', { confirm: true, expectedDueCents: 34500, amountCents: 30000 }) as any;
+  assertEquals(result.review.amountDueCents, 4500);
+  assertEquals(f.calls.filter(call => call === 'allocate prepaid').length, 1);
+});
+
+Deno.test('external instructor time follows solo hire; split time and levy follow the saved time', () => {
+  assertEquals(priceManualFlight({ ...flight, instructor_id: id(11), solo_time: 0.4, dual_time: 0.6 },
+    rate, [levy], '2026-12-10').totalCents, 43800);
+  assertEquals(priceManualFlight({ ...flight, external_instructor_name: 'External', solo_time: 0, dual_time: 1 },
+    rate, [levy], '2026-12-10').totalCents, 34500);
+});
+
+Deno.test('a lowered paid charge is closed only after its matching Xero credit note is verified', async () => {
+  const f = fixture();
+  const initial = await f.preview() as any;
+  await f.approve(initial.fingerprint);
+  f.setInvoiceDue(0);
+  f.rows.flight_logs[0].flight_duration = 0.9;
+  f.rows.flight_logs[0].end_tach = 100.9;
+  f.rows.flight_logs[0].solo_time = 0.9;
+  f.rows.manual_flight_invoice_reviews[0].status = 'correction_required';
+  const reason = 'Checked the signed journey log';
+  const correction = await f.run('preview-manual-flight-invoice', { reason }) as any;
+  const confirm = { confirm: true, fingerprint: correction.fingerprint, reason, adjustmentId: id(42) };
+  f.creditNotes[id(42)] = {
+    CreditNoteID: id(42), Contact: { ContactID: id(4) }, CurrencyCode: 'AUD', Type: 'ACCRECCREDIT',
+    Status: 'AUTHORISED', Total: 25, Reference: 'BFC-FL-' + id(1),
+  };
+  await assertRejects(() => f.run('resolve-manual-flight-invoice-correction', confirm), Error, 'credit note must match');
+  (f.creditNotes[id(42)] as any).Total = 34.5;
+  const result = await f.run('resolve-manual-flight-invoice-correction', confirm) as any;
+  assertEquals(result.review.amountDueCents, 0);
+  assertEquals(result.review.approvedTotalCents, 31050);
+  assertEquals(f.rows.manual_flight_invoice_adjustments[0].signed_amount_cents, -3450);
+  assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+});
+
+Deno.test('a pre-levy historical flight needs a reviewed hire amount', async () => {
+  const f = fixture();
+  f.rows.flight_logs[0].start_time = '2026-12-05T10:00:00+11:00';
+  await assertRejects(() => f.preview(), Error, 'no saved price');
+  const price = priceManualFlight(f.rows.flight_logs[0], rate, [], '2026-12-05', 34500);
+  assertEquals(price.totalCents, 34500);
+});
