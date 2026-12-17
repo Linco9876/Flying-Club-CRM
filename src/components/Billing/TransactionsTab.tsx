@@ -668,7 +668,16 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
   }, [allRows, searchTerm, dateStart, dateEnd, typeFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / itemsPerPage));
-  const paginated = filtered.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+  const visiblePage = Math.min(currentPage, totalPages);
+  const paginated = filtered.slice((visiblePage - 1) * itemsPerPage, visiblePage * itemsPerPage);
+  const hasFilters = Boolean(searchTerm || dateStart || dateEnd || typeFilter !== 'all');
+  const clearFilters = () => {
+    setSearchTerm('');
+    setDateStart('');
+    setDateEnd('');
+    setTypeFilter('all');
+    setCurrentPage(1);
+  };
 
   const totalCredits = transactions
     .filter(t => t.type === 'topup' || t.type === 'refund')
@@ -978,37 +987,37 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
   return (
     <div className="space-y-6">
       {/* Summary cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 flex items-center gap-4">
-          <div className="p-2.5 bg-green-100 rounded-lg">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm flex min-w-0 flex-col items-start gap-2 p-3 sm:flex-row sm:items-center sm:gap-3 sm:p-4">
+          <div className="shrink-0 p-2.5 bg-green-100 rounded-lg">
             <TrendingUp className="h-5 w-5 text-green-600" />
           </div>
           <div>
             <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Total Credits</p>
-            <p className="text-xl font-bold text-gray-900">${totalCredits.toFixed(2)}</p>
+            <p className="break-words text-base font-bold tabular-nums text-gray-900 sm:text-xl">${totalCredits.toFixed(2)}</p>
           </div>
         </div>
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 flex items-center gap-4">
-          <div className="p-2.5 bg-blue-100 rounded-lg">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm flex min-w-0 flex-col items-start gap-2 p-3 sm:flex-row sm:items-center sm:gap-3 sm:p-4">
+          <div className="shrink-0 p-2.5 bg-blue-100 rounded-lg">
             <TrendingDown className="h-5 w-5 text-blue-600" />
           </div>
           <div>
             <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Total Charged</p>
-            <p className="text-xl font-bold text-gray-900">${totalDebits.toFixed(2)}</p>
+            <p className="break-words text-base font-bold tabular-nums text-gray-900 sm:text-xl">${totalDebits.toFixed(2)}</p>
           </div>
         </div>
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 flex items-center gap-4">
-          <div className="p-2.5 bg-amber-100 rounded-lg">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm flex min-w-0 flex-col items-start gap-2 p-3 sm:flex-row sm:items-center sm:gap-3 sm:p-4">
+          <div className="shrink-0 p-2.5 bg-amber-100 rounded-lg">
             <Clock className="h-5 w-5 text-amber-600" />
           </div>
           <div>
             <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
               Outstanding ({unpaidFlights.length} flights)
             </p>
-            <p className="text-xl font-bold text-gray-900">${totalUnpaidValue.toFixed(2)}</p>
+            <p className="break-words text-base font-bold tabular-nums text-gray-900 sm:text-xl">${totalUnpaidValue.toFixed(2)}</p>
           </div>
         </div>
-        <div className={`rounded-xl border shadow-sm p-5 flex items-center gap-4 ${pendingCount > 0 ? 'bg-amber-50 border-amber-200' : 'bg-white border-gray-200'}`}>
+        <div className={`rounded-xl border shadow-sm flex min-w-0 flex-col items-start gap-2 p-3 sm:flex-row sm:items-center sm:gap-3 sm:p-4 ${pendingCount > 0 ? 'bg-amber-50 border-amber-200' : 'bg-white border-gray-200'}`}>
           <div className={`p-2.5 rounded-lg ${pendingCount > 0 ? 'bg-amber-100' : 'bg-gray-100'}`}>
             <ShieldAlert className={`h-5 w-5 ${pendingCount > 0 ? 'text-amber-600' : 'text-gray-400'}`} />
           </div>
@@ -1021,8 +1030,8 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
 
       {/* Filters */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 sm:p-5">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(260px,1fr)_150px_150px_170px] md:items-end">
-          <label className="block">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] lg:items-end">
+          <label className="col-span-2 block min-w-0 lg:col-span-1">
             <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500">Search</span>
             <span className="relative block">
               <Search className="h-4 w-4 absolute left-3 top-2.5 text-gray-400" />
@@ -1035,30 +1044,30 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
               />
             </span>
           </label>
-          <label className="block">
+          <label className="block min-w-0">
             <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500">From</span>
             <input
               type="date"
               value={dateStart}
               onChange={e => { setDateStart(e.target.value); setCurrentPage(1); }}
-              className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="min-w-0 w-full px-2 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 sm:px-3"
             />
           </label>
-          <label className="block">
+          <label className="block min-w-0">
             <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500">To</span>
             <input
               type="date"
               value={dateEnd}
               onChange={e => { setDateEnd(e.target.value); setCurrentPage(1); }}
-              className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="min-w-0 w-full px-2 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 sm:px-3"
             />
           </label>
-          <label className="block">
+          <label className="col-span-2 block min-w-0 lg:col-span-1">
             <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500">Type</span>
             <SearchableSelect
               value={typeFilter}
               onChange={e => { setTypeFilter(e.target.value as any); setCurrentPage(1); }}
-              className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="min-w-0 w-full px-2 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 sm:px-3"
             >
               <option value="all">All Types</option>
               <option value="credit">Top-ups only</option>
@@ -1068,7 +1077,10 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
           </label>
         </div>
         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm text-gray-500">{filtered.length} record{filtered.length !== 1 ? 's' : ''}</p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="text-sm text-gray-600 dark:text-slate-300" aria-live="polite">{filtered.length} record{filtered.length !== 1 ? 's' : ''}</p>
+            {hasFilters && <button type="button" onClick={clearFilters} className="rounded-md px-2 py-1 text-sm font-semibold text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950">Clear filters</button>}
+          </div>
           {xeroAvailable && <button
             onClick={handleExport}
             className="flex w-full items-center justify-center gap-2 px-3 py-2 text-sm font-medium bg-gray-800 text-white rounded-lg hover:bg-gray-700 transition-colors sm:w-auto sm:py-1.5"
@@ -1256,18 +1268,18 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
 
         {totalPages > 1 && (
           <div className="px-5 py-3 flex items-center justify-between border-t border-gray-100 bg-gray-50">
-            <p className="text-sm text-gray-500">Page {currentPage} of {totalPages}</p>
+            <p className="text-sm text-gray-500">Page {visiblePage} of {totalPages}</p>
             <div className="flex gap-1">
               <button
-                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
+                onClick={() => setCurrentPage(Math.max(1, visiblePage - 1))}
+                disabled={visiblePage === 1}
                 className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-white disabled:opacity-40 transition-colors"
               >
                 Prev
               </button>
               <button
-                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                disabled={currentPage === totalPages}
+                onClick={() => setCurrentPage(Math.min(totalPages, visiblePage + 1))}
+                disabled={visiblePage === totalPages}
                 className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-white disabled:opacity-40 transition-colors"
               >
                 Next

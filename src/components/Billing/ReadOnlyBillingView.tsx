@@ -6,6 +6,7 @@ import { supabase } from '../../lib/supabase';
 import { fetchUserXeroInvoices, openXeroInvoicePdf, XeroPortalInvoicesResponse } from '../../lib/xeroMemberBalance';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
 import { FinancialProviderStatus } from './FinancialProviderStatus';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
@@ -21,7 +22,7 @@ const invoke = async (name: string, body: Record<string, unknown>) => {
   return data;
 };
 
-export function ReadOnlyBillingView({ canManage, showInvoices, memberId }: { canManage: boolean; showInvoices: boolean; memberId?: string }) {
+export function ReadOnlyBillingView({ canManage, showInvoices, memberId, embedded = false }: { canManage: boolean; showInvoices: boolean; memberId?: string; embedded?: boolean }) {
   const { user } = useAuth();
   const { capabilities, loading: providerLoading, error: providerError, refresh: refreshProviders } = useFinancialProviders();
   const isAdmin = (user?.roles?.length ? user.roles : [user?.role]).includes('admin');
@@ -93,10 +94,18 @@ export function ReadOnlyBillingView({ canManage, showInvoices, memberId }: { can
   if (!isAdmin && (!showInvoices || providerError || (!providerLoading && !capabilities.xero.accountingAvailable))) return null;
   const showInvoiceData = data?.connected === true && data.linked;
   return <div className="space-y-5 p-3 sm:p-6">
-    <div><h1 className="text-xl font-semibold">Invoices & credits</h1><p className="mt-1 text-sm text-gray-600">{!isAdmin ? 'View your invoices and available credit.' : capabilities.billingActionsEnabled ? 'View existing Xero invoices and credits. Payment actions are managed separately in the financial dashboard.' : 'This section shows existing invoices and what credit is available.'}</p></div>
-    <FinancialProviderStatus showRefresh />
+    {!embedded && <><div><h1 className="text-xl font-semibold">Invoices & credits</h1><p className="mt-1 text-sm text-gray-600">{!isAdmin ? 'View your invoices and available credit.' : capabilities.billingActionsEnabled ? 'View existing Xero invoices and credits. Payment actions are managed separately in the financial dashboard.' : 'This section shows existing invoices and what credit is available.'}</p></div>
+    <FinancialProviderStatus showRefresh /></>}
     {providerLoading ? <p role="status">Loading billing information…</p> : providerError ? <div role="alert">Unable to load billing information. <button type="button" className="underline" onClick={() => void refreshProviders()}>Try again</button></div> : !capabilities.xero.accountingAvailable ? <p className="rounded-lg bg-sky-50 p-4 text-sm text-sky-900">Connect Xero in Settings → Integrations to view existing accounts. Connecting keeps billing disabled.</p> : !showInvoices ? <p>Invoice viewing is not enabled for your account.</p> : <>
-      {allowContactManagement && <label className="block text-sm font-medium">Member<select aria-label="Member" value={selected} disabled={busy} onChange={e => { setSelected(e.target.value); setSearch(''); }} className="mt-1 block w-full max-w-xl rounded-lg border p-2"><option value="">Choose a member</option>{members.map(m => <option key={m.id} value={m.id}>{m.name} — {m.email}</option>)}</select></label>}
+      {allowContactManagement && <div className="max-w-md space-y-1">
+        <label htmlFor="billing-member" className="block text-sm font-semibold">Find a member</label>
+        <SearchableSelect id="billing-member" aria-label="Find a member" value={selected} disabled={busy}
+          onChange={event => { setSelected(event.target.value); setSearch(''); }}
+          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900">
+          <option value="">Choose a member</option>
+          {members.map(member => <option key={member.id} value={member.id} data-search-terms={member.email}>{member.name} — {member.email}</option>)}
+        </SearchableSelect>
+      </div>}
       {isAdmin && error && <p role="alert" className="rounded bg-red-50 p-3 text-red-800">{error}</p>}
       {(isAdmin || showInvoiceData || loading) && <button type="button" disabled={loading || busy || !userId || retryAt !== null} onClick={() => { forceNextRead.current = true; clearXeroReadCache(); setRevision(n => n + 1); }} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{loading ? 'Loading…' : retryAt ? `Retrying automatically at ${new Date(retryAt).toLocaleTimeString('en-AU')}` : 'Refresh invoices and credits'}</button>}
       {!isAdmin && !showInvoiceData && !loading && !memberId && <Link className="inline-block text-sm font-semibold text-blue-700 underline dark:text-blue-300" to="/">Back to Home</Link>}

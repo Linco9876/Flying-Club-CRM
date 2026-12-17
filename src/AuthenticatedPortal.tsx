@@ -41,6 +41,7 @@ const AircraftFlightLogs = lazy(() => import('./components/Aircraft/AircraftFlig
 const AircraftProfilePage = lazy(() => import('./components/Aircraft/AircraftProfilePage').then(module => ({ default: module.AircraftProfilePage })));
 const MaintenanceBoard = lazy(() => import('./components/Maintenance/MaintenanceBoard').then(module => ({ default: module.MaintenanceBoard })));
 const BillingDashboard = lazy(() => import('./components/Billing/BillingDashboard').then(module => ({ default: module.BillingDashboard })));
+const FinancialDashboard = lazy(() => import('./components/Billing/FinancialDashboard').then(module => ({ default: module.FinancialDashboard })));
 const ReportsDashboard = lazy(() => import('./components/Reports/ReportsDashboard').then(module => ({ default: module.ReportsDashboard })));
 const SafetyDashboard = lazy(() => import('./components/Safety/SafetyDashboard').then(module => ({ default: module.SafetyDashboard })));
 const DutyDashboard = lazy(() => import('./components/Duty/DutyDashboard').then(module => ({ default: module.DutyDashboard })));
@@ -946,9 +947,9 @@ const AuthenticatedApp: React.FC<{
       case 'maintenance':
         return <MaintenanceBoard />;
       case 'billing':
-        return <BillingDashboard mode="own" />;
+        return <BillingDashboard />;
       case 'financial-dashboard':
-        return <BillingDashboard mode="financial" />;
+        return <FinancialDashboard />;
       case 'gift-vouchers':
         return <TrialFlightVouchersPage />;
       case 'scholarship-admin':
