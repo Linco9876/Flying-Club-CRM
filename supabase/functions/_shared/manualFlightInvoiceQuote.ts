@@ -85,8 +85,18 @@ export function verifyManualFlightInvoice(invoice: any, contactId: string, invoi
   return { totalCents, dueCents };
 }
 
+export function xeroFlightInvoiceDay(invoice: any) {
+  const value = cleanFlightText(invoice?.DateString || invoice?.Date);
+  const jsonDate = /^\/Date\((-?\d+)(?:([+-])(\d{2})(\d{2}))?\)\/$/.exec(value);
+  if (!jsonDate) return /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : '';
+  const [, stamp, sign, hours = '0', minutes = '0'] = jsonDate;
+  const offset = (Number(hours) * 60 + Number(minutes)) * (sign === '-' ? -1 : 1);
+  const parsed = new Date(Number(stamp) + offset * 60_000);
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString().slice(0, 10) : '';
+}
+
 export function verifyManualFlightInvoiceLines(invoice: any, quote: any) {
-  const date = cleanFlightText(invoice.DateString ?? invoice.Date).slice(0, 10);
+  const date = xeroFlightInvoiceDay(invoice);
   if (date !== quote.flightDate || invoice.LineAmountTypes !== 'Inclusive' || !Array.isArray(invoice.LineItems)) {
     throw new Error('Verify the flight date and GST-inclusive invoice lines in Xero.');
   }

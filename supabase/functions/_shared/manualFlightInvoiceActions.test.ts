@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from 'jsr:@std/assert';
 import { listManualFlightInvoices, manualFlightInvoiceAction } from './manualFlightInvoiceActions.ts';
-import { priceManualFlight, verifyManualFlightInvoiceLines } from './manualFlightInvoiceQuote.ts';
+import { priceManualFlight, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
 
 const id = (end: number) => `00000000-0000-4000-8000-${String(end).padStart(12, '0')}`;
 const rate = { charge_type: 'tach', solo_rate: 330, dual_rate: 485 };
@@ -208,4 +208,10 @@ Deno.test('an invoice with the approved total still needs the verified flight da
     try { verifyManualFlightInvoiceLines(invoice, { ...quote, flightDate: '2026-12-10' }); } catch { failed = true; }
     assertEquals(failed, true);
   }
+});
+
+Deno.test('Xero ISO and legacy .NET dates resolve to the invoice calendar day', () => {
+  assertEquals(xeroFlightInvoiceDay({ DateString: '2026-12-10T00:00:00' }), '2026-12-10');
+  const ms = Date.parse('2026-12-10T00:00:00+11:00');
+  assertEquals(xeroFlightInvoiceDay({ Date: `/Date(${ms}+1100)/` }), '2026-12-10');
 });

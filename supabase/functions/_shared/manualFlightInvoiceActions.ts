@@ -1,6 +1,6 @@
 import {
   cleanFlightText as clean, flightInvoiceBasis, flightMoneyCents as cents, FLIGHT_INVOICE_CUTOVER,
-  manualFlightRateMode, priceManualFlight, validFlightUuid as uuid, verifyManualFlightInvoice, verifyManualFlightInvoiceLines,
+  manualFlightRateMode, priceManualFlight, validFlightUuid as uuid, verifyManualFlightInvoice, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay,
 } from './manualFlightInvoiceQuote.ts';
 import { hasSharedFlightBillingScope } from './sharedFlightBilling.ts';
 
@@ -319,7 +319,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         }
       }
       const verified = verifyManualFlightInvoice(invoice, quote.contactId, quote.existingId, quote.existingId ? undefined : number);
-      if (clean(invoice.DateString ?? invoice.Date).slice(0, 10) !== quote.flightDate) {
+      if (xeroFlightInvoiceDay(invoice) !== quote.flightDate) {
         throw new Error('The invoice date in Xero differs from the flight date reviewed in the portal.');
       }
       if (verified.totalCents !== quote.totalCents) throw new Error('The Xero total differs from the approved amount. Review the invoice in Xero.');
