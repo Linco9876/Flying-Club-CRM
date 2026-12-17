@@ -428,4 +428,45 @@ begin
     p_external_instructor_name=>'Jamie Jones');
   assert (select count(*)=2 from bookings where recurrence_series_id=series_id and external_instructor_name='Jamie Jones');
 end $$;
+
+\ir ../../supabase/migrations/20261217084456_infer_visitor_dual_from_instructor.sql
+
+do $$
+declare
+  visitor uuid:='00000000-0000-0000-0000-000000000003';
+  instructor uuid:='00000000-0000-0000-0000-000000000004';
+  vh uuid:='10000000-0000-0000-0000-000000000002';
+  starts timestamptz:='2027-01-02 07:30+11';
+  ends timestamptz:='2027-01-02 10:00+11';
+  b bookings;
+begin
+  update aircraft
+  set required_licence_types=array['CASA Commercial Pilot Licence (CPL)'], max_weight=1157
+  where id=vh;
+  insert into licences(student_id,type) values(instructor,'CASA Commercial Pilot Licence (CPL)');
+  insert into member_medicals(user_id,type_id,medical_type,status,expires_on,validity_mode)
+  values(instructor,'casa-class-2','CASA Class 2','active','2028-01-01','expiry_date');
+
+  insert into bookings(student_id,instructor_id,aircraft_id,start_time,end_time,status,booking_kind,is_guest_booking,booking_purpose)
+    values(visitor,instructor,vh,starts,ends,'confirmed','flight',true,'casual_flight') returning * into b;
+  assert b.medical_operation='casa_dual_class2', 'Selecting the instructor alone marks a visitor booking dual';
+  assert b.medical_eligibility_snapshot->'instructor'->>'eligible'='true', 'A valid Class 2 clears the instructor medical check';
+  assert b.medical_eligibility_snapshot->'pilot'->>'eligible'='true', 'A visitor under instruction does not need a separate medical';
+  b.booking_purpose:='standard';
+  assert private.casa_class2_booking_operation(b)='casa_dual_class2', 'The default purpose also works before visitor normalisation';
+  b.booking_purpose:='visitor_instruction';
+  assert private.casa_class2_booking_operation(b)='casa_dual_class2', 'The explicit purpose still works for previously saved bookings';
+  b.booking_purpose:='trial_flight';
+  assert private.casa_class2_booking_operation(b) is null, 'Trial flights still use their own medical rules';
+  b.booking_purpose:='casual_flight';
+  b.trial_flight_voucher_id:=gen_random_uuid();
+  assert private.casa_class2_booking_operation(b) is null, 'Voucher flights still use their own medical rules';
+  b.trial_flight_voucher_id:=null;
+  assert private.booking_licence_medical_results(b,'2027-06-01 07:30+10','2027-06-01 10:00+10')->'instructor'->>'eligible'='false', 'The exemption end date still applies';
+  update aircraft set max_weight=8618 where id=vh;
+  assert private.casa_class2_booking_operation(b) is null, 'The aircraft weight limit still applies';
+  update aircraft set max_weight=1157 where id=vh;
+  b.instructor_id:=null;
+  assert private.casa_class2_booking_operation(b) is null, 'A solo visitor booking does not get the dual exemption';
+end $$;
 rollback;
