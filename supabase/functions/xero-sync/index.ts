@@ -2977,6 +2977,15 @@ const getVoucherRedemptionFlight = async (
   };
 };
 
+const requiresManualFlightInvoiceReview = async (adminClient: SupabaseAdminClient, flight: any) => {
+  if (flight.has_shared_charge) return false;
+  if (Date.parse(flight.start_time) >= Date.parse(FLIGHT_INVOICE_CUTOVER)) return true;
+  const { data, error } = await adminClient.from('manual_flight_invoice_reviews')
+    .select('flight_log_id').eq('flight_log_id', flight.id).maybeSingle();
+  if (error) throw error;
+  return Boolean(data);
+};
+
 const createOrUpdateFlightInvoice = async (
   adminClient: SupabaseAdminClient,
   ctx: any,
@@ -2985,7 +2994,7 @@ const createOrUpdateFlightInvoice = async (
 ) => {
   await markQueue(adminClient, queueId, { status: "processing" });
   const flight = await getFlightLog(adminClient, flightLogId);
-  if (Date.parse(flight.start_time) >= Date.parse(FLIGHT_INVOICE_CUTOVER) && !flight.has_shared_charge) {
+  if (await requiresManualFlightInvoiceReview(adminClient, flight)) {
     throw makeXeroNeedsReviewError('Approve this charge in Flight invoice approvals before creating an invoice.');
   }
   await splitPaymentLimit(adminClient, flightLogId);
@@ -3199,7 +3208,7 @@ const applyFlightPayments = async (
 ) => {
   await markQueue(adminClient, queueId, { status: "processing" });
   const flight = await getFlightLog(adminClient, flightLogId);
-  if (Date.parse(flight.start_time) >= Date.parse(FLIGHT_INVOICE_CUTOVER) && !flight.has_shared_charge) {
+  if (await requiresManualFlightInvoiceReview(adminClient, flight)) {
     throw makeXeroNeedsReviewError('Manage this flight’s receipts or prepaid credit in Flight invoice approvals.');
   }
   await splitPaymentLimit(adminClient, flightLogId);

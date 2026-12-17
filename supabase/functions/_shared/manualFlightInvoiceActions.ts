@@ -1,6 +1,6 @@
 import {
   cleanFlightText as clean, flightInvoiceBasis, flightMoneyCents as cents, FLIGHT_INVOICE_CUTOVER,
-  manualFlightRateMode, priceManualFlight, validFlightUuid as uuid, verifyManualFlightInvoice, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay,
+  manualFlightRateMode, priceApprovedFlightSplit, priceManualFlight, validFlightUuid as uuid, verifyManualFlightInvoice, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay,
 } from './manualFlightInvoiceQuote.ts';
 import { hasSharedFlightBillingScope } from './sharedFlightBilling.ts';
 
@@ -23,7 +23,7 @@ const inlineFields = 'status,xero_invoice_id,xero_invoice_number,xero_invoice_st
 const flightJoins = 'aircraft:aircraft_id(registration,make,model,xero_tracking_category_id,xero_tracking_category_name,xero_tracking_option_id,xero_tracking_option_name),student:student_id(name,xero_contact_id,xero_tenant_id),instructor:instructor_id(name),booking:booking_id(id,instructor_id,supervising_instructor_id,booking_purpose,is_guest_booking,guest_name,casual_contact_id,trial_flight_voucher_id,casual:casual_contacts(xero_contact_id))';
 const postingBlocked = (flight: any) => {
   if (flight.has_shared_charge) return 'Approve each payer in Shared flight charges.';
-  if (flight.charge_split_status) return 'Review the existing split charge separately.';
+  if (flight.charge_split_status && flight.charge_split_status !== 'approved') return 'Approve the allocation in Split charge approvals first.';
   const booking = one(flight.booking);
   if (booking?.trial_flight_voucher_id) return 'Covered by the voucher workflow.';
   if (flight.stripe_payment_intent_id || flight.stripe_checkout_session_id || flight.xero_payment_id ||
@@ -53,7 +53,7 @@ export async function listManualFlightInvoices(db: any, body: any) {
   const result = await db.from('flight_logs').select(
     `id,start_time,flight_duration,dual_time,solo_time,private_aircraft_registration,has_shared_charge,charge_split_status,payment_status,xero_invoice_id,xero_payment_id,stripe_checkout_session_id,stripe_payment_intent_id,${flightJoins},review:manual_flight_invoice_reviews(${inlineFields})`,
     { count: 'exact' },
-  ).gte('start_time', FLIGHT_INVOICE_CUTOVER).not('is_test_mode', 'is', true)
+  ).or(`start_time.gte.${new Date(FLIGHT_INVOICE_CUTOVER).toISOString()},review.not.is.null`).not('is_test_mode', 'is', true)
     .or('stripe_mode.is.null,stripe_mode.neq.test').order('start_time').order('id')
     .range(page * pageSize, (page + 1) * pageSize - 1);
   const flights = dataOf<any[]>(result) ?? [];
@@ -75,11 +75,14 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   if (!uuid(body.flightId)) throw new Error('Choose a flight log.');
   const flightId: string = body.flightId;
   const flight = dataOf(await db.from('flight_logs').select(`*,${flightJoins}`).eq('id', flightId).maybeSingle()) as any;
-  if (!flight || !flight.start_time || Date.parse(flight.start_time) < Date.parse(FLIGHT_INVOICE_CUTOVER) ||
-      flight.is_test_mode === true || flight.stripe_mode === 'test' || flight.has_shared_charge) {
+  if (!flight || !flight.start_time || flight.is_test_mode === true || flight.stripe_mode === 'test' || flight.has_shared_charge) {
     throw new Error('This flight is outside the standard approval queue.');
   }
   const review = dataOf(await db.from('manual_flight_invoice_reviews').select('*').eq('flight_log_id', flightId).maybeSingle()) as any;
+  if (!review && Date.parse(flight.start_time) < Date.parse(FLIGHT_INVOICE_CUTOVER)) {
+    throw new Error('This flight is outside the standard approval queue.');
+  }
+  const approvedSplit = flight.charge_split_status === 'approved';
   const booking = one(flight.booking);
   const payer = one(flight.student);
   const aircraft = one(flight.aircraft);
@@ -125,6 +128,9 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     }
     const cutoffCheck = !flight.flight_type_id && flightDate < '2026-12-07';
     const reviewedHireCents = body.reviewedHireCents == null ? undefined : body.reviewedHireCents;
+    if (approvedSplit && (body.rateId !== flight.flight_type_id || reviewedHireCents !== undefined)) {
+      throw new Error('Use the rate and amount already approved for the member allocation.');
+    }
     if (cutoffCheck && reviewedHireCents === undefined) {
       throw new Error('This pre-levy flight has no saved price. Enter the actual hire amount for the date flown.');
     }
@@ -143,9 +149,21 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     ]) as any[];
     if (!type || !rate) throw new Error('This aircraft has no active rate for that payment type.');
     if (contact?.ContactID !== contactId || contact.ContactStatus !== 'ACTIVE') throw new Error('Verify the payer’s active Xero contact.');
-    const pricing = priceManualFlight(flight, rate, levyRows ?? [], flightDate, reviewedHireCents);
-    const mode = manualFlightRateMode(type.name);
-    return { ...pricing, flightDate, mode, rateId: type.id, rateName: type.name, reviewedHireCents: reviewedHireCents ?? null,
+    let pricing;
+    let mode = manualFlightRateMode(type.name);
+    let creditCapCents = null;
+    if (approvedSplit) {
+      const [split, method] = await Promise.all([
+        db.from('flight_charge_split_approvals').select('gross,flight_hours,member_amount,proposal,allocations')
+          .eq('flight_log_id', flightId).maybeSingle().then(dataOf),
+        db.from('payment_methods').select('id').eq('system_key', 'pilot_account').eq('active', true).maybeSingle().then(dataOf),
+      ]) as any[];
+      pricing = priceApprovedFlightSplit(flight, split, rate);
+      creditCapCents = split.allocations.filter((row: any) => row.destination === 'payment' && method?.id && row.paymentMethodId === method.id)
+        .reduce((sum: number, row: any) => sum + cents(row.amount), 0);
+      mode = creditCapCents > 0 ? 'prepaid' : 'other';
+    } else pricing = priceManualFlight(flight, rate, levyRows ?? [], flightDate, reviewedHireCents);
+    return { ...pricing, flightDate, mode, creditCapCents, rateId: type.id, rateName: type.name, reviewedHireCents: reviewedHireCents ?? null,
       reason, payerName, contactId, contactName: clean(contact.Name), tenantId, basis: flightInvoiceBasis(flight), type };
   };
 
@@ -171,7 +189,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   const optionRows = async () => {
     const rows = dataOf(await db.from('aircraft_rates').select('flight_type_id,charge_type,flight_types(name,active)')
       .eq('aircraft_id', flight.aircraft_id).not('charge_type', 'in', '(free,not_used)')) as any[];
-    return (rows ?? []).filter(row => one(row.flight_types)?.active).map(row => ({
+    return (rows ?? []).filter(row => one(row.flight_types)?.active &&
+      (!approvedSplit || row.flight_type_id === flight.flight_type_id)).map(row => ({
       id: row.flight_type_id, label: one(row.flight_types).name,
     }));
   };
@@ -240,13 +259,16 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   if (action === 'preview-manual-flight-invoice') {
     const options = await optionRows();
     const hold = review?.xero_invoice_id ? '' : postingBlocked(flight) || (!review && flight.xero_invoice_id ? 'Already linked to a Xero invoice.' : '');
-    if (!body.rateId || (hold && !review?.xero_invoice_id)) return { options, hold, review: summary(review), flightDate };
+    if (!body.rateId || (hold && !review?.xero_invoice_id)) return { options, hold, review: summary(review), flightDate, approvedSplit };
     const quote = await makeQuote();
     const candidates = review?.xero_invoice_id ? [] : await candidatesForDay();
-    return { options, hold, review: summary(review), flightDate, candidates, fingerprint: await stringHash(quote),
-      quote: { ...quotePublic(quote), rateName: quote.rateName, lines: quote.lines, configuredHireCents: quote.configuredHireCents,
+    return { options, hold, review: summary(review), flightDate, candidates, approvedSplit, fingerprint: await stringHash(quote),
+      quote: { ...quotePublic(quote), rateName: quote.rateName, lines: quote.lines, clubFundedCents: quote.clubFundedCents, configuredHireCents: quote.configuredHireCents,
         soloRate: quote.soloRate, dualRate: quote.dualRate } };
   }
+
+  const remainingApprovedCredit = (quote: any, dueCents: number) => quote.creditCapCents == null ? dueCents :
+    Math.min(dueCents, Math.max(0, quote.creditCapCents - (quote.totalCents - dueCents)));
 
   if (action === 'preview-manual-flight-credit') {
     if (review?.status !== 'invoiced' || review.quote?.mode !== 'prepaid' || review.quote.adjustments?.length || review.credit_review_required) {
@@ -257,7 +279,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     await deps.assertNoHold(flightId, posted.invoice.InvoiceID);
     const available = cents((await deps.creditItems(review.quote.contactId)).reduce((sum, item) => sum + item.amount, 0));
     return { invoiceNumber: posted.invoice.InvoiceNumber, dueCents: posted.dueCents,
-      availableCents: available, maxCents: Math.min(posted.dueCents, available) };
+      availableCents: available, maxCents: Math.min(remainingApprovedCredit(review.quote, posted.dueCents), available) };
   }
 
   let locked: any;
@@ -404,8 +426,11 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       })) };
     }
     if (operation === 'credit') {
-      if (current.dueCents !== body.expectedDueCents || !Number.isSafeInteger(body.amountCents) ||
-          body.amountCents <= 0 || body.amountCents > current.dueCents) throw new Error('The balance changed. Preview and confirm it again.');
+      if (current.dueCents !== body.expectedDueCents) throw new Error('The balance changed. Preview and confirm it again.');
+      if (!Number.isSafeInteger(body.amountCents) || body.amountCents <= 0 ||
+          body.amountCents > remainingApprovedCredit(locked.quote, current.dueCents)) {
+        throw new Error('Credit must fit the approved allocation and outstanding balance.');
+      }
       await deps.assertNoHold(flightId, current.invoice.InvoiceID);
       const available = cents((await deps.creditItems(locked.quote.contactId)).reduce((sum, item) => sum + item.amount, 0));
       if (available < body.amountCents) throw new Error('Available Xero credit changed. Preview the allocation again.');

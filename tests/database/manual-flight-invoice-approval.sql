@@ -27,5 +27,5 @@ create table public.flight_logs(
  aircraft_levy_snapshot jsonb default '[]', has_shared_charge boolean default false,
  charge_split_status text, is_test_mode boolean default false, stripe_mode text, xero_payment_id uuid,
  stripe_payment_intent_id text, stripe_checkout_session_id text, financial_capture_suppressed boolean default true,
- charge_split jsonb, xero_invoice_id uuid, xero_invoice_number text, xero_invoice_status text, payment_status text, comments text
+ charge_split jsonb, charge_split_gross numeric, xero_invoice_id uuid, xero_invoice_number text, xero_invoice_status text, payment_status text, comments text
 );

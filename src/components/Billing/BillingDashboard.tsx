@@ -72,6 +72,7 @@ export const BillingDashboard: React.FC<BillingDashboardProps> = ({ mode = 'auto
   const [activeTab, setActiveTab] = useState('transactions');
   const [reviewQueueOpen, setReviewQueueOpen] = useState(false);
   const [flightApprovalsOpen, setFlightApprovalsOpen] = useState(false);
+  const [splitApprovalsOpen, setSplitApprovalsOpen] = useState(false);
   const [sharedFlightChargesOpen, setSharedFlightChargesOpen] = useState(false);
   const [topUpAmount, setTopUpAmount] = useState('');
   const [topUpPaymentMethodId, setTopUpPaymentMethodId] = useState('');
@@ -416,7 +417,13 @@ export const BillingDashboard: React.FC<BillingDashboardProps> = ({ mode = 'auto
   );
 
   if (financialProviders.billingActionsEnabled !== true) {
-    return <>{isAdminBilling && !showOwnBillingOnly && <div className="mx-3 mt-3 sm:mx-6">{flightApprovalsPanel}{sharedFlightChargesPanel}</div>}{isAdminBilling && !showOwnBillingOnly && financialProviders.flightInvoicingEnabled && <div className="p-4"><FlightChargeSplitApprovals billing={billing} allowCollection={false} /></div>}<ReadOnlyBillingView canManage={isAdminBilling && !showOwnBillingOnly} showInvoices={!isStudentOrPilotOnly || portalSettings.show_invoices_in_portal} />
+    return <>{isAdminBilling && !showOwnBillingOnly && <div className="mx-3 mt-3 sm:mx-6">{flightApprovalsPanel}{sharedFlightChargesPanel}</div>}{isAdminBilling && !showOwnBillingOnly && (
+        <details className="mx-3 mb-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900"
+          onToggle={event => setSplitApprovalsOpen(event.currentTarget.open)}>
+          <summary className="cursor-pointer font-semibold">Split charge approvals</summary>
+          {splitApprovalsOpen && <div className="mt-3"><FlightChargeSplitApprovals billing={billing} allowCollection={false} /></div>}
+        </details>
+      )}<ReadOnlyBillingView canManage={isAdminBilling && !showOwnBillingOnly} showInvoices={!isStudentOrPilotOnly || portalSettings.show_invoices_in_portal} />
       {isAdminBilling && !showOwnBillingOnly && <details className="mx-3 mb-6 rounded-xl border border-slate-200 bg-white p-4 sm:mx-6" onToggle={event => setReviewQueueOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer font-semibold text-slate-900">Review held Xero jobs (admin only)</summary>
         <p className="my-3 text-sm text-slate-600">Inspect existing work without enabling billing. Sending and retrying remain disabled.</p>

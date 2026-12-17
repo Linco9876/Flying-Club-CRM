@@ -19,11 +19,11 @@ type Flight = {
 };
 type Preview = {
   options: { id: string; label: string }[];
-  flightDate: string; fingerprint?: string; hold?: string;
+  flightDate: string; fingerprint?: string; hold?: string; approvedSplit?: boolean;
   candidates?: { id: string; number: string; totalCents: number; status: string }[];
   quote?: {
     mode: string; rateName: string; contactName: string; hireCents: number; levyCents: number; totalCents: number;
-    soloRate: number; dualRate: number; lines: { levies: { name: string; quantity: number; unitAmount: number }[] };
+    soloRate: number; dualRate: number; clubFundedCents?: number | null; lines: { levies: { name: string; quantity: number; unitAmount: number }[] };
   };
 };
 type Credit = { invoiceNumber: string; dueCents: number; availableCents: number; maxCents: number };
@@ -120,7 +120,7 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
   const editable = !status || status === 'excluded' || status === 'correction_required';
   const ready = Boolean(preview?.quote && preview.fingerprint);
   const resetPreview = () => {
-    setPreview(value => value && { options: value.options, flightDate: value.flightDate, hold: value.hold });
+    setPreview(value => value && { options: value.options, flightDate: value.flightDate, hold: value.hold, approvedSplit: value.approvedSplit });
     setCheckedExisting(false);
     setExistingInvoice('');
   };
@@ -180,8 +180,8 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
           <option value="">Select the rate agreed for the flight</option>
           {preview?.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
         </select></label>
-        <label>Reviewed hire amount incl. GST<input value={override} inputMode="decimal" placeholder="Optional unless no historical rate is saved"
-          disabled={busy} className={field} onChange={e => { setOverride(e.target.value); resetPreview(); }} /></label>
+        {!preview?.approvedSplit && <label>Reviewed hire amount incl. GST<input value={override} inputMode="decimal" placeholder="Optional unless no historical rate is saved"
+          disabled={busy} className={field} onChange={e => { setOverride(e.target.value); resetPreview(); }} /></label>}
       </>}
       <label className="sm:col-span-2">Review reason or source<input value={reason} disabled={busy} className={field} maxLength={500}
         onChange={e => { setReason(e.target.value); resetPreview(); }} /></label>
@@ -198,7 +198,8 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
     </div>
     {ready && preview?.quote && <div className="space-y-2">
       <p><strong>{preview.quote.rateName}</strong> · {preview.flightDate} · Xero contact {preview.quote.contactName}</p>
-      <p>Solo {currency.format(preview.quote.soloRate)} · Dual {currency.format(preview.quote.dualRate)}</p>
+      {preview.approvedSplit ? <p>Approved member portion · Club-funded {money(preview.quote.clubFundedCents)}</p>
+        : <p>Solo {currency.format(preview.quote.soloRate)} · Dual {currency.format(preview.quote.dualRate)}</p>}
       <p>Aircraft hire {money(preview.quote.hireCents)}{preview.quote.lines.levies.map(levy =>
         ` · ${levy.name} ${currency.format(levy.quantity * levy.unitAmount)}`)} · <strong>{money(preview.quote.totalCents)} incl. GST</strong></p>
       {status === 'correction_required' && flight.review?.invoiceNumber ? <>

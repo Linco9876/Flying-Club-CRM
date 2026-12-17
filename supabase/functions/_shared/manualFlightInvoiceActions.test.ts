@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from 'jsr:@std/assert';
 import { listManualFlightInvoices, manualFlightInvoiceAction } from './manualFlightInvoiceActions.ts';
-import { priceManualFlight, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
+import { priceApprovedFlightSplit, priceManualFlight, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
 
 const id = (end: number) => `00000000-0000-4000-8000-${String(end).padStart(12, '0')}`;
 const rate = { charge_type: 'tach', solo_rate: 330, dual_rate: 485 };
@@ -12,12 +12,21 @@ const flight = {
   student: { name: 'Fixture Pilot', xero_contact_id: id(4), xero_tenant_id: id(9) },
 };
 
-function fixture(options: { prepaid?: boolean; lostResponse?: boolean; existing?: boolean } = {}) {
+function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; existing?: boolean } = {}) {
   const log = structuredClone(flight);
+  if (options.split) Object.assign(log, { flight_type_id: id(5), charge_split_status: 'approved',
+    charge_split_gross: 345, calculated_cost: 172.5, aircraft_levy_amount: 15, aircraft_levy_snapshot: [levy] });
   const rows: Record<string, any[]> = {
     flight_logs: [log], manual_flight_invoice_reviews: [], manual_flight_invoice_events: [],
     manual_flight_invoice_adjustments: [], aircraft_rates: [{ ...rate, flight_type_id: id(5) }],
     aircraft_levies: [levy], flight_types: [{ id: id(5), name: options.prepaid ? 'Pre-Paid' : 'PAYG' }],
+    payment_methods: [{ id: id(51), system_key: 'pilot_account', active: true }],
+    flight_charge_split_approvals: [{ flight_log_id: id(1), gross: 345, flight_hours: 1, member_amount: 172.5,
+      proposal: { basis: 'amount' }, allocations: [
+        { destination:'payment', paymentMethodId: id(51), amount: 50 },
+        { destination:'payment', paymentMethodId: id(52), amount: 122.5 },
+        { destination:'maintenance', amount: 172.5 },
+      ] }],
   };
   const ctx = { connection: { tenant_id: id(9), expected_tenant_id: id(9), connection_mode: 'posting',
     posting_enabled: true, scope: 'accounting.invoices accounting.payments' } };
@@ -71,10 +80,11 @@ function fixture(options: { prepaid?: boolean; lostResponse?: boolean; existing?
       if (args.method === 'POST') {
         const payload = args.body.Invoices[0];
         assertEquals(payload.LineItems.map((line: any) => [line.Description, line.UnitAmount]), [
-          [`${options.prepaid ? 'Pre-Paid' : 'PAYG'} - Aircraft VH-BIU - 1.0 hr`, 330], ['Fuel levy - VH-BIU', 15],
+          [`${options.prepaid ? 'Pre-Paid' : 'PAYG'} - Aircraft VH-BIU - 1.0 hr`, options.split ? 165 : 330],
+          ['Fuel levy - VH-BIU', options.split ? 7.5 : 15],
         ]);
         assertEquals(payload.LineAmountTypes, 'Inclusive');
-        xeroInvoice = { ...payload, InvoiceID: id(7), Total: 345, AmountDue: 345 };
+        xeroInvoice = { ...payload, InvoiceID: id(7), Total: options.split ? 172.5 : 345, AmountDue: options.split ? 172.5 : 345 };
         if (options.lostResponse) throw new Error('Xero timed out');
         return { Invoices: [xeroInvoice] };
       }
@@ -214,4 +224,38 @@ Deno.test('Xero ISO and legacy .NET dates resolve to the invoice calendar day', 
   assertEquals(xeroFlightInvoiceDay({ DateString: '2026-12-10T00:00:00' }), '2026-12-10');
   const ms = Date.parse('2026-12-10T00:00:00+11:00');
   assertEquals(xeroFlightInvoiceDay({ Date: `/Date(${ms}+1100)/` }), '2026-12-10');
+});
+
+Deno.test('an invoiced flight corrected to November stays available for Xero reconciliation', async () => {
+  const f = fixture();
+  const quote = await f.preview() as any;
+  await f.approve(quote.fingerprint);
+  f.rows.flight_logs[0].start_time = '2026-11-30T12:00:00+11:00';
+  f.rows.manual_flight_invoice_reviews[0].status = 'correction_required';
+  const result = await f.run('refresh-manual-flight-invoice') as any;
+  assertEquals(result.review.status, 'correction_required');
+  assertEquals(result.review.invoiceNumber, 'BFC-FL-' + id(1));
+});
+
+Deno.test('a previously approved member allocation can be invoiced with its proportional fuel levy', () => {
+  const split = { proposal: { basis: 'hours' }, flight_hours: 1, gross: 345, member_amount: 172.5,
+    allocations: [{ destination: 'payment', value: 0.5, amount: 172.5 }, { destination: 'maintenance', value: 0.5, amount: 172.5 }] };
+  const priced = priceApprovedFlightSplit({ ...flight, charge_split_status: 'approved', charge_split_gross: 345,
+    calculated_cost: 172.5, aircraft_levy_amount: 15, aircraft_levy_snapshot: [levy] }, split, rate);
+  assertEquals(priced.totalCents, 17250);
+  assertEquals(priced.levyCents, 750);
+  assertEquals(priced.clubFundedCents, 17250);
+});
+
+Deno.test('approved split invoices include only the member amount and cap separately approved credit', async () => {
+  const f = fixture({ split: true });
+  const quote = await f.preview() as any;
+  assertEquals(quote.quote.totalCents, 17250);
+  assertEquals(quote.quote.clubFundedCents, 17250);
+  await f.approve(quote.fingerprint);
+  const credit = await f.run('preview-manual-flight-credit') as any;
+  assertEquals(credit.maxCents, 5000);
+  await assertRejects(() => f.run('apply-manual-flight-credit', {
+    confirm: true, expectedDueCents: 17250, amountCents: 5001,
+  }), Error, 'approved allocation');
 });

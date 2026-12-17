@@ -20,7 +20,7 @@ export function flightInvoiceBasis(f: any) {
     optionalNumber(f.flight_duration), optionalNumber(f.dual_time), optionalNumber(f.solo_time), optionalNumber(f.passengers),
     f.external_instructor_name, f.private_aircraft_registration, f.private_aircraft_type, f.payment_type, f.flight_type_id,
     optionalNumber(f.calculated_cost), optionalNumber(f.total_cost), optionalNumber(f.aircraft_levy_amount), f.aircraft_levy_snapshot,
-    f.has_shared_charge, f.charge_split_status, f.is_test_mode, f.stripe_mode, f.xero_payment_id, f.stripe_payment_intent_id, f.financial_capture_suppressed, f.charge_split];
+    f.has_shared_charge, f.charge_split_status, f.is_test_mode, f.stripe_mode, f.xero_payment_id, f.stripe_payment_intent_id, f.financial_capture_suppressed, f.charge_split, optionalNumber(f.charge_split_gross)];
 }
 
 export function manualFlightRateMode(name: unknown) {
@@ -68,7 +68,33 @@ export function priceManualFlight(flight: any, rate: any, levies: any[], day: st
     cost: totalCents / 100, quantity: rate.charge_type === 'tach' ? hours : 1,
     flightHours: hours, levyAmount: levyCents / 100, levySnapshot: levies, splitGross: null,
   });
-  return { configuredHireCents, hireCents, levyCents, totalCents, lines, soloRate, dualRate };
+  return { configuredHireCents, hireCents, levyCents, totalCents, lines, soloRate, dualRate, clubFundedCents: null };
+}
+
+export function priceApprovedFlightSplit(flight: any, approval: any, rate: any) {
+  const memberCents = flightMoneyCents(approval?.member_amount);
+  const grossCents = flightMoneyCents(approval?.gross);
+  const hours = Number(flight.flight_duration);
+  const memberHours = approval?.proposal?.basis === 'hours' && Array.isArray(approval?.allocations)
+    ? approval.allocations.filter((line: any) => line.destination === 'payment').reduce((sum: number, line: any) => sum + Number(line.value), 0)
+    : null;
+  if (flight.charge_split_status !== 'approved' || !Number.isSafeInteger(memberCents) || memberCents <= 0 ||
+      memberCents !== flightMoneyCents(flight.calculated_cost) || grossCents !== flightMoneyCents(flight.charge_split_gross) ||
+      memberCents > grossCents || hours !== Number(approval?.flight_hours) || !Array.isArray(approval?.allocations) ||
+      memberCents !== approval.allocations.filter((line: any) => line.destination === 'payment')
+        .reduce((sum: number, line: any) => sum + flightMoneyCents(line.amount), 0)) {
+    throw new Error('The approved member allocation no longer matches the flight. Review the split before invoicing.');
+  }
+  const lines = flightInvoiceAmounts({
+    cost: memberCents / 100, quantity: memberHours ?? hours, flightHours: hours,
+    levyAmount: Number(flight.aircraft_levy_amount), levySnapshot: flight.aircraft_levy_snapshot, splitGross: grossCents / 100,
+  });
+  const levyCents = lines.levies.reduce((sum, line) => sum + flightMoneyCents(line.quantity * line.unitAmount), 0);
+  return {
+    configuredHireCents: memberCents - levyCents, hireCents: memberCents - levyCents,
+    levyCents, totalCents: memberCents, lines, soloRate: Number(rate?.solo_rate ?? 0),
+    dualRate: Number(rate?.dual_rate ?? 0), clubFundedCents: grossCents - memberCents,
+  };
 }
 
 export function verifyManualFlightInvoice(invoice: any, contactId: string, invoiceId?: string, invoiceNumber?: string) {

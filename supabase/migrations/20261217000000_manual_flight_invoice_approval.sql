@@ -52,7 +52,7 @@ language sql stable set search_path = '' as $$
     f.payment_type, f.flight_type_id, f.calculated_cost, f.total_cost,
     f.aircraft_levy_amount, f.aircraft_levy_snapshot, f.has_shared_charge,
     f.charge_split_status, f.is_test_mode, f.stripe_mode, f.xero_payment_id, f.stripe_payment_intent_id,
-    f.financial_capture_suppressed, f.charge_split)
+    f.financial_capture_suppressed, f.charge_split, f.charge_split_gross)
 $$;
 revoke all on function private.manual_flight_invoice_basis(public.flight_logs) from public, anon, authenticated;
 
@@ -76,10 +76,21 @@ begin
      (review.xero_invoice_id is null or new.xero_invoice_id::text is distinct from review.xero_invoice_id) then
     raise exception 'Manage the approved invoice link in Flight invoice approvals.';
   end if;
-  if auth.role() is distinct from 'service_role' and review.xero_invoice_id is not null then
-    new.payment_status:=old.payment_status;
-    new.xero_invoice_number:=old.xero_invoice_number;
-    new.xero_invoice_status:=old.xero_invoice_status;
+  if new.start_time is null or new.is_test_mode is true or new.stripe_mode='test' or new.has_shared_charge then
+    raise exception 'Keep this reviewed flight in the normal invoice workflow.';
+  end if;
+  if review.xero_invoice_id is not null then
+    if auth.role() is distinct from 'service_role' then
+      new.payment_status:=old.payment_status;
+      new.xero_invoice_number:=old.xero_invoice_number;
+      new.xero_invoice_status:=old.xero_invoice_status;
+    elsif review.status='invoiced' then
+      -- Legacy split billing derives payment status from local receipts. For a
+      -- reviewed invoice the verified Xero balance is the settlement source.
+      new.payment_status:=case when review.xero_amount_due_cents=0 then 'paid' else 'pending' end;
+    elsif review.status='correction_required' then
+      new.payment_status:=old.payment_status;
+    end if;
   end if;
   if private.manual_flight_invoice_basis(new) is distinct from private.manual_flight_invoice_basis(old) then
     if review.status='issuing' or review.operation_token is not null then
@@ -117,11 +128,14 @@ begin
       (u.role='admin' or exists (select 1 from user_roles r where r.user_id=u.id and r.role='admin'))
   ) then raise exception 'An active administrator is required.'; end if;
   select * into flight from flight_logs where id=p_flight_id for update;
-  if not found or flight.start_time is null or flight.start_time < '2026-12-01 00:00 Australia/Sydney'::timestamptz
-      or flight.is_test_mode is true or flight.stripe_mode='test' or flight.has_shared_charge then
+  if not found or flight.start_time is null or flight.is_test_mode is true or flight.stripe_mode='test' or flight.has_shared_charge then
     raise exception 'This flight is outside the standard invoice approval workflow.';
   end if;
   select * into review from manual_flight_invoice_reviews where flight_log_id=p_flight_id for update;
+  if flight.start_time < '2026-12-01 00:00 Australia/Sydney'::timestamptz
+      and (review.flight_log_id is null or p_action in ('approve','exclude')) then
+    raise exception 'This flight is outside the standard invoice approval workflow.';
+  end if;
   if review.operation_token is not null and review.operation_started_at > now()-interval '5 minutes' then
     raise exception 'Another invoice action is running. Refresh and try again.';
   end if;
@@ -135,7 +149,7 @@ begin
       end if;
       if flight.stripe_payment_intent_id is not null or flight.xero_payment_id is not null
          or flight.stripe_checkout_session_id is not null or flight.payment_status in ('paid','free')
-         or flight.charge_split_status is not null
+         or (flight.charge_split_status is not null and flight.charge_split_status <> 'approved')
          or exists (select 1 from bookings b where b.id=flight.booking_id and b.trial_flight_voucher_id is not null)
          or exists (select 1 from account_transactions t where t.flight_log_id=flight.id and t.verified_status is distinct from 'rejected') then
         raise exception 'This flight already has a payment, voucher or separate split. Reconcile it before invoicing.';

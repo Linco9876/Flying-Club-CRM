@@ -78,7 +78,7 @@ begin
   if sqlerrm not like 'An invoice action is in progress.%' then raise; end if;
  end;
  update flight_logs set comments='Non-financial note' where id=f;
- update manual_flight_invoice_reviews set status='invoiced',xero_invoice_id=invoice_id::text,operation_token=null where flight_log_id=f;
+ update manual_flight_invoice_reviews set status='invoiced',xero_invoice_id=invoice_id::text,xero_amount_due_cents=0,operation_token=null where flight_log_id=f;
  perform set_config('request.jwt.claim.role','service_role',true);
  update flight_logs set xero_invoice_id=invoice_id,payment_status='paid' where id=f;
  perform set_config('request.jwt.claim.role','authenticated',true);
@@ -101,5 +101,10 @@ begin
  end;
  if (select count(*) from manual_flight_invoice_events where flight_log_id=f) <> 2 then
    raise exception 'Approval and correction audit events are missing';
+ end if;
+ update flight_logs set start_time='2026-11-30 23:00+11' where id=f;
+ select * into review from claim_manual_flight_invoice_review(f,actor,gen_random_uuid(),'refresh');
+ if review.status<>'correction_required' or review.xero_invoice_id<>invoice_id::text then
+   raise exception 'Correcting the date stranded an already approved invoice';
  end if;
 end $$;
