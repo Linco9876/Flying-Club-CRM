@@ -27,7 +27,7 @@ type Flight = {
 type Preview = {
   options: { id: string; label: string }[];
   topup?: { amount: number; method: string; reference: string; paidOn: string } | null;
-  flightDate: string; fingerprint?: string; hold?: string; approvedSplit?: boolean;
+  flightDate: string; fingerprint?: string; hold?: string; approvedSplit?: boolean; requiresReviewedHire?: boolean;
   candidates?: { id: string; number: string; totalCents: number; status: string }[];
   quote?: {
     mode: string; rateName: string; contactName: string; hireCents: number; levyCents: number; totalCents: number;
@@ -160,8 +160,12 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
   const status = flight.review?.status;
   const editable = !status || status === 'excluded' || status === 'correction_required';
   const ready = Boolean(preview?.quote && preview.fingerprint);
+  const requiresReviewedHire = preview?.requiresReviewedHire === true;
   const resetPreview = () => {
-    setPreview(value => value && { options: value.options, flightDate: value.flightDate, hold: value.hold, approvedSplit: value.approvedSplit });
+    setPreview(value => value && {
+      options: value.options, flightDate: value.flightDate, hold: value.hold,
+      approvedSplit: value.approvedSplit, requiresReviewedHire: value.requiresReviewedHire,
+    });
     setCheckedExisting(false);
     setExistingInvoice('');
   };
@@ -188,8 +192,16 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
     try { await operation(); } catch (error) { setError(message(error)); } finally { setBusy(false); }
   };
   const amountFields = () => {
-    if (override.trim() && !/^\d+(\.\d{1,2})?$/.test(override.trim())) throw new Error('Enter the hire amount as dollars and cents.');
-    return { flightId: flight.id, rateId: rate, reviewedHireCents: override.trim() ? Math.round(Number(override) * 100) : undefined, reason };
+    const hireAmount = override.trim();
+    if (requiresReviewedHire && !hireAmount) throw new Error('Enter the actual hire amount including GST for the date flown.');
+    const reviewedHireCents = hireAmount ? Math.round(Number(hireAmount) * 100) : undefined;
+    if (reviewedHireCents !== undefined) {
+      if (!/^\d+(\.\d{1,2})?$/.test(hireAmount) || !Number.isSafeInteger(reviewedHireCents) || reviewedHireCents <= 0) {
+        throw new Error('Enter the hire amount as dollars and cents, greater than zero.');
+      }
+      if (reason.trim().length < 5) throw new Error('Enter the source or reason for the reviewed hire amount.');
+    }
+    return { flightId: flight.id, rateId: rate, reviewedHireCents, reason };
   };
   const change = (action: string, payload: Record<string, unknown>, success: string) => void run(async () => {
     try {
@@ -235,15 +247,23 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
     </div>}
     {(editable || flight.review?.creditReviewRequired) && <div className="grid gap-3 sm:grid-cols-2">
       {editable && !(preview?.hold || flight.hold) && <>
+        {requiresReviewedHire && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100 sm:col-span-2">
+          There is no saved hire price for this flight. Enter the actual amount from the date flown and record where you found it.
+        </p>}
         <label>Flight rate<select value={rate} className={field} disabled={busy || !preview} onChange={e => { setRate(e.target.value); resetPreview(); }}>
           <option value="">Select the rate agreed for the flight</option>
           {preview?.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
         </select></label>
-        {!preview?.approvedSplit && <label>Reviewed hire amount incl. GST<input value={override} inputMode="decimal" placeholder="Optional unless no historical rate is saved"
-          disabled={busy} className={field} onChange={e => { setOverride(e.target.value); resetPreview(); }} /></label>}
+        {!preview?.approvedSplit && <label>Reviewed hire amount incl. GST{requiresReviewedHire && ' (required)'}
+          <input value={override} inputMode="decimal" placeholder={requiresReviewedHire ? undefined : 'Optional'}
+            aria-required={requiresReviewedHire} disabled={busy} className={field}
+            onChange={e => { setOverride(e.target.value); resetPreview(); }} />
+        </label>}
       </>}
-      <label className="sm:col-span-2">Review reason or source<input value={reason} disabled={busy} className={field} maxLength={500}
-        onChange={e => { setReason(e.target.value); resetPreview(); }} /></label>
+      <label className="sm:col-span-2">Review reason or source{(requiresReviewedHire || Boolean(override.trim())) && ' (required)'}
+        <input value={reason} aria-required={requiresReviewedHire || Boolean(override.trim())} disabled={busy} className={field} maxLength={500}
+          onChange={e => { setReason(e.target.value); resetPreview(); }} />
+      </label>
     </div>}
     <div className="flex flex-wrap gap-2">
       {editable && !(preview?.hold || flight.hold) && <button className={primaryAction} disabled={busy || !rate} onClick={() => void run(async () => {
