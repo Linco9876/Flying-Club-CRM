@@ -168,46 +168,83 @@ export const buildPortalFeedbackEmail = ({
   const attachmentSize = feedback.screenshotBytes < 1024 * 1024
     ? `${Math.max(1, Math.round(feedback.screenshotBytes / 1024))} KB`
     : `${(feedback.screenshotBytes / (1024 * 1024)).toFixed(1)} MB`;
-  const accent = feedback.category === 'bug' ? '#dc2626' : feedback.category === 'improvement' ? '#7c3aed' : '#2563eb';
+  const submitted = formatSydneyTime(receivedAt);
+  const reporter = reporterName ? `${reporterName} <${reporterEmail}>` : reporterEmail;
+  const screenshot = `${feedback.screenshotWidth} × ${feedback.screenshotHeight} · ${attachmentSize} · ${feedback.displaySurface}`;
+  const details = [
+    ['Reporter', reporter],
+    ['Page', routeLabel],
+    ['Screenshot', screenshot],
+    ['Viewport', viewport],
+    ['Browser', feedback.userAgent],
+  ];
 
   const html = `<!doctype html>
 <html lang="en">
-  <body style="margin:0;background:#eef4fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef4fb;padding:28px 12px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:680px;background:#ffffff;border-radius:24px;overflow:hidden;box-shadow:0 18px 45px rgba(15,23,42,.14);">
-            <tr>
-              <td style="background:linear-gradient(135deg,#07162f,#173f79);padding:30px;color:#ffffff;">
-                <p style="margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:2px;color:#bfdbfe;font-weight:700;">Portal preview feedback</p>
-                <h1 style="margin:0;font-size:27px;line-height:1.2;">${escapeHtml(label)}</h1>
-                <p style="margin:12px 0 0;color:#dbeafe;font-size:14px;line-height:1.6;">Submitted by ${escapeHtml(reporterName || reporterEmail)} on ${escapeHtml(formatSydneyTime(receivedAt))}</p>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:28px 30px;">
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;border-left:5px solid ${accent};border-radius:12px;background:#f8fafc;">
-                  <tr><td style="padding:20px 22px;white-space:pre-wrap;font-size:16px;line-height:1.65;color:#0f172a;">${escapeHtml(feedback.comment)}</td></tr>
-                </table>
-                <p style="margin:0 0 18px;">
-                  <a href="${escapeHtml(feedback.pageUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;border-radius:12px;padding:13px 20px;">Open the reported portal page</a>
-                </p>
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #dbe3ee;border-radius:16px;overflow:hidden;border-collapse:separate;">
-                  <tr><td style="padding:11px 15px;background:#f8fafc;color:#64748b;font-size:12px;width:132px;border-bottom:1px solid #e2e8f0;">Reporter</td><td style="padding:11px 15px;font-size:13px;border-bottom:1px solid #e2e8f0;">${escapeHtml(reporterName)} &lt;${escapeHtml(reporterEmail)}&gt;</td></tr>
-                  <tr><td style="padding:11px 15px;background:#f8fafc;color:#64748b;font-size:12px;border-bottom:1px solid #e2e8f0;">Page</td><td style="padding:11px 15px;font-size:13px;border-bottom:1px solid #e2e8f0;word-break:break-all;">${escapeHtml(feedback.pageUrl)}</td></tr>
-                  <tr><td style="padding:11px 15px;background:#f8fafc;color:#64748b;font-size:12px;border-bottom:1px solid #e2e8f0;">Screenshot</td><td style="padding:11px 15px;font-size:13px;border-bottom:1px solid #e2e8f0;">${feedback.screenshotWidth} × ${feedback.screenshotHeight} · ${escapeHtml(attachmentSize)} · ${escapeHtml(feedback.displaySurface)}</td></tr>
-                  <tr><td style="padding:11px 15px;background:#f8fafc;color:#64748b;font-size:12px;border-bottom:1px solid #e2e8f0;">Viewport</td><td style="padding:11px 15px;font-size:13px;border-bottom:1px solid #e2e8f0;">${escapeHtml(viewport)}</td></tr>
-                  <tr><td style="padding:11px 15px;background:#f8fafc;color:#64748b;font-size:12px;">Browser</td><td style="padding:11px 15px;font-size:12px;line-height:1.5;word-break:break-word;">${escapeHtml(feedback.userAgent)}</td></tr>
-                </table>
-                <p style="margin:18px 0 0;color:#64748b;font-size:12px;line-height:1.6;">The marked-up screenshot is attached. Submission reference: ${escapeHtml(feedback.submissionId)}</p>
-              </td>
-            </tr>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${escapeHtml(subject)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#edf2f7;color:#172b42;font-family:Arial,Helvetica,sans-serif;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#edf2f7" style="width:100%;background-color:#edf2f7;border-collapse:collapse;">
+    <tr><td align="center" style="padding:24px 12px;">
+      <!--[if mso]><table role="presentation" width="600" cellspacing="0" cellpadding="0"><tr><td><![endif]-->
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="width:100%;max-width:600px;background-color:#ffffff;border:1px solid #d8e2ee;border-collapse:separate;">
+        <tr><td bgcolor="#153450" style="background-color:#153450;padding:16px 22px;">
+          <table data-bfc-email-branding-slot="true" role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="color:#ffffff;">Bendigo Flying Club</td></tr></table>
+        </td></tr>
+        <tr><td bgcolor="#ffffff" style="background-color:#ffffff;padding:24px 22px 16px;font-family:Arial,Helvetica,sans-serif;">
+          <h1 style="margin:0 0 8px;color:#172b42;font-size:28px;line-height:34px;">${escapeHtml(label)}</h1>
+          <p style="margin:0;color:#40566e;font-size:14px;line-height:21px;">
+            ${escapeHtml(reporterName || reporterEmail)} · ${escapeHtml(submitted)} Bendigo time
+          </p>
+        </td></tr>
+        <tr><td style="padding:0 22px 20px;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#f2f6fb" style="width:100%;background-color:#f2f6fb;border-left:4px solid #20588b;border-collapse:separate;">
+            <tr><td style="padding:16px;color:#172b42;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;overflow-wrap:break-word;">${escapeHtml(feedback.comment).replace(/\r\n|\r|\n/g, '<br>')}</td></tr>
           </table>
-        </td>
-      </tr>
-    </table>
-  </body>
+        </td></tr>
+        <tr><td style="padding:0 22px 24px;">
+          <table role="presentation" cellspacing="0" cellpadding="0" style="border-collapse:separate;">
+            <tr><td bgcolor="#164b7a" style="background-color:#164b7a;border-radius:6px;mso-padding-alt:12px 18px;">
+              <a href="${escapeHtml(feedback.pageUrl)}" style="display:inline-block;padding:12px 18px;mso-padding-alt:0;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;font-weight:bold;text-decoration:none;">Open portal page</a>
+            </td></tr>
+          </table>
+        </td></tr>
+        <tr><td style="padding:0 22px 20px;">
+          <h2 style="margin:0 0 8px;color:#172b42;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:22px;">Report details</h2>
+          <table width="100%" cellspacing="0" cellpadding="0" aria-label="Report details" style="width:100%;border-collapse:collapse;table-layout:fixed;font-family:Arial,Helvetica,sans-serif;color:#172b42;">
+            ${details.map(([key, value]) => `<tr>
+              <th scope="row" align="left" valign="top" width="94" style="padding:9px 8px 9px 0;border-top:1px solid #dce5ef;color:#40566e;font-size:13px;line-height:19px;">${key}</th>
+              <td valign="top" style="padding:9px 0;border-top:1px solid #dce5ef;font-size:13px;line-height:19px;overflow-wrap:anywhere;word-wrap:break-word;">${escapeHtml(value)}</td>
+            </tr>`).join('')}
+          </table>
+        </td></tr>
+        <tr><td bgcolor="#f2f6fb" style="background-color:#f2f6fb;padding:14px 22px;color:#40566e;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;">
+          The marked-up screenshot is attached.<br>Submission reference ${escapeHtml(feedback.submissionId)}
+        </td></tr>
+      </table>
+      <!--[if mso]></td></tr></table><![endif]-->
+    </td></tr>
+  </table>
+</body>
 </html>`;
 
-  return { subject, html };
+  const text = [
+    label,
+    `${reporter} · ${submitted} Bendigo time`,
+    '',
+    feedback.comment,
+    '',
+    `Open portal page ${feedback.pageUrl}`,
+    `Screenshot ${screenshot}`,
+    `Viewport ${viewport}`,
+    `Browser ${feedback.userAgent}`,
+    '',
+    'The marked-up screenshot is attached.',
+    `Submission reference ${feedback.submissionId}`,
+  ].join('\n');
+
+  return { subject, html, text };
 };

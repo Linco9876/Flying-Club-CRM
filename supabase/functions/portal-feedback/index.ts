@@ -128,7 +128,7 @@ Deno.serve(async (req: Request) => {
 
     const reporterName = clean(profile?.name, 160) || clean(authData.user.user_metadata?.name, 160) || 'Portal staff member';
     const reporterEmail = clean(profile?.email, 320) || clean(authData.user.email, 320) || 'unknown@bendigoflyingclub.com.au';
-    const { subject, html } = buildPortalFeedbackEmail({ feedback, reporterName, reporterEmail });
+    const { subject, html, text } = buildPortalFeedbackEmail({ feedback, reporterName, reporterEmail });
     const apiKey = Deno.env.get('BREVO_API_KEY');
     if (!apiKey) {
       await adminClient.from('portal_feedback_submissions').update({
@@ -155,6 +155,7 @@ Deno.serve(async (req: Request) => {
         replyTo: { email: reporterEmail, name: reporterName },
         subject,
         htmlContent: await brandPortalEmailHtml(html),
+        textContent: text,
         attachment: [{
           content: feedback.screenshotContent,
           name: `bfc-portal-${feedback.category}-${timestamp}.${feedback.screenshotExtension}`,
