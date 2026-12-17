@@ -130,6 +130,24 @@ Deno.test('queue and preview remain local/read-only; one explicit approval posts
   assertEquals(f.rows.flight_logs[0].payment_status, 'paid');
 });
 
+Deno.test('lists a logged prepaid suggestion without quoting or posting it', async () => {
+  const f = fixture({ prepaid: true });
+  f.rows.flight_logs[0].invoice_rate_type_id = id(5);
+  assertEquals((await f.list()).flights[0].suggestedRate, { id: id(5), name: 'Pre-Paid' });
+  assertEquals(f.rows.flight_logs[0].flight_type_id, undefined);
+  assertEquals(f.status(), undefined);
+  assertEquals(f.calls, []);
+});
+
+Deno.test('a suggested rate never substitutes for verified historic hire', async () => {
+  const f = fixture({ prepaid: true });
+  Object.assign(f.rows.flight_logs[0], {
+    start_time: '2026-12-04T10:00:00+11:00', invoice_rate_type_id: id(5),
+  });
+  await assertRejects(f.preview, Error, 'Enter the actual hire amount');
+  assertEquals(f.status(), undefined);
+});
+
 Deno.test('Xero timeout is recovered by the stable invoice number without a second POST', async () => {
   const f = fixture({ lostResponse: true });
   const quote = await f.preview() as any;

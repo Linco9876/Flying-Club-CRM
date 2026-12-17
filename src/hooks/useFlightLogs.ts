@@ -109,6 +109,7 @@ export interface CreateFlightLogData {
   payment_type?: string;
   aircraft_levy_amount?: number;
   flight_type_id?: string;
+  invoice_rate_type_id?: string;
   observations?: string;
   hobbs_start?: number;
   hobbs_end?: number;

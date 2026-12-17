@@ -16,6 +16,7 @@ type Review = {
 type Flight = {
   id: string; startedAt: string; aircraft: string; payer: string; instructor?: string;
   hours: number; dualHours: number; soloHours: number; hold?: string; review?: Review;
+  suggestedRate?: { id: string; name: string } | null;
 };
 type Preview = {
   options: { id: string; label: string }[];
@@ -85,7 +86,9 @@ export function ManualFlightInvoiceApprovals() {
           <tbody>{data.flights.map(flight => <tr key={flight.id} className="border-b border-slate-200 dark:border-slate-700">
             <td className="p-2"><strong>{flight.aircraft}</strong><br />{localDate.format(new Date(flight.startedAt))} · {flight.hours} h</td>
             <td className="p-2">{flight.payer}</td>
-            <td className="p-2">{displayStatus(flight)}{flight.review?.invoiceNumber && <><br />{flight.review.invoiceNumber}</>}</td>
+            <td className="p-2">{displayStatus(flight)}{flight.review?.invoiceNumber && <><br />{flight.review.invoiceNumber}</>}
+              {!flight.review && !flight.hold && flight.suggestedRate && <><br />Proposed rate {flight.suggestedRate.name}</>}
+            </td>
             <td className="p-2"><button className={actionClass} aria-pressed={flight.id === selectedId}
               aria-label={`Review ${flight.payer} flight on ${flight.aircraft}`}
               onClick={() => setSelectedId(flight.id === selectedId ? '' : flight.id)}>Review</button></td>
@@ -128,10 +131,17 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
   useEffect(() => {
     let active = true;
     request<Preview>('preview-manual-flight-invoice', { flightId: flight.id })
-      .then(result => { if (active) setPreview(result); })
+      .then(result => {
+        if (!active) return;
+        setPreview(result);
+        const proposedId = flight.suggestedRate?.id;
+        if (!flight.review?.quote && !result.hold && proposedId && result.options.some(option => option.id === proposedId)) {
+          setRate(current => current || proposedId);
+        }
+      })
       .catch(error => { if (active) setError(message(error)); });
     return () => { active = false; };
-  }, [flight.id]);
+  }, [flight.id, flight.review?.quote?.rateId, flight.suggestedRate?.id]);
 
   const run = async (operation: () => Promise<void>) => {
     setBusy(true);
@@ -176,7 +186,7 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
     </div>}
     {(editable || flight.review?.creditReviewRequired) && <div className="grid gap-3 sm:grid-cols-2">
       {editable && !(preview?.hold || flight.hold) && <>
-        <label>Flight rate<select value={rate} className={field} disabled={busy} onChange={e => { setRate(e.target.value); resetPreview(); }}>
+        <label>Flight rate<select value={rate} className={field} disabled={busy || !preview} onChange={e => { setRate(e.target.value); resetPreview(); }}>
           <option value="">Select the rate agreed for the flight</option>
           {preview?.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
         </select></label>

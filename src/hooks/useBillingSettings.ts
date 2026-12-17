@@ -46,11 +46,13 @@ export interface AircraftRate {
 interface UseBillingSettingsOptions {
   enabled?: boolean;
   paymentMethodsOnly?: boolean;
+  flightTypesOnly?: boolean;
 }
 
 export const useBillingSettings = (options: UseBillingSettingsOptions = {}) => {
   const enabled = options.enabled !== false;
   const paymentMethodsOnly = options.paymentMethodsOnly === true;
+  const flightTypesOnly = options.flightTypesOnly === true;
   const [flightTypes, setFlightTypes] = useState<FlightType[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [loading, setLoading] = useState(true);
@@ -62,7 +64,7 @@ export const useBillingSettings = (options: UseBillingSettingsOptions = {}) => {
       return;
     }
     refetch();
-  }, [enabled, paymentMethodsOnly]);
+  }, [enabled, paymentMethodsOnly, flightTypesOnly]);
 
   const fetchFlightTypes = async () => {
     try {
@@ -385,6 +387,8 @@ export const useBillingSettings = (options: UseBillingSettingsOptions = {}) => {
     setError(null);
     if (paymentMethodsOnly) {
       await fetchPaymentMethods();
+    } else if (flightTypesOnly) {
+      await fetchFlightTypes();
     } else {
       await Promise.all([fetchFlightTypes(), fetchPaymentMethods()]);
     }

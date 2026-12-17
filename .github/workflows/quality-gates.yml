@@ -92,6 +92,7 @@ jobs:
         run: |
           createdb manual_flight_invoice_test
           psql -d manual_flight_invoice_test -v ON_ERROR_STOP=1 -f tests/database/manual-flight-invoice-approval.sql -f supabase/migrations/20261217000000_manual_flight_invoice_approval.sql -f tests/database/manual-flight-invoice-approval-checks.sql
+          psql -d manual_flight_invoice_test -v ON_ERROR_STOP=1 -f tests/database/flight-invoice-rate-suggestions.sql
       - name: Keep scholarship interview pairs together during profile promotion
         run: |
           createdb scholarship_profile_promotion
