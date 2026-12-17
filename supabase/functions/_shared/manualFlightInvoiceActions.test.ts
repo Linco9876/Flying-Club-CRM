@@ -12,8 +12,12 @@ const flight = {
   student: { name: 'Fixture Pilot', xero_contact_id: id(4), xero_tenant_id: id(9) },
 };
 
-function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; hideIssuedInvoice?: boolean; rejectOnce?: 400 | 'local-unavailable' | 'remote-unavailable'; existing?: boolean; expectedHire?: number } = {}) {
+function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; hideIssuedInvoice?: boolean; rejectOnce?: 400 | 'local-unavailable' | 'remote-unavailable'; existing?: boolean; expectedHire?: number; visitor?: boolean; namedVisitor?: boolean } = {}) {
   const log = structuredClone(flight);
+  if (options.visitor) Object.assign(log, { student_id: null, student: null, booking: {
+    is_guest_booking: true, guest_name: 'Fixture Visitor', guest_email: 'test@example.org',
+    casual: { xero_contact_id: options.namedVisitor ? id(4) : null },
+  } });
   if (options.split) Object.assign(log, { flight_type_id: id(5), charge_split_status: 'approved',
     charge_split_gross: 345, calculated_cost: 172.5, aircraft_levy_amount: 15, aircraft_levy_snapshot: [levy] });
   const rows: Record<string, any[]> = {
@@ -39,6 +43,8 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   const calls: string[] = [];
   let availableCredit = 500;
   let stripeConfigured = true;
+  const contact = { ContactID: id(14), ContactStatus: 'ACTIVE', Name: 'BFC Visitor Flights', EmailAddress: '' };
+  const otherInvoices: any[] = [];
   let rejectionPending = options.rejectOnce;
   const creditNotes: Record<string, unknown> = {};
   let xeroInvoice: any = options.existing ? {
@@ -95,6 +101,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     request: async (args: any) => {
       calls.push(`${args.method || 'GET'} ${args.path}`);
       if (args.path.startsWith('CreditNotes/')) return { CreditNotes: [creditNotes[args.path.split('/').at(-1)]] };
+      if (args.path.startsWith('Contacts?')) return { Contacts: [contact] };
       if (args.path.startsWith('Contacts/')) return { Contacts: [{ ContactID: id(4), ContactStatus: 'ACTIVE', Name: 'Fixture Pilot' }] };
       if (args.method === 'POST') {
         const payload = args.body.Invoices[0];
@@ -110,7 +117,8 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
           throw Object.assign(new Error('Xero rejected the request'), { status: 400 });
         }
         assertEquals(payload.InvoiceNumber, undefined);
-        assertEquals(payload.Reference, 'Flight');
+        assertEquals(payload.Reference, options.visitor && !options.namedVisitor ? 'Visitor · Fixture Visitor · VH-BIU' : 'Flight');
+        assertEquals(payload.Contact.ContactID, options.visitor && !options.namedVisitor ? id(14) : id(4));
         assertEquals(new URL(payload.Url).searchParams.get('flight'), id(1));
         assertEquals(payload.LineItems.map((line: any) => [line.Description, line.UnitAmount]), [
           [options.prepaid ? 'Aircraft Hire Prepaid' : 'Aircraft Hire PAYG', options.expectedHire ?? (options.split ? 165 : 330)],
@@ -125,7 +133,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       if (options.hideIssuedInvoice) return { Invoices: [] };
       const where = decodeURIComponent(args.path);
       const byNumber = where.match(/InvoiceNumber=="([^"]+)"/)?.[1];
-      return { Invoices: xeroInvoice && (!byNumber || xeroInvoice.InvoiceNumber === byNumber) ? [xeroInvoice] : [] };
+      return { Invoices: [xeroInvoice, ...otherInvoices].filter(invoice => invoice && (!byNumber || invoice.InvoiceNumber === byNumber)) };
     },
     invoice: async () => structuredClone(xeroInvoice),
     checkAccounting: async () => {
@@ -153,7 +161,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   const preview = () => run('preview-manual-flight-invoice');
   const approve = async (fingerprint: string, extra: Record<string, unknown> = {}) =>
     run('approve-manual-flight-invoice', { confirm: true, checkedExisting: true, fingerprint, ...extra });
-  return { run, preview, approve, calls, rows, creditNotes, settings,
+  return { run, preview, approve, calls, rows, creditNotes, settings, contact, otherInvoices,
     setAccountingIssue: (issue: string) => { accountingIssue = issue; }, status: () => rows.manual_flight_invoice_reviews[0]?.status,
     disconnectStripe: () => { stripeConfigured = false; },
     useLegacyNumber: () => {
@@ -601,4 +609,64 @@ Deno.test('local scheduling failure allows a retry while an HTTP 503 from Xero r
   await assertRejects(async () => remote.approve((await remote.preview() as any).fingerprint), Error, 'service is unavailable');
   await assertRejects(() => remote.run('retry-manual-flight-invoice', { confirm: true }), ManualFlightReviewError, 'still unconfirmed');
   assertEquals(remote.calls.filter(call => call.startsWith('POST')).length, 1);
+});
+
+Deno.test('one-off visitor uses one PAYG invoice with a distinct Xero reference and no shared credit', async () => {
+  const f = fixture({ visitor: true });
+  f.otherInvoices.push({
+    InvoiceID: id(61), InvoiceNumber: 'INV-OTHER', Date: '2026-12-10', Total: 345, AmountDue: 345, Status: 'AUTHORISED',
+    Contact: { ContactID: id(14) }, Type: 'ACCREC', CurrencyCode: 'AUD', Reference: 'Visitor · Another Visitor · VH-BIU',
+  });
+  assertEquals((await f.list()).flights[0].visitor, { usesSharedContact: true, email: 'test@example.org' });
+  assertEquals(await f.run('get-manual-flight-prepaid-balance'), { availableCents: null, contactId: null });
+  const preview = await f.preview() as any;
+  assertEquals(preview.quote.contactName, 'BFC Visitor Flights');
+  assertEquals(preview.quote.visitorReference, 'Visitor · Fixture Visitor · VH-BIU');
+  assertEquals(preview.candidates, []);
+  await assertRejects(() => f.approve(preview.fingerprint, { existingInvoiceId: id(61) }), Error, 'Choose an existing Xero invoice');
+  const approved = await f.approve(preview.fingerprint) as any;
+  assertEquals(approved.review.invoiceNumber, 'INV-11650');
+  await assertRejects(() => f.run('apply-manual-flight-credit', { confirm: true }), Error, 'Only an approved prepaid invoice');
+  await assertRejects(() => f.run('deliver-manual-flight-invoice', { confirm: true, mode: 'xero_email' }), Error, 'individual payment link');
+  assertEquals(f.calls.some(call => call.startsWith('read credit') || call === 'deliver xero_email'), false);
+  await f.run('deliver-manual-flight-invoice', { confirm: true, mode: 'stripe_link' });
+  assertEquals(f.calls.includes('deliver stripe_link'), true);
+  f.setInvoiceDue(0);
+  assertEquals((await f.run('refresh-manual-flight-invoice') as any).review.amountDueCents, 0);
+});
+
+Deno.test('one-off visitors cannot use prepaid or a shared contact with invoice email recipients', async () => {
+  const prepaid = fixture({ visitor: true, prepaid: true });
+  assertEquals((await prepaid.run('preview-manual-flight-invoice', { rateId: null }) as any).options, []);
+  await assertRejects(prepaid.preview, Error, 'One-off visitor invoices use the PAYG rate');
+  const f = fixture({ visitor: true });
+  f.contact.EmailAddress = 'someone@example.org';
+  await assertRejects(f.preview, Error, 'without a billing email or invoice recipients');
+  assertEquals(f.calls.some(call => call.startsWith('POST')), false);
+});
+
+Deno.test('retains named visitor contacts and recovers an issued shared invoice once after a lost response', async () => {
+  const named = fixture({ visitor: true, namedVisitor: true });
+  assertEquals((await named.list()).flights[0].visitor?.usesSharedContact, false);
+  const namedPreview = await named.preview() as any;
+  assertEquals(namedPreview.quote.visitorReference, undefined);
+  await named.approve(namedPreview.fingerprint);
+
+  const shared = fixture({ visitor: true, lostResponse: true });
+  const sharedPreview = await shared.preview() as any;
+  await assertRejects(() => shared.approve(sharedPreview.fingerprint), Error, 'Xero timed out');
+  const recovered = await shared.run('retry-manual-flight-invoice', { confirm: true }) as any;
+  assertEquals(recovered.review.invoiceNumber, 'INV-11650');
+  assertEquals(shared.calls.filter(call => call.startsWith('POST')).length, 1);
+});
+
+Deno.test('visitor vouchers and recorded payments remain outside invoice creation', async () => {
+  const f = fixture({ visitor: true });
+  f.rows.flight_logs[0].booking.trial_flight_voucher_id = id(60);
+  assertEquals((await f.list()).flights[0].hold, 'Covered by the voucher workflow.');
+  await assertRejects(() => f.approve('irrelevant'), Error, 'Reconcile the existing payment or invoice first');
+  delete f.rows.flight_logs[0].booking.trial_flight_voucher_id;
+  f.rows.flight_logs[0].payment_status = 'paid';
+  assertEquals((await f.list()).flights[0].hold, 'Review the existing payment or no-charge record first.');
+  await assertRejects(() => f.approve('irrelevant'), Error, 'Reconcile the existing payment or invoice first');
 });

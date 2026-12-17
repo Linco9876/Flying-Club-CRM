@@ -11,6 +11,7 @@ type ReviewedHourlyRates = { soloCents?: number; dualCents?: number };
 type Review = {
   status: 'issuing' | 'invoiced' | 'correction_required' | 'excluded';
   invoiceNumber?: string;
+  invoiceId?: string;
   invoiceStatus?: string;
   amountDueCents?: number;
   approvedTotalCents?: number;
@@ -19,13 +20,14 @@ type Review = {
   lastError?: string;
   deliveryStatus?: 'sending' | 'sent' | 'needs_review';
   deliveryMode?: 'xero_email' | 'stripe_link';
-  quote?: { mode: string; rateId: string; hasAdjustments?: boolean; reviewedHourlyRates?: ReviewedHourlyRates; reason?: string };
+  quote?: { mode: string; rateId: string; visitorReference?: string; hasAdjustments?: boolean; reviewedHourlyRates?: ReviewedHourlyRates; reason?: string };
 };
 type Flight = {
   id: string; startedAt: string; aircraft: string; payer: string; instructor?: string;
   hours: number; dualHours: number; soloHours: number; hold?: string; review?: Review;
   suggestedRate?: { id: string; name: string } | null;
   deliveryPreference?: 'xero_email' | 'stripe_link';
+  visitor?: { usesSharedContact: boolean; email: string | null } | null;
 };
 type Preview = {
   options: { id: string; label: string; chargeType?: string; soloRate?: number; dualRate?: number; requiresReviewedHire?: boolean }[];
@@ -35,7 +37,7 @@ type Preview = {
   accounting?: { accountCode: string; taxType: string } | { issue: string } | null;
   candidates?: { id: string; number: string; totalCents: number; status: string }[];
   quote?: {
-    mode: string; rateName: string; contactId: string; contactName: string; dueDate?: string; prepaidRequiredCents?: number | null; hireCents: number; levyCents: number; totalCents: number;
+    mode: string; rateName: string; visitorReference?: string; contactId: string; contactName: string; dueDate?: string; prepaidRequiredCents?: number | null; hireCents: number; levyCents: number; totalCents: number;
     soloRate: number; dualRate: number; reviewedHourlyRates?: ReviewedHourlyRates; clubFundedCents?: number | null; lines: { levies: { name: string; quantity: number; unitAmount: number }[] };
   };
 };
@@ -141,7 +143,7 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
               onClick={() => setSelectedId(open ? '' : flight.id)}
               className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-xl p-3 text-left hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:px-4 dark:hover:bg-slate-800/70">
               <span className="min-w-0">
-                <span className="block break-words font-semibold">{flight.payer}</span>
+                <span className="block break-words font-semibold">{flight.payer}{flight.visitor && <span className="ml-2 text-xs font-normal text-gray-600 dark:text-slate-300">Visitor</span>}</span>
                 <span className="mt-1 block text-xs text-gray-600 dark:text-slate-300">{flight.aircraft} · {localDate.format(new Date(flight.startedAt))} · {flight.hours} h</span>
               </span>
               <span className="col-start-1 row-start-2 min-w-0 sm:col-start-2 sm:row-start-1">
@@ -174,7 +176,9 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
   const creditPaused = policy?.creditEnabled === false || policy?.xeroPostingEnabled === false;
   const deliveryPaused = policy?.deliveryEnabled === false || policy?.xeroPostingEnabled === false;
   const stripeAvailable = capabilities.stripe.connected && capabilities.stripe.mode === 'live' && policy?.stripeDeliveryConfigured !== false;
-  const sendStripe = flight.deliveryPreference === 'stripe_link' && stripeAvailable;
+  const sharedVisitor = flight.visitor?.usesSharedContact === true;
+  const visitorEmail = flight.visitor?.email;
+  const sendStripe = stripeAvailable && (sharedVisitor ? Boolean(visitorEmail) : flight.deliveryPreference === 'stripe_link');
   const [preview, setPreview] = useState<Preview>();
   const [rate, setRate] = useState(flight.review?.quote?.rateId ?? '');
   const approvedHourlyRates = flight.review?.quote?.reviewedHourlyRates;
@@ -195,7 +199,7 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
   const [error, setError] = useState('');
   const status = flight.review?.status;
   const editable = !status || status === 'excluded' || status === 'correction_required';
-  const showBalance = editable && !flight.hold && !flight.review?.invoiceNumber;
+  const showBalance = editable && !flight.hold && !flight.review?.invoiceNumber && !sharedVisitor;
   const checkingBalance = !balance && !balanceUnavailable;
   const ready = Boolean(preview?.quote && preview.fingerprint);
   const quote = preview?.quote;
@@ -235,13 +239,14 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
         if (!active) return;
         setPreview(result);
         const proposedId = flight.suggestedRate?.id;
-        if (!flight.review?.quote && !result.hold && proposedId && result.options.some(option => option.id === proposedId)) {
-          setRate(current => current || proposedId);
+        if (!flight.review?.quote?.rateId && !result.hold) {
+          if (proposedId && result.options.some(option => option.id === proposedId)) setRate(current => current || proposedId);
+          else if (sharedVisitor && result.options.length === 1) setRate(current => current || result.options[0].id);
         }
       })
       .catch(error => { if (active) setError(message(error)); });
     return () => { active = false; };
-  }, [flight.id, flight.review?.quote?.rateId, flight.suggestedRate?.id]);
+  }, [flight.id, flight.review?.quote?.rateId, flight.suggestedRate?.id, sharedVisitor]);
 
   useEffect(() => {
     if (!showBalance) return;
@@ -297,6 +302,15 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
     <h3 className="font-semibold">Invoice review</h3>
     <p>{flight.hours} h total · {flight.dualHours ?? 0} dual · {flight.soloHours ?? 0} solo{flight.instructor && ` · ${flight.instructor}`}</p>
     {(preview?.hold || flight.hold) && <p>{preview?.hold || flight.hold}</p>}
+    {sharedVisitor && !(preview?.hold || flight.hold) && <div className="space-y-1 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900">
+      <p><strong>{flight.payer}</strong> · One-off visitor PAYG</p>
+      <p>Xero contact BFC Visitor Flights. The invoice reference identifies this visitor and aircraft.</p>
+      {flight.review?.quote?.visitorReference && <p className="break-words"><strong>{flight.review.quote.visitorReference}</strong></p>}
+      {flight.review?.invoiceNumber && (flight.review.amountDueCents ?? 0) > 0 && <p>
+        {flight.review.deliveryStatus ? 'Check Stripe and Xero before accepting another payment.' : `For clubhouse EFTPOS, match the receipt in Xero to ${flight.review.invoiceNumber}.`}
+      </p>}
+      {preview && !preview.options.length && !flight.review?.invoiceNumber && <p>No PAYG rate is configured for this aircraft.</p>}
+    </div>}
     {showBalance && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900">
       <div role="status">
         <p className="font-semibold">Available prepaid credit</p>
@@ -313,7 +327,12 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
     {editable && postingPaused && <p className="text-sm text-amber-800 dark:text-amber-200">
       New flight invoices are paused. <Link to="/settings?tab=integrations" className="font-semibold underline">View Xero controls</Link>
     </p>}
-    {flight.review?.invoiceNumber && <p>Xero {flight.review.invoiceNumber} · Approved {money(flight.review.approvedTotalCents)} · Due {money(flight.review.amountDueCents)}</p>}
+    {flight.review?.invoiceNumber && <p>
+      {sharedVisitor && flight.review.invoiceId ? <a className="font-semibold underline" target="_blank" rel="noreferrer"
+        href={`https://go.xero.com/AccountsReceivable/View.aspx?InvoiceID=${encodeURIComponent(flight.review.invoiceId)}`}>
+        Xero {flight.review.invoiceNumber}
+      </a> : `Xero ${flight.review.invoiceNumber}`} · Approved {money(flight.review.approvedTotalCents)} · Due {money(flight.review.amountDueCents)}
+    </p>}
     {status === 'excluded' && <p>{flight.review?.reason}</p>}
     {status === 'issuing' && <button className={actionClass} disabled={busy} onClick={() => change('retry-manual-flight-invoice', {}, 'Checked the approved invoice in Xero.')}>Recover approved invoice</button>}
     {flight.review?.invoiceNumber && <div className="flex flex-wrap gap-2">
@@ -326,10 +345,13 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
       flight.review.deliveryStatus === 'sent' ? <p>{flight.review.deliveryMode === 'stripe_link' ? 'Stripe payment link emailed.' : 'Xero invoice emailed.'}</p>
         : flight.review.deliveryStatus ? <p>Check the previous email attempt before sending again.</p>
           : <div className="flex flex-wrap gap-2">
-            {sendStripe && <button className={actionClass} disabled={busy}
-              onClick={() => change('deliver-manual-flight-invoice', { mode: 'stripe_link' }, 'Stripe payment link emailed.')}>Email Stripe payment link</button>}
-            <button className={actionClass} disabled={busy}
-              onClick={() => change('deliver-manual-flight-invoice', { mode: 'xero_email' }, 'Xero invoice emailed.')}>Email Xero invoice</button>
+            {sendStripe && <button className={`${actionClass} min-w-0 break-words text-left [overflow-wrap:anywhere]`} disabled={busy}
+              onClick={() => change('deliver-manual-flight-invoice', { mode: 'stripe_link', ...(sharedVisitor && { expectedEmail: visitorEmail }) },
+                'Stripe payment link emailed.')}><span>Email Stripe payment link{sharedVisitor && ` to ${visitorEmail}`}</span></button>}
+            {sharedVisitor ? !sendStripe && <p>{stripeAvailable ? 'Add the visitor’s email to the booking to send a payment link.'
+              : 'Online payment links require a live Stripe connection.'}</p> :
+              <button className={actionClass} disabled={busy}
+                onClick={() => change('deliver-manual-flight-invoice', { mode: 'xero_email' }, 'Xero invoice emailed.')}>Email Xero invoice</button>}
           </div>
     )}
     {credit && status === 'invoiced' && <div className="space-y-2">
@@ -398,6 +420,7 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
     </div>
     {ready && preview?.quote && <div className="space-y-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900 sm:p-4">
       <p><strong>{preview.quote.rateName}</strong> · Flight date {preview.flightDate} · Xero contact {preview.quote.contactName}</p>
+      {preview.quote.visitorReference && <p className="break-words">Invoice reference <strong>{preview.quote.visitorReference}</strong></p>}
       {preview.quote.dueDate && !flight.review?.invoiceNumber && !existingInvoice && <p>New invoice due {preview.quote.dueDate}</p>}
       {preview.accounting && ('issue' in preview.accounting
         ? <p role="alert" className="text-amber-800 dark:text-amber-200">{preview.accounting.issue}{' '}

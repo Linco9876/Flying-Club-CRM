@@ -6,6 +6,7 @@ import {
 } from './manualFlightInvoiceQuote.ts';
 import { flightHireDescription, flightInvoiceFields, recoverIssuedFlightInvoice, submitNumberedFlightInvoice } from './xeroFlightInvoiceFormat.ts';
 import { hasSharedFlightBillingScope } from './sharedFlightBilling.ts';
+import { getVisitorFlightContact, isVisitorFlightContact, verifyVisitorInvoiceReference, visitorFlightReference, visitorInvoiceEmail } from './visitorFlightInvoice.ts';
 
 export { FlightHireReviewError };
 
@@ -17,7 +18,7 @@ interface Dependencies {
   confirmAccounting: (flight: any, type: any) => Promise<{ accountCode: string; taxType: string; tracking: unknown[] }>;
   assertNoHold: (flightId: string, invoiceId?: string) => Promise<void>;
   creditItems: (contactId: string) => Promise<{ amount: number }[]>;
-  prepareDelivery?: (mode: 'xero_email' | 'stripe_link', invoice: any, flight: any) => Promise<{
+  prepareDelivery?: (mode: 'xero_email' | 'stripe_link', invoice: any, flight: any, quote: any) => Promise<{
     send: () => Promise<void>; release?: () => Promise<void>;
   }>;
   allocateCredit: (invoiceId: string, contactId: string, amount: number) => Promise<{ applied: number; allocations: Record<string, unknown>[] }>;
@@ -30,8 +31,10 @@ const dataOf = <T,>(response: { data: T; error: unknown }): T => {
   return response.data;
 };
 const one = (value: any) => Array.isArray(value) ? value[0] : value;
+const usesSharedVisitorContact = (booking: any, review: any) => Boolean(review?.quote?.visitorReference) ||
+  (booking?.is_guest_booking === true && !clean(one(booking.casual)?.xero_contact_id) && !review?.xero_invoice_id);
 const inlineFields = 'status,xero_invoice_id,xero_invoice_number,xero_invoice_status,xero_amount_due_cents,credit_review_required,review_reason,last_error,approved_at,quote,delivery';
-const flightJoins = 'aircraft:aircraft_id(registration,make,model,xero_tracking_category_id,xero_tracking_category_name,xero_tracking_option_id,xero_tracking_option_name),student:student_id(name,xero_contact_id,xero_tenant_id),instructor:instructor_id(name),booking:booking_id(id,instructor_id,supervising_instructor_id,booking_purpose,is_guest_booking,guest_name,casual_contact_id,trial_flight_voucher_id,casual:casual_contacts(xero_contact_id))';
+const flightJoins = 'aircraft:aircraft_id(registration,make,model,xero_tracking_category_id,xero_tracking_category_name,xero_tracking_option_id,xero_tracking_option_name),student:student_id(name,xero_contact_id,xero_tenant_id),instructor:instructor_id(name),booking:booking_id(id,instructor_id,supervising_instructor_id,booking_purpose,is_guest_booking,guest_name,guest_email,casual_contact_id,trial_flight_voucher_id,casual:casual_contacts(xero_contact_id))';
 const postingBlocked = (flight: any) => {
   if (flight.has_shared_charge) return 'Approve each payer in Shared flight charges.';
   if (flight.charge_split_status && flight.charge_split_status !== 'approved') return 'Approve the allocation in Split charge approvals first.';
@@ -45,6 +48,7 @@ const quotePublic = (quote: any) => quote ? {
   mode: quote.mode, rateId: quote.rateId, flightDate: quote.flightDate, totalCents: quote.totalCents,
   hireCents: quote.hireCents, levyCents: quote.levyCents, payerName: quote.payerName,
   contactId: quote.contactId, contactName: quote.contactName, hasAdjustments: Boolean(quote.adjustments?.length),
+  ...(quote.visitorReference && { visitorReference: quote.visitorReference }),
   ...(quote.reviewedHourlyRates && { reviewedHourlyRates: quote.reviewedHourlyRates, reason: quote.reason }),
 } : null;
 const summary = (review: any) => review ? {
@@ -82,18 +86,29 @@ export async function listManualFlightInvoices(db: any, body: any) {
   const rateNames = new Map(rates.map(rate => [rate.id, rate.name]));
   return {
     total: result.count ?? 0, pageSize,
-    flights: flights.map((flight: any) => ({
-      id: flight.id, startedAt: flight.start_time, hours: flight.flight_duration,
-      dualHours: flight.dual_time, soloHours: flight.solo_time,
-      aircraft: flight.private_aircraft_registration || one(flight.aircraft)?.registration || 'Aircraft pending',
-      payer: one(flight.booking)?.guest_name || one(flight.student)?.name || 'Payer pending',
-      instructor: one(flight.instructor)?.name || '', purpose: one(flight.booking)?.booking_purpose,
-      deliveryPreference: flight.invoice_delivery_preference,
-      suggestedRate: rateNames.has(suggestedRateId(flight))
-        ? { id: suggestedRateId(flight), name: rateNames.get(suggestedRateId(flight)) } : null,
-      hold: one(flight.review)?.xero_invoice_id ? '' : postingBlocked(flight) || (flight.xero_invoice_id ? 'Already linked to a Xero invoice.' : ''),
-      review: summary(one(flight.review)),
-    })),
+    flights: flights.map(flight => {
+      const booking = one(flight.booking);
+      const review = one(flight.review);
+      const useVisitorContact = usesSharedVisitorContact(booking, review);
+      const rateId = suggestedRateId(flight);
+      const rateName = rateNames.get(rateId);
+      return {
+        id: flight.id, startedAt: flight.start_time, hours: flight.flight_duration,
+        dualHours: flight.dual_time, soloHours: flight.solo_time,
+        aircraft: flight.private_aircraft_registration || one(flight.aircraft)?.registration || 'Aircraft pending',
+        payer: (booking?.is_guest_booking ? booking.guest_name : one(flight.student)?.name) || 'Payer pending',
+        instructor: one(flight.instructor)?.name || '', purpose: booking?.booking_purpose,
+        deliveryPreference: flight.invoice_delivery_preference,
+        visitor: booking?.is_guest_booking ? {
+          usesSharedContact: useVisitorContact,
+          email: useVisitorContact ? visitorInvoiceEmail(booking.guest_email) : null,
+        } : null,
+        suggestedRate: rateName && (!useVisitorContact || manualFlightRateMode(rateName) === 'payg')
+          ? { id: rateId, name: rateName } : null,
+        hold: review?.xero_invoice_id ? '' : postingBlocked(flight) || (flight.xero_invoice_id ? 'Already linked to a Xero invoice.' : ''),
+        review: summary(review),
+      };
+    }),
   };
 }
 
@@ -113,10 +128,11 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   const payer = one(flight.student);
   const aircraft = one(flight.aircraft);
   const tenantId = clean(ctx?.connection?.tenant_id);
-  const contactId = clean(booking?.is_guest_booking ? one(booking.casual)?.xero_contact_id : payer?.xero_contact_id);
-  const contactLinked = uuid(contactId) &&
+  const linkedContactId = clean(booking?.is_guest_booking ? one(booking.casual)?.xero_contact_id : payer?.xero_contact_id);
+  const contactLinked = uuid(linkedContactId) &&
     (booking?.is_guest_booking || !payer?.xero_tenant_id || payer.xero_tenant_id === tenantId);
-  const payerName = booking?.guest_name || payer?.name || 'Payer pending';
+  const useVisitorContact = usesSharedVisitorContact(booking, review);
+  const payerName = (booking?.is_guest_booking ? booking.guest_name : payer?.name) || 'Payer pending';
   const aircraftName = flight.private_aircraft_registration || aircraft?.registration || 'Aircraft';
   const flightDate = deps.day(new Date(flight.start_time));
   // Flights without captured pricing before the original levy itemisation need
@@ -165,20 +181,22 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   const availableCreditCents = async (id: string) =>
     cents((await deps.creditItems(id)).reduce((sum, item) => sum + item.amount, 0));
   const getActivePayerContact = async () => {
-    const contact = (await deps.request({ path: `Contacts/${contactId}` }))?.Contacts?.[0];
-    return contact?.ContactID === contactId && contact.ContactStatus === 'ACTIVE' ? contact : null;
+    if (useVisitorContact) return await getVisitorFlightContact(deps.request);
+    if (!contactLinked) return null;
+    const contact = (await deps.request({ path: `Contacts/${linkedContactId}` }))?.Contacts?.[0];
+    return contact?.ContactID === linkedContactId && contact.ContactStatus === 'ACTIVE' && !isVisitorFlightContact(contact) ? contact : null;
   };
 
   if (action === 'get-manual-flight-prepaid-balance') {
-    if (!contactLinked || !await getActivePayerContact()) {
+    if (useVisitorContact || !contactLinked || !await getActivePayerContact()) {
       return { availableCents: null, contactId: null };
     }
-    return { availableCents: await availableCreditCents(contactId), contactId };
+    return { availableCents: await availableCreditCents(linkedContactId), contactId: linkedContactId };
   }
 
   const makeQuote = async () => {
     if (!uuid(body.rateId)) throw new ManualFlightReviewError('Choose the flight’s payment type.');
-    if (!contactLinked) {
+    if (!contactLinked && !useVisitorContact) {
       throw new ManualFlightReviewError('Link the payer to their existing club Xero contact before approving an invoice.');
     }
     const requiresReviewedHire = beforeOriginalLevyRollout && needsReviewedHire(await activeLevies(), body.rateId);
@@ -234,6 +252,9 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     if (!contact) throw new ManualFlightReviewError('Verify the payer’s active Xero contact.');
     let pricing;
     let mode = manualFlightRateMode(type.name);
+    if (useVisitorContact && (mode !== 'payg' || approvedSplit)) {
+      throw new ManualFlightReviewError('One-off visitor invoices use the PAYG rate. Use a named Xero contact for other billing arrangements.');
+    }
     let creditCapCents = null;
     if (approvedSplit) {
       const [split, method] = await Promise.all([
@@ -247,7 +268,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       mode = creditCapCents > 0 ? 'prepaid' : 'other';
     } else pricing = priceManualFlight(flight, rate, levyRows ?? [], flightDate, reviewedHireCents, reviewedHourlyRates);
     return { ...pricing, flightDate, dueDate: flightInvoiceDueDate(deps.day(), policy.dueDays), mode, creditCapCents, rateId: type.id, rateName: type.name, reviewedHireCents: reviewedHireCents ?? null,
-      ...(reviewedHourlyRates && { reviewedHourlyRates }), reason, payerName, contactId, contactName: clean(contact.Name), tenantId, basis: flightInvoiceBasis(flight), type };
+      ...(reviewedHourlyRates && { reviewedHourlyRates }), reason, payerName, contactId: contact.ContactID, contactName: clean(contact.Name), tenantId, basis: flightInvoiceBasis(flight), type,
+      ...(useVisitorContact && { visitorReference: visitorFlightReference(booking?.guest_name, aircraftName) }) };
   };
 
   const linkedInvoiceIds = async (ids: string[]) => {
@@ -264,13 +286,15 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     ]);
   };
 
-  const candidatesForDay = async () => {
+  const candidatesForDay = async (quote: { contactId: string; visitorReference?: string }) => {
     const parts = flightDate.split('-').map(Number).join(',');
-    const where = `Contact.ContactID==Guid("${contactId}")&&Date==DateTime(${parts})&&Type=="ACCREC"`;
+    const where = `Contact.ContactID==Guid("${quote.contactId}")&&Date==DateTime(${parts})&&Type=="ACCREC"`;
     const result = await deps.request({ path: `Invoices?where=${encodeURIComponent(where)}&page=1` });
     if (!Array.isArray(result?.Invoices) || result.Invoices.length >= 100) throw new ManualFlightReviewError('Review this contact’s invoices in Xero before continuing.');
     const invoices = result.Invoices.filter((invoice: any) => uuid(invoice.InvoiceID) &&
-      ['AUTHORISED','PAID','DRAFT','SUBMITTED'].includes(invoice.Status));
+      ['AUTHORISED','PAID','DRAFT','SUBMITTED'].includes(invoice.Status) &&
+      (!quote.visitorReference || (clean(invoice.Reference) === quote.visitorReference &&
+        (!clean(invoice.Url) || clean(invoice.Url) === flightInvoiceFields(flightId).Url))));
     const ids = invoices.map((invoice: any) => invoice.InvoiceID);
     if (!ids.length) return [];
     const linked = await linkedInvoiceIds(ids);
@@ -282,14 +306,16 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     const rows = dataOf(await db.from('aircraft_rates').select('flight_type_id,charge_type,solo_rate,dual_rate,flight_types(name,active)')
       .eq('aircraft_id', flight.aircraft_id).not('charge_type', 'in', '(free,not_used)')) as any[];
     return (rows ?? []).filter(row => one(row.flight_types)?.active &&
-      (!approvedSplit || row.flight_type_id === flight.flight_type_id)).map(row => ({
+      (!approvedSplit || row.flight_type_id === flight.flight_type_id) &&
+      (!useVisitorContact || (!approvedSplit && manualFlightRateMode(one(row.flight_types).name) === 'payg'))).map(row => ({
       id: row.flight_type_id, label: one(row.flight_types).name, chargeType: row.charge_type,
       soloRate: Number(row.solo_rate), dualRate: Number(row.dual_rate),
     }));
   };
-  const readQuotedInvoice = async (quote: any, id: string, expectedNumber?: string) => {
+  const readQuotedInvoice = async (quote: any, id: string, expectedNumber?: string, isAdjustment = false) => {
     if (!quote || quote.tenantId !== tenantId) throw new ManualFlightReviewError('This approval belongs to a different Xero organisation.');
     const invoice = await deps.invoice(id);
+    if (!isAdjustment) verifyVisitorInvoiceReference(invoice, quote);
     const totals = verifyManualFlightInvoice(invoice, quote.contactId, id, expectedNumber);
     return { invoice, ...totals };
   };
@@ -300,7 +326,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       (root.InvoiceNumber && clean(document.Reference).includes(root.InvoiceNumber))
     );
     if (kind === 'additional_invoice') {
-      const posted = await readQuotedInvoice(quote, id);
+      const posted = await readQuotedInvoice(quote, id, undefined, true);
       if (posted.totalCents !== signedAmountCents || !referenceMatches(posted.invoice) || id === root.InvoiceID) {
         throw new ManualFlightReviewError('The additional invoice must match the approved increase and reference the original flight or invoice.');
       }
@@ -354,7 +380,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     if (!body.rateId || (hold && !review?.xero_invoice_id)) return { options, hold, review: summary(review), flightDate, approvedSplit, requiresReviewedHire, hourlyHireHours };
     const quote = await makeQuote();
     const [candidates, accounting] = await Promise.all([
-      review?.xero_invoice_id ? [] : candidatesForDay(),
+      review?.xero_invoice_id ? [] : candidatesForDay(quote),
       review?.xero_invoice_id ? null : deps.checkAccounting?.(quote.type).catch(error => {
         if (error instanceof ManualFlightReviewError) return { issue: error.message };
         throw error;
@@ -402,7 +428,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       const quote = await makeQuote();
       if (await stringHash(quote) !== body.fingerprint) throw new ManualFlightReviewError('The billing details changed. Preview the charge again.');
       await deps.assertNoHold(flightId);
-      const candidates = await candidatesForDay();
+      const candidates = await candidatesForDay(quote);
       const existingId = clean(body.existingInvoiceId);
       const matching = candidates.filter((invoice: any) => invoice.totalCents === quote.totalCents);
       if (existingId && (!uuid(existingId) || !matching.some((invoice: any) => invoice.id === existingId))) {
@@ -416,6 +442,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         Type: 'ACCREC', CurrencyCode: 'AUD', Contact: { ContactID: quote.contactId },
         Date: flightDate, DueDate: quote.dueDate, Status: 'AUTHORISED', LineAmountTypes: 'Inclusive',
         ...flightInvoiceFields(flightId),
+        ...(quote.visitorReference && { Reference: quote.visitorReference }),
         LineItems: [{ ...accounting, Description: flightHireDescription(quote.rateName), Quantity: quote.lines.hire.quantity, UnitAmount: quote.lines.hire.unitAmount,
           ...(quote.type.xero_item_code ? { ItemCode: quote.type.xero_item_code } : {}) },
         ...quote.lines.levies.map(levy => ({ ...accounting, Description: `${levy.name} - ${aircraftName}`,
@@ -445,8 +472,12 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         });
         if (!invoice) {
           assertPosting(policy.postingEnabled, 'Flight invoice posting');
-          if (contactId !== quote.contactId) throw new ManualFlightReviewError('The linked payer changed. Reconcile the approved invoice before retrying.');
-          if (action === 'retry-manual-flight-invoice' && (await candidatesForDay()).some((item: any) => item.totalCents === quote.totalCents)) {
+          const payerMatches = quote.visitorReference
+            ? booking?.is_guest_booking === true && visitorFlightReference(booking.guest_name, aircraftName) === quote.visitorReference &&
+              (await getActivePayerContact())?.ContactID === quote.contactId
+            : linkedContactId === quote.contactId;
+          if (!payerMatches) throw new ManualFlightReviewError('The linked payer changed. Reconcile the approved invoice before retrying.');
+          if (action === 'retry-manual-flight-invoice' && (await candidatesForDay(quote)).some((item: any) => item.totalCents === quote.totalCents)) {
             throw new ManualFlightReviewError('Another Xero invoice now matches the approved charge. Reconcile the existing invoice before retrying.');
           }
           if (action === 'retry-manual-flight-invoice') await assertPrepaidCoverage(quote);
@@ -457,6 +488,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
           }))?.Invoices?.[0] : await submitNumberedFlightInvoice({ ...operation, payload: quote.payload });
         }
       }
+      verifyVisitorInvoiceReference(invoice, quote);
       const verified = verifyManualFlightInvoice(invoice, quote.contactId, quote.existingId, quote.existingId ? undefined : legacyNumber);
       if (xeroFlightInvoiceDay(invoice) !== quote.flightDate) {
         throw new ManualFlightReviewError('The invoice date in Xero differs from the flight date reviewed in the portal.');
@@ -481,7 +513,10 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       if (current.totalCents !== locked.quote.totalCents || !current.dueCents || locked.quote.adjustments?.length ||
           current.invoice.Status !== 'AUTHORISED') throw new ManualFlightReviewError('Check the outstanding invoice in Xero before sending it.');
       await deps.assertNoHold(flightId, current.invoice.InvoiceID);
-      const delivery = await deps.prepareDelivery(mode, current.invoice, flight);
+      if (locked.quote.visitorReference && mode !== 'stripe_link') {
+        throw new ManualFlightReviewError('Use the visitor’s individual payment link or record clubhouse EFTPOS against this invoice number.');
+      }
+      const delivery = await deps.prepareDelivery(mode, current.invoice, flight, locked.quote);
       try {
         await update({ delivery: { mode, status: 'sending' } });
         try {
@@ -509,7 +544,12 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     if (correctionQuote && (review.status !== 'correction_required' || await stringHash(correctionQuote) !== body.fingerprint)) {
       throw new ManualFlightReviewError('Preview the corrected charge before confirming the Xero outcome.');
     }
-    if (operation === 'credit') assertPosting(policy.creditEnabled, 'Flight invoice credit allocation');
+    if (operation === 'credit') {
+      if (review.quote?.mode !== 'prepaid' || review.quote?.visitorReference) {
+        throw new ManualFlightReviewError('Only an approved prepaid invoice can use prepaid credit.');
+      }
+      assertPosting(policy.creditEnabled, 'Flight invoice credit allocation');
+    }
     locked = await claim(operation, correctionQuote ?? undefined);
     if (operation === 'resolve') {
       if (!correctionQuote || clean(body.reason).length < 5) throw new ManualFlightReviewError('Record why the invoice was corrected.');
@@ -525,9 +565,13 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
           throw new ManualFlightReviewError('Verify the voided original invoice and provide its replacement in Xero.');
         }
         const replacement = await readQuotedInvoice(correctionQuote, adjustmentId);
-        if (replacement.totalCents !== correctionQuote.totalCents ||
-            !(clean(replacement.invoice.Reference).includes(flightId) || clean(replacement.invoice.Reference).includes(locked.xero_invoice_number))) {
-          throw new ManualFlightReviewError('The replacement invoice must match the corrected contact and total and reference the original.');
+        const referencesOriginal = correctionQuote.visitorReference
+          ? clean(replacement.invoice.Url) === flightInvoiceFields(flightId).Url
+          : clean(replacement.invoice.Reference).includes(flightId) || clean(replacement.invoice.Reference).includes(locked.xero_invoice_number);
+        if (replacement.totalCents !== correctionQuote.totalCents || !referencesOriginal) {
+          throw new ManualFlightReviewError(correctionQuote.visitorReference
+            ? 'The replacement invoice must match the visitor, contact and corrected total, and retain the original portal flight URL.'
+            : 'The replacement invoice must match the corrected contact and total and reference the original.');
         }
         await registerAdjustment({ id: adjustmentId, kind: 'replacement', signedAmountCents: correctionQuote.totalCents });
         verifyManualFlightInvoiceLines(replacement.invoice, correctionQuote);
@@ -537,6 +581,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         rootInvoiceTotalCents = replacement.totalCents;
       } else {
         if (correctionQuote.contactId !== locked.quote.contactId) throw new ManualFlightReviewError('Reconcile the original payer and provide a replacement invoice for the corrected payer.');
+        verifyVisitorInvoiceReference(original, correctionQuote);
         const root = verifyManualFlightInvoice(original, locked.quote.contactId, locked.xero_invoice_id, locked.xero_invoice_number);
         dueCents = root.dueCents;
         const previousDelta = corrections.reduce((sum, item) => sum + Number(item.signedAmountCents), 0);
