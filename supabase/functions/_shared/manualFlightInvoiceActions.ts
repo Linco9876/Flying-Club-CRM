@@ -1,10 +1,11 @@
 import {
-  cleanFlightText as clean, flightInvoiceBasis, flightMoneyCents as cents, FLIGHT_INVOICE_CUTOVER,
-  manualFlightRateMode, priceApprovedFlightSplit, priceManualFlight, validFlightUuid as uuid, verifyManualFlightInvoice, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay,
+  cleanFlightText as clean, FlightHireReviewError, flightInvoiceBasis, flightMoneyCents as cents, FLIGHT_INVOICE_CUTOVER,
+  flightHireHours, manualFlightRateMode, priceApprovedFlightSplit, priceManualFlight, type ReviewedHourlyRates, validFlightUuid as uuid,
+  verifyManualFlightInvoice, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay,
 } from './manualFlightInvoiceQuote.ts';
 import { hasSharedFlightBillingScope } from './sharedFlightBilling.ts';
 
-export class FlightHireReviewError extends Error {}
+export { FlightHireReviewError };
 
 interface Dependencies {
   day: (date?: Date) => string;
@@ -39,6 +40,7 @@ const quotePublic = (quote: any) => quote ? {
   mode: quote.mode, rateId: quote.rateId, flightDate: quote.flightDate, totalCents: quote.totalCents,
   hireCents: quote.hireCents, levyCents: quote.levyCents, payerName: quote.payerName,
   contactId: quote.contactId, contactName: quote.contactName, hasAdjustments: Boolean(quote.adjustments?.length),
+  ...(quote.reviewedHourlyRates && { reviewedHourlyRates: quote.reviewedHourlyRates, reason: quote.reason }),
 } : null;
 const summary = (review: any) => review ? {
   status: review.status, invoiceId: review.xero_invoice_id, invoiceNumber: review.xero_invoice_number,
@@ -108,6 +110,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   const aircraftName = flight.private_aircraft_registration || aircraft?.registration || 'Aircraft';
   const flightDate = deps.day(new Date(flight.start_time));
   const requiresReviewedHire = !flight.flight_type_id && flightDate < '2026-12-07';
+  const hourlyHireHours = flightHireHours(flight);
   const number = `BFC-FL-${flightId}`;
   const token = crypto.randomUUID();
   const claim = async (operation: string, quote?: any, reason?: string) =>
@@ -143,21 +146,43 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     if (!uuid(contactId) || (!booking?.is_guest_booking && payer?.xero_tenant_id && payer.xero_tenant_id !== tenantId)) {
       throw new Error('Link the payer to their existing club Xero contact before approving an invoice.');
     }
-    const reviewedHireCents = body.reviewedHireCents == null ? undefined : body.reviewedHireCents;
-    if (approvedSplit && (body.rateId !== flight.flight_type_id || reviewedHireCents !== undefined)) {
-      throw new Error('Use the rate and amount already approved for the member allocation.');
+    const reviewedHireCents = body.reviewedHireCents ?? undefined;
+    const hourlyOverride: unknown = body.reviewedHourlyRates ?? undefined;
+    if (approvedSplit && (body.rateId !== flight.flight_type_id || reviewedHireCents !== undefined || hourlyOverride !== undefined)) {
+      throw new FlightHireReviewError('Use the rate and amount already approved for the member allocation.');
     }
-    if (requiresReviewedHire && reviewedHireCents === undefined) {
+    if (reviewedHireCents !== undefined && hourlyOverride !== undefined) {
+      throw new FlightHireReviewError('Choose either custom hourly rates or a custom hire total.');
+    }
+
+    let reviewedHourlyRates: ReviewedHourlyRates | undefined;
+    if (hourlyOverride !== undefined) {
+      if (typeof hourlyOverride !== 'object' || hourlyOverride === null || Array.isArray(hourlyOverride) ||
+          Object.keys(hourlyOverride).some(key => key !== 'soloCents' && key !== 'dualCents')) {
+        throw new FlightHireReviewError('Enter valid custom hourly rates.');
+      }
+      const { soloCents, dualCents } = hourlyOverride as ReviewedHourlyRates;
+      if (soloCents === undefined && dualCents === undefined) throw new FlightHireReviewError('Enter a custom hourly rate.');
+      if ((soloCents !== undefined && (!Number.isSafeInteger(soloCents) || soloCents < 0 || hourlyHireHours.solo <= 0)) ||
+          (dualCents !== undefined && (!Number.isSafeInteger(dualCents) || dualCents < 0 || hourlyHireHours.dual <= 0))) {
+        throw new FlightHireReviewError('Enter valid hourly rates for the hours being billed.');
+      }
+      if (requiresReviewedHire && ((hourlyHireHours.solo > 0 && soloCents === undefined) ||
+          (hourlyHireHours.dual > 0 && dualCents === undefined))) {
+        throw new FlightHireReviewError('Enter the original hourly rate for each part of this flight.');
+      }
+      reviewedHourlyRates = { soloCents, dualCents };
+    }
+
+    if (requiresReviewedHire && reviewedHireCents === undefined && !reviewedHourlyRates) {
       throw new FlightHireReviewError('This pre-levy flight has no saved price. Enter the actual hire amount including GST for the date flown.');
     }
+    if (reviewedHireCents !== undefined && (!Number.isSafeInteger(reviewedHireCents) || reviewedHireCents <= 0)) {
+      throw new FlightHireReviewError('Enter a valid aircraft hire amount.');
+    }
     const reason = clean(body.reason);
-    if (reviewedHireCents !== undefined) {
-      if (!Number.isSafeInteger(reviewedHireCents) || reviewedHireCents <= 0) {
-        throw new FlightHireReviewError('Enter a valid aircraft hire amount.');
-      }
-      if (reason.length < 5 || reason.length > 500) {
-        throw new FlightHireReviewError('Record the source or reason for the reviewed hire amount.');
-      }
+    if ((reviewedHireCents !== undefined || reviewedHourlyRates) && (reason.length < 5 || reason.length > 500)) {
+      throw new FlightHireReviewError('Record the source or reason for the reviewed hire amount.');
     }
     const [type, rate, levyRows, contact] = await Promise.all([
       db.from('flight_types').select('id,name,xero_item_code,xero_account_code').eq('id', body.rateId).eq('active', true).maybeSingle().then(dataOf),
@@ -169,6 +194,9 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       deps.request({ path: `Contacts/${contactId}` }).then(result => result?.Contacts?.[0]),
     ]) as any[];
     if (!type || !rate) throw new Error('This aircraft has no active rate for that payment type.');
+    if (reviewedHourlyRates && rate.charge_type !== 'tach') {
+      throw new FlightHireReviewError('Choose a custom hire total for this flight type.');
+    }
     if (contact?.ContactID !== contactId || contact.ContactStatus !== 'ACTIVE') throw new Error('Verify the payer’s active Xero contact.');
     let pricing;
     let mode = manualFlightRateMode(type.name);
@@ -183,9 +211,9 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       creditCapCents = split.allocations.filter((row: any) => row.destination === 'payment' && method?.id && row.paymentMethodId === method.id)
         .reduce((sum: number, row: any) => sum + cents(row.amount), 0);
       mode = creditCapCents > 0 ? 'prepaid' : 'other';
-    } else pricing = priceManualFlight(flight, rate, levyRows ?? [], flightDate, reviewedHireCents);
+    } else pricing = priceManualFlight(flight, rate, levyRows ?? [], flightDate, reviewedHireCents, reviewedHourlyRates);
     return { ...pricing, flightDate, mode, creditCapCents, rateId: type.id, rateName: type.name, reviewedHireCents: reviewedHireCents ?? null,
-      reason, payerName, contactId, contactName: clean(contact.Name), tenantId, basis: flightInvoiceBasis(flight), type };
+      ...(reviewedHourlyRates && { reviewedHourlyRates }), reason, payerName, contactId, contactName: clean(contact.Name), tenantId, basis: flightInvoiceBasis(flight), type };
   };
 
   const candidatesForDay = async () => {
@@ -208,11 +236,12 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     }));
   };
   const optionRows = async () => {
-    const rows = dataOf(await db.from('aircraft_rates').select('flight_type_id,charge_type,flight_types(name,active)')
+    const rows = dataOf(await db.from('aircraft_rates').select('flight_type_id,charge_type,solo_rate,dual_rate,flight_types(name,active)')
       .eq('aircraft_id', flight.aircraft_id).not('charge_type', 'in', '(free,not_used)')) as any[];
     return (rows ?? []).filter(row => one(row.flight_types)?.active &&
       (!approvedSplit || row.flight_type_id === flight.flight_type_id)).map(row => ({
-      id: row.flight_type_id, label: one(row.flight_types).name,
+      id: row.flight_type_id, label: one(row.flight_types).name, chargeType: row.charge_type,
+      soloRate: Number(row.solo_rate), dualRate: Number(row.dual_rate),
     }));
   };
   const readQuotedInvoice = async (quote: any, id: string, expectedNumber?: string) => {
@@ -275,14 +304,14 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   if (action === 'preview-manual-flight-invoice') {
     const options = await optionRows();
     const hold = review?.xero_invoice_id ? '' : postingBlocked(flight) || (!review && flight.xero_invoice_id ? 'Already linked to a Xero invoice.' : '');
-    if (!body.rateId || (hold && !review?.xero_invoice_id)) return { options, hold, review: summary(review), flightDate, approvedSplit, requiresReviewedHire };
+    if (!body.rateId || (hold && !review?.xero_invoice_id)) return { options, hold, review: summary(review), flightDate, approvedSplit, requiresReviewedHire, hourlyHireHours };
     const quote = await makeQuote();
     const candidates = review?.xero_invoice_id ? [] : await candidatesForDay();
     const topup = quote.mode === 'prepaid' && flight.declared_topup ? {
       amount: flight.declared_topup.amount, method: flight.declared_topup.method,
       reference: flight.declared_topup.reference, paidOn: flight.declared_topup.paidOn,
     } : null;
-    return { options, hold, review: summary(review), flightDate, candidates, approvedSplit, requiresReviewedHire, topup, fingerprint: await stringHash(quote),
+    return { options, hold, review: summary(review), flightDate, candidates, approvedSplit, requiresReviewedHire, hourlyHireHours, topup, fingerprint: await stringHash(quote),
       quote: { ...quotePublic(quote), rateName: quote.rateName, lines: quote.lines, clubFundedCents: quote.clubFundedCents, configuredHireCents: quote.configuredHireCents,
         soloRate: quote.soloRate, dualRate: quote.dualRate } };
   }

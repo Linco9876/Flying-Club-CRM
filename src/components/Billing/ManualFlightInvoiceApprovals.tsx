@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { ChevronDown, ClipboardCheck, RefreshCw } from 'lucide-react';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
 import { useFinancialProviders } from '../../context/financialProviderState';
 
+type HirePricing = 'aircraft' | 'hourly' | 'total';
+type ReviewedHourlyRates = { soloCents?: number; dualCents?: number };
 type Review = {
   status: 'issuing' | 'invoiced' | 'correction_required' | 'excluded';
   invoiceNumber?: string;
@@ -16,7 +18,7 @@ type Review = {
   lastError?: string;
   deliveryStatus?: 'sending' | 'sent' | 'needs_review';
   deliveryMode?: 'xero_email' | 'stripe_link';
-  quote?: { mode: string; rateId: string; hasAdjustments?: boolean };
+  quote?: { mode: string; rateId: string; hasAdjustments?: boolean; reviewedHourlyRates?: ReviewedHourlyRates; reason?: string };
 };
 type Flight = {
   id: string; startedAt: string; aircraft: string; payer: string; instructor?: string;
@@ -25,19 +27,30 @@ type Flight = {
   deliveryPreference?: 'xero_email' | 'stripe_link';
 };
 type Preview = {
-  options: { id: string; label: string }[];
+  options: { id: string; label: string; chargeType?: string; soloRate?: number; dualRate?: number }[];
+  hourlyHireHours?: { solo: number; dual: number };
   topup?: { amount: number; method: string; reference: string; paidOn: string } | null;
   flightDate: string; fingerprint?: string; hold?: string; approvedSplit?: boolean; requiresReviewedHire?: boolean;
   candidates?: { id: string; number: string; totalCents: number; status: string }[];
   quote?: {
     mode: string; rateName: string; contactName: string; hireCents: number; levyCents: number; totalCents: number;
-    soloRate: number; dualRate: number; clubFundedCents?: number | null; lines: { levies: { name: string; quantity: number; unitAmount: number }[] };
+    soloRate: number; dualRate: number; reviewedHourlyRates?: ReviewedHourlyRates; clubFundedCents?: number | null; lines: { levies: { name: string; quantity: number; unitAmount: number }[] };
   };
 };
 type Credit = { invoiceNumber: string; dueCents: number; availableCents: number; maxCents: number };
 
 const currency = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
 const money = (cents?: number | null) => cents == null ? '—' : currency.format(cents / 100);
+const dollarInput = (cents?: number) => cents === undefined ? '' : (cents / 100).toFixed(2);
+const readCents = (text: string, fieldName: string) => {
+  const value = text.trim();
+  if (!value) return undefined;
+  const cents = Math.round(Number(value) * 100);
+  if (!/^\d+(\.\d{1,2})?$/.test(value) || !Number.isSafeInteger(cents)) {
+    throw new Error(`Enter the ${fieldName} as dollars and cents.`);
+  }
+  return cents;
+};
 const localDate = new Intl.DateTimeFormat('en-AU', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Australia/Melbourne' });
 const request = async <T,>(action: string, body: Record<string, unknown> = {}) => {
   const { data, error } = await supabase.functions.invoke('xero-sync', { body: { action, ...body } });
@@ -144,12 +157,17 @@ export function ManualFlightInvoiceApprovals() {
 
 function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () => void }) {
   const { capabilities } = useFinancialProviders(false);
+  const fieldId = useId();
   const stripeAvailable = capabilities.stripe.connected && capabilities.stripe.mode === 'live';
   const sendStripe = flight.deliveryPreference === 'stripe_link' && stripeAvailable;
   const [preview, setPreview] = useState<Preview>();
   const [rate, setRate] = useState(flight.review?.quote?.rateId ?? '');
+  const approvedHourlyRates = flight.review?.quote?.reviewedHourlyRates;
+  const [hirePricing, setHirePricing] = useState<HirePricing | null>(approvedHourlyRates ? 'hourly' : null);
+  const [soloRate, setSoloRate] = useState(() => dollarInput(approvedHourlyRates?.soloCents));
+  const [dualRate, setDualRate] = useState(() => dollarInput(approvedHourlyRates?.dualCents));
   const [override, setOverride] = useState('');
-  const [reason, setReason] = useState('');
+  const [reason, setReason] = useState(approvedHourlyRates ? flight.review?.quote?.reason ?? '' : '');
   const [checkedExisting, setCheckedExisting] = useState(false);
   const [existingInvoice, setExistingInvoice] = useState('');
   const [correctionDocument, setCorrectionDocument] = useState('');
@@ -161,13 +179,22 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
   const editable = !status || status === 'excluded' || status === 'correction_required';
   const ready = Boolean(preview?.quote && preview.fingerprint);
   const requiresReviewedHire = preview?.requiresReviewedHire === true;
+  const selectedRate = preview?.options.find(option => option.id === rate);
+  const hourlyHours = preview?.hourlyHireHours;
+  const hourlyAvailable = Boolean(!preview?.approvedSplit && selectedRate?.chargeType === 'tach' &&
+    hourlyHours && (hourlyHours.solo > 0 || hourlyHours.dual > 0));
+  const defaultPricing = requiresReviewedHire ? 'total' : 'aircraft';
+  const pricing = (hirePricing === 'hourly' && !hourlyAvailable) || (hirePricing === 'aircraft' && requiresReviewedHire)
+    ? defaultPricing : hirePricing ?? defaultPricing;
+  const requiresReason = !preview?.approvedSplit && pricing !== 'aircraft' && !(preview?.hold || flight.hold);
   const resetPreview = () => {
     setPreview(value => value && {
       options: value.options, flightDate: value.flightDate, hold: value.hold,
-      approvedSplit: value.approvedSplit, requiresReviewedHire: value.requiresReviewedHire,
+      approvedSplit: value.approvedSplit, requiresReviewedHire: value.requiresReviewedHire, hourlyHireHours: value.hourlyHireHours,
     });
     setCheckedExisting(false);
     setExistingInvoice('');
+    setError('');
   };
 
   useEffect(() => {
@@ -192,16 +219,24 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
     try { await operation(); } catch (error) { setError(message(error)); } finally { setBusy(false); }
   };
   const amountFields = () => {
-    const hireAmount = override.trim();
-    if (requiresReviewedHire && !hireAmount) throw new Error('Enter the actual hire amount including GST for the date flown.');
-    const reviewedHireCents = hireAmount ? Math.round(Number(hireAmount) * 100) : undefined;
-    if (reviewedHireCents !== undefined) {
-      if (!/^\d+(\.\d{1,2})?$/.test(hireAmount) || !Number.isSafeInteger(reviewedHireCents) || reviewedHireCents <= 0) {
-        throw new Error('Enter the hire amount as dollars and cents, greater than zero.');
-      }
-      if (reason.trim().length < 5) throw new Error('Enter the source or reason for the reviewed hire amount.');
+    let reviewedHireCents: number | undefined;
+    let reviewedHourlyRates: ReviewedHourlyRates | undefined;
+    if (!preview?.approvedSplit && pricing === 'total') {
+      reviewedHireCents = readCents(override, 'hire amount');
+      if (!reviewedHireCents) throw new Error('Enter the actual hire amount including GST, greater than zero.');
     }
-    return { flightId: flight.id, rateId: rate, reviewedHireCents, reason };
+    if (!preview?.approvedSplit && pricing === 'hourly' && hourlyHours) {
+      const soloCents = hourlyHours.solo > 0 ? readCents(soloRate, 'solo hourly rate') : undefined;
+      const dualCents = hourlyHours.dual > 0 ? readCents(dualRate, 'dual hourly rate') : undefined;
+      if (soloCents === undefined && dualCents === undefined) throw new Error('Enter a custom hourly rate.');
+      if (requiresReviewedHire && ((hourlyHours.solo > 0 && soloCents === undefined) ||
+          (hourlyHours.dual > 0 && dualCents === undefined))) {
+        throw new Error('Enter the original hourly rate for each part of this flight.');
+      }
+      reviewedHourlyRates = { soloCents, dualCents };
+    }
+    if (requiresReason && reason.trim().length < 5) throw new Error('Enter the source or reason for the custom hire price.');
+    return { flightId: flight.id, rateId: rate, reviewedHireCents, reviewedHourlyRates, reason };
   };
   const change = (action: string, payload: Record<string, unknown>, success: string) => void run(async () => {
     try {
@@ -248,25 +283,52 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
     {(editable || flight.review?.creditReviewRequired) && <div className="grid gap-3 sm:grid-cols-2">
       {editable && !(preview?.hold || flight.hold) && <>
         {requiresReviewedHire && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100 sm:col-span-2">
-          There is no saved hire price for this flight. Enter the actual amount from the date flown and record where you found it.
+          There is no saved hire price for this flight. Enter the original hourly rates or hire total for the date flown.
         </p>}
-        <label>Flight rate<select value={rate} className={field} disabled={busy || !preview} onChange={e => { setRate(e.target.value); resetPreview(); }}>
-          <option value="">Select the rate agreed for the flight</option>
-          {preview?.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
-        </select></label>
-        {!preview?.approvedSplit && <label>Reviewed hire amount incl. GST{requiresReviewedHire && ' (required)'}
-          <input value={override} inputMode="decimal" placeholder={requiresReviewedHire ? undefined : 'Optional'}
-            aria-required={requiresReviewedHire} disabled={busy} className={field}
-            onChange={e => { setOverride(e.target.value); resetPreview(); }} />
+        <div>
+          <label htmlFor={`${fieldId}-rate`}>Flight rate</label>
+          <select id={`${fieldId}-rate`} value={rate} className={field} disabled={busy || !preview}
+            onChange={event => { setRate(event.target.value); resetPreview(); }}>
+            <option value="">Select the rate agreed for the flight</option>
+            {preview?.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+          </select>
+        </div>
+        {preview && !preview.approvedSplit && <div>
+          <label htmlFor={`${fieldId}-hire-pricing`}>Hire pricing</label>
+          <select id={`${fieldId}-hire-pricing`} className={field} value={pricing} disabled={busy}
+            onChange={event => { setHirePricing(event.target.value as HirePricing); resetPreview(); }}>
+            {!requiresReviewedHire && <option value="aircraft">Use aircraft rates</option>}
+            {hourlyAvailable && <option value="hourly">Custom hourly rates</option>}
+            <option value="total">Custom hire total</option>
+          </select>
+        </div>}
+        {!preview?.approvedSplit && pricing === 'total' && <label className="sm:col-span-2">Reviewed hire amount incl. GST
+          <input value={override} inputMode="decimal" aria-required="true" disabled={busy} className={field}
+            onChange={event => { setOverride(event.target.value); resetPreview(); }} />
         </label>}
+        {hourlyAvailable && pricing === 'hourly' && hourlyHours && <>
+          <p className="text-xs text-slate-600 dark:text-slate-300 sm:col-span-2">
+            Enter hourly hire including GST. {!requiresReviewedHire && 'Blank fields use the aircraft rate. '}Applicable fuel levies are added separately.
+          </p>
+          {hourlyHours.solo > 0 && <label>Solo rate per hour · {hourlyHours.solo} h
+            <input value={soloRate} inputMode="decimal" className={field} disabled={busy} aria-required={requiresReviewedHire}
+              placeholder={requiresReviewedHire ? undefined : selectedRate?.soloRate?.toFixed(2)}
+              onChange={event => { setSoloRate(event.target.value); resetPreview(); }} />
+          </label>}
+          {hourlyHours.dual > 0 && <label>Dual rate per hour · {hourlyHours.dual} h
+            <input value={dualRate} inputMode="decimal" className={field} disabled={busy} aria-required={requiresReviewedHire}
+              placeholder={requiresReviewedHire ? undefined : selectedRate?.dualRate?.toFixed(2)}
+              onChange={event => { setDualRate(event.target.value); resetPreview(); }} />
+          </label>}
+        </>}
       </>}
-      <label className="sm:col-span-2">Review reason or source{(requiresReviewedHire || Boolean(override.trim())) && ' (required)'}
-        <input value={reason} aria-required={requiresReviewedHire || Boolean(override.trim())} disabled={busy} className={field} maxLength={500}
+      <label className="sm:col-span-2">Review reason or source{requiresReason && ' (required)'}
+        <input value={reason} aria-required={requiresReason} disabled={busy} className={field} maxLength={500}
           onChange={e => { setReason(e.target.value); resetPreview(); }} />
       </label>
     </div>}
     <div className="flex flex-wrap gap-2">
-      {editable && !(preview?.hold || flight.hold) && <button className={primaryAction} disabled={busy || !rate} onClick={() => void run(async () => {
+      {editable && !(preview?.hold || flight.hold) && <button className={primaryAction} disabled={busy || !rate || !preview} onClick={() => void run(async () => {
         setPreview(await request<Preview>('preview-manual-flight-invoice', amountFields()));
         setCheckedExisting(false);
       })}>Preview charge</button>}
@@ -279,7 +341,10 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
       <p><strong>{preview.quote.rateName}</strong> · {preview.flightDate} · Xero contact {preview.quote.contactName}</p>
       {preview.topup && <p>Top-up reported · {money(Math.round(preview.topup.amount * 100))} · {preview.topup.method} · {preview.topup.paidOn}<br />{preview.topup.reference}</p>}
       {preview.approvedSplit ? <p>Approved member portion · Club-funded {money(preview.quote.clubFundedCents)}</p>
-        : <p>Solo {currency.format(preview.quote.soloRate)} · Dual {currency.format(preview.quote.dualRate)}</p>}
+        : hourlyAvailable && pricing !== 'total' && <p>{preview.quote.reviewedHourlyRates ? 'Reviewed hourly hire' : 'Hourly hire'} · {[
+          ...(hourlyHours && hourlyHours.solo > 0 ? [`Solo ${currency.format(preview.quote.soloRate)}/h`] : []),
+          ...(hourlyHours && hourlyHours.dual > 0 ? [`Dual ${currency.format(preview.quote.dualRate)}/h`] : []),
+        ].join(' · ')}</p>}
       <p>Aircraft hire {money(preview.quote.hireCents)}{preview.quote.lines.levies.map(levy =>
         ` · ${levy.name} ${currency.format(levy.quantity * levy.unitAmount)}`)} · <strong>{money(preview.quote.totalCents)} incl. GST</strong></p>
       {status === 'correction_required' && flight.review?.invoiceNumber ? <>
