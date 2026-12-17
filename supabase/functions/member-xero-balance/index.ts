@@ -1,3 +1,4 @@
+import { createInvoicePaymentCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
 import { refreshApplicationInvoiceStatus } from '../_shared/applicationInvoiceStatus.ts';
 import { remainingCustomerCredit, outstandingSalesInvoiceTotal } from '../_shared/memberBalanceAmounts.ts';
 import { readXeroPages } from '../_shared/xeroPagedRead.ts';
@@ -638,112 +639,6 @@ const syncFlightLogInvoicePaymentState = async ({
   if (updateError) throw updateError;
 };
 
-const createInvoicePaymentCheckout = async ({
-  adminClient,
-  ctx: _ctx,
-  member,
-  invoice,
-  amount,
-  successUrl,
-  cancelUrl,
-}: {
-  adminClient: SupabaseAdminClient;
-  ctx: any;
-  member: any;
-  invoice: any;
-  amount: number;
-  successUrl: string;
-  cancelUrl: string;
-}) => {
-  const stripeMode = await getActiveStripeMode(adminClient);
-  const stripeSecretKey = stripeMode.secretKey;
-
-  const connectedAccountId = await getConnectedStripeAccountId(adminClient);
-  if (!connectedAccountId) throw new Error("Stripe is not connected for this club.");
-
-  const { data: stripeMethod, error: methodError } = await adminClient
-    .from("payment_methods")
-    .select("id,name,active,system_key")
-    .eq("system_key", "stripe_card")
-    .maybeSingle();
-  if (methodError) throw methodError;
-  if (!stripeMethod?.active) {
-    throw new Error("Activate Stripe Card Payment in Billing & Rates before taking invoice payments.");
-  }
-
-  const invoiceId = clean(invoice?.InvoiceID);
-  const invoiceNumber = clean(invoice?.InvoiceNumber);
-  const amountCents = dollarsToCents(amount);
-  if (!amountCents || amountCents <= 0) throw new Error("Invoice payment amount must be greater than $0.");
-
-  const { data: paymentRecord, error: recordError } = await adminClient
-    .from("xero_invoice_portal_payments")
-    .insert({
-      user_id: member.id,
-      xero_contact_id: clean(member.xero_contact_id),
-      xero_invoice_id: invoiceId,
-      xero_invoice_number: invoiceNumber || null,
-      amount,
-      currency: clean(invoice?.CurrencyCode) || "AUD",
-      status: "pending",
-      ...stripeModeColumns(stripeMode.mode),
-    })
-    .select("id")
-    .single();
-  if (recordError) throw recordError;
-
-  const form = new URLSearchParams();
-  form.set("mode", "payment");
-  form.set("line_items[0][price_data][currency]", (clean(invoice?.CurrencyCode) || "AUD").toLowerCase());
-  form.set("line_items[0][price_data][unit_amount]", String(amountCents));
-  form.set("line_items[0][price_data][product_data][name]", invoiceNumber ? `Xero invoice ${invoiceNumber}` : "Xero invoice payment");
-  form.set("line_items[0][price_data][product_data][description]", `Bendigo Flying Club invoice payment`);
-  form.set("line_items[0][quantity]", "1");
-  form.set("success_url", `${successUrl}${successUrl.includes("?") ? "&" : "?"}session_id={CHECKOUT_SESSION_ID}`);
-  form.set("cancel_url", cancelUrl);
-  form.set("client_reference_id", paymentRecord.id);
-  if (clean(member.email)) form.set("customer_email", clean(member.email));
-  form.set("metadata[crm_payment_type]", "xero_invoice_payment");
-  addStripeModeMetadata(form, stripeMode.mode);
-  form.set("metadata[payment_record_id]", paymentRecord.id);
-  form.set("metadata[user_id]", member.id);
-  form.set("metadata[xero_contact_id]", clean(member.xero_contact_id));
-  form.set("metadata[xero_invoice_id]", invoiceId);
-  form.set("metadata[xero_invoice_number]", invoiceNumber);
-  form.set("metadata[payment_method_id]", stripeMethod.id);
-
-  const stripeResponse = await fetch("https://api.stripe.com/v1/checkout/sessions", {
-    method: "POST",
-    headers: stripeHeaders(stripeSecretKey, connectedAccountId, {
-      "Content-Type": "application/x-www-form-urlencoded",
-      "Idempotency-Key": stripeIdempotencyKey("xero-invoice-checkout", paymentRecord.id, invoiceId, amountCents),
-    }),
-    body: form,
-  });
-
-  const session = await stripeResponse.json();
-  if (!stripeResponse.ok) {
-    await adminClient.from("xero_invoice_portal_payments").update({
-      status: "failed",
-      error: session?.error?.message || "Stripe checkout could not be created.",
-      updated_at: new Date().toISOString(),
-    }).eq("id", paymentRecord.id);
-    throw new Error(session?.error?.message || "Stripe checkout could not be created.");
-  }
-
-  await adminClient.from("xero_invoice_portal_payments").update({
-    stripe_checkout_session_id: session.id,
-    updated_at: new Date().toISOString(),
-    ...stripeModeColumns(stripeMode.mode),
-  }).eq("id", paymentRecord.id);
-
-  return {
-    checkoutUrl: session.url,
-    sessionId: session.id,
-    paymentRecordId: paymentRecord.id,
-  };
-};
-
 const createXeroInvoicePayment = async ({
   ctx,
   invoiceId,
@@ -956,7 +851,7 @@ Deno.serve(async (req: Request) => {
 
     const body = await req.json().catch(() => ({}));
     const action = clean(body.action || "self").toLowerCase();
-    if(!['self','user','all','invoices','invoice-pdf','application-invoice-status'].includes(action)) await assertBillingActionsEnabled(adminClient);
+    if(!['self','user','all','invoices','invoice-pdf','application-invoice-status','flight-prepaid-credit'].includes(action)) await assertBillingActionsEnabled(adminClient);
     const ctx: any = await getXeroContext(adminClient);
     ctx.priorityRefresh = body.priorityRefresh === true || body.forceRefresh === true;
 
@@ -1021,6 +916,11 @@ Deno.serve(async (req: Request) => {
     if (!member) return json({ error: "Member not found" }, 404);
 
     const contactId = clean(member.xero_contact_id);
+    if (action === 'flight-prepaid-credit') {
+      assertTenantBoundConnection(ctx.connection);
+      const credit = contactId ? await fetchContactCredit(ctx, contactId) : null;
+      return json({ connected: true, linked: Boolean(contactId), availableCredit: credit?.availableCredit ?? 0 });
+    }
     const emptyCredit = {
       overpaymentCredit: 0,
       prepaymentCredit: 0,
@@ -1210,7 +1110,6 @@ Deno.serve(async (req: Request) => {
 
       const checkout = await createInvoicePaymentCheckout({
         adminClient,
-        ctx,
         member,
         invoice,
         amount: amountDue,

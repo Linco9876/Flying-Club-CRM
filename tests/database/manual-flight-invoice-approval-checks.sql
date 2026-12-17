@@ -80,7 +80,7 @@ begin
  update flight_logs set comments='Non-financial note' where id=f;
  update manual_flight_invoice_reviews set status='invoiced',xero_invoice_id=invoice_id::text,xero_amount_due_cents=0,operation_token=null where flight_log_id=f;
  perform set_config('request.jwt.claim.role','service_role',true);
- update flight_logs set xero_invoice_id=invoice_id,payment_status='paid' where id=f;
+ update flight_logs set xero_invoice_id=invoice_id::text,payment_status='paid' where id=f;
  perform set_config('request.jwt.claim.role','authenticated',true);
  update flight_logs set flight_duration=1.2,solo_time=1.2,payment_status='unpaid' where id=f;
  if not exists(select from manual_flight_invoice_reviews where flight_log_id=f and status='correction_required')

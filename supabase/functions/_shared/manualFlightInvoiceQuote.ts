@@ -5,7 +5,7 @@ export const MANUAL_FLIGHT_ACTIONS = new Set([
   'list-manual-flight-invoices', 'preview-manual-flight-invoice', 'approve-manual-flight-invoice',
   'exclude-manual-flight-invoice', 'retry-manual-flight-invoice', 'refresh-manual-flight-invoice',
   'preview-manual-flight-credit', 'apply-manual-flight-credit', 'confirm-manual-flight-credit-review',
-  'resolve-manual-flight-invoice-correction',
+  'resolve-manual-flight-invoice-correction', 'deliver-manual-flight-invoice',
 ]);
 
 export const cleanFlightText = (value: unknown) => String(value ?? '').trim();

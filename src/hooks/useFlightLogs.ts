@@ -110,6 +110,7 @@ export interface CreateFlightLogData {
   aircraft_levy_amount?: number;
   flight_type_id?: string;
   invoice_rate_type_id?: string;
+  invoice_delivery_preference?: 'xero_email' | 'stripe_link';
   observations?: string;
   hobbs_start?: number;
   hobbs_end?: number;

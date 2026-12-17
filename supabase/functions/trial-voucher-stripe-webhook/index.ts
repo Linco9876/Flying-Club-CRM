@@ -696,6 +696,14 @@ const syncFlightLogFromXeroInvoicePayment = async ({
   if (flightError) throw flightError;
   if (!flightLog) return;
 
+  // Approved flight invoices use the Xero review balance as their settlement
+  // source. Their Stripe receipt is tracked on xero_invoice_portal_payments.
+  const { data: review, error: reviewError } = await adminClient
+    .from("manual_flight_invoice_reviews").select("flight_log_id")
+    .eq("flight_log_id", flightLog.id).eq("xero_invoice_id", invoiceId).maybeSingle();
+  if (reviewError) throw reviewError;
+  if (review) return;
+
   const paymentIntentId = asString(session.payment_intent) || null;
   const paymentReference = sessionId || paymentIntentId || xeroPaymentId;
   const alreadyRecorded = await hasFlightPaymentReference(

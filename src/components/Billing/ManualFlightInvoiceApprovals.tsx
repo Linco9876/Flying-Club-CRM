@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
+import { useFinancialProviders } from '../../context/financialProviderState';
 
 type Review = {
   status: 'issuing' | 'invoiced' | 'correction_required' | 'excluded';
@@ -11,15 +12,19 @@ type Review = {
   creditReviewRequired?: boolean;
   reason?: string;
   lastError?: string;
+  deliveryStatus?: 'sending' | 'sent' | 'needs_review';
+  deliveryMode?: 'xero_email' | 'stripe_link';
   quote?: { mode: string; rateId: string; hasAdjustments?: boolean };
 };
 type Flight = {
   id: string; startedAt: string; aircraft: string; payer: string; instructor?: string;
   hours: number; dualHours: number; soloHours: number; hold?: string; review?: Review;
   suggestedRate?: { id: string; name: string } | null;
+  deliveryPreference?: 'xero_email' | 'stripe_link';
 };
 type Preview = {
   options: { id: string; label: string }[];
+  topup?: { amount: number; method: string; reference: string; paidOn: string } | null;
   flightDate: string; fingerprint?: string; hold?: string; approvedSplit?: boolean;
   candidates?: { id: string; number: string; totalCents: number; status: string }[];
   quote?: {
@@ -108,6 +113,9 @@ export function ManualFlightInvoiceApprovals() {
 }
 
 function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () => void }) {
+  const { capabilities } = useFinancialProviders(false);
+  const stripeAvailable = capabilities.stripe.connected && capabilities.stripe.mode === 'live';
+  const sendStripe = flight.deliveryPreference === 'stripe_link' && stripeAvailable;
   const [preview, setPreview] = useState<Preview>();
   const [rate, setRate] = useState(flight.review?.quote?.rateId ?? '');
   const [override, setOverride] = useState('');
@@ -179,10 +187,21 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
         <button className={actionClass} disabled={busy} onClick={() => void run(async () =>
           setCredit(await request<Credit>('preview-manual-flight-credit', { flightId: flight.id })))}>Check prepaid credit</button>}
     </div>}
+    {status === 'invoiced' && flight.review?.quote?.mode === 'payg' && (flight.review.amountDueCents ?? 0) > 0 && (
+      flight.review.deliveryStatus === 'sent' ? <p>{flight.review.deliveryMode === 'stripe_link' ? 'Stripe payment link emailed.' : 'Xero invoice emailed.'}</p>
+        : flight.review.deliveryStatus ? <p>Check the previous email attempt before sending again.</p>
+          : <div className="flex flex-wrap gap-2">
+            {sendStripe && <button className={actionClass} disabled={busy}
+              onClick={() => change('deliver-manual-flight-invoice', { mode: 'stripe_link' }, 'Stripe payment link emailed.')}>Email Stripe payment link</button>}
+            <button className={actionClass} disabled={busy}
+              onClick={() => change('deliver-manual-flight-invoice', { mode: 'xero_email' }, 'Xero invoice emailed.')}>Email Xero invoice</button>
+          </div>
+    )}
     {credit && status === 'invoiced' && <div className="space-y-2">
       <p>Due {money(credit.dueCents)} · Verified credit {money(credit.availableCents)} · After allocation {money(credit.dueCents - credit.maxCents)}</p>
-      <button className={actionClass} disabled={busy || !credit.maxCents} onClick={() => change('apply-manual-flight-credit',
+      {credit.maxCents > 0 ? <button className={actionClass} disabled={busy} onClick={() => change('apply-manual-flight-credit',
         { expectedDueCents: credit.dueCents, amountCents: credit.maxCents }, 'Prepaid allocation verified in Xero.')}>Apply {money(credit.maxCents)} credit</button>
+        : <p>Awaiting enough verified credit to cover the prepaid amount.</p>}
     </div>}
     {(editable || flight.review?.creditReviewRequired) && <div className="grid gap-3 sm:grid-cols-2">
       {editable && !(preview?.hold || flight.hold) && <>
@@ -208,6 +227,7 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
     </div>
     {ready && preview?.quote && <div className="space-y-2">
       <p><strong>{preview.quote.rateName}</strong> · {preview.flightDate} · Xero contact {preview.quote.contactName}</p>
+      {preview.topup && <p>Top-up reported · {money(Math.round(preview.topup.amount * 100))} · {preview.topup.method} · {preview.topup.paidOn}<br />{preview.topup.reference}</p>}
       {preview.approvedSplit ? <p>Approved member portion · Club-funded {money(preview.quote.clubFundedCents)}</p>
         : <p>Solo {currency.format(preview.quote.soloRate)} · Dual {currency.format(preview.quote.dualRate)}</p>}
       <p>Aircraft hire {money(preview.quote.hireCents)}{preview.quote.lines.levies.map(levy =>

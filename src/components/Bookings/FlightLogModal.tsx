@@ -140,8 +140,12 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   // This copy only controls choices in the flight form, never payment API permissions.
   const flightPaymentCapabilities = { ...financialProviders, billingActionsEnabled: financialProviders.billingActionsEnabled === true || financialProviders.flightInvoicingEnabled === true };
   const [usePaygCredit, setUsePaygCredit] = useState(false);
+  const [invoiceDelivery, setInvoiceDelivery] = useState<'xero_email' | 'stripe_link'>('xero_email');
+  const [showTopupDetails, setShowTopupDetails] = useState(false);
+  const canRequestStripeLink = financialProviders.stripe.connected &&
+    financialProviders.stripe.mode === 'live' && !booking.isGuestBooking;
   const [savedBilling, setSavedBilling] = useState<{ flight_billing_choice?: CreateFlightLogData["flight_billing_choice"]; declared_topup?: CreateFlightLogData["declared_topup"] }>({});
-  const [topupDeclaration, setTopupDeclaration] = useState({ amount: '', method: 'Tyro EFTPOS', reference: '', paidOn: new Date().toLocaleDateString('en-CA') });
+  const [topupDeclaration, setTopupDeclaration] = useState({ amount: '', method: 'Clubhouse EFTPOS', reference: '', paidOn: new Date().toLocaleDateString('en-CA') });
 
 
   const isPrivateFlight = isPrivateAircraft(booking.aircraftId);
@@ -185,7 +189,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   const [pendingLogData, setPendingLogData] = useState<any>(null);
   const [paymentLinkResult, setPaymentLinkResult] = useState<FlightPaymentLinkResult | null>(null);
   const [paymentQrDataUrl, setPaymentQrDataUrl] = useState('');
-  const [topUpLinkResult, setTopUpLinkResult] = useState<(FlightPaymentLinkResult & { amount?: number }) | null>(null);
+  const [topUpLinkResult, setTopUpLinkResult] = useState<(FlightPaymentLinkResult & { amount?: number; shortfall?: number }) | null>(null);
   const [topUpQrDataUrl, setTopUpQrDataUrl] = useState('');
   const [topUpLoading, setTopUpLoading] = useState(false);
   const [pendingPrepaidLogData, setPendingPrepaidLogData] = useState<any>(null);
@@ -306,6 +310,8 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     setTopUpLinkResult(null);
     setTopUpQrDataUrl('');
     setTopUpLoading(false);
+    setShowTopupDetails(false);
+    setInvoiceDelivery('xero_email');
     setPendingPrepaidLogData(null);
     setSubmissionMessage('');
     setFormData(buildDefaultFormData());
@@ -787,19 +793,26 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   };
 
   const ensurePrepaidCanCoverFlight = async (logData: any) => {
-    if (!financialCaptureEnabled || isVoucherBooking) return true;
-    const selectedType = flightTypes.find(type => type.id === logData.flight_type_id);
+    if ((!financialCaptureEnabled && !suggestInvoiceRate) || isVoucherBooking) return true;
+    const selectedType = flightTypes.find(type => type.id === (logData.invoice_rate_type_id ?? logData.flight_type_id));
     const usesPrepaid = isPrepaidFlightType(selectedType?.name) || (selectedType?.name?.toLowerCase() !== 'payg' && isPrepaidPaymentMethod(logData.payment_type));
     if (!usesPrepaid || !logData.student_id) return true;
 
     setSubmissionMessage('Checking Xero credit before prepaid is used...');
-    const balance = await fetchUserPrepaidLedgerBalance(logData.student_id);
-    const availableCredit = Number(balance.verifiedBalance ?? 0);
+    const balance = suggestInvoiceRate
+      ? await supabase.functions.invoke('member-xero-balance', { body: {
+        action: 'flight-prepaid-credit', userId: logData.student_id, forceRefresh: true,
+      } }).then(({ data, error }) => ({
+        xeroConnected: !error && data?.connected === true && data?.linked === true && Number.isFinite(data?.availableCredit),
+        verifiedBalance: data?.availableCredit ?? 0,
+      })).catch(() => ({ xeroConnected: false, verifiedBalance: 0 }))
+      : await fetchUserPrepaidLedgerBalance(logData.student_id);
+    const availableCredit = balance.xeroConnected ? Number(balance.verifiedBalance ?? 0) : 0;
     const topUpIncrement = 1000;
     const chargeAmount = Number(finalCharge || estimatedCost || 0);
     const requiredTopUp = Math.max(topUpIncrement, Math.ceil(Math.max(0, chargeAmount - availableCredit) / topUpIncrement) * topUpIncrement);
 
-    if (isAdmin && !balance.xeroConnected) {
+    if (!suggestInvoiceRate && isAdmin && !balance.xeroConnected) {
       toast('Xero credit could not be confirmed. You can declare an offline top-up or choose PAYG.', { icon: '!' });
     }
 
@@ -812,7 +825,9 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       emailError: null,
       emailTo: users.find(item => item.id === logData.student_id)?.email || null,
       amount: requiredTopUp,
+      shortfall: balance.xeroConnected ? Math.max(0, chargeAmount - availableCredit) : undefined,
     });
+    setShowTopupDetails(false);
     setPendingPrepaidLogData(logData);
     return false;
   };
@@ -843,6 +858,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
         emailError: data.emailError,
         emailTo: data.emailTo,
         amount: Number(data.amount || topUpLinkResult?.amount || 1000),
+        shortfall: topUpLinkResult?.shortfall,
       });
       if (data.emailSent) {
         toast.success(`Top-up link emailed${data.emailTo ? ` to ${data.emailTo}` : ''}`);
@@ -883,8 +899,8 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
 
   const handlePrepaidPaymentMade = async () => {
     if (!pendingPrepaidLogData || isSubmitting) return;
-    if (!(Number(topupDeclaration.amount) > 0) || topupDeclaration.reference.trim().length < 3 || !topupDeclaration.paidOn) {
-      toast.error('Enter the amount, payment date and receipt/reference for the top-up.'); return;
+    if (!Number.isFinite(Number(topupDeclaration.amount)) || !(Number(topupDeclaration.amount) > 0) || topupDeclaration.reference.trim().length < 3 || !topupDeclaration.paidOn) {
+      toast.error('Enter the amount, date and how you added funds.'); return;
     }
     try {
       setIsSubmitting(true);
@@ -893,9 +909,11 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       const logData = {
         ...(chargeSplit && { charge_split: chargeSplit }),
         ...pendingPrepaidLogData,
-        prepaid_payment_acknowledged: true,
-        flight_billing_choice: 'pending_topup' as const,
-        declared_topup: { ...topupDeclaration, amount: Number(topupDeclaration.amount) },
+        ...(!suggestInvoiceRate && {
+          prepaid_payment_acknowledged: true,
+          flight_billing_choice: 'pending_topup' as const,
+        }),
+        declared_topup: { ...topupDeclaration, reference: topupDeclaration.reference.trim(), amount: Number(topupDeclaration.amount) },
       };
       setPendingPrepaidLogData(null);
       await continueWithTachCheckAndSave(logData);
@@ -931,6 +949,9 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       const logData = {
         ...(suggestInvoiceRate && availableFlightTypes.some(type => type.id === formData.flight_type_id) && {
           invoice_rate_type_id: formData.flight_type_id,
+          ...(selectedFlightType?.name.toLowerCase() === 'payg' && {
+            invoice_delivery_preference: canRequestStripeLink ? invoiceDelivery : 'xero_email',
+          }),
         }),
         ...(chargeSplit && { charge_split: chargeSplit }),
         ...(sharedCharge && payerAmounts.secondCents !== null && {
@@ -1458,6 +1479,16 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             </div>
             )}
 
+            {suggestInvoiceRate && selectedFlightType?.name?.toLowerCase() === 'payg' && (
+              canRequestStripeLink ? <label className={labelClass}>
+                How would you like to pay?
+                <select className={fieldClass} value={invoiceDelivery}
+                  onChange={event => setInvoiceDelivery(event.target.value === 'stripe_link' ? 'stripe_link' : 'xero_email')}>
+                  <option value="xero_email">Email the Xero invoice</option>
+                  <option value="stripe_link">Email a Stripe payment link</option>
+                </select>
+              </label> : <p className="text-sm text-slate-600 dark:text-slate-300">Pay the emailed Xero invoice by card, or pay by EFTPOS at the clubhouse.</p>
+            )}
             {financialCaptureEnabled && !chargeSplit && !sharedCharge && !savedSharedCharge && selectedFlightType?.name?.toLowerCase() === 'payg' && (
               <label className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
                 <input type="checkbox" checked={usePaygCredit} onChange={e=>setUsePaygCredit(e.target.checked)} className="mt-1" />
@@ -1738,125 +1769,63 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       </div>
     )}
     {topUpLinkResult && (
-      <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4">
-        <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl">
-          <div className="flex items-start justify-between border-b border-amber-200 bg-amber-50 px-4 py-3">
+      <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-black/60 p-4">
+        <section role="dialog" aria-modal="true" aria-labelledby="flight-topup-heading"
+          className="w-full max-w-md space-y-4 rounded-xl bg-white p-4 shadow-xl dark:bg-slate-900">
+          <div className="flex justify-between gap-3">
             <div>
-              <h3 className="text-base font-semibold text-amber-950">Not enough prepaid funds</h3>
-              <p className="mt-0.5 text-xs text-amber-800">
-                Choose PAYG for the whole flight, or declare a top-up already paid that is awaiting verification.
-              </p>
+              <h3 id="flight-topup-heading" className="font-semibold">Add prepaid funds</h3>
+              <p className="mt-1 text-sm">{topUpLinkResult.shortfall != null
+                ? <>This flight needs ${topUpLinkResult.shortfall.toFixed(2)} more credit.</>
+                : 'We could not verify enough credit for this flight.'}</p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setTopUpLinkResult(null);
-                setTopUpQrDataUrl('');
-              }}
-              className="rounded-md p-1.5 text-amber-700 hover:bg-amber-100"
-            >
-              <X className="h-4 w-4" />
+            <button type="button" aria-label="Close top-up" onClick={() => {
+              setTopUpLinkResult(null); setTopUpQrDataUrl(''); setPendingPrepaidLogData(null);
+            }}><X className="h-5 w-5" /></button>
+          </div>
+          {topUpLinkResult.checkoutUrl ? (
+            <div className="flex items-center justify-center gap-3">
+              {topUpQrDataUrl && <img src={topUpQrDataUrl} alt="Scan to add prepaid funds" className="size-28 rounded-lg bg-white p-1" />}
+              <a href={topUpLinkResult.checkoutUrl} target="_blank" rel="noreferrer" className="text-sm font-medium text-blue-700 dark:text-blue-300">Open top-up page</a>
+            </div>
+          ) : financialProviders.stripe.paymentsAvailable && (
+            <button type="button" disabled={topUpLoading} onClick={createTopUpPaymentLink} className="text-sm font-medium text-blue-700 dark:text-blue-300">
+              {topUpLoading ? 'Preparing…' : 'Get top-up link and QR code'}
+            </button>
+          )}
+          {showTopupDetails ? (
+            <div className="space-y-3">
+              <p className="text-sm">Your top-up will be checked in Xero before credit is used.</p>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="text-sm">Amount paid ($)<input aria-label="Top-up amount paid" type="number" min="0.01" step="0.01"
+                  value={topupDeclaration.amount} onChange={e => setTopupDeclaration(v => ({ ...v, amount: e.target.value }))} className={fieldClass} /></label>
+                <label className="text-sm">Payment date<input aria-label="Top-up payment date" type="date"
+                  value={topupDeclaration.paidOn} onChange={e => setTopupDeclaration(v => ({ ...v, paidOn: e.target.value }))} className={fieldClass} /></label>
+              </div>
+              <label className="block text-sm">Payment method<select aria-label="Top-up payment method" value={topupDeclaration.method}
+                onChange={e => setTopupDeclaration(v => ({ ...v, method: e.target.value }))} className={fieldClass}>
+                {['Clubhouse EFTPOS', 'Bank transfer', 'Cash', 'Stripe', 'Other'].map(method => <option key={method}>{method}</option>)}
+              </select></label>
+              <label className="block text-sm">How did you add funds?<textarea value={topupDeclaration.reference} maxLength={500}
+                onChange={e => setTopupDeclaration(v => ({ ...v, reference: e.target.value }))} className={fieldClass} /></label>
+            </div>
+          ) : null}
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className="min-h-11 rounded-lg border px-3 text-sm" onClick={() => {
+              const payg = flightTypes.find(type => type.active && type.name.toLowerCase() === 'payg');
+              if (!payg || !aircraftRates.some(rate => rate.flightTypeId === payg.id && !['free', 'not_used'].includes(rate.chargeType))) {
+                toast.error('No PAYG rate is configured for this aircraft.');
+                return;
+              }
+              setFormData(v => ({ ...v, flight_type_id: payg.id, payment_type: suggestInvoiceRate ? '' : derivePaymentType(payg.id) }));
+              setUsePaygCredit(false); setTopUpLinkResult(null); setPendingPrepaidLogData(null);
+            }}>Use PAYG</button>
+            <button type="button" disabled={isSubmitting} className="min-h-11 rounded-lg bg-blue-600 px-3 text-sm font-medium text-white"
+              onClick={showTopupDetails ? handlePrepaidPaymentMade : () => setShowTopupDetails(true)}>
+              {showTopupDetails ? 'Continue with prepaid' : 'I have added funds'}
             </button>
           </div>
-
-          <div className="space-y-4 px-4 py-4">
-            <div className="rounded-xl border border-amber-200 bg-white px-3 py-3 text-sm text-gray-800">
-              <p>A declared top-up allows prepaid pricing, but does not mark the invoice paid or create credit. Cash, Tyro and bank transfers remain pending until verified in Xero.</p>
-              <div className="mt-3 grid grid-cols-2 gap-3">
-                <label className="text-xs">Amount paid ($)<input aria-label="Top-up amount paid" type="number" min="0.01" step="0.01" value={topupDeclaration.amount} onChange={e => setTopupDeclaration(v => ({...v, amount:e.target.value}))} className={fieldClass} /></label>
-                <label className="text-xs">Payment date<input aria-label="Top-up payment date" type="date" value={topupDeclaration.paidOn} onChange={e => setTopupDeclaration(v => ({...v, paidOn:e.target.value}))} className={fieldClass} /></label>
-                <label className="col-span-2 text-xs">Method<select aria-label="Top-up payment method" value={topupDeclaration.method} onChange={e => setTopupDeclaration(v => ({...v, method:e.target.value}))} className={fieldClass}>{['Tyro EFTPOS','Square EFTPOS','Cash','Bank transfer','Other'].map(method => <option key={method}>{method}</option>)}</select></label>
-                <label className="col-span-2 text-xs">Receipt / reference / who received payment<input aria-label="Top-up receipt or reference" value={topupDeclaration.reference} onChange={e => setTopupDeclaration(v => ({...v, reference:e.target.value}))} className={fieldClass} /></label>
-              </div>
-              <button type="button" className="mt-3 w-full rounded-lg bg-blue-600 px-3 py-2 font-medium text-white" onClick={() => {
-                const payg=flightTypes.find(ft => ft.active && ft.name.toLowerCase()==='payg');
-                if(!payg || !aircraftRates.some(r=>r.flightTypeId===payg.id)) {toast.error('A PAYG rate needs to be configured for this aircraft.');return;}
-                setFormData(v=>({...v,flight_type_id:payg.id,payment_type:derivePaymentType(payg.id)}));
-                setUsePaygCredit(true);setTopUpLinkResult(null);setPendingPrepaidLogData(null);
-                toast('Whole flight changed to PAYG. Review the price and credit option before logging.');
-              }}>Change whole flight to PAYG</button>
-              {topUpLinkResult.checkoutUrl ? (
-                <div className="mt-2 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-green-900">
-                  <p className="font-medium">
-                    {topUpLinkResult.emailSent
-                      ? `Top-up link emailed${topUpLinkResult.emailTo ? ` to ${topUpLinkResult.emailTo}` : ''}`
-                      : 'Top-up link ready'}
-                  </p>
-                  {topUpLinkResult.emailError && (
-                    <p className="mt-1 text-xs text-green-800">{topUpLinkResult.emailError}</p>
-                  )}
-                </div>
-              ) : null}
-            </div>
-
-            {topUpLinkResult.checkoutUrl && (
-              <div className="flex flex-col items-center rounded-2xl border border-gray-200 bg-gray-50 p-4">
-                <div className="mb-2 flex items-center gap-2 text-sm font-medium text-gray-700">
-                  <QrCode className="h-4 w-4" />
-                  <span>Scan to add funds</span>
-                </div>
-                {topUpQrDataUrl ? (
-                  <img src={topUpQrDataUrl} alt="Pilot account top-up QR code" className="h-40 w-40 rounded-xl bg-white p-2 shadow-sm" />
-                ) : (
-                  <div className="flex h-40 w-40 items-center justify-center rounded-xl bg-white text-sm text-gray-500 shadow-sm">
-                    Preparing QR code...
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {topUpLinkResult.checkoutUrl ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(topUpLinkResult.checkoutUrl);
-                        toast.success('Top-up link copied');
-                      } catch (error) {
-                        console.error('Failed to copy top-up link:', error);
-                        toast.error('Could not copy the top-up link');
-                      }
-                    }}
-                    className="flex items-center justify-center gap-2 rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
-                  >
-                    <Copy className="h-4 w-4" />
-                    <span>Copy link</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => window.open(topUpLinkResult.checkoutUrl, '_blank', 'noopener,noreferrer')}
-                    className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
-                  >
-                    <ExternalLink className="h-4 w-4" />
-                    <span>Open payment page</span>
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={handlePrepaidPaymentMade}
-                    disabled={isSubmitting}
-                    className="flex items-center justify-center gap-2 rounded-xl border border-amber-300 bg-white px-3 py-2.5 text-sm font-semibold text-amber-800 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <span>{isSubmitting ? 'Logging flight...' : 'I have topped up — awaiting verification'}</span>
-                  </button>
-                  {financialProviders.stripe.paymentsAvailable && <button
-                    type="button"
-                    onClick={createTopUpPaymentLink}
-                    disabled={topUpLoading}
-                    className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <Mail className="h-4 w-4" />
-                    <span>{topUpLoading ? 'Creating link...' : `Email $${Number(topUpLinkResult.amount || 1000).toFixed(0)} top-up link`}</span>
-                  </button>}
-                </>
-              )}
-            </div>
-          </div>
-        </div>
+        </section>
       </div>
     )}
     <TachOverlapWarningModal
