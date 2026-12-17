@@ -110,7 +110,7 @@ export function FlightLogPaymentDetails({ flightLogId, startTime, studentId, vou
           {details.delivery === 'stripe_link' ? 'Stripe payment link requested' : 'Xero invoice email requested'}
         </p>}
         {details.reviewNotes.map(note => <p key={note} className="break-words text-xs text-slate-600 dark:text-slate-300">{note}</p>)}
-        {viewAll && !voucherBooking && !details.sharedCharge && <Link to="/financial-dashboard?view=flight-invoices" className="inline-block text-xs font-medium text-blue-700 underline dark:text-blue-300">
+        {viewAll && !voucherBooking && !details.sharedCharge && <Link to={`/financial-dashboard?view=flight-invoices&flight=${encodeURIComponent(flightLogId)}`} className="inline-block text-xs font-medium text-blue-700 underline dark:text-blue-300">
           Review in Financial Dashboard
         </Link>}
       </>}

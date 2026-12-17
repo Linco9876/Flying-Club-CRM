@@ -21,7 +21,9 @@ const pageSize = 24;
 const aud = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
 const flightDate = new Intl.DateTimeFormat('en-AU', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Australia/Sydney' });
 
-export function SharedFlightCharges({ xeroConnected, manualBillingAvailable }: { xeroConnected: boolean; manualBillingAvailable: boolean }) {
+export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, postingPaused, creditPaused }: {
+  xeroConnected: boolean; manualBillingAvailable: boolean; postingPaused?: boolean; creditPaused?: boolean;
+}) {
   const [page, setPage] = useState(0);
   const [shares, setShares] = useState<Share[]>([]);
   const [revision, setRevision] = useState(0);
@@ -52,7 +54,8 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable }: {
     const applyingCredit = action === 'apply-shared-flight-credit';
     const createInvoice = action === 'create-shared-flight-invoice';
     const payer = share.payer?.name || 'this payer';
-    if (createInvoice && !window.confirm(`Create a Xero invoice for ${payer} for ${aud.format(share.amount_cents / 100)}?`)) return;
+    if (createInvoice && !window.confirm(postingPaused ? `Check Xero for an existing invoice for ${payer}?`
+      : `Create a Xero invoice for ${payer} for ${aud.format(share.amount_cents / 100)}?`)) return;
     if (applyingCredit && !window.confirm(`Apply available prepaid credit from ${payer} to their invoice, up to ${aud.format((share.amount_due_cents ?? 0) / 100)}?`)) return;
 
     setBusy(share.id);
@@ -90,6 +93,8 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable }: {
       <p className="text-sm text-slate-600 dark:text-slate-300">
         Create each invoice and apply prepaid credit in separate steps. The two payers share one flight log.
       </p>
+      {postingPaused && <p className="text-sm text-amber-800 dark:text-amber-200">New shared flight invoices are paused in Xero settings.</p>}
+      {creditPaused && <p className="text-sm text-amber-800 dark:text-amber-200">Prepaid credit allocation is paused in Xero settings.</p>}
       {!manualBillingAvailable && <p className="text-sm text-amber-800 dark:text-amber-200">
         Connect the verified club Xero organisation with invoice and payment permissions to use these controls.
       </p>}
@@ -117,9 +122,9 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable }: {
               <div className="flex flex-wrap gap-2">
                 {!share.xero_invoice_number ? <button type="button" className={actionClass}
                   disabled={loading || busy !== null || !manualBillingAvailable}
-                  onClick={() => void runAction(share, 'create-shared-flight-invoice')}>Create Xero invoice</button> : <>
+                  onClick={() => void runAction(share, 'create-shared-flight-invoice')}>{postingPaused ? 'Recover existing Xero invoice' : 'Create Xero invoice'}</button> : <>
                   <button type="button" className={actionClass}
-                    disabled={loading || busy !== null || !manualBillingAvailable || share.credit_review_required || !share.amount_due_cents}
+                    disabled={loading || busy !== null || !manualBillingAvailable || creditPaused || share.credit_review_required || !share.amount_due_cents}
                     onClick={() => void runAction(share, 'apply-shared-flight-credit')}>Apply prepaid credit</button>
                   <button type="button" className={actionClass} disabled={loading || busy !== null || !xeroConnected}
                     onClick={() => void runAction(share, 'refresh-shared-flight-invoice')}>Refresh invoice</button>

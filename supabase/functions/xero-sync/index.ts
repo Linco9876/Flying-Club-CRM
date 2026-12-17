@@ -1,10 +1,12 @@
+import { syncManualFlightInvoiceStatuses } from "../_shared/manualFlightStatusSync.ts";
+import { flightInvoiceDueDate, readFlightInvoicePolicy } from "../_shared/manualFlightInvoicePolicy.ts";
 import { createInvoicePaymentCheckout, prepareStripeInvoiceCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
 import { sendFlightInvoicePaymentLink } from '../_shared/manualFlightInvoiceDelivery.ts';
-import { FlightHireReviewError, listManualFlightInvoices, manualFlightInvoiceAction } from '../_shared/manualFlightInvoiceActions.ts';
-import { FLIGHT_INVOICE_CUTOVER, MANUAL_FLIGHT_ACTIONS } from '../_shared/manualFlightInvoiceQuote.ts';
-import { sharedFlightInvoiceLines } from "../_shared/sharedFlightBilling.ts";
+import { listManualFlightInvoices, manualFlightInvoiceAction } from '../_shared/manualFlightInvoiceActions.ts';
+import { FLIGHT_INVOICE_CUTOVER, MANUAL_FLIGHT_ACTIONS, ManualFlightReviewError } from '../_shared/manualFlightInvoiceQuote.ts';
+import { hasSharedFlightBillingScope, sharedFlightInvoiceLines } from "../_shared/sharedFlightBilling.ts";
 import { processSharedFlightCharge } from "../_shared/sharedFlightChargeActions.ts";
-import { loadAccountingReview, approvedAccountingReview, assertAccountingReview, reviewState, stable } from '../_shared/accountingSettingsReview.ts';
+import { loadAccountingReview, approvedAccountingReview, approvedRevenueAccount, assertAccountingReview, reviewState, stable } from '../_shared/accountingSettingsReview.ts';
 import { runScopedFlightBilling } from "../_shared/scopedFlightBilling.ts";
 import { assertQueueRetryAllowed, claimPendingXeroQueueItem, XeroQueueControlError } from '../_shared/xeroQueueControls.ts';
 import { groundSessionInvoiceAmounts, groundInvoicePaymentStatus } from '../_shared/groundSessionInvoice.ts';
@@ -6410,6 +6412,18 @@ const processScopedFlightBilling = (db: any, ctx: any, actor: string | null) => 
   getFlightLog,splitPaymentLimit,fetchContactCreditItems,createOrUpdateFlightInvoice,getXeroInvoice,applyFlightPayments,
 });
 
+async function checkFlightInvoiceAccounting(adminClient: SupabaseAdminClient, ctx: any, rateId: string, itemCode: unknown) {
+  try {
+    return await approvedRevenueAccount(adminClient, ctx, await reviewXeroAccounts(ctx),
+      `flight:${rateId}`, clean(itemCode));
+  } catch (error) {
+    if (error instanceof Error && 'queueStatus' in error && error.queueStatus === 'needs_review') {
+      throw new ManualFlightReviewError(error.message);
+    }
+    throw error;
+  }
+}
+
 const sharedFlightActions = new Set(['create-shared-flight-invoice', 'apply-shared-flight-credit', 'refresh-shared-flight-invoice']);
 
 const sharedFlightBillingDependencies = (adminClient: SupabaseAdminClient, ctx: any) => ({
@@ -6424,13 +6438,8 @@ const sharedFlightBillingDependencies = (adminClient: SupabaseAdminClient, ctx: 
     number: string; contactId: string; totalCents: number; shareCents: number;
   }) {
     const type = Array.isArray(flight.flight_types) ? flight.flight_types[0] : flight.flight_types;
-    const code = clean(type?.xero_account_code) || clean(ctx.settings.revenue_account_code);
-    if (!code) throw new Error('Configure a Xero revenue account for this flight rate.');
-    const mappingKey = `flight:${flight.flight_type_id}`;
-    const taxType = 'OUTPUT';
-    await assertAccountingReview(adminClient, ctx, await reviewXeroAccounts(ctx), [mappingKey], {
-      [mappingKey]: { accountCode: code, taxType },
-    });
+    const { accountCode, taxType } = await checkFlightInvoiceAccounting(adminClient, ctx,
+      flight.flight_type_id, type?.xero_item_code);
     const aircraft = Array.isArray(flight.aircraft) ? flight.aircraft[0] : flight.aircraft;
     const tracking = await invoiceAreaSnapshot(adminClient, {
       entityType: 'flight', entityId: flight.id, tenantId: ctx.connection.tenant_id,
@@ -6443,14 +6452,15 @@ const sharedFlightBillingDependencies = (adminClient: SupabaseAdminClient, ctx: 
       levyAmount: Number(flight.aircraft_levy_amount || 0), levySnapshot: flight.aircraft_levy_snapshot,
     }).map(line => ({
       Description: [line.name || type?.name || 'Flight hire', aircraft?.registration, 'Shared flight charge'].filter(Boolean).join(' - '),
-      Quantity: 1, UnitAmount: line.amount, AccountCode: code, Tracking: tracking,
+      Quantity: 1, UnitAmount: line.amount, AccountCode: accountCode, Tracking: tracking,
       TaxType: taxType,
       ...(!line.name && type?.xero_item_code ? { ItemCode: type.xero_item_code } : {}),
     }));
     return {
       Type: 'ACCREC', Contact: { ContactID: contactId }, CurrencyCode: 'AUD',
       InvoiceNumber: number, Reference: `${buildFlightReference(flight)} / ${flight.id}`,
-      Date: membershipLocalDate(new Date(flight.start_time)), DueDate: membershipLocalDate(),
+      Date: membershipLocalDate(new Date(flight.start_time)),
+      DueDate: flightInvoiceDueDate(membershipLocalDate(), readFlightInvoicePolicy(ctx.settings).dueDays),
       Status: 'AUTHORISED', LineAmountTypes: XERO_SALES_LINE_AMOUNT_TYPE, LineItems: lines,
     };
   },
@@ -6486,6 +6496,23 @@ Deno.serve(async (req: Request) => {
 
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || "");
+    if (action === 'refresh-flight-invoice-statuses') {
+      if (auth.actorType !== 'worker') return json({ error: 'Integration worker required.' }, 403);
+      const [settings, connection] = await Promise.all([
+        adminClient.from('xero_sync_settings').select('flight_invoice_status_sync_enabled').eq('id', true).single(),
+        adminClient.from('xero_connection_settings').select('tenant_id,expected_tenant_id,disconnected_at,scope').eq('id', true).maybeSingle(),
+      ]);
+      if (settings.error) throw settings.error;
+      if (connection.error) throw connection.error;
+      if (!readFlightInvoicePolicy(settings.data).statusSyncEnabled ||
+          !connection.data?.tenant_id || connection.data.tenant_id !== connection.data.expected_tenant_id ||
+          connection.data.disconnected_at || !hasSharedFlightBillingScope(connection.data.scope)) {
+        return json({ processed: 0, disabled: true });
+      }
+      const ctx = { connection: await getFreshXeroConnection(adminClient, { allowInventory: true }) };
+      if (ctx.connection.tenant_id !== connection.data.tenant_id) return json({ processed: 0, disabled: true });
+      return json(await syncManualFlightInvoiceStatuses(adminClient, ctx.connection.tenant_id, id => getXeroInvoice(ctx, id)));
+    }
     if (MANUAL_FLIGHT_ACTIONS.has(action)) {
       if (auth.actorType === 'worker' || !auth.userId) return json({ error: 'Administrator login required.' }, 403);
       if (action === 'list-manual-flight-invoices') return json(await listManualFlightInvoices(adminClient, body));
@@ -6516,7 +6543,7 @@ Deno.serve(async (req: Request) => {
               const addresses = [contact?.EmailAddress, ...(contact?.ContactPersons ?? [])
                 .filter((person: any) => person.IncludeInEmails).map((person: any) => person.EmailAddress)];
               if (!addresses.some(address => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean(address)))) {
-                throw new Error('Add a valid billing email to the Xero contact first.');
+                throw new ManualFlightReviewError('Add a valid billing email to the Xero contact first.');
               }
             }
             return { async send() {
@@ -6530,14 +6557,14 @@ Deno.serve(async (req: Request) => {
           }
 
           const booking = Array.isArray(flight.booking) ? flight.booking[0] : flight.booking;
-          if (booking?.is_guest_booking || !flight.student_id) throw new Error('Send visitors their Xero invoice.');
+          if (booking?.is_guest_booking || !flight.student_id) throw new ManualFlightReviewError('Send visitors their Xero invoice.');
           const member = await getMember(adminClient, flight.student_id);
           const email = clean(member.email);
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
               email.endsWith('.invalid') || clean(member.xero_contact_id) !== clean(invoice.Contact?.ContactID)) {
-            throw new Error('Verify the member email and linked Xero contact first.');
+            throw new ManualFlightReviewError('Verify the member email and linked Xero contact first.');
           }
-          if (!Deno.env.get('BREVO_API_KEY')) throw new Error('Portal email is unavailable.');
+          if (!Deno.env.get('BREVO_API_KEY')) throw new ManualFlightReviewError('Portal email is unavailable.');
           const configuration = await prepareStripeInvoiceCheckout(adminClient, true);
           const accounts = await xeroRequest({ path: 'Accounts', tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token });
           resolveRawReceiptAccount(accounts?.Accounts || [], clean(ctx.settings.stripe_payment_account_code));
@@ -6545,7 +6572,7 @@ Deno.serve(async (req: Request) => {
           const token = crypto.randomUUID();
           const lock = await adminClient.rpc('claim_membership_invoice', { p_invoice_id: invoice.InvoiceID, p_token: token });
           if (lock.error) throw lock.error;
-          if (!lock.data) throw new Error('This invoice is already being paid or updated.');
+          if (!lock.data) throw new ManualFlightReviewError('This invoice is already being paid or updated.');
           const release = async () => {
             await adminClient.from('membership_invoice_locks').delete().eq('invoice_id', invoice.InvoiceID).eq('token', token);
           };
@@ -6553,11 +6580,11 @@ Deno.serve(async (req: Request) => {
             const pending = await adminClient.from('xero_invoice_portal_payments').select('id').eq('xero_invoice_id', invoice.InvoiceID)
               .in('status', ['pending', 'needs_review']).limit(1);
             if (pending.error) throw pending.error;
-            if (pending.data?.length) throw new Error('A payment already needs review for this invoice.');
+            if (pending.data?.length) throw new ManualFlightReviewError('A payment already needs review for this invoice.');
             const fresh = await getXeroInvoice(ctx, invoice.InvoiceID);
             if (fresh?.Status !== 'AUTHORISED' || clean(fresh.Contact?.ContactID) !== clean(member.xero_contact_id) ||
                 money(fresh.AmountDue) !== money(invoice.AmountDue)) {
-              throw new Error('The Xero balance changed. Check the invoice before sending a payment link.');
+              throw new ManualFlightReviewError('The Xero balance changed. Check the invoice before sending a payment link.');
             }
             return { release, async send() {
               const checkout = await createInvoicePaymentCheckout({
@@ -6574,14 +6601,9 @@ Deno.serve(async (req: Request) => {
         },
         creditItems: contactId => fetchContactCreditItems(ctx, contactId),
         allocateCredit: (invoiceId, contactId, amount) => applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount, membershipLocalDate()),
+        checkAccounting: type => checkFlightInvoiceAccounting(adminClient, ctx, type.id, type.xero_item_code),
         async confirmAccounting(flight, type) {
-          const accountCode = clean(type.xero_account_code) || clean(ctx.settings.revenue_account_code);
-          if (!accountCode) throw new Error('Approve the flight accounting mapping before posting.');
-          const taxType = clean(ctx.settings.tax_type) || 'OUTPUT';
-          const key = `flight:${type.id}`;
-          await assertAccountingReview(adminClient, ctx, await reviewXeroAccounts(ctx), [key], {
-            [key]: { accountCode, taxType },
-          });
+          const { accountCode, taxType } = await checkFlightInvoiceAccounting(adminClient, ctx, type.id, type.xero_item_code);
           const aircraft = Array.isArray(flight.aircraft) ? flight.aircraft[0] : flight.aircraft;
           const tracking = await invoiceAreaSnapshot(adminClient, {
             entityType: 'flight', entityId: flight.id, tenantId: ctx.connection.tenant_id,
@@ -7558,7 +7580,7 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Unknown action" }, 400);
   } catch (error) {
     if (error instanceof XeroQueueControlError) return json({error:error.message},409);
-    if (error instanceof FlightHireReviewError) return json({ error: error.message }, 400);
+    if (error instanceof ManualFlightReviewError) return json({ error: error.message }, 409);
     if (error instanceof AircraftTrackingValidationError) return json({error:error.message},400);
     if (error instanceof ManualMembershipInvoiceError) return json({error:error.message},409);
     if (error instanceof ManualMembershipCreditError) return json({error:error.message},409);

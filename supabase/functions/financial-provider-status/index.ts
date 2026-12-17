@@ -1,3 +1,4 @@
+import { readFlightInvoicePolicy } from '../_shared/manualFlightInvoicePolicy.ts';
 import { billingActionsEnabled } from '../_shared/billingActions.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -60,7 +61,7 @@ Deno.serve(async (req: Request) => {
         .eq("id", true)
         .maybeSingle(),
       getStripeModeSettings(adminClient),
-      adminClient.from("xero_sync_settings").select("sync_gift_vouchers,voucher_sync_enabled_at").eq("id", true).maybeSingle(),
+      adminClient.from("xero_sync_settings").select("sync_gift_vouchers,voucher_sync_enabled_at,manual_flight_posting_enabled,manual_flight_credit_enabled,manual_flight_delivery_enabled,flight_invoice_status_sync_enabled,flight_invoice_due_days,stripe_payment_account_code").eq("id", true).maybeSingle(),
     ]);
     if (stripeError) throw stripeError;
     if (xeroError) throw xeroError;
@@ -97,7 +98,11 @@ Deno.serve(async (req: Request) => {
       xeroPostingEnabled: Boolean(xeroConnection?.posting_enabled),
       xeroScope: xeroConnection?.scope,
       xeroConnectionMode: xeroConnection?.connection_mode || "disconnected",
-    }), flightInvoicingEnabled: flightControls.flight_invoicing_enabled === true, flightPrepaidAllocationEnabled: flightControls.flight_prepaid_allocation_enabled === true });
+    }), flightInvoicePolicy: {
+      ...readFlightInvoicePolicy(voucherSync ?? undefined),
+      xeroPostingEnabled: Boolean(xeroConnection?.posting_enabled && xeroConnection.connection_mode === 'posting'),
+      stripeDeliveryConfigured: Boolean(voucherSync?.stripe_payment_account_code && Deno.env.get('BREVO_API_KEY')),
+    }, flightInvoicingEnabled: flightControls.flight_invoicing_enabled === true, flightPrepaidAllocationEnabled: flightControls.flight_prepaid_allocation_enabled === true });
   } catch (error) {
     console.error("financial-provider-status error:", error);
     return json({

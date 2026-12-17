@@ -13,6 +13,15 @@ export interface FinancialProviderCapabilities {
   financeEnabled: boolean;
   billingActionsEnabled?: boolean;
   flightInvoicingEnabled?: boolean;
+  flightInvoicePolicy?: {
+    postingEnabled: boolean;
+    creditEnabled: boolean;
+    deliveryEnabled: boolean;
+    statusSyncEnabled: boolean;
+    dueDays: number;
+    xeroPostingEnabled: boolean;
+    stripeDeliveryConfigured: boolean;
+  };
   flightPrepaidAllocationEnabled?: boolean;
   stripe: ProviderAvailability & {
     paymentsAvailable: boolean;

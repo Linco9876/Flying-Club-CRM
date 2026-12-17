@@ -1,3 +1,4 @@
+import { usesManualInvoiceReview } from '../utils/flightInvoiceReviewDate';
 import { createStripeTopupCheckout } from '../lib/stripeTopupCheckout';
 import type { FlightLogPersonInput } from '../utils/flightLogPerson';
 import { loadPagedQuery } from '../utils/trainingRecordQueries';
@@ -194,7 +195,7 @@ const emptyFlightLogs: FlightLog[] = [];
 export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
   const { user: currentUser } = useAuth();
   const { capabilities: financialProviders } = useFinancialProviders(options?.loadFinancialProviders ?? true);
-  const financialCaptureEnabled = shouldCaptureFlightFinancialDetails(financialProviders);
+  const captureAvailable = shouldCaptureFlightFinancialDetails(financialProviders);
   const loadList = options?.loadList ?? true;
   const participateInPageLoad = options?.participateInPageLoad ?? true;
   const [flightLogs, setFlightLogs] = useState<FlightLog[]>([]);
@@ -498,7 +499,10 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
   const createFlightLog = async (logData: CreateFlightLogData) => {
     try {
       const sharedCharge = logData.shared_charge_request;
-      const captureDetails = financialCaptureEnabled || Boolean(sharedCharge);
+      const financialCaptureEnabled = captureAvailable && (
+        !usesManualInvoiceReview(logData.start_time) || isVoucherPaymentMethod(logData.payment_type)
+      );
+      const captureDetails = financialCaptureEnabled || Boolean(sharedCharge || logData.charge_split);
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('User not authenticated');
       const normalisedLogData = {
@@ -793,7 +797,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         if (allocationError) throw new Error(allocationError);
       }
 
-      const { error: updateError } = await supabase
+      const { data: savedLog, error: updateError } = await supabase
         .from('flight_logs')
         .update({
           ...normalisedUpdates,
@@ -801,7 +805,9 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
           ...(normalisedUpdates.end_tach !== undefined && { tach_end: normalisedUpdates.end_tach }),
           ...(normalisedUpdates.flight_duration !== undefined && { duration: normalisedUpdates.flight_duration }),
         })
-        .eq('id', id);
+        .eq('id', id)
+        .select('start_time')
+        .single();
 
       if (updateError) throw updateError;
 
@@ -838,7 +844,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         }
       }
 
-      if (!financialCaptureEnabled) {
+      if (!captureAvailable || usesManualInvoiceReview(savedLog.start_time)) {
         await fetchFlightLogs();
         return { error: null };
       }

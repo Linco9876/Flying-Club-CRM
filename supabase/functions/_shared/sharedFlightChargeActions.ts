@@ -1,3 +1,5 @@
+import { ManualFlightReviewError } from './manualFlightInvoiceQuote.ts';
+import { readFlightInvoicePolicy } from './manualFlightInvoicePolicy.ts';
 import { hasSharedFlightBillingScope, verifySharedFlightInvoice } from './sharedFlightBilling.ts';
 
 interface SharedFlightBillingDependencies {
@@ -26,19 +28,21 @@ export async function processSharedFlightCharge(
   const tenantId = clean(ctx.connection.tenant_id);
   const creating = action === 'create-shared-flight-invoice';
   const allocating = action === 'apply-shared-flight-credit';
+  const policy = readFlightInvoicePolicy(ctx.settings);
+  if (allocating && !policy.creditEnabled) throw new ManualFlightReviewError('Flight invoice credit allocation is paused in Xero settings.');
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(shareId)) {
-    throw new Error('Choose a valid payer share.');
+    throw new ManualFlightReviewError('Choose a valid payer share.');
   }
   if (!tenantId || tenantId !== ctx.connection.expected_tenant_id || ctx.connection.disconnected_at) {
-    throw new Error('Connect the verified Bendigo Flying Club Xero organisation.');
+    throw new ManualFlightReviewError('Connect the verified Bendigo Flying Club Xero organisation.');
   }
   if (creating || allocating) {
-    if (body.confirm !== true) throw new Error('Confirm this action for the selected payer.');
+    if (body.confirm !== true) throw new ManualFlightReviewError('Confirm this action for the selected payer.');
     // Like manual membership billing, these explicit actions are scoped to their own invoices.
     // They do not grant permission to the general posting or automatic flight billing paths.
     if (!['inventory_only', 'draft_only', 'posting'].includes(ctx.connection.connection_mode)
       || !hasSharedFlightBillingScope(ctx.connection.scope)) {
-      throw new Error('Connect the verified club Xero organisation with invoice and payment permissions.');
+      throw new ManualFlightReviewError('Connect the verified club Xero organisation with invoice and payment permissions.');
     }
   }
 
@@ -49,35 +53,35 @@ export async function processSharedFlightCharge(
     .eq('id', shareId).or(`operation_token.is.null,operation_started_at.lt.${expired}`)
     .select('*').maybeSingle();
   if (claimError) throw claimError;
-  if (!share) throw new Error('This payer share is unavailable or another action is running. Refresh and try again.');
+  if (!share) throw new ManualFlightReviewError('This payer share is unavailable or another action is running. Refresh and try again.');
 
   const saveShare = async (changes: Record<string, unknown>) => {
     const { data, error } = await adminClient.from('flight_charge_shares').update(changes)
       .eq('id', shareId).eq('operation_token', token).select('id').maybeSingle();
     if (error) throw error;
-    if (!data) throw new Error('The payer share changed while this action was running. Refresh and reconcile Xero.');
+    if (!data) throw new ManualFlightReviewError('The payer share changed while this action was running. Refresh and reconcile Xero.');
   };
   const { request, getInvoice, getFlight, assertNoHold, allocateCredit, makeInvoice } = deps;
 
   try {
     const flight = await getFlight(share.flight_log_id);
     if (!flight.has_shared_charge || flight.is_test_mode || flight.stripe_mode === 'test' || flight.xero_invoice_id) {
-      throw new Error('This flight is not eligible for shared Xero billing.');
+      throw new ManualFlightReviewError('This flight is not eligible for shared Xero billing.');
     }
     const totalCents = Math.round(Number(flight.calculated_cost) * 100);
     const shareCents = Number(share.amount_cents);
-    if (creating && body.expectedCents !== shareCents) throw new Error('Confirm the current amount for this payer.');
+    if (creating && body.expectedCents !== shareCents) throw new ManualFlightReviewError('Confirm the current amount for this payer.');
     const { data: member, error: memberError } = await adminClient.from('users')
       .select('is_active, xero_contact_id, xero_tenant_id').eq('id', share.payer_id).single();
     if (memberError) throw memberError;
     const contactId = clean(member.xero_contact_id);
     if (!contactId || (member.xero_tenant_id && member.xero_tenant_id !== tenantId) ||
       (creating && !member.is_active)) {
-      throw new Error('Link this payer to an active contact in the verified Xero organisation.');
+      throw new ManualFlightReviewError('Link this payer to an active contact in the verified Xero organisation.');
     }
     if ((share.xero_contact_id && share.xero_contact_id !== contactId) ||
       (share.xero_tenant_id && share.xero_tenant_id !== tenantId)) {
-      throw new Error('This share is already linked to a different Xero contact or organisation. Review it before continuing.');
+      throw new ManualFlightReviewError('This share is already linked to a different Xero contact or organisation. Review it before continuing.');
     }
     await assertNoHold(flight.id);
 
@@ -90,21 +94,22 @@ export async function processSharedFlightCharge(
       if (counterpartError) throw counterpartError;
       const otherPayer = Array.isArray(counterpart.payer) ? counterpart.payer[0] : counterpart.payer;
       if (counterpart.xero_contact_id === contactId || otherPayer?.xero_contact_id === contactId) {
-        throw new Error('Each payer needs a different Xero contact.');
+        throw new ManualFlightReviewError('Each payer needs a different Xero contact.');
       }
       if (shareCents + Number(counterpart.amount_cents) !== totalCents) {
-        throw new Error('The two shares no longer match the saved flight total.');
+        throw new ManualFlightReviewError('The two shares no longer match the saved flight total.');
       }
       // The invoice number is stable across retries, even if the first response was lost.
       const found = await request({ path: `Invoices?where=${encodeURIComponent(`InvoiceNumber=="${number}"`)}` });
       if (!Array.isArray(found?.Invoices) || found.Invoices.length > 1) {
-        throw new Error('Could not verify that the payer invoice is unique in Xero.');
+        throw new ManualFlightReviewError('Could not verify that the payer invoice is unique in Xero.');
       }
       invoice = found.Invoices[0];
       if (!invoice) {
+        if (!policy.postingEnabled) throw new ManualFlightReviewError('Flight invoice posting is paused in Xero settings.');
         const contact = (await request({ path: `Contacts/${encodeURIComponent(contactId)}` }))?.Contacts?.[0];
         if (contact?.ContactID !== contactId || contact.ContactStatus !== 'ACTIVE') {
-          throw new Error('The selected payer needs an active Xero contact.');
+          throw new ManualFlightReviewError('The selected payer needs an active Xero contact.');
         }
         const payload = await makeInvoice(flight, share, { number, contactId, totalCents, shareCents });
         await saveShare({ xero_contact_id: contactId, xero_tenant_id: tenantId, invoiced_by: share.invoiced_by ?? actorId });
@@ -116,17 +121,17 @@ export async function processSharedFlightCharge(
       }
     }
 
-    if (!invoice) throw new Error('Create this payer’s Xero invoice before applying credit.');
+    if (!invoice) throw new ManualFlightReviewError('Create this payer’s Xero invoice before applying credit.');
     const expected = { number, contactId, totalCents: shareCents, invoiceId: share.xero_invoice_id };
     let dueCents = verifySharedFlightInvoice(invoice, expected);
     let creditApplied = 0;
     if (allocating && dueCents > 0) {
-      if (!share.xero_invoice_id) throw new Error('Create the invoice before applying credit.');
+      if (!share.xero_invoice_id) throw new ManualFlightReviewError('Create the invoice before applying credit.');
       if (share.credit_review_required) {
-        throw new Error('The previous credit attempt needs reconciliation in Xero. Refresh this invoice after reviewing it.');
+        throw new ManualFlightReviewError('The previous credit attempt needs reconciliation in Xero. Refresh this invoice after reviewing it.');
       }
       if (!Number.isSafeInteger(body.expectedCents) || dueCents > body.expectedCents) {
-        throw new Error('The outstanding balance changed. Refresh the invoice and confirm the amount again.');
+        throw new ManualFlightReviewError('The outstanding balance changed. Refresh the invoice and confirm the amount again.');
       }
       // Persist the hold before Xero writes so a timeout cannot silently repeat an allocation.
       await saveShare({ credit_review_required: true });

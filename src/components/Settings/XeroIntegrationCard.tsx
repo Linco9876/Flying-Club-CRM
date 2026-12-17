@@ -1,5 +1,6 @@
 import { XeroSettingHelp, XeroSetupGuide } from './XeroSetupHelp';
 import { clearXeroReadCache, readXeroReference } from '../../lib/xeroReadCache';
+import { Link } from 'react-router-dom';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, ExternalLink, FileText, Loader2, RefreshCw, Settings2, Sparkles, Unlink, X } from 'lucide-react';
@@ -7,7 +8,6 @@ import toast from 'react-hot-toast';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
 import {
-  hasSelectedActiveXeroBankAccount,
   isActiveXeroBankAccount,
 } from '../../utils/xeroAccountRules';
 import { requestFinancialProviderRefresh } from '../../context/financialProviderState';
@@ -20,11 +20,7 @@ interface XeroIntegrationCardProps {
 
 interface XeroSyncSettings {
   create_contacts?: boolean;
-  sync_flight_charges?: boolean;
-  sync_account_topups?: boolean;
   sync_gift_vouchers?: boolean;
-  default_sync_mode?: string;
-  default_invoice_status?: string;
   revenue_account_code?: string | null;
   topup_account_code?: string | null;
   topup_receipt_account_code?: string | null;
@@ -34,8 +30,11 @@ interface XeroSyncSettings {
   stripe_payment_account_code?: string | null;
   prepaid_payment_account_code?: string | null;
   stripe_fee_expense_account_code?: string | null;
-  auto_queue_flight_invoices?: boolean;
-  auto_apply_verified_payments?: boolean;
+  manual_flight_posting_enabled?: boolean;
+  manual_flight_credit_enabled?: boolean;
+  manual_flight_delivery_enabled?: boolean;
+  flight_invoice_status_sync_enabled?: boolean;
+  flight_invoice_due_days?: number;
 }
 
 interface XeroStatus {
@@ -80,11 +79,7 @@ interface XeroAccountOption {
 
 interface XeroSettingsForm {
   createContacts: boolean;
-  syncFlightCharges: boolean;
-  syncAccountTopups: boolean;
   syncGiftVouchers: boolean;
-  defaultSyncMode: string;
-  defaultInvoiceStatus: string;
   revenueAccountCode: string;
   topupAccountCode: string;
   topupReceiptAccountCode: string;
@@ -94,8 +89,11 @@ interface XeroSettingsForm {
   stripePaymentAccountCode: string;
   prepaidPaymentAccountCode: string;
   stripeFeeExpenseAccountCode: string;
-  autoQueueFlightInvoices: boolean;
-  autoApplyVerifiedPayments: boolean;
+  manualFlightPostingEnabled: boolean;
+  manualFlightCreditEnabled: boolean;
+  manualFlightDeliveryEnabled: boolean;
+  flightInvoiceStatusSyncEnabled: boolean;
+  flightInvoiceDueDays: string;
 }
 
 interface XeroMappingVersion {
@@ -126,11 +124,7 @@ interface AccountingReviewRow {
 
 const defaultForm: XeroSettingsForm = {
   createContacts: true,
-  syncFlightCharges: false,
-  syncAccountTopups: false,
   syncGiftVouchers: false,
-  defaultSyncMode: 'manual-review',
-  defaultInvoiceStatus: 'DRAFT',
   revenueAccountCode: '',
   topupAccountCode: '',
   topupReceiptAccountCode: '',
@@ -140,17 +134,16 @@ const defaultForm: XeroSettingsForm = {
   stripePaymentAccountCode: '',
   prepaidPaymentAccountCode: '',
   stripeFeeExpenseAccountCode: '',
-  autoQueueFlightInvoices: false,
-  autoApplyVerifiedPayments: false,
+  manualFlightPostingEnabled: true,
+  manualFlightCreditEnabled: true,
+  manualFlightDeliveryEnabled: true,
+  flightInvoiceStatusSyncEnabled: true,
+  flightInvoiceDueDays: '0',
 };
 
 const fromStatus = (status?: XeroStatus | null): XeroSettingsForm => ({
   createContacts: status?.syncSettings?.create_contacts ?? true,
-  syncFlightCharges: status?.syncSettings?.sync_flight_charges ?? false,
-  syncAccountTopups: status?.syncSettings?.sync_account_topups ?? false,
   syncGiftVouchers: status?.syncSettings?.sync_gift_vouchers ?? false,
-  defaultSyncMode: status?.syncSettings?.default_sync_mode || 'manual-review',
-  defaultInvoiceStatus: status?.syncSettings?.default_invoice_status || 'DRAFT',
   revenueAccountCode: status?.syncSettings?.revenue_account_code || '',
   topupAccountCode: status?.syncSettings?.topup_account_code || '',
   topupReceiptAccountCode: status?.syncSettings?.topup_receipt_account_code || '',
@@ -160,8 +153,11 @@ const fromStatus = (status?: XeroStatus | null): XeroSettingsForm => ({
   stripePaymentAccountCode: status?.syncSettings?.stripe_payment_account_code || '',
   prepaidPaymentAccountCode: status?.syncSettings?.prepaid_payment_account_code || '',
   stripeFeeExpenseAccountCode: status?.syncSettings?.stripe_fee_expense_account_code || '',
-  autoQueueFlightInvoices: status?.syncSettings?.auto_queue_flight_invoices ?? false,
-  autoApplyVerifiedPayments: status?.syncSettings?.auto_apply_verified_payments ?? false,
+  manualFlightPostingEnabled: status?.syncSettings?.manual_flight_posting_enabled ?? true,
+  manualFlightCreditEnabled: status?.syncSettings?.manual_flight_credit_enabled ?? true,
+  manualFlightDeliveryEnabled: status?.syncSettings?.manual_flight_delivery_enabled ?? true,
+  flightInvoiceStatusSyncEnabled: status?.syncSettings?.flight_invoice_status_sync_enabled ?? true,
+  flightInvoiceDueDays: String(status?.syncSettings?.flight_invoice_due_days ?? 0),
 });
 
 const requiredXeroScopes = [
@@ -599,18 +595,16 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       throw new Error(message);
     }
     if (!canEdit) return;
-    if (
-      form.syncAccountTopups &&
-      !hasSelectedActiveXeroBankAccount(accounts, form.topupReceiptAccountCode)
-    ) {
-      const message = 'Select an existing active Xero bank account for member top-up receipts.';
+    const dueDays = Number(form.flightInvoiceDueDays);
+    if (!/^\d+$/.test(form.flightInvoiceDueDays) || !Number.isInteger(dueDays) || dueDays > 90) {
+      const message = 'Enter a whole number from 0 to 90 for flight invoice payment terms.';
       toast.error(message);
       throw new Error(message);
     }
     setSaving(true);
     try {
       const { data, error } = await supabase.functions.invoke<XeroStatus>('xero-connect', {
-        body: { action: 'save-settings', settings: form },
+        body: { action: 'save-settings', settings: { ...form, flightInvoiceDueDays: dueDays } },
       });
       if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to save Xero settings'));
       setXeroStatus(data ?? null);
@@ -677,12 +671,6 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       : configured
         ? 'Connect the club Xero organisation to prepare contact and invoice syncing.'
         : 'A one-time technical setup is needed. Ask your portal administrator to configure the existing Xero app, then return here to connect.';
-
-  const syncModeLabel = useMemo(() => {
-    if (form.defaultSyncMode === 'auto-approved') return 'Create approved invoices';
-    if (form.defaultSyncMode === 'auto-draft') return 'Create draft invoices';
-    return 'Manual review before sync';
-  }, [form.defaultSyncMode]);
 
   if (!xeroLoaded) {
     return (
@@ -792,7 +780,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
             <p className="flex items-center gap-2 text-sm font-semibold text-gray-900">
               <Settings2 className="h-4 w-4 text-blue-600" />
-              {syncModeLabel}
+              Individual flight invoice approval
             </p>
             <p className="mt-1 text-xs text-gray-500">Sending means creating or updating a record in Xero. Review the choices below before enabling it.</p>
           </div>
@@ -887,11 +875,43 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
           </div>
         )}
 
+        <section aria-labelledby="xero-flight-policy" className="mt-6 space-y-4 rounded-xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-900 dark:bg-slate-900">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h4 id="xero-flight-policy" className="font-semibold">Flight invoice controls</h4>
+              <p className="mt-1 text-sm">An administrator approves each flight charge. The pilot’s rate selection is a proposal.</p>
+            </div>
+            <Link className="text-sm font-semibold text-blue-700 underline dark:text-blue-300" to="/financial-dashboard?view=flight-invoices">Open Flight invoices</Link>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            {([
+              ['manualFlightPostingEnabled', 'Allow approved flight invoices', 'Lets admins create a Xero invoice after checking the charge. When paused, reviews and existing invoice checks are still available.'],
+              ['manualFlightCreditEnabled', 'Allow prepaid credit allocation', 'Lets admins apply verified Xero credit to an issued flight invoice. Credit is applied only when an admin chooses it.'],
+              ['manualFlightDeliveryEnabled', 'Allow emailing PAYG invoices', 'Lets admins email an approved PAYG invoice or its Stripe payment link when live Stripe and its clearing account are configured.'],
+              ['flightInvoiceStatusSyncEnabled', 'Check flight invoice status automatically', 'Reads Xero balances for linked flight invoices so payments recorded in Xero appear in the portal. Corrections and payments on hold still need review.'],
+            ] as const).map(([key, label, help]) => (
+              <label key={key} className="flex items-start gap-3 rounded-lg border border-blue-100 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
+                <input type="checkbox" className="mt-1 h-4 w-4" checked={form[key]} disabled={!canEdit}
+                  onChange={event => updateForm(key, event.target.checked)} />
+                <span><span className="block text-sm font-semibold">{label}</span><span className="block text-xs">{help}</span></span>
+              </label>
+            ))}
+            <label className="rounded-lg border border-blue-100 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
+              <span className="block text-sm font-semibold">Flight invoice payment terms</span>
+              <span className="block text-xs">Calendar days from issue for new flight invoices. 0 means due on issue.</span>
+              <input type="number" min="0" max="90" step="1" className="mt-2 w-24 rounded-md border border-gray-300 bg-white px-2 py-1 dark:border-slate-600 dark:bg-slate-900"
+                value={form.flightInvoiceDueDays} disabled={!canEdit}
+                onChange={event => updateForm('flightInvoiceDueDays', event.target.value)} />
+            </label>
+          </div>
+          <p className="text-xs">Ordinary flight invoices require Xero posting mode. Aircraft rates and levies are managed in the aircraft’s pricing settings. Revenue accounts and GST treatment are reviewed below.</p>
+        </section>
+
         <div className="mt-6 rounded-xl border border-gray-200 bg-gray-50 p-4">
           <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h4 className="text-sm font-semibold text-gray-900">Transaction settings — prepare before enabling billing</h4>
-              <p className="text-xs text-gray-500">Choose what the portal should prepare for Xero. Disabled switches are locked by the connection safety mode. Account choices can be prepared now; they do not enable billing.</p>
+              <h4 className="text-sm font-semibold text-gray-900">Accounts and connected workflows</h4>
+              <p className="text-xs text-gray-500">Configure the accounts and GST treatment used to prepare transactions. Updated mappings require accounting approval before affected charges can be posted.</p>
             </div>
             <div className="mt-3 flex flex-wrap gap-2 sm:mt-0">
               <button
@@ -939,34 +959,6 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
             <label className="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-3">
               <input
                 type="checkbox"
-                checked={form.syncFlightCharges}
-                disabled={!canEdit || xeroStatus?.contained}
-                onChange={event => updateForm('syncFlightCharges', event.target.checked)}
-                className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:opacity-50"
-              />
-              <span>
-                <span className="block text-sm font-medium text-gray-900">Prepare flight charges for Xero invoices</span>
-                <span className="block text-xs text-gray-500">Aircraft hire, instruction and other flight charges can become invoice lines.</span>
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-3">
-              <input
-                type="checkbox"
-                checked={form.syncAccountTopups}
-                disabled={!canEdit || xeroStatus?.contained}
-                onChange={event => updateForm('syncAccountTopups', event.target.checked)}
-                className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:opacity-50"
-              />
-              <span>
-                <span className="block text-sm font-medium text-gray-900">Include account top-ups</span>
-                <span className="block text-xs text-gray-500">Queue approved pilot account top-ups for Xero once account mapping is ready.</span>
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-3">
-              <input
-                type="checkbox"
                 checked={form.syncGiftVouchers}
                 disabled={!canEdit || savingVoucherSync || Boolean(statusLoadError) ||
                   (!form.syncGiftVouchers && (xeroStatus?.contained || !xeroStatus?.postingEnabled))}
@@ -979,69 +971,12 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
               </span>
             </label>
 
-            <label className="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-3">
-              <input
-                type="checkbox"
-                checked={form.autoQueueFlightInvoices}
-                disabled={!canEdit || xeroStatus?.contained}
-                onChange={event => updateForm('autoQueueFlightInvoices', event.target.checked)}
-                className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:opacity-50"
-              />
-              <span>
-                <span className="block text-sm font-medium text-gray-900">Queue logged flights for Xero</span>
-                <span className="block text-xs text-gray-500">New billable flight logs can be queued for invoice review.</span>
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-3">
-              <input
-                type="checkbox"
-                checked={form.autoApplyVerifiedPayments}
-                disabled={!canEdit || xeroStatus?.contained}
-                onChange={event => updateForm('autoApplyVerifiedPayments', event.target.checked)}
-                className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:opacity-50"
-              />
-              <span>
-                <span className="block text-sm font-medium text-gray-900">Apply verified payments to Xero invoices</span>
-                <span className="block text-xs text-gray-500">Matches confirmed payments to invoices. This can mark invoices paid when billing is enabled; it is separate from creating an invoice.</span>
-              </span>
-            </label>
           </div>
 
           <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             <div>
-              <label htmlFor="xero-how-transactions-are-sent" className="mb-1 block text-sm font-semibold text-gray-800">How transactions are sent</label>
-              <XeroSettingHelp label="How transactions are sent">Manual review keeps a person in control of sending prepared transactions. Automatic modes are for later, after testing. This setting does not override the portal billing or Xero posting switches.</XeroSettingHelp>
-              <SearchableSelect id="xero-how-transactions-are-sent"
-                value={form.defaultSyncMode}
-                disabled={!canEdit || xeroStatus?.contained}
-                onChange={event => updateForm('defaultSyncMode', event.target.value)}
-                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
-              >
-                <option value="manual-review">Manual review before sync</option>
-                <option value="auto-draft">Auto-create draft invoices</option>
-                <option value="auto-approved">Auto-create approved invoices</option>
-              </SearchableSelect>
-            </div>
-
-            <div>
-              <label htmlFor="xero-how-new-invoices-start" className="mb-1 block text-sm font-semibold text-gray-800">How new invoices start</label>
-              <XeroSettingHelp label="How new invoices start">Draft: check and approve in Xero before payment can be applied. Awaiting approval: ready for an approver. Approved: a live amount owed by the customer. Start with Draft while testing.</XeroSettingHelp>
-              <SearchableSelect id="xero-how-new-invoices-start"
-                value={form.defaultInvoiceStatus}
-                disabled={!canEdit || xeroStatus?.contained}
-                onChange={event => updateForm('defaultInvoiceStatus', event.target.value)}
-                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
-              >
-                <option value="DRAFT">Draft</option>
-                <option value="SUBMITTED">Awaiting approval</option>
-                <option value="AUTHORISED">Approved</option>
-              </SearchableSelect>
-            </div>
-
-            <div>
               <label htmlFor="xero-gst-code-bookkeeper-setting" className="mb-1 block text-sm font-semibold text-gray-800">GST code (bookkeeper setting)</label>
-              <XeroSettingHelp label="GST code (bookkeeper setting)">This is Xero’s exact tax code, not a percentage. Leave blank to use the selected account’s default tax treatment. Prices include any applicable GST; this does not add GST on top. Ask your bookkeeper before overriding it.</XeroSettingHelp>
+              <XeroSettingHelp label="GST code (bookkeeper setting)">Use the exact Xero tax code to override the income account’s default. Prices already include any applicable GST. Review and approve accounting settings after changing the code.</XeroSettingHelp>
               <input id="xero-gst-code-bookkeeper-setting"
                 value={form.taxType}
                 disabled={!canEdit}
@@ -1107,11 +1042,6 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
               <p className="mt-1 text-xs text-gray-500">
                 Required for top-up syncing. Choose an existing Xero bank account, such as 605 Operating Account.
               </p>
-              {form.syncAccountTopups && !hasSelectedActiveXeroBankAccount(accounts, form.topupReceiptAccountCode) && (
-                <p className="mt-1 text-xs font-medium text-amber-700">
-                  Select an active bank account before saving.
-                </p>
-              )}
             </div>
 
             <div>

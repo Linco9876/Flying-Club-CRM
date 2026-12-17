@@ -1,4 +1,3 @@
-import { FlightBillingControls } from './FlightBillingControls';
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { Plug } from 'lucide-react';
@@ -27,7 +26,6 @@ export const IntegrationsSettings: React.FC<IntegrationsSettingsProps> = ({ canE
 
       <FinancialProviderStatus showRefresh />
       <XeroIntegrationCard canEdit={canEdit} onFormChange={onFormChange} />
-      <FlightBillingControls canEdit={canEdit} />
       <StripeIntegrationCard canEdit={canEdit} />
       <DeveloperIntegrationsCard canEdit={canEdit} />
     </div>

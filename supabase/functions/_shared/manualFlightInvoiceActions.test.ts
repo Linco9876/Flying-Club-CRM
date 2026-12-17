@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from 'jsr:@std/assert';
 import { FlightHireReviewError, listManualFlightInvoices, manualFlightInvoiceAction } from './manualFlightInvoiceActions.ts';
-import { priceApprovedFlightSplit, priceManualFlight, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
+import { ManualFlightReviewError, priceApprovedFlightSplit, priceManualFlight, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
 
 const id = (end: number) => `00000000-0000-4000-8000-${String(end).padStart(12, '0')}`;
 const rate = { charge_type: 'tach', solo_rate: 330, dual_rate: 485 };
@@ -18,6 +18,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     charge_split_gross: 345, calculated_cost: 172.5, aircraft_levy_amount: 15, aircraft_levy_snapshot: [levy] });
   const rows: Record<string, any[]> = {
     flight_logs: [log], manual_flight_invoice_reviews: [], manual_flight_invoice_events: [],
+    flight_charge_shares: [], ground_session_logs: [], membership_financial_periods: [],
     manual_flight_invoice_adjustments: [], aircraft_rates: [{ ...rate, flight_type_id: id(5),
       flight_types: { name: options.prepaid ? 'Pre-Paid' : 'PAYG', active: true } }],
     aircraft_levies: [{ ...levy, aircraft_id: id(2), enabled: true, flight_type_ids: [id(5)],
@@ -31,7 +32,9 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
         { destination:'maintenance', amount: 172.5 },
       ] }],
   };
-  const ctx = { connection: { tenant_id: id(9), expected_tenant_id: id(9), connection_mode: 'posting',
+  const settings: Record<string, unknown> = {};
+  let accountingIssue = '';
+  const ctx = { settings, connection: { tenant_id: id(9), expected_tenant_id: id(9), connection_mode: 'posting',
     posting_enabled: true, scope: 'accounting.invoices accounting.payments' } };
   const calls: string[] = [];
   let availableCredit = 500;
@@ -106,6 +109,10 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       return { Invoices: xeroInvoice ? [xeroInvoice] : [] };
     },
     invoice: async () => structuredClone(xeroInvoice),
+    checkAccounting: async () => {
+      if (accountingIssue) throw new ManualFlightReviewError(accountingIssue);
+      return { accountCode: '280', taxType: 'OUTPUT' };
+    },
     confirmAccounting: async () => ({ accountCode: '280', taxType: 'OUTPUT', tracking: [] }),
     assertNoHold: async () => {},
     creditItems: async (contactId: string) => {
@@ -127,7 +134,8 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   const preview = () => run('preview-manual-flight-invoice');
   const approve = async (fingerprint: string, extra: Record<string, unknown> = {}) =>
     run('approve-manual-flight-invoice', { confirm: true, checkedExisting: true, fingerprint, ...extra });
-  return { run, preview, approve, calls, rows, creditNotes, status: () => rows.manual_flight_invoice_reviews[0]?.status,
+  return { run, preview, approve, calls, rows, creditNotes, settings,
+    setAccountingIssue: (issue: string) => { accountingIssue = issue; }, status: () => rows.manual_flight_invoice_reviews[0]?.status,
     disconnectStripe: () => { stripeConfigured = false; },
     setCredit: (amount: number) => { availableCredit = amount; },
     list: () => listManualFlightInvoices(db, {}), setInvoiceDue: (amount: number) => {
@@ -467,4 +475,67 @@ Deno.test('an unavailable Stripe configuration leaves Xero email available', asy
   const result = await f.run('deliver-manual-flight-invoice', { confirm: true, mode: 'xero_email' }) as any;
   assertEquals(result.review.deliveryStatus, 'sent');
   assertEquals(f.calls.filter(call => call.startsWith('deliver ')), ['deliver xero_email']);
+});
+
+Deno.test('previews approved coding and due date, and blocks a stale preview after payment terms change', async () => {
+  const f = fixture();
+  f.settings.flight_invoice_due_days = 14;
+  const preview = await f.preview() as any;
+  assertEquals(preview.accounting, { accountCode: '280', taxType: 'OUTPUT' });
+  assertEquals(preview.quote.dueDate, '2026-12-31');
+  f.settings.flight_invoice_due_days = 30;
+  await assertRejects(() => f.approve(preview.fingerprint), ManualFlightReviewError, 'Preview the charge again');
+  assertEquals(f.status(), undefined);
+  const latest = await f.preview() as any;
+  await f.approve(latest.fingerprint);
+  assertEquals(f.rows.manual_flight_invoice_reviews[0].quote.payload.DueDate, '2027-01-16');
+});
+
+Deno.test('missing accounting approvals are visible before the admin tries to post', async () => {
+  const f = fixture();
+  f.setAccountingIssue('Review this rate in Xero settings.');
+  const preview = await f.preview() as any;
+  assertEquals(preview.accounting, { issue: 'Review this rate in Xero settings.' });
+  assertEquals(f.status(), undefined);
+});
+
+Deno.test('a manual invoice pause blocks new invoices and allows recovery of an invoice that already exists', async () => {
+  const f = fixture({ lostResponse: true });
+  f.settings.manual_flight_posting_enabled = false;
+  const preview = await f.preview() as any;
+  await assertRejects(() => f.approve(preview.fingerprint), ManualFlightReviewError, 'posting is paused');
+  assertEquals(f.rows.manual_flight_invoice_reviews.length, 0);
+  f.settings.manual_flight_posting_enabled = true;
+  await assertRejects(() => f.approve(preview.fingerprint), Error, 'Xero timed out');
+  f.settings.manual_flight_posting_enabled = false;
+  await f.run('retry-manual-flight-invoice', { confirm: true });
+  assertEquals(f.status(), 'invoiced');
+  assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+});
+
+Deno.test('ordinary review cannot link an invoice already assigned to a separate workflow', async () => {
+  for (const table of ['flight_charge_shares', 'ground_session_logs', 'membership_financial_periods']) {
+    const f = fixture({ existing: true });
+    f.rows[table].push({ xero_invoice_id: id(40) });
+    const preview = await f.preview() as any;
+    assertEquals(preview.candidates, []);
+    await assertRejects(() => f.approve(preview.fingerprint, { existingInvoiceId: id(40) }), ManualFlightReviewError, 'Choose an existing');
+    assertEquals(f.status(), undefined);
+  }
+});
+
+Deno.test('credit and delivery pauses are independent of approval', async () => {
+  const prepaid = fixture({ prepaid: true });
+  prepaid.settings.manual_flight_credit_enabled = false;
+  await prepaid.approve((await prepaid.preview() as any).fingerprint);
+  await assertRejects(() => prepaid.run('apply-manual-flight-credit', {
+    confirm: true, expectedDueCents: 34500, amountCents: 34500,
+  }), ManualFlightReviewError, 'allocation is paused');
+  const payg = fixture();
+  payg.settings.manual_flight_delivery_enabled = false;
+  await payg.approve((await payg.preview() as any).fingerprint);
+  await assertRejects(() => payg.run('deliver-manual-flight-invoice', {
+    confirm: true, mode: 'xero_email',
+  }), ManualFlightReviewError, 'delivery is paused');
+  assertEquals(payg.status(), 'invoiced');
 });
