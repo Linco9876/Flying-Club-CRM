@@ -2616,7 +2616,7 @@ html[data-portal-theme='dark'] :is(.auth-light-surface, .kiosk-login-surface) .h
     left: 50%;
     transform: translateX(-50%);
     width: min(22px, 40%);
-    height: 3px;
+    height: min(3px, 100%);
     border-radius: 999px;
     background-color: #475569;
     pointer-events: none;
@@ -2757,7 +2757,7 @@ html[data-portal-theme='dark'] .kiosk-app-surface[data-kiosk-theme='dark'] .bg-g
   background-color: theme('colors.gray.100') !important;
 }
 
-.calendar-grid-kiosk .calendar-resize-handle {
+.calendar-booking-card .calendar-resize-handle {
   max-height: 25%;
 }
 
@@ -2853,16 +2853,6 @@ html[data-portal-theme='dark'] .kiosk-app-surface[data-kiosk-theme='dark'] .bg-g
   padding: 0 2px;
 }
 
-[data-calendar-spacing='compact'] .calendar-resize-handle {
-  max-height: 25%;
-}
-
-@container (max-height: 12px) {
-  [data-calendar-spacing='compact'] .calendar-resize-handle {
-    display: none;
-  }
-}
-
 [data-calendar-spacing='compact'] .calendar-booking-name {
   font-size: 0.6875rem;
 }
@@ -2954,13 +2944,13 @@ html[data-portal-theme='dark'] .kiosk-app-surface[data-kiosk-theme='dark'] .bg-g
   [data-calendar-layout] [data-calendar-compact-booking] .calendar-resize-handle {
     left: auto;
     width: min(38px, 45%);
-    height: min(14px, 50%);
+    height: 14px;
   }
   [data-calendar-layout] [data-calendar-compact-booking] .calendar-resize-handle::after {
     left: auto;
     right: 5px;
     transform: none;
     width: min(16px, 65%);
-    height: 2px;
+    height: min(2px, 100%);
   }
 }
