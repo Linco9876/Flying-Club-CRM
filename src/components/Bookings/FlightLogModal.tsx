@@ -8,8 +8,8 @@ import { BookingHistoryButton } from './BookingHistoryButton';
 import { FinancialStatusRetry } from '../common/FinancialStatusRetry';
 import { FlightLogPaymentDetails } from '../Billing/FlightLogPaymentDetails';
 import { usesManualInvoiceReview } from '../../utils/flightInvoiceReviewDate';
-import React, { useState, useEffect } from 'react';
-import { AlertTriangle, X, Lock, Copy, ExternalLink, Mail, QrCode, Loader2 } from 'lucide-react';
+import React, { useState, useEffect, useId, useRef } from 'react';
+import { AlertTriangle, X, Lock, Copy, ExternalLink, Mail, QrCode, Loader2, Users, Split } from 'lucide-react';
 import { CreateFlightLogData, FlightPaymentLinkResult, useFlightLogs } from '../../hooks/useFlightLogs';
 import { useFlightLogSettings } from '../../hooks/useFlightLogSettings';
 import { useBillingSettings } from '../../hooks/useBillingSettings';
@@ -21,7 +21,7 @@ import { calculateFlightCost, isPrepaidPaymentMethod, isVoucherPaymentMethod } f
 import { FlightChargeSplitEditor } from './FlightChargeSplitEditor';
 import { SharedFlightChargeEditor } from './SharedFlightChargeEditor';
 import { sharedFlightAmounts, type SharedFlightChargeDraft } from '../../utils/sharedFlightCharge';
-import { priceFlightChargeSplit, type FlightChargeSplit } from '../../utils/flightChargeSplit';
+import { initialFlightChargeSplit, priceFlightChargeSplit, type FlightChargeSplit } from '../../utils/flightChargeSplit';
 import { TachOverlapWarningModal } from './TachOverlapWarningModal';
 import { fetchUserPrepaidLedgerBalance } from '../../lib/prepaidLedger';
 import { useBookingParticipantNames } from '../../hooks/useBookingParticipantNames';
@@ -69,6 +69,31 @@ interface Booking {
   supervisingInstructorId?: string;
 }
 
+function ChargeToolButton({ label, pressed, disabled, disabledReason, onClick, children }: {
+  label: string;
+  pressed: boolean;
+  disabled: boolean;
+  disabledReason?: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  const tooltipId = useId();
+  return (
+    <span className="group relative inline-flex">
+      <button type="button" aria-label={label} aria-pressed={pressed} aria-disabled={disabled}
+        aria-describedby={disabledReason ? tooltipId : undefined} onClick={disabled ? undefined : onClick}
+        className={`peer grid size-14 shrink-0 place-items-center rounded-lg border outline-none sm:size-11 transition-colors focus-visible:ring-2 focus-visible:ring-blue-500 aria-disabled:cursor-not-allowed aria-disabled:opacity-45 ${pressed
+          ? 'border-blue-300 bg-blue-100 text-blue-800 dark:border-blue-700 dark:bg-blue-950 dark:text-blue-200'
+          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'}`}>
+        {children}
+      </button>
+      <span id={tooltipId} role="tooltip" className="pointer-events-none absolute bottom-full left-0 z-20 mb-2 hidden w-max max-w-44 rounded-md bg-slate-900 px-2.5 py-1.5 text-xs leading-4 text-white shadow-md group-hover:block peer-focus-visible:block dark:bg-slate-100 dark:text-slate-900">
+        {disabledReason || label}
+      </span>
+    </span>
+  );
+}
+
 interface FlightLogModalProps {
   booking: Booking;
   onClose: () => void;
@@ -111,6 +136,13 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   const { user: currentUser } = useAuth();
   const [chargeSplit, setChargeSplit] = useState<FlightChargeSplit | null>(null);
   const [sharedCharge, setSharedCharge] = useState<SharedFlightChargeDraft | null>(null);
+  const chargeDetailsRef = useRef<HTMLDivElement>(null);
+  const chargeDetailsOpen = Boolean(sharedCharge || chargeSplit);
+  useEffect(() => {
+    if (!chargeDetailsOpen) return;
+    chargeDetailsRef.current?.focus({ preventScroll: true });
+    chargeDetailsRef.current?.scrollIntoView({ block: 'start', inline: 'nearest' });
+  }, [chargeDetailsOpen]);
   const [savedSharedCharge, setSavedSharedCharge] = useState(false);
   const [editRecordReady, setEditRecordReady] = useState(mode !== 'edit');
   const [savedPaymentFlight, setSavedPaymentFlight] = useState<{ id: string; startTime: string; studentId: string }>();
@@ -128,7 +160,8 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
   const manualInvoiceReview = !isVoucherBooking && usesManualInvoiceReview(savedPaymentFlight?.startTime ?? bookingStart);
   const captureAvailable = shouldCaptureFlightFinancialDetails(financialProviders);
   const financialCaptureEnabled = !manualInvoiceReview && captureAvailable;
-  const canRecordSplit = mode === 'create' && captureAvailable && !isVoucherBooking && !sharedCharge;
+  const splitChargesAvailable = mode === 'create' && captureAvailable && !isVoucherBooking;
+  const canRecordSplit = splitChargesAvailable && !sharedCharge;
   const suggestInvoiceRate = mode === 'create' && !sharedCharge && !chargeSplit &&
     manualInvoiceReview && financialProviders.xero.accountingAvailable;
   const priceFlight = financialCaptureEnabled || Boolean(sharedCharge || chargeSplit) || suggestInvoiceRate;
@@ -175,7 +208,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     member.id !== booking.studentId && member.isActive !== false && member.portalAccessScope === 'full') : [];
   const hobbsStartEnabled = settings.some(setting => setting.field_name === 'hobbs_start' && setting.is_enabled);
   const tachStartEnabled = settings.some(setting => setting.field_name === 'start_tach' && setting.is_enabled);
-  const fieldClass = 'min-h-11 w-full min-w-0 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-slate-600 dark:bg-slate-900';
+  const fieldClass = 'min-h-14 w-full min-w-0 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-slate-900 sm:min-h-11 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100';
   const labelClass = 'mb-1 block text-sm font-medium text-gray-700 dark:text-slate-300';
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -1078,6 +1111,13 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     const name = String(pm.name || '').toLowerCase();
     return !name.includes('pilot account') && !name.includes('prepaid') && !name.includes('pre-paid');
   });
+  const splitPaymentMethods = paymentMethods.filter(method => isPaymentMethodAvailable(method, flightPaymentCapabilities));
+  const toggleSharedCharge = () => {
+    if (!sharedCharge && !formData.flight_type_id && defaultFlightTypeId) {
+      setFormData(prev => ({ ...prev, flight_type_id: defaultFlightTypeId }));
+    }
+    setSharedCharge(sharedCharge ? null : { payerId: '' });
+  };
   const availableFlightTypes = flightTypes.filter(ft =>
     (!isPrivateFlight || ft.id === savedPrivateRate?.flightTypeId || aircraftRates.some(rate => rate.flightTypeId === ft.id && rate.chargeType !== 'not_used')) &&
     ft.active && (sharedCharge || suggestInvoiceRate
@@ -1103,7 +1143,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 sm:space-y-4 sm:p-4">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain scroll-pt-3 p-3 sm:space-y-4 sm:p-4">
             {(financialProvidersError || flightLogSettingsError || pricingError) && (
               <div className="flex gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -1149,8 +1189,8 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             <section aria-labelledby="flight-log-time-heading" className="space-y-3">
             <h3 id="flight-log-time-heading" className="text-sm font-semibold text-slate-900">Flight times and readings</h3>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="min-w-0">
                 <label htmlFor="flight-log-start-time" className={labelClass}>Start time</label>
                 <input
                   id="flight-log-start-time"
@@ -1162,7 +1202,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                   required
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label htmlFor="flight-log-end-time" className={labelClass}>End time</label>
                 <input
                   id="flight-log-end-time"
@@ -1177,7 +1217,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             </div>
 
             {/* Tach / Duration */}
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2.5 md:grid-cols-4">
               <div hidden={isPrivateFlight}>
                 <label htmlFor="flight-log-start-tach" className={labelClass}>
                   Start tach <span className="text-red-500">*</span>
@@ -1249,7 +1289,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             </div>
 
             {(showAirswitchStart || showAirswitchEnd) && (
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2.5 md:grid-cols-4">
               {showAirswitchStart && (
                 <div>
                   <label htmlFor="flight-log-airswitch-start" className={labelClass}>
@@ -1294,7 +1334,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                     <output
                       aria-labelledby="flight-log-airswitch-total-label"
                       htmlFor="flight-log-airswitch-start flight-log-airswitch-end"
-                      className="flex min-h-11 items-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm font-semibold tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      className="flex min-h-14 items-center rounded-lg border border-slate-200 sm:min-h-11 bg-slate-50 px-3 text-sm font-semibold tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                     >
                       {airswitchHours == null ? '—' : airswitchHours.toFixed(1)}
                     </output>
@@ -1371,16 +1411,16 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             {enabledNotes.length > 0 && (
               <section aria-labelledby="flight-log-notes-heading" className="space-y-2.5 border-t border-slate-200 pt-3 dark:border-slate-700">
                 <h3 id="flight-log-notes-heading" className="text-sm font-semibold text-slate-900">Notes</h3>
-                <div className={`grid gap-3 ${enabledNotes.length === 3 ? 'md:grid-cols-3' : enabledNotes.length === 2 ? 'sm:grid-cols-2' : ''}`}>
+                <div className={`grid gap-3 ${enabledNotes.length > 1 ? 'sm:grid-cols-2' : ''}`}>
                   {enabledNotes.map(({ name, label, placeholder }) => (
                     <label key={name} className="min-w-0">
                       <span className={labelClass}>{label} {isFieldMandatory(name) && <span className="text-red-500">*</span>}</span>
                       <textarea
                         value={formData[name]}
                         onChange={event => setFormData(prev => ({ ...prev, [name]: event.target.value }))}
-                        rows={3}
+                        rows={2}
                         placeholder={placeholder}
-                        className={fieldClass + ' block min-h-24 resize-y'}
+                        className={fieldClass + ' block min-h-20 resize-y'}
                         required={isFieldMandatory(name)}
                       />
                     </label>
@@ -1389,17 +1429,6 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
               </section>
             )}
 
-            {canShareCharge && !chargeSplit && (
-              <button type="button" className="min-h-11 text-left font-semibold text-blue-700 dark:text-blue-300"
-                onClick={() => {
-                  if (!sharedCharge && !formData.flight_type_id && defaultFlightTypeId) {
-                    setFormData(prev => ({ ...prev, flight_type_id: defaultFlightTypeId }));
-                  }
-                  setSharedCharge(sharedCharge ? null : { payerId: '' });
-                }}>
-                {sharedCharge ? 'Remove second payer' : 'Add a second payer'}
-              </button>
-            )}
             {savedSharedCharge && <p className="rounded-lg bg-blue-50 p-3 text-sm dark:bg-blue-950/40">
               The saved shares lock the flight’s pricing fields. Administrators manage the invoices and prepaid credit in Financial Dashboard → Shared flight charges.
             </p>}
@@ -1522,11 +1551,6 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                 <span><strong>Use my available prepaid credit</strong><span className="block text-gray-600">The whole flight is charged at PAYG rates. Verified credit reduces the invoice balance; the remainder stays payable. Untick to keep your credit.</span></span>
               </label>
             )}
-            {sharedCharge && <SharedFlightChargeEditor draft={sharedCharge} onChange={setSharedCharge}
-              pilotName={pilotName} members={secondPayers} total={finalCharge} />}
-            {canRecordSplit && !isFree && (
-              <FlightChargeSplitEditor value={chargeSplit} onChange={setChargeSplit} hours={Number(formData.flight_duration)} gross={finalCharge} methods={paymentMethods.filter(method => isPaymentMethodAvailable(method, flightPaymentCapabilities))} />
-            )}
             {priceFlight && !savedSharedCharge && !isVoucherBooking && formData.flight_type_id && formData.flight_duration !== '' &&
               (!suggestInvoiceRate || availableFlightTypes.some(type => type.id === formData.flight_type_id)) && (
               <div className="rounded-lg border border-gray-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
@@ -1570,7 +1594,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                               const parsedValue = Number(nextValue);
                               setAdminChargeOverride(Number.isFinite(parsedValue) ? parsedValue : '');
                             }}
-                            className="w-full rounded-md border border-blue-200 bg-white py-1.5 pl-6 pr-2 text-sm font-semibold text-blue-950 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                            className={`${fieldClass} pl-6 font-semibold tabular-nums`}
                           />
                         </div>
                         <button
@@ -1579,7 +1603,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
                             setAdminChargeOverride(Number(estimatedCost.toFixed(2)));
                             setAdminChargeTouched(false);
                           }}
-                          className="rounded-md border border-blue-200 bg-white px-2 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                          className="min-h-11 shrink-0 rounded-lg border border-blue-200 bg-white px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
                         >
                           Use rate
                         </button>
@@ -1641,16 +1665,42 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
               </p>
             </div>}
 
+            {chargeDetailsOpen && (
+              <div ref={chargeDetailsRef} tabIndex={-1} role="group" aria-label="Charge details" className="outline-none">
+                {sharedCharge && <SharedFlightChargeEditor draft={sharedCharge} onChange={setSharedCharge}
+                  pilotName={pilotName} members={secondPayers} total={finalCharge} />}
+                {canRecordSplit && chargeSplit && !isFree && (
+                  <FlightChargeSplitEditor value={chargeSplit} onChange={setChargeSplit} hours={Number(formData.flight_duration)}
+                    gross={finalCharge} methods={splitPaymentMethods} showToggle={false} />
+                )}
+              </div>
+            )}
           </div>
 
-          <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-200 bg-white px-4 pt-2.5 pb-[max(0.625rem,var(--portal-safe-area-bottom))] dark:border-slate-700 dark:bg-slate-900">
-            <div className="mr-auto">
+          <footer className="relative z-10 flex shrink-0 items-center gap-1.5 border-t border-slate-200 bg-white px-2.5 pt-2.5 pb-[max(0.625rem,var(--portal-safe-area-bottom))] sm:gap-2 sm:px-4 dark:border-slate-700 dark:bg-slate-900">
+            <div className="mr-auto flex items-center gap-1 sm:gap-2">
               {mode === 'edit' && <BookingHistoryButton bookingId={booking.id} flightLogId={loadedFlightLogId || flightLogId} iconOnly />}
+              {canShareCharge && (
+                <ChargeToolButton label="Shared flight" pressed={Boolean(sharedCharge)}
+                  disabled={isSubmitting || Boolean(chargeSplit)}
+                  disabledReason={chargeSplit ? 'Remove split charges to share this flight' : undefined}
+                  onClick={toggleSharedCharge}>
+                  <Users className="size-5 sm:size-[1.125rem]" aria-hidden="true" />
+                </ChargeToolButton>
+              )}
+              {splitChargesAvailable && !isFree && (
+                <ChargeToolButton label="Split charges" pressed={Boolean(chargeSplit)}
+                  disabled={isSubmitting || Boolean(sharedCharge)}
+                  disabledReason={sharedCharge ? 'Remove the second payer to split charges' : undefined}
+                  onClick={() => setChargeSplit(chargeSplit ? null : initialFlightChargeSplit(Number(formData.flight_duration), splitPaymentMethods[0]?.id))}>
+                  <Split className="size-5 sm:size-[1.125rem]" aria-hidden="true" />
+                </ChargeToolButton>
+              )}
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="min-h-11 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="min-h-14 shrink-0 whitespace-nowrap rounded-lg border border-gray-300 sm:min-h-11 bg-white px-2.5 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 sm:px-4 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
               disabled={isSubmitting}
             >
               Cancel
@@ -1658,7 +1708,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
             <button
               type="submit"
               disabled={isSubmitting || !editRecordReady || financialProvidersLoading || pricingLoading || Boolean(financialProvidersError) || Boolean(flightLogSettingsError) || Boolean(pricingError)}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-14 shrink-0 items-center justify-center gap-1.5 sm:min-h-11 whitespace-nowrap rounded-lg bg-blue-600 px-2.5 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50 sm:px-4"
             >
               {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
               {isSubmitting ? (mode === 'edit' ? 'Saving...' : 'Logging...') : (mode === 'edit' ? 'Save Flight Log' : 'Log Flight')}

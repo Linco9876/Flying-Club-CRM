@@ -10,6 +10,16 @@ export interface FlightChargeSplit {
   allocations: FlightChargeAllocation[];
 }
 
+export function initialFlightChargeSplit(hours: number, paymentMethodId?: string): FlightChargeSplit {
+  return {
+    basis: 'hours',
+    allocations: [
+      { destination: 'payment', paymentMethodId, value: hours },
+      { destination: 'bfc_ops', value: 0, reason: '' },
+    ],
+  };
+}
+
 export function priceFlightChargeSplit(split: FlightChargeSplit, hours: number, gross: number) {
   if (!Number.isFinite(hours) || hours <= 0 || !Number.isFinite(gross) || gross <= 0) throw new Error('Enter flight time and a positive flight charge before splitting.');
   if (!['hours', 'amount'].includes(split.basis)) throw new Error('Choose hours or dollars.');
