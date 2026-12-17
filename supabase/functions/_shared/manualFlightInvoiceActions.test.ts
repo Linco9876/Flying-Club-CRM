@@ -108,7 +108,10 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     invoice: async () => structuredClone(xeroInvoice),
     confirmAccounting: async () => ({ accountCode: '280', taxType: 'OUTPUT', tracking: [] }),
     assertNoHold: async () => {},
-    creditItems: async () => [{ amount: availableCredit }],
+    creditItems: async (contactId: string) => {
+      calls.push(`read credit ${contactId}`);
+      return [{ amount: availableCredit }];
+    },
     prepareDelivery: async (mode: string) => {
       if (mode === 'stripe_link' && !stripeConfigured) throw new Error('Stripe is not configured');
       return { send: async () => { calls.push('deliver ' + mode); } };
@@ -391,9 +394,39 @@ Deno.test('approved split invoices include only the member amount and cap separa
   await f.approve(quote.fingerprint);
   const credit = await f.run('preview-manual-flight-credit') as any;
   assertEquals(credit.maxCents, 5000);
+  assertEquals(quote.quote.prepaidRequiredCents, 5000);
   await assertRejects(() => f.run('apply-manual-flight-credit', {
     confirm: true, expectedDueCents: 17250, amountCents: 5001,
   }), Error, 'full approved prepaid amount');
+});
+
+Deno.test('review reads verified credit before a rate is chosen, including for PAYG', async () => {
+  const f = fixture();
+  const balance = () => f.run('get-manual-flight-prepaid-balance', { rateId: undefined });
+  f.setCredit(120.15);
+  assertEquals(await balance(), { availableCents: 12015, contactId: id(4) });
+  f.setCredit(0);
+  assertEquals(await balance(), { availableCents: 0, contactId: id(4) });
+  assertEquals(f.calls, [`GET Contacts/${id(4)}`, `read credit ${id(4)}`, `GET Contacts/${id(4)}`, `read credit ${id(4)}`]);
+  assertEquals(f.rows.manual_flight_invoice_reviews.length, 0);
+  assertEquals(f.rows.manual_flight_invoice_events.length, 0);
+  await f.approve((await f.preview() as any).fingerprint);
+  assertEquals(f.status(), 'invoiced');
+});
+
+Deno.test('credit lookup leaves an unverified contact balance unknown', async () => {
+  const f = fixture();
+  const student = f.rows.flight_logs[0].student;
+  const balance = () => f.run('get-manual-flight-prepaid-balance');
+  for (const contact of [
+    { xero_contact_id: '', xero_tenant_id: id(9) },
+    { xero_contact_id: id(4), xero_tenant_id: id(99) },
+    { xero_contact_id: id(99), xero_tenant_id: id(9) },
+  ]) {
+    Object.assign(student, contact);
+    assertEquals(await balance(), { availableCents: null, contactId: null });
+  }
+  assertEquals(f.calls, [`GET Contacts/${id(99)}`]);
 });
 
 Deno.test('an unverified top-up preserves the requested rate without issuing an underfunded prepaid invoice', async () => {
@@ -402,6 +435,10 @@ Deno.test('an unverified top-up preserves the requested rate without issuing an 
   f.rows.flight_logs[0].declared_topup = { amount: 1000, method: 'Bank transfer', reference: 'Transferred today', paidOn: '2026-12-10' };
   const quote = await f.preview() as any;
   assertEquals(quote.topup.reference, 'Transferred today');
+  assertEquals(quote.quote.prepaidRequiredCents, 34500);
+  f.setCredit(400);
+  assertEquals((await f.run('get-manual-flight-prepaid-balance') as any).availableCents, 40000);
+  f.setCredit(344.99);
   await assertRejects(() => f.approve(quote.fingerprint), Error, 'Verified Xero credit is still short');
   assertEquals(f.status(), undefined);
   assertEquals(f.calls.some(call => call.startsWith('POST')), false);

@@ -1673,7 +1673,10 @@ const fetchContactCreditItems = async (ctx: any, contactId: string) => {
     const rows: any[] = [];
     for (let page=1; page<=100; page++) {
       const result=await xeroRequest({path:`${kind}?where=${where}&page=${page}&pageSize=100`,tenantId:ctx.connection.tenant_id,accessToken:ctx.connection.access_token,bypassLocalPause:Boolean(ctx.priorityTopupSync)});
-      const batch=result?.[kind] || []; rows.push(...batch); if(batch.length<100)return rows;
+      const batch = result?.[kind];
+      if (!Array.isArray(batch)) throw new Error('Could not verify the Xero credit balance.');
+      rows.push(...batch);
+      if (batch.length < 100) return rows;
     }
     throw new Error('Could not read the complete Xero credit balance.');
   };
