@@ -691,6 +691,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
   const isGroundSessionBooking = formData.bookingKind === 'ground';
 
   const isPrivateBooking = isPrivateAircraft(formData.aircraftId);
+  const isVisitorInstruction = formData.isGuestBooking && formData.bookingPurpose === 'visitor_instruction';
   const usesExternalInstructor = formData.externalInstructorName !== undefined;
   const canSelectExternalInstructor = isStaffUser && Boolean(formData.aircraftId) && !isGroundSessionBooking && !isPrivateBooking
     && !formData.isGuestBooking && !formData.trialFlightVoucherId;
@@ -791,7 +792,8 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
   }, [flightTypes, getPilotAccountPaymentType]);
 
-  const shouldShowInstructorField = canSelectExternalInstructor || usesExternalInstructor || isPrivateBooking || isFieldVisible('instructor', userRole) || isStudentOnlyUser || Boolean(formData.trialFlightVoucherId);
+  const needsInstructor = isPrivateBooking || isStudentOnlyUser || isVisitorInstruction || Boolean(formData.trialFlightVoucherId);
+  const shouldShowInstructorField = canSelectExternalInstructor || usesExternalInstructor || needsInstructor || isFieldVisible('instructor', userRole);
 
   const instructors = useMemo(() => {
 
@@ -1357,6 +1359,11 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
         return;
 
+      }
+
+      if (isVisitorInstruction && (!formData.instructorId || isPrivateBooking)) {
+        toast.error('Select a club aircraft and an instructor for visitor instruction.');
+        return;
       }
 
     } else if (
@@ -2389,6 +2396,8 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
                     onClick={() => {
 
+                      if (formData.isGuestBooking) return;
+
                       setFormData(prev => ({
 
                         ...prev,
@@ -2692,6 +2701,33 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
                     </button>
 
                   </div>
+
+                  {!formData.trialFlightVoucherId && (
+                    <div>
+                      <label htmlFor="visitor-flight-purpose" className="mb-1 block text-xs font-medium text-gray-700">
+                        Visitor flight purpose
+                      </label>
+                      <select
+                        id="visitor-flight-purpose"
+                        value={isVisitorInstruction || formData.bookingPurpose === 'trial_flight' ? formData.bookingPurpose : 'casual_flight'}
+                        onChange={(event) => {
+                          const bookingPurpose = event.target.value === 'visitor_instruction' ? 'visitor_instruction' : 'casual_flight';
+                          setFormData(prev => ({ ...prev, bookingPurpose }));
+                        }}
+                        aria-describedby={isVisitorInstruction ? 'visitor-instruction-details' : undefined}
+                        className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <option value="casual_flight">Casual flight</option>
+                        <option value="visitor_instruction">Dual flight instruction</option>
+                        {formData.bookingPurpose === 'trial_flight' && <option value="trial_flight">Trial flight</option>}
+                      </select>
+                      {isVisitorInstruction && (
+                        <p id="visitor-instruction-details" className="mt-1 text-xs text-gray-600">
+                          For instruction in Australia with no passengers, in a club aircraft under 8,618 kg maximum take-off weight.
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                   {guestEmailIsValid && (
 
@@ -3006,7 +3042,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
               <label className="block text-xs font-medium text-gray-600 mb-1">
 
-                Instructor {(isPrivateBooking || isFieldRequired('instructor', userRole) || isStudentOnlyUser || Boolean(formData.trialFlightVoucherId)) ? <span className="text-red-500">*</span> : <span className="text-gray-400">(optional)</span>}
+                Instructor {(needsInstructor || isFieldRequired('instructor', userRole)) ? <span className="text-red-500">*</span> : <span className="text-gray-400">(optional)</span>}
 
               </label>
 
@@ -3027,11 +3063,11 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
                 className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
 
-                required={isPrivateBooking || isFieldRequired('instructor', userRole) || isStudentOnlyUser || Boolean(formData.trialFlightVoucherId)}
+                required={needsInstructor || isFieldRequired('instructor', userRole)}
 
               >
 
-                <option value="">{(isPrivateBooking || isStudentOnlyUser || formData.trialFlightVoucherId) ? 'Select instructor' : 'Solo flight'}</option>
+                <option value="">{needsInstructor ? 'Select instructor' : 'Solo flight'}</option>
 
                 {(canSelectExternalInstructor || usesExternalInstructor) && <option value={EXTERNAL_INSTRUCTOR_OPTION}>External Instructor</option>}
 

@@ -20,6 +20,8 @@ test('guest purpose is explicit and vouchers always remain trial flights', () =>
   assert.equal(normaliseGuestBookingPurpose(undefined), 'casual_flight');
   assert.equal(normaliseGuestBookingPurpose('external_flight_review'), 'casual_flight');
   assert.equal(normaliseGuestBookingPurpose('casual_flight', true), 'trial_flight');
+  assert.equal(normaliseGuestBookingPurpose('visitor_instruction'), 'visitor_instruction');
+  assert.equal(normaliseGuestBookingPurpose('visitor_instruction', true), 'trial_flight');
 });
 
 test('formal reviews and tests require a real portal profile', () => {
@@ -28,9 +30,10 @@ test('formal reviews and tests require a real portal profile', () => {
   assert.equal(bookingPurposeNeedsFormalProfile('trial_flight'), false);
 });
 
-test('casual and trial flights do not create false outstanding lesson records', () => {
+test('visitor and trial flights do not create false outstanding lesson records', () => {
   assert.equal(bookingPurposeNeedsTrainingRecord('trial_flight', true), false);
   assert.equal(bookingPurposeNeedsTrainingRecord('casual_flight', true), false);
+  assert.equal(bookingPurposeNeedsTrainingRecord('visitor_instruction', true), false);
   assert.equal(bookingPurposeNeedsTrainingRecord('trial_flight', false), false);
   assert.equal(bookingPurposeNeedsTrainingRecord('standard', false), true);
 });

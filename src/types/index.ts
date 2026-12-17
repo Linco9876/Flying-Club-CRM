@@ -270,6 +270,7 @@ export type BookingPurpose =
   | 'standard'
   | 'trial_flight'
   | 'casual_flight'
+  | 'visitor_instruction'
   | 'external_flight_review'
   | 'external_flight_test';
 

@@ -26,6 +26,7 @@ export const isValidGuestPromotionEmail = (value: string) =>
 export const GUEST_BOOKING_PURPOSES: readonly BookingPurpose[] = [
   'trial_flight',
   'casual_flight',
+  'visitor_instruction',
 ];
 
 export const FORMAL_BOOKING_PURPOSES: readonly BookingPurpose[] = [
