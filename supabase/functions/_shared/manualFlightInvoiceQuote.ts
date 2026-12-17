@@ -28,7 +28,19 @@ export function manualFlightRateMode(name: unknown) {
   return value === 'prepaid' ? 'prepaid' : value === 'payg' ? 'payg' : 'other';
 }
 
-export function priceManualFlight(flight: any, rate: any, levies: any[], day: string, reviewedHireCents?: number) {
+export class FlightHireReviewError extends Error {}
+
+export type ReviewedHourlyRates = { soloCents?: number; dualCents?: number };
+
+export function flightHireHours(flight: { solo_time: unknown; dual_time: unknown; external_instructor_name?: unknown }) {
+  const solo = Number(flight.solo_time);
+  const dual = Number(flight.dual_time);
+  return flight.external_instructor_name ? { solo: solo + dual, dual: 0 } : { solo, dual };
+}
+
+export function priceManualFlight(
+  flight: any, rate: any, levies: any[], day: string, reviewedHireCents?: number, reviewedHourlyRates?: ReviewedHourlyRates,
+) {
   const hours = Number(flight.flight_duration);
   const dual = Number(flight.dual_time);
   const solo = Number(flight.solo_time);
@@ -53,12 +65,22 @@ export function priceManualFlight(flight: any, rate: any, levies: any[], day: st
     throw new Error('Check the saved aircraft pricing.');
   }
   const weekday = new Date(day + 'T00:00:00Z').getUTCDay();
+  const surcharge = flat + ([0, 6].includes(weekday) ? weekend : 0);
   const baseRate = flight.instructor_id && !flight.external_instructor_name ? dualRate : soloRate;
   const hire = (rate.charge_type === 'flat' ? baseRate : rate.charge_type === 'per_pax'
     ? baseRate * Math.max(1, Number(flight.passengers ?? 1)) : solo * soloRate + dual * dualRate)
-    + flat + ([0, 6].includes(weekday) ? weekend : 0);
+    + surcharge;
   const configuredHireCents = flightMoneyCents(hire);
-  const hireCents = reviewedHireCents ?? configuredHireCents;
+  const reviewedSoloRate = reviewedHourlyRates?.soloCents === undefined ? soloRate : reviewedHourlyRates.soloCents / 100;
+  const reviewedDualRate = flight.external_instructor_name ? reviewedSoloRate
+    : reviewedHourlyRates?.dualCents === undefined ? dualRate : reviewedHourlyRates.dualCents / 100;
+  const hourlyHireInCents = (solo * reviewedSoloRate + dual * reviewedDualRate + surcharge) * 100;
+  const hireCents = reviewedHourlyRates
+    ? Math.round(hourlyHireInCents + Math.abs(hourlyHireInCents) * Number.EPSILON)
+    : reviewedHireCents ?? configuredHireCents;
+  if (reviewedHourlyRates && (!Number.isSafeInteger(hireCents) || hireCents <= 0)) {
+    throw new FlightHireReviewError('Enter hourly rates that give the flight a positive hire amount.');
+  }
   const levyCents = flightMoneyCents(levies.reduce((sum, l) => sum + Number(l.amount) * (l.basis === 'hour' ? hours : 1), 0));
   if (!Number.isSafeInteger(hireCents) || hireCents <= 0 || !Number.isSafeInteger(levyCents) || levyCents < 0) {
     throw new Error('Enter a valid aircraft hire amount.');
@@ -68,7 +90,9 @@ export function priceManualFlight(flight: any, rate: any, levies: any[], day: st
     cost: totalCents / 100, quantity: rate.charge_type === 'tach' ? hours : 1,
     flightHours: hours, levyAmount: levyCents / 100, levySnapshot: levies, splitGross: null,
   });
-  return { configuredHireCents, hireCents, levyCents, totalCents, lines, soloRate, dualRate, clubFundedCents: null };
+  return {
+    configuredHireCents, hireCents, levyCents, totalCents, lines, soloRate: reviewedSoloRate, dualRate: reviewedDualRate, clubFundedCents: null,
+  };
 }
 
 export function priceApprovedFlightSplit(flight: any, approval: any, rate: any) {

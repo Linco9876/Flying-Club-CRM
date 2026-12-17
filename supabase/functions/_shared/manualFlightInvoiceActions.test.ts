@@ -12,7 +12,7 @@ const flight = {
   student: { name: 'Fixture Pilot', xero_contact_id: id(4), xero_tenant_id: id(9) },
 };
 
-function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; existing?: boolean } = {}) {
+function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; existing?: boolean; expectedHire?: number } = {}) {
   const log = structuredClone(flight);
   if (options.split) Object.assign(log, { flight_type_id: id(5), charge_split_status: 'approved',
     charge_split_gross: 345, calculated_cost: 172.5, aircraft_levy_amount: 15, aircraft_levy_snapshot: [levy] });
@@ -89,11 +89,12 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       if (args.method === 'POST') {
         const payload = args.body.Invoices[0];
         assertEquals(payload.LineItems.map((line: any) => [line.Description, line.UnitAmount]), [
-          [`${options.prepaid ? 'Pre-Paid' : 'PAYG'} - Aircraft VH-BIU - 1.0 hr`, options.split ? 165 : 330],
+          [`${options.prepaid ? 'Pre-Paid' : 'PAYG'} - Aircraft VH-BIU - 1.0 hr`, options.expectedHire ?? (options.split ? 165 : 330)],
           ['Fuel levy - VH-BIU', options.split ? 7.5 : 15],
         ]);
         assertEquals(payload.LineAmountTypes, 'Inclusive');
-        xeroInvoice = { ...payload, InvoiceID: id(7), Total: options.split ? 172.5 : 345, AmountDue: options.split ? 172.5 : 345 };
+        const total = options.expectedHire === undefined ? (options.split ? 172.5 : 345) : options.expectedHire + 15;
+        xeroInvoice = { ...payload, InvoiceID: id(7), Total: total, AmountDue: total };
         if (options.lostResponse) throw new Error('Xero timed out');
         return { Invoices: [xeroInvoice] };
       }
@@ -250,6 +251,64 @@ Deno.test('a pre-levy historical flight needs a reviewed hire amount', async () 
   assertEquals(preview.requiresReviewedHire, true);
   assertEquals(preview.quote.totalCents, 34500);
   assertEquals(f.calls.some(call => call.startsWith('POST')), false);
+});
+
+Deno.test('custom hourly hire prices the logged solo and dual time and keeps the levy separate', async () => {
+  const f = fixture({ expectedHire: 372 });
+  Object.assign(f.rows.flight_logs[0], { solo_time: 0.4, dual_time: 0.6, instructor_id: id(10) });
+  const body = { reviewedHourlyRates: { dualCents: 40000 }, reason: 'Agreed dual rate' };
+  const preview = await f.run('preview-manual-flight-invoice', body) as any;
+  assertEquals(preview.hourlyHireHours, { solo: 0.4, dual: 0.6 });
+  assertEquals(preview.quote.reviewedHourlyRates, { soloCents: undefined, dualCents: 40000 });
+  assertEquals(preview.quote.soloRate, 330);
+  assertEquals(preview.quote.dualRate, 400);
+  assertEquals(preview.quote.hireCents, 37200);
+  assertEquals(preview.quote.levyCents, 1500);
+  assertEquals(preview.quote.totalCents, 38700);
+  assertEquals(f.status(), undefined);
+  await assertRejects(() => f.approve(preview.fingerprint, { ...body, reviewedHourlyRates: { dualCents: 40100 } }), Error, 'Preview the charge again');
+  assertEquals(f.status(), undefined);
+  const result = await f.approve(preview.fingerprint, body) as any;
+  assertEquals(result.review.approvedTotalCents, 38700);
+  assertEquals(result.review.quote.reason, 'Agreed dual rate');
+  assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+});
+
+Deno.test('pre-levy hourly rates need an original rate and source for each charged part', async () => {
+  const f = fixture();
+  Object.assign(f.rows.flight_logs[0], { start_time: '2026-12-01T08:00:00+11:00',
+    solo_time: 0.3, dual_time: 0.7, instructor_id: id(10) });
+  f.rows.aircraft_levies = [];
+  const body = { reason: 'Original pricing schedule', reviewedHourlyRates: { soloCents: 32500, dualCents: 48500 } };
+  await assertRejects(() => f.run('preview-manual-flight-invoice', {
+    ...body, reviewedHourlyRates: { dualCents: 48500 },
+  }), FlightHireReviewError, 'each part');
+  await assertRejects(() => f.run('preview-manual-flight-invoice', { ...body, reason: '' }), FlightHireReviewError, 'source or reason');
+  await assertRejects(() => f.run('preview-manual-flight-invoice', { ...body, reviewedHireCents: 43700 }), FlightHireReviewError, 'either custom hourly');
+  assertEquals(f.calls, []);
+  const preview = await f.run('preview-manual-flight-invoice', body) as any;
+  assertEquals(preview.quote.totalCents, 43700);
+  assertEquals(preview.quote.lines.levies, []);
+  assertEquals(f.calls.some(call => call.startsWith('POST')), false);
+});
+
+Deno.test('hourly overrides respect external instruction, non-hourly rates and approved allocations', async () => {
+  const f = fixture();
+  Object.assign(f.rows.flight_logs[0], { solo_time: 0, dual_time: 1, external_instructor_name: 'External instructor' });
+  const body = { reviewedHourlyRates: { soloCents: 30000 }, reason: 'External hire rate' };
+  const external = await f.run('preview-manual-flight-invoice', body) as any;
+  assertEquals(external.hourlyHireHours, { solo: 1, dual: 0 });
+  assertEquals(external.quote.totalCents, 31500);
+  await assertRejects(() => f.run('preview-manual-flight-invoice', {
+    ...body, reviewedHourlyRates: { dualCents: 30000 },
+  }), FlightHireReviewError, 'hours being billed');
+  await assertRejects(() => f.run('preview-manual-flight-invoice', {
+    ...body, reviewedHourlyRates: { soloCents: 0 },
+  }), FlightHireReviewError, 'positive hire amount');
+  f.rows.aircraft_rates[0].charge_type = 'flat';
+  await assertRejects(() => f.run('preview-manual-flight-invoice', body), FlightHireReviewError, 'custom hire total');
+  const split = fixture({ split: true });
+  await assertRejects(() => split.run('preview-manual-flight-invoice', body), FlightHireReviewError, 'already approved');
 });
 
 Deno.test('an invoice with the approved total still needs the verified flight date and fuel levy', () => {
