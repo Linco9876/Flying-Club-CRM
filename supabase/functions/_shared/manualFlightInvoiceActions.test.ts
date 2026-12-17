@@ -31,6 +31,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   const ctx = { connection: { tenant_id: id(9), expected_tenant_id: id(9), connection_mode: 'posting',
     posting_enabled: true, scope: 'accounting.invoices accounting.payments' } };
   const calls: string[] = [];
+  let availableCredit = 500;
   const creditNotes: Record<string, unknown> = {};
   let xeroInvoice: any = options.existing ? {
     InvoiceID: id(40), InvoiceNumber: 'Existing', Date: '2026-12-10', Total: 345, AmountDue: 345, Status: 'AUTHORISED',
@@ -63,6 +64,13 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     },
     rpc(_name: string, params: any) {
       let [review] = rows.manual_flight_invoice_reviews;
+      if (_name === 'project_manual_flight_invoice') {
+        Object.assign(review, { status: params.p_status, quote: params.p_quote, xero_invoice_id: params.p_invoice_id,
+          xero_invoice_status: params.p_invoice_status, xero_invoice_number: params.p_number,
+          xero_amount_due_cents: params.p_due_cents });
+        Object.assign(log, { xero_invoice_id: params.p_invoice_id, payment_status: params.p_due_cents ? 'pending' : 'paid' });
+        return { data: structuredClone(review), error: null };
+      }
       if (params.p_action === 'approve') {
         if (review) return { error: new Error('Already approved') };
         review = { flight_log_id: params.p_flight_id, operation_token: params.p_token, status: 'issuing', quote: params.p_quote };
@@ -93,7 +101,8 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     invoice: async () => structuredClone(xeroInvoice),
     confirmAccounting: async () => ({ accountCode: '280', taxType: 'OUTPUT', tracking: [] }),
     assertNoHold: async () => {},
-    creditItems: async () => [{ amount: 300 }],
+    creditItems: async () => [{ amount: availableCredit }],
+    deliver: async (mode: string) => { calls.push('deliver ' + mode); },
     allocateCredit: async (_invoiceId: string, _contact: string, amount: number) => {
       calls.push('allocate prepaid');
       xeroInvoice.AmountDue -= amount;
@@ -106,6 +115,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   const approve = async (fingerprint: string, extra: Record<string, unknown> = {}) =>
     run('approve-manual-flight-invoice', { confirm: true, checkedExisting: true, fingerprint, ...extra });
   return { run, preview, approve, calls, rows, creditNotes, status: () => rows.manual_flight_invoice_reviews[0]?.status,
+    setCredit: (amount: number) => { availableCredit = amount; },
     list: () => listManualFlightInvoices(db, {}), setInvoiceDue: (amount: number) => {
       xeroInvoice.AmountDue = amount;
       xeroInvoice.Status = amount === 0 ? 'PAID' : 'AUTHORISED';
@@ -173,12 +183,17 @@ Deno.test('prepaid credit is a separate write on a verified invoice', async () =
   await f.approve(quote.fingerprint);
   assertEquals(f.calls.includes('allocate prepaid'), false);
   const credit = await f.run('preview-manual-flight-credit') as any;
-  assertEquals(credit.maxCents, 30000);
+  assertEquals(credit.maxCents, 34500);
   await assertRejects(() => f.run('apply-manual-flight-credit', {
-    confirm: true, expectedDueCents: 34400, amountCents: 30000,
+    confirm: true, expectedDueCents: 34400, amountCents: 34500,
   }), Error, 'balance changed');
-  const result = await f.run('apply-manual-flight-credit', { confirm: true, expectedDueCents: 34500, amountCents: 30000 }) as any;
-  assertEquals(result.review.amountDueCents, 4500);
+  f.setCredit(300);
+  assertEquals((await f.run('preview-manual-flight-credit') as any).maxCents, 0);
+  await assertRejects(() => f.run('apply-manual-flight-credit', { confirm: true, expectedDueCents: 34500, amountCents: 30000 }),
+    Error, 'full approved prepaid amount');
+  f.setCredit(345);
+  const result = await f.run('apply-manual-flight-credit', { confirm: true, expectedDueCents: 34500, amountCents: 34500 }) as any;
+  assertEquals(result.review.amountDueCents, 0);
   assertEquals(f.calls.filter(call => call === 'allocate prepaid').length, 1);
 });
 
@@ -275,5 +290,30 @@ Deno.test('approved split invoices include only the member amount and cap separa
   assertEquals(credit.maxCents, 5000);
   await assertRejects(() => f.run('apply-manual-flight-credit', {
     confirm: true, expectedDueCents: 17250, amountCents: 5001,
-  }), Error, 'approved allocation');
+  }), Error, 'full approved prepaid amount');
+});
+
+Deno.test('an unverified top-up preserves the requested rate without issuing an underfunded prepaid invoice', async () => {
+  const f = fixture({ prepaid: true });
+  f.setCredit(344.99);
+  f.rows.flight_logs[0].declared_topup = { amount: 1000, method: 'Bank transfer', reference: 'Transferred today', paidOn: '2026-12-10' };
+  const quote = await f.preview() as any;
+  assertEquals(quote.topup.reference, 'Transferred today');
+  await assertRejects(() => f.approve(quote.fingerprint), Error, 'Verified Xero credit is still short');
+  assertEquals(f.status(), undefined);
+  assertEquals(f.calls.some(call => call.startsWith('POST')), false);
+  f.setCredit(345);
+  await f.approve(quote.fingerprint);
+  assertEquals(f.status(), 'invoiced');
+});
+
+Deno.test('PAYG delivery requires a verified approved invoice and happens once', async () => {
+  const f = fixture();
+  const send = () => f.run('deliver-manual-flight-invoice', { confirm: true, mode: 'stripe_link' });
+  await assertRejects(send, Error, 'Approve the PAYG invoice');
+  await f.approve((await f.preview() as any).fingerprint);
+  assertEquals(f.calls.includes('deliver stripe_link'), false);
+  await send();
+  await assertRejects(send, Error, 'Check the previous delivery');
+  assertEquals(f.calls.filter(call => call === 'deliver stripe_link').length, 1);
 });

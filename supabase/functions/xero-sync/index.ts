@@ -1,3 +1,5 @@
+import { createInvoicePaymentCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
+import { sendFlightInvoicePaymentLink } from '../_shared/manualFlightInvoiceDelivery.ts';
 import { listManualFlightInvoices, manualFlightInvoiceAction } from '../_shared/manualFlightInvoiceActions.ts';
 import { FLIGHT_INVOICE_CUTOVER, MANUAL_FLIGHT_ACTIONS } from '../_shared/manualFlightInvoiceQuote.ts';
 import { sharedFlightInvoiceLines } from "../_shared/sharedFlightBilling.ts";
@@ -18,7 +20,7 @@ import { waitForXeroSlot } from '../_shared/xeroApiSlot.ts';
 import { BILLING_DISABLED_MESSAGE, assertBillingActionsEnabled, readOnlyXeroActions } from '../_shared/billingActions.ts';
 import { assertNoPaymentReconciliationHold } from '../_shared/paymentReconciliation.ts';
 import { verifyExistingAllocation } from '../_shared/creditAllocationRecovery.ts';
-import { resolveReceiptAccount } from '../_shared/paymentAccountMapping.ts';
+import { resolveRawReceiptAccount, resolveReceiptAccount } from '../_shared/paymentAccountMapping.ts';
 import { splitPaymentLimit } from '../_shared/flightChargeSplit.ts';
 import { flightInvoiceAmounts } from '../_shared/xeroFlightInvoiceAmounts.ts';
 import { membershipLocalDate, membershipFeeIsCovered } from "../_shared/membershipRenewal.ts";
@@ -6498,6 +6500,54 @@ Deno.serve(async (req: Request) => {
               .eq('xero_invoice_id', invoiceId).in('status', ['pending','needs_review']).limit(1);
             if (error) throw error;
             if (data?.length) throw new Error('An existing payment needs reconciliation before applying prepaid credit.');
+          }
+        },
+        async deliver(mode, invoice, flight) {
+          if (mode === 'xero_email') {
+            if (invoice.SentToContact === true) return;
+            await xeroRequest({
+              method: 'POST', path: `Invoices/${encodeURIComponent(invoice.InvoiceID)}/Email`,
+              tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token,
+              idempotencyKey: `flight-invoice-email-${invoice.InvoiceID}`,
+            });
+            return;
+          }
+
+          const booking = Array.isArray(flight.booking) ? flight.booking[0] : flight.booking;
+          if (booking?.is_guest_booking || !flight.student_id) {
+            throw new Error('Send visitors their Xero invoice.');
+          }
+          const member = await getMember(adminClient, flight.student_id);
+          const email = clean(member.email);
+          if (!email || email.endsWith('.invalid') || clean(member.xero_contact_id) !== clean(invoice.Contact?.ContactID)) {
+            throw new Error('Verify the member email and linked Xero contact first.');
+          }
+          if (!Deno.env.get('BREVO_API_KEY')) throw new Error('Portal email is unavailable.');
+          const accounts = await xeroRequest({ path: 'Accounts', tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token });
+          resolveRawReceiptAccount(accounts?.Accounts || [], clean(ctx.settings.stripe_payment_account_code));
+          const origin = (Deno.env.get('PUBLIC_SITE_URL') || 'https://portal.bendigoflyingclub.com.au').replace(/\/$/, '');
+          const token = crypto.randomUUID();
+          const lock = await adminClient.rpc('claim_membership_invoice', { p_invoice_id: invoice.InvoiceID, p_token: token });
+          if (lock.error) throw lock.error;
+          if (!lock.data) throw new Error('This invoice is already being paid or updated.');
+          try {
+            const pending = await adminClient.from('xero_invoice_portal_payments').select('id').eq('xero_invoice_id', invoice.InvoiceID)
+              .in('status', ['pending', 'needs_review']).limit(1);
+            if (pending.error) throw pending.error;
+            if (pending.data?.length) throw new Error('A payment already needs review for this invoice.');
+            const fresh = await getXeroInvoice(ctx, invoice.InvoiceID);
+            if (fresh?.Status !== 'AUTHORISED' || clean(fresh.Contact?.ContactID) !== clean(member.xero_contact_id) ||
+                money(fresh.AmountDue) !== money(invoice.AmountDue)) {
+              throw new Error('The Xero balance changed. Check the invoice before sending a payment link.');
+            }
+            const checkout = await createInvoicePaymentCheckout({
+              adminClient, member, invoice: fresh, amount: money(fresh.AmountDue), requireLive: true,
+              successUrl: `${origin}/billing?xero_invoice=success`,
+              cancelUrl: `${origin}/billing?xero_invoice=cancelled`,
+            });
+            await sendFlightInvoicePaymentLink(email, clean(invoice.InvoiceNumber), checkout.checkoutUrl);
+          } finally {
+            await adminClient.from('membership_invoice_locks').delete().eq('invoice_id', invoice.InvoiceID).eq('token', token);
           }
         },
         creditItems: contactId => fetchContactCreditItems(ctx, contactId),
