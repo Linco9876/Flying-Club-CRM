@@ -1,6 +1,6 @@
 import {
   cleanFlightText as clean, flightInvoiceBasis, flightMoneyCents as cents, FLIGHT_INVOICE_CUTOVER,
-  manualFlightRateMode, priceManualFlight, validFlightUuid as uuid, verifyManualFlightInvoice,
+  manualFlightRateMode, priceManualFlight, validFlightUuid as uuid, verifyManualFlightInvoice, verifyManualFlightInvoiceLines,
 } from './manualFlightInvoiceQuote.ts';
 import { hasSharedFlightBillingScope } from './sharedFlightBilling.ts';
 
@@ -307,6 +307,10 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         if (!Array.isArray(existing) || existing.length > 1) throw new Error('Could not verify a unique invoice number in Xero.');
         invoice = existing[0];
         if (!invoice) {
+          if (contactId !== quote.contactId) throw new Error('The linked payer changed. Reconcile the approved invoice before retrying.');
+          if (action === 'retry-manual-flight-invoice' && (await candidatesForDay()).some((item: any) => item.totalCents === quote.totalCents)) {
+            throw new Error('Another Xero invoice now matches the approved charge. Reconcile the existing invoice before retrying.');
+          }
           await record('invoice_submission_started', { invoiceNumber: number });
           invoice = (await deps.request({
             method: 'POST', path: 'Invoices?unitdp=4', idempotencyKey: `manual-flight-invoice-${flightId}`,
@@ -315,7 +319,11 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         }
       }
       const verified = verifyManualFlightInvoice(invoice, quote.contactId, quote.existingId, quote.existingId ? undefined : number);
+      if (clean(invoice.DateString ?? invoice.Date).slice(0, 10) !== quote.flightDate) {
+        throw new Error('The invoice date in Xero differs from the flight date reviewed in the portal.');
+      }
       if (verified.totalCents !== quote.totalCents) throw new Error('The Xero total differs from the approved amount. Review the invoice in Xero.');
+      if (!quote.existingId) verifyManualFlightInvoiceLines(invoice, quote);
       await record('invoice_confirmed', { invoiceId: invoice.InvoiceID, number: invoice.InvoiceNumber, totalCents: verified.totalCents });
       return { review: summary(await attachInvoice(locked, invoice, verified.dueCents)) };
     }
@@ -354,6 +362,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
           throw new Error('The replacement invoice must match the corrected contact and total and reference the original.');
         }
         await registerAdjustment({ id: adjustmentId, kind: 'replacement', signedAmountCents: correctionQuote.totalCents });
+        verifyManualFlightInvoiceLines(replacement.invoice, correctionQuote);
         invoice = replacement.invoice;
         dueCents = replacement.dueCents;
         corrections = [];
@@ -376,6 +385,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
           if (root.totalCents + previousDelta !== correctionQuote.totalCents) {
             throw new Error('The corrected Xero total differs. Verify the updated invoice or provide the separate credit note or additional invoice.');
           }
+          if (!corrections.length) verifyManualFlightInvoiceLines(original, correctionQuote);
           rootInvoiceTotalCents = root.totalCents;
         }
         for (const previous of locked.quote.adjustments ?? []) {

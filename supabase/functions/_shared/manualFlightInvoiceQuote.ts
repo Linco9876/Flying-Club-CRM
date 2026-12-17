@@ -84,3 +84,22 @@ export function verifyManualFlightInvoice(invoice: any, contactId: string, invoi
   }
   return { totalCents, dueCents };
 }
+
+export function verifyManualFlightInvoiceLines(invoice: any, quote: any) {
+  const date = cleanFlightText(invoice.DateString ?? invoice.Date).slice(0, 10);
+  if (date !== quote.flightDate || invoice.LineAmountTypes !== 'Inclusive' || !Array.isArray(invoice.LineItems)) {
+    throw new Error('Verify the flight date and GST-inclusive invoice lines in Xero.');
+  }
+  const expectations = quote.lines.levies.map((line: any) => ({
+    name: line.name, cents: flightMoneyCents(line.quantity * line.unitAmount),
+  }));
+  const lines: any[] = [...invoice.LineItems];
+  for (const expected of expectations) {
+    const index = lines.findIndex(item => cleanFlightText(item.Description).toLowerCase().includes(expected.name.toLowerCase()) &&
+      flightMoneyCents(Number(item.Quantity) * Number(item.UnitAmount)) === expected.cents);
+    if (index === -1) throw new Error('The Xero invoice is missing an approved levy line.');
+    lines.splice(index, 1);
+  }
+  const hireCents = lines.reduce((sum, line) => sum + flightMoneyCents(Number(line.Quantity) * Number(line.UnitAmount)), 0);
+  if (hireCents !== quote.hireCents) throw new Error('The Xero hire line differs from the reviewed charge.');
+}

@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from 'jsr:@std/assert';
 import { listManualFlightInvoices, manualFlightInvoiceAction } from './manualFlightInvoiceActions.ts';
-import { priceManualFlight } from './manualFlightInvoiceQuote.ts';
+import { priceManualFlight, verifyManualFlightInvoiceLines } from './manualFlightInvoiceQuote.ts';
 
 const id = (end: number) => `00000000-0000-4000-8000-${String(end).padStart(12, '0')}`;
 const rate = { charge_type: 'tach', solo_rate: 330, dual_rate: 485 };
@@ -24,7 +24,7 @@ function fixture(options: { prepaid?: boolean; lostResponse?: boolean; existing?
   const calls: string[] = [];
   const creditNotes: Record<string, unknown> = {};
   let xeroInvoice: any = options.existing ? {
-    InvoiceID: id(40), InvoiceNumber: 'Existing', Total: 345, AmountDue: 345, Status: 'AUTHORISED',
+    InvoiceID: id(40), InvoiceNumber: 'Existing', Date: '2026-12-10', Total: 345, AmountDue: 345, Status: 'AUTHORISED',
     Contact: { ContactID: id(4) }, Type: 'ACCREC', CurrencyCode: 'AUD',
   } : null;
   const db = {
@@ -192,4 +192,20 @@ Deno.test('a pre-levy historical flight needs a reviewed hire amount', async () 
   await assertRejects(() => f.preview(), Error, 'no saved price');
   const price = priceManualFlight(f.rows.flight_logs[0], rate, [], '2026-12-05', 34500);
   assertEquals(price.totalCents, 34500);
+});
+
+Deno.test('an invoice with the approved total still needs the verified flight date and fuel levy', () => {
+  const quote = priceManualFlight(flight, rate, [levy], '2026-12-10');
+  const matching = { DateString: '2026-12-10T00:00:00', LineAmountTypes: 'Inclusive', LineItems: [
+    { Description: 'Hire', Quantity: 1, UnitAmount: 330 }, { Description: 'Fuel levy - VH-BIU', Quantity: 1, UnitAmount: 15 },
+  ] };
+  verifyManualFlightInvoiceLines(matching, { ...quote, flightDate: '2026-12-10' });
+  for (const invoice of [
+    { ...matching, DateString: '2026-12-11' },
+    { ...matching, LineItems: [{ Description: 'Hire', Quantity: 1, UnitAmount: 345 }] },
+  ]) {
+    let failed = false;
+    try { verifyManualFlightInvoiceLines(invoice, { ...quote, flightDate: '2026-12-10' }); } catch { failed = true; }
+    assertEquals(failed, true);
+  }
 });
