@@ -1,138 +1,114 @@
 param(
-  [string]$ProjectRef = "joarmzswpufrduectjse",
-  [string]$EnvPath = ".\stripe-secrets.env",
-  [string]$WebhookUrl = "https://joarmzswpufrduectjse.supabase.co/functions/v1/trial-voucher-stripe-webhook"
+  [Parameter(Mandatory)]
+  [ValidatePattern("^[a-z0-9]{20}$")]
+  [string]$ProjectRef,
+  [Parameter(Mandatory)]
+  [ValidateSet("test", "live")]
+  [string]$Mode,
+  [string]$EnvPath = ".\stripe-secrets.env"
 )
 
 $ErrorActionPreference = "Stop"
 
-function Read-DotEnv($Path) {
-  $result = @{}
-  if (-not (Test-Path $Path)) {
-    throw "Missing $Path. Copy stripe-secrets.env.example to stripe-secrets.env first."
+if (-not (Test-Path -LiteralPath $EnvPath -PathType Leaf)) {
+  throw "Missing $EnvPath. Copy stripe-secrets.env.example to stripe-secrets.env first."
+}
+
+$EnvPath = (Resolve-Path -LiteralPath $EnvPath).Path
+$lines = [IO.File]::ReadAllLines($EnvPath)
+$values = @{}
+foreach ($line in $lines) {
+  $trimmed = $line.Trim()
+  if (-not $trimmed -or $trimmed.StartsWith("#") -or -not $trimmed.Contains("=")) { continue }
+  $name, $value = $trimmed.Split("=", 2)
+  $values[$name.Trim()] = $value.Trim()
+}
+
+$mode = $Mode.ToLowerInvariant()
+$prefix = "STRIPE_$($mode.ToUpperInvariant())"
+$secretName = "${prefix}_SECRET_KEY"
+$publishableName = "${prefix}_PUBLISHABLE_KEY"
+$clientIdName = "${prefix}_CONNECT_CLIENT_ID"
+$webhookName = "${prefix}_WEBHOOK_SECRET"
+$requiredPrefixes = @{
+  $secretName = "sk_${mode}_"
+  $publishableName = "pk_${mode}_"
+  $clientIdName = "ca_"
+}
+
+foreach ($name in $requiredPrefixes.Keys) {
+  $value = [string]$values[$name]
+  if (-not $value.StartsWith($requiredPrefixes[$name]) -or $value -like "*replace_me*") {
+    throw "$name must contain a Stripe Connect platform value starting with $($requiredPrefixes[$name])."
   }
-  foreach ($line in Get-Content $Path) {
-    $trimmed = $line.Trim()
-    if (-not $trimmed -or $trimmed.StartsWith("#") -or -not $trimmed.Contains("=")) { continue }
-    $name, $value = $trimmed.Split("=", 2)
-    $result[$name.Trim()] = $value.Trim()
-  }
-  return $result
 }
 
-function Get-EnvValue($Values, [string]$Name) {
-  if ($Values.ContainsKey($Name)) { return [string]$Values[$Name] }
-  return ""
+$webhookSecret = [string]$values[$webhookName]
+$createWebhook = -not $webhookSecret -or $webhookSecret -like "*replace_me*"
+if (-not $createWebhook -and -not $webhookSecret.StartsWith("whsec_")) {
+  throw "$webhookName must contain the signing secret for this project's connected-account webhook."
 }
 
-function Test-Placeholder([string]$Value) {
-  return -not $Value -or $Value -like "*replace_me*"
+supabase secrets list --project-ref $ProjectRef --output json | Out-Null
+if ($LASTEXITCODE -ne 0) {
+  throw "Could not access Edge Function secrets for the specified Supabase project."
 }
 
-function Write-DotEnv($Path, $Values) {
-  $lines = @(
-    "# Stripe secrets for Supabase Edge Functions.",
-    "# This file is ignored by git. Do not commit real keys.",
-    "",
-    "STRIPE_TEST_SECRET_KEY=$(Get-EnvValue $Values 'STRIPE_TEST_SECRET_KEY')",
-    "STRIPE_TEST_PUBLISHABLE_KEY=$(Get-EnvValue $Values 'STRIPE_TEST_PUBLISHABLE_KEY')",
-    "STRIPE_TEST_WEBHOOK_SECRET=$(Get-EnvValue $Values 'STRIPE_TEST_WEBHOOK_SECRET')",
-    "",
-    "STRIPE_LIVE_SECRET_KEY=$(Get-EnvValue $Values 'STRIPE_LIVE_SECRET_KEY')",
-    "STRIPE_LIVE_PUBLISHABLE_KEY=$(Get-EnvValue $Values 'STRIPE_LIVE_PUBLISHABLE_KEY')",
-    "STRIPE_LIVE_WEBHOOK_SECRET=$(Get-EnvValue $Values 'STRIPE_LIVE_WEBHOOK_SECRET')"
+if ($createWebhook) {
+  $webhookUrl = "https://$ProjectRef.supabase.co/functions/v1/trial-voucher-stripe-webhook"
+  $events = @(
+    "checkout.session.completed",
+    "checkout.session.async_payment_succeeded",
+    "checkout.session.async_payment_failed",
+    "checkout.session.expired",
+    "payment_intent.succeeded",
+    "payment_intent.payment_failed",
+    "refund.created",
+    "refund.updated",
+    "refund.failed",
+    "charge.dispute.created",
+    "charge.dispute.updated",
+    "charge.dispute.closed",
+    "charge.dispute.funds_withdrawn",
+    "charge.dispute.funds_reinstated"
   )
-  Set-Content -Path $Path -Value $lines -Encoding UTF8
-}
-
-$envValues = Read-DotEnv $EnvPath
-
-if ((Test-Placeholder (Get-EnvValue $envValues "STRIPE_TEST_SECRET_KEY")) -or -not (Get-EnvValue $envValues "STRIPE_TEST_SECRET_KEY").StartsWith("sk_test_")) {
-  throw "STRIPE_TEST_SECRET_KEY must be filled with a Stripe sandbox secret key starting with sk_test_."
-}
-
-if ((Test-Placeholder (Get-EnvValue $envValues "STRIPE_TEST_PUBLISHABLE_KEY")) -or -not (Get-EnvValue $envValues "STRIPE_TEST_PUBLISHABLE_KEY").StartsWith("pk_test_")) {
-  throw "STRIPE_TEST_PUBLISHABLE_KEY must be filled with a Stripe sandbox publishable key starting with pk_test_."
-}
-
-function Ensure-StripeWebhookSecret($Mode, $SecretName, $WebhookName, $ExpectedPrefix) {
-  $secretKey = Get-EnvValue $envValues $SecretName
-  $webhookSecret = Get-EnvValue $envValues $WebhookName
-  if (Test-Placeholder $secretKey) { return }
-  if (-not $secretKey.StartsWith($ExpectedPrefix)) {
-    throw "$SecretName must start with $ExpectedPrefix."
-  }
-  if (-not (Test-Placeholder $webhookSecret)) { return }
-
-  Write-Host "Creating Stripe $Mode webhook endpoint..."
-  $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("${secretKey}:"))
-  $description = if ($Mode -eq "live") { "Bendigo Flying Club CRM live webhook" } else { "Bendigo Flying Club CRM test webhook" }
   $formPairs = @(
-    "url=$([Uri]::EscapeDataString($WebhookUrl))",
-    "enabled_events%5B%5D=checkout.session.completed",
-    "enabled_events%5B%5D=payment_intent.succeeded",
-    "enabled_events%5B%5D=payment_intent.payment_failed",
-    "description=$([Uri]::EscapeDataString($description))"
+    "url=$([Uri]::EscapeDataString($webhookUrl))",
+    "connect=true",
+    "description=$([Uri]::EscapeDataString("Flying Club CRM $mode connected-account webhook ($ProjectRef)"))"
   )
-  $body = $formPairs -join "&"
+  $formPairs += $events | ForEach-Object { "enabled_events%5B%5D=$_" }
+  $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$($values[$secretName]):"))
   $response = Invoke-RestMethod `
     -Method Post `
     -Uri "https://api.stripe.com/v1/webhook_endpoints" `
     -Headers @{ Authorization = "Basic $basic" } `
     -ContentType "application/x-www-form-urlencoded" `
-    -Body $body
+    -Body ($formPairs -join "&")
 
   if (-not $response.secret -or -not $response.secret.StartsWith("whsec_")) {
-    throw "Stripe webhook endpoint was created but no signing secret was returned."
+    throw "Stripe created a webhook without returning a signing secret. Check the new endpoint in Stripe before retrying."
   }
-  $envValues[$WebhookName] = $response.secret
-  Write-DotEnv $EnvPath $envValues
-  Write-Host "Stripe $Mode webhook endpoint created and signing secret saved locally."
+
+  $values[$webhookName] = $response.secret
+  $webhookLine = "$webhookName=$($response.secret)"
+  $updatedLines = @($lines | Where-Object { $_ -notmatch "^\s*$webhookName\s*=" })
+  $updatedLines += $webhookLine
+  [IO.File]::WriteAllLines($EnvPath, [string[]]$updatedLines)
+  Write-Host "Created the Stripe $mode connected-account webhook and saved its signing secret locally."
 }
 
-Ensure-StripeWebhookSecret "test" "STRIPE_TEST_SECRET_KEY" "STRIPE_TEST_WEBHOOK_SECRET" "sk_test_"
-
-if (-not (Test-Placeholder (Get-EnvValue $envValues "STRIPE_LIVE_SECRET_KEY")) -or -not (Test-Placeholder (Get-EnvValue $envValues "STRIPE_LIVE_PUBLISHABLE_KEY"))) {
-  if ((Test-Placeholder (Get-EnvValue $envValues "STRIPE_LIVE_SECRET_KEY")) -or -not (Get-EnvValue $envValues "STRIPE_LIVE_SECRET_KEY").StartsWith("sk_live_")) {
-    throw "STRIPE_LIVE_SECRET_KEY must start with sk_live_ if live Stripe secrets are being configured."
+$supabaseEnvPath = [IO.Path]::GetTempFileName()
+try {
+  $secretLines = @($secretName, $publishableName, $clientIdName, $webhookName) |
+    ForEach-Object { "$_=$($values[$_])" }
+  [IO.File]::WriteAllLines($supabaseEnvPath, [string[]]$secretLines)
+  supabase secrets set --project-ref $ProjectRef --env-file $supabaseEnvPath
+  if ($LASTEXITCODE -ne 0) {
+    throw "Supabase could not save Stripe $mode secrets. Retry with the same local env file."
   }
-  if ((Test-Placeholder (Get-EnvValue $envValues "STRIPE_LIVE_PUBLISHABLE_KEY")) -or -not (Get-EnvValue $envValues "STRIPE_LIVE_PUBLISHABLE_KEY").StartsWith("pk_live_")) {
-    throw "STRIPE_LIVE_PUBLISHABLE_KEY must start with pk_live_ if live Stripe secrets are being configured."
-  }
-  Ensure-StripeWebhookSecret "live" "STRIPE_LIVE_SECRET_KEY" "STRIPE_LIVE_WEBHOOK_SECRET" "sk_live_"
+} finally {
+  Remove-Item -LiteralPath $supabaseEnvPath -Force
 }
 
-$supabaseEnvPath = Join-Path ([IO.Path]::GetTempPath()) "bfc-stripe-supabase-secrets.env"
-$secretLines = @()
-foreach ($name in @(
-  "STRIPE_TEST_SECRET_KEY",
-  "STRIPE_TEST_PUBLISHABLE_KEY",
-  "STRIPE_TEST_WEBHOOK_SECRET",
-  "STRIPE_LIVE_SECRET_KEY",
-  "STRIPE_LIVE_PUBLISHABLE_KEY",
-  "STRIPE_LIVE_WEBHOOK_SECRET"
-)) {
-  $value = Get-EnvValue $envValues $name
-  if (-not (Test-Placeholder $value)) {
-    $secretLines += "$name=$value"
-  }
-}
-$secretLines | Set-Content -Path $supabaseEnvPath -Encoding UTF8
-
-Write-Host "Pushing Stripe secrets to Supabase..."
-supabase secrets set --project-ref $ProjectRef --env-file $supabaseEnvPath
-Remove-Item -LiteralPath $supabaseEnvPath -Force
-
-Write-Host "Verifying Supabase secret names..."
-$secretJson = supabase secrets list --project-ref $ProjectRef --output json | ConvertFrom-Json
-$names = @($secretJson | ForEach-Object { $_.name })
-$required = @("STRIPE_TEST_SECRET_KEY", "STRIPE_TEST_PUBLISHABLE_KEY", "STRIPE_TEST_WEBHOOK_SECRET")
-if (-not (Test-Placeholder (Get-EnvValue $envValues "STRIPE_LIVE_SECRET_KEY"))) {
-  $required += @("STRIPE_LIVE_SECRET_KEY", "STRIPE_LIVE_PUBLISHABLE_KEY", "STRIPE_LIVE_WEBHOOK_SECRET")
-}
-$missing = @($required | Where-Object { $names -notcontains $_ })
-if ($missing.Count -gt 0) {
-  throw "Supabase still does not show required secret names: $($missing -join ', ')"
-}
-
-Write-Host "Done. Stripe secrets are configured in Supabase."
+Write-Host "Stripe $mode secrets saved in the selected Supabase project."
