@@ -15,16 +15,11 @@ import { useGroundSessionLogs } from '../../hooks/useGroundSessionLogs';
 import { useUsers } from '../../hooks/useUsers';
 import { Booking } from '../../types';
 import {
-  buildGroundSessionBillingDefaults,
   getAllowedGroundSessionPaymentTypes,
   getGroundSessionHourlyRate,
-  groundSessionPilotAccount,
-  isPrepaidPaymentTypeName,
-  resolveGroundSessionPaymentMethod,
 } from '../../utils/groundSessionBilling';
 import { useFinancialProviders } from '../../context/financialProviderState';
 import { shouldCaptureFinancialDetails } from '../../utils/financialProviderPresentation';
-import { isPaymentMethodAvailable, isPaymentTypeAvailable } from '../../utils/paymentMethodAvailability';
 
 interface GroundSessionLogModalProps {
   booking: Booking;
@@ -60,10 +55,9 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
   const canAddLessonRecord = user?.id === booking.instructorId || hasRole(user, 'admin') || hasRole(user, 'cfi');
   const {
     flightTypes,
-    paymentMethods,
     loading: billingSettingsLoading,
     error: billingSettingsError,
-  } = useBillingSettings();
+  } = useBillingSettings({ flightTypesOnly: true });
   const {
     options: descriptionOptions,
     loading: descriptionLoading,
@@ -76,15 +70,15 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
     loading: financialProvidersLoading,
     error: financialProvidersError,
   } = useFinancialProviders();
-  const financialCaptureEnabled = shouldCaptureFinancialDetails(financialProviders);
+  const existingLog = logs.find(log => log.id === groundSessionLogId);
+  const financialCaptureEnabled = existingLog ? !existingLog.financialCaptureSuppressed : shouldCaptureFinancialDetails(financialProviders);
+  const invoiceLocked = Boolean(existingLog?.invoiceApproved || existingLog?.xeroInvoiceId);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState(() => {
-    const billingDefaults = buildGroundSessionBillingDefaults(booking);
     return {
       start_time: toLocalDateTimeInputValue(booking.startTime),
       duration_hours: String(roundUpToQuarterHour(hoursBetween(booking.startTime, booking.endTime))),
-      flight_type_id: billingDefaults.paymentTypeId,
-      payment_type: billingDefaults.paymentMethodName,
+      flight_type_id: booking.flightTypeId || '',
       description_option_id: '',
       description_text: '',
       notes: booking.notes || '',
@@ -92,42 +86,13 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
   });
 
   const activeDescriptions = descriptionOptions.filter(option => option.active);
-  const providerPaymentMethods = paymentMethods.filter(method =>
-    isPaymentMethodAvailable(method, financialProviders)
-  );
-  const pilotAccountMethod = groundSessionPilotAccount(providerPaymentMethods);
-  const activePaymentMethods = providerPaymentMethods.filter(method =>
-    method.id === pilotAccountMethod?.id || !isPrepaidPaymentTypeName(method.name)
-  );
-  const activeFlightTypes = flightTypes.filter(type => type.active &&
-    (isPrepaidPaymentTypeName(type.name) || isPaymentTypeAvailable(type, activePaymentMethods, financialProviders))
-  );
-  const selectedFlightType = activeFlightTypes.find(type => type.id === formData.flight_type_id);
-  const forcedPaymentMethod = selectedFlightType?.forcedPaymentMethodId
-    ? activePaymentMethods.find(method => method.id === selectedFlightType.forcedPaymentMethodId)
-    : null;
-  const isPrepaidPaymentType = isPrepaidPaymentTypeName(selectedFlightType?.name);
-  const isPaymentMethodLocked = isPrepaidPaymentType || Boolean(forcedPaymentMethod);
-  const paymentMethodName = resolveGroundSessionPaymentMethod({
-    paymentTypeName: selectedFlightType?.name,
-    forcedPaymentMethodName: forcedPaymentMethod?.name,
-    currentPaymentMethodName: formData.payment_type,
-    pilotAccountPaymentMethodName: pilotAccountMethod?.name,
-  });
-  const prepaidUnavailable = !pilotAccountMethod;
-  const blockedPrepaidSelection = financialCaptureEnabled && prepaidUnavailable && isPrepaidPaymentType;
-  const prepaidUnavailableMessage = financialProviders.xero.accountingAvailable
-    ? 'Pre-Paid is unavailable for this session. Pilot Account is turned off in Billing & Rates.'
-    : 'Pre-Paid is unavailable for this session until Xero accounting is connected.';
   const selectedDescription = activeDescriptions.find(option => option.id === formData.description_option_id);
   const allowedPaymentTypes = getAllowedGroundSessionPaymentTypes(
-    activeFlightTypes,
+    flightTypes,
     selectedDescription?.pricingMode,
     selectedDescription?.rates,
   );
-  const pricingFlightType = activeFlightTypes.find(type =>
-    type.id === (formData.flight_type_id || selectedDescription?.flightTypeId)
-  );
+  const pricingFlightType = allowedPaymentTypes.find(type => type.id === formData.flight_type_id);
   const { pilotName, instructorName } = useBookingParticipantNames(booking, users, isKioskMode);
   const estimatedCost = useMemo(() => {
     if (selectedDescription?.pricingMode === 'fixed') {
@@ -137,7 +102,8 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
       selectedDescription?.rates,
       pricingFlightType?.id,
     );
-    return Math.round((hourlyRate * Number(formData.duration_hours || 0) + Number.EPSILON) * 100) / 100;
+    const billableHours = roundUpToQuarterHour(Number(formData.duration_hours));
+    return Math.round(Math.round(hourlyRate * 100) * billableHours) / 100;
   }, [formData.duration_hours, pricingFlightType?.id, selectedDescription]);
 
   useEffect(() => {
@@ -148,18 +114,18 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
       start_time: toLocalDateTimeInputValue(existing.startTime),
       duration_hours: String(roundUpToQuarterHour(existing.durationHours)),
       flight_type_id: existing.flightTypeId || '',
-      payment_type: existing.paymentType || '',
       description_option_id: existing.descriptionOptionId || '',
       description_text: existing.descriptionText || '',
       notes: existing.notes || '',
     });
   }, [groundSessionLogId, logs, logsLoading, mode]);
 
+  const requiresPaymentType = Boolean(selectedDescription && (selectedDescription.pricingMode !== 'fixed' || estimatedCost > 0));
   const sessionTimes = groundSessionTimes(formData.start_time, Number(formData.duration_hours));
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || invoiceLocked) return;
 
     if (financialProvidersError) {
       toast.error(isAdmin ? 'Financial service status could not be confirmed. Try again before saving the ground session.' : 'Try again before saving the ground session.');
@@ -178,36 +144,12 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
       toast.error('Ground session bookings need an instructor assigned');
       return;
     }
-    if (blockedPrepaidSelection) {
-      toast.error(prepaidUnavailableMessage);
+    if (!selectedDescription) {
+      toast.error('Select an available ground session description.');
       return;
     }
-    if (financialCaptureEnabled && formData.flight_type_id && !selectedFlightType) {
-      toast.error('This payment type is unavailable. Choose an enabled payment type.');
-      return;
-    }
-    if (financialCaptureEnabled && !paymentMethodName) {
-      toast.error('Payment method is required');
-      return;
-    }
-    if (financialCaptureEnabled && !activePaymentMethods.some(method => method.name === paymentMethodName)) {
-      toast.error('This payment method is unavailable. Choose an enabled payment method.');
-      return;
-    }
-    if (!formData.description_option_id) {
-      toast.error('Description is required');
-      return;
-    }
-    if (financialCaptureEnabled && selectedDescription?.pricingMode !== 'fixed' && !selectedDescription?.flightTypeId && !formData.flight_type_id) {
-      toast.error('Payment Type is required for hourly ground-session charges');
-      return;
-    }
-    if (
-      financialCaptureEnabled
-      && selectedDescription?.pricingMode === 'flight_type_hourly'
-      && !allowedPaymentTypes.some(type => type.id === formData.flight_type_id)
-    ) {
-      toast.error('Select a Payment Type with a rate configured for this Ground Session Type');
+    if (financialCaptureEnabled && requiresPaymentType && !pricingFlightType) {
+      toast.error('Select an available payment type for this ground session.');
       return;
     }
     if (!sessionTimes) {
@@ -222,8 +164,8 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
       instructor_id: booking.instructorId,
       ...sessionTimes,
       ...(financialCaptureEnabled && {
-        flight_type_id: formData.flight_type_id,
-        payment_type: paymentMethodName,
+        flight_type_id: requiresPaymentType ? formData.flight_type_id : undefined,
+        expected_charge: estimatedCost,
       }),
       description_option_id: formData.description_option_id,
       description_text: selectedDescription?.name || formData.description_text || '',
@@ -298,161 +240,131 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
             )}
             {isAdmin && !financialProvidersLoading && !financialProvidersError && !financialCaptureEnabled && (
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
-                This ground session will be saved without payment details.
+                This ground session will be saved without billing details.
               </div>
             )}
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <label className="space-y-1">
-                <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Session Start</span>
-                <input
-                  type="datetime-local"
-                  required
-                  value={formData.start_time}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    setFormData(current => ({ ...current, start_time: value }));
-                  }}
-                  className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                />
-              </label>
+            {invoiceLocked && (
+              <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+                Billing has been approved. Open Ground invoices in the Financial Dashboard to review this charge.
+              </p>
+            )}
+            <fieldset disabled={invoiceLocked} className="space-y-5">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Session Start</span>
+                  <input
+                    type="datetime-local"
+                    required
+                    value={formData.start_time}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setFormData(current => ({ ...current, start_time: value }));
+                    }}
+                    className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  />
+                </label>
 
-              <label className="space-y-1">
-                <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Duration (15 min blocks)</span>
-                <input
-                  type="number"
-                  min="0.25"
-                  step="0.25"
-                  value={formData.duration_hours}
-                  required
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    setFormData(current => ({ ...current, duration_hours: value }));
-                  }}
-                  onBlur={() => {
-                    const value = Number(formData.duration_hours);
-                    if (Number.isFinite(value) && value > 0) setFormData(current => ({ ...current, duration_hours: String(roundUpToQuarterHour(value)) }));
-                  }}
-                  className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                />
-              </label>
-            </div>
+                <label className="space-y-1">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Duration (15 min blocks)</span>
+                  <input
+                    type="number"
+                    min="0.25"
+                    step="0.25"
+                    value={formData.duration_hours}
+                    required
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setFormData(current => ({ ...current, duration_hours: value }));
+                    }}
+                    onBlur={() => {
+                      const value = Number(formData.duration_hours);
+                      if (Number.isFinite(value) && value > 0) setFormData(current => ({ ...current, duration_hours: String(roundUpToQuarterHour(value)) }));
+                    }}
+                    className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  />
+                </label>
+              </div>
 
-            <p className="text-xs text-gray-500">Times are shown in your local time. {sessionTimes ? `Session finishes ${toLocalDateTimeInputValue(sessionTimes.end_time).replace('T', ' ')}.` : 'Enter a complete start time and duration.'}</p>
+              <p className="text-xs text-gray-500">Times are shown in your local time. {sessionTimes ? `Session finishes ${toLocalDateTimeInputValue(sessionTimes.end_time).replace('T', ' ')}.` : 'Enter a complete start time and duration.'}</p>
 
-            {financialCaptureEnabled && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <label className="space-y-1">
-                <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Payment Type</span>
-                <SearchableSelect
-                  aria-label="Payment type"
-                  value={formData.flight_type_id}
-                  onChange={(event) => setFormData(current => ({ ...current, flight_type_id: event.target.value }))}
-                  className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                >
-                  <option value="">Select payment type</option>
-                  {allowedPaymentTypes.map(type => (
-                    <option key={type.id} value={type.id} disabled={prepaidUnavailable && isPrepaidPaymentTypeName(type.name)}>
-                      {type.name}
-                    </option>
-                  ))}
-                </SearchableSelect>
-              </label>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Description</span>
+                  <SearchableSelect
+                    aria-label="Description"
+                    value={formData.description_option_id}
+                    onChange={(event) => {
+                      const option = activeDescriptions.find(item => item.id === event.target.value);
+                      const allowedTypes = financialCaptureEnabled
+                        ? getAllowedGroundSessionPaymentTypes(
+                          flightTypes,
+                          option?.pricingMode,
+                          option?.rates,
+                        )
+                        : [];
+                      setFormData(current => ({
+                        ...current,
+                        description_option_id: event.target.value,
+                        ...(financialCaptureEnabled && {
+                          flight_type_id: allowedTypes.some(type => type.id === current.flight_type_id)
+                            ? current.flight_type_id
+                            : option?.flightTypeId && allowedTypes.some(type => type.id === option.flightTypeId)
+                              ? option.flightTypeId
+                              : '',
+                        }),
+                      }));
+                    }}
+                    className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  >
+                    <option value="">Select description</option>
+                    {activeDescriptions.map(option => (
+                      <option key={option.id} value={option.id}>
+                        {option.name}
+                      </option>
+                    ))}
+                  </SearchableSelect>
+                </label>
 
-              <label className="space-y-1">
-                <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Payment Method</span>
-                <SearchableSelect
-                  aria-label="Payment method"
-                  value={paymentMethodName}
-                  onChange={(event) => setFormData(current => ({ ...current, payment_type: event.target.value }))}
-                  disabled={isPaymentMethodLocked}
-                  className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                >
-                  <option value="">Select payment method</option>
-                  {activePaymentMethods.map(method => (
-                    <option key={method.id} value={method.name}>
-                      {method.name}
-                    </option>
-                  ))}
-                </SearchableSelect>
-                {isPrepaidPaymentType && !prepaidUnavailable && (
-                  <span className="block text-xs text-gray-500">
-                    Prepaid sessions are charged to the Pilot Account.
-                  </span>
+                {financialCaptureEnabled && requiresPaymentType && (
+                  <label className="space-y-1">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Payment type</span>
+                    <SearchableSelect
+                      aria-label="Payment type"
+                      value={formData.flight_type_id}
+                      onChange={(event) => setFormData(current => ({ ...current, flight_type_id: event.target.value }))}
+                      className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                    >
+                      <option value="">Select payment type</option>
+                      {allowedPaymentTypes.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
+                    </SearchableSelect>
+                    {!allowedPaymentTypes.length && <span className="block text-xs text-amber-800">No active rate is configured for this session type.</span>}
+                  </label>
                 )}
-              </label>
-              {prepaidUnavailable && allowedPaymentTypes.some(type => isPrepaidPaymentTypeName(type.name)) && (
-                <p className="text-xs text-amber-800 md:col-span-2 dark:text-amber-200">
-                  {prepaidUnavailableMessage}
-                </p>
-              )}
-            </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <label className="space-y-1">
-                <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Description</span>
-                <SearchableSelect
-                  aria-label="Description"
-                  value={formData.description_option_id}
-                  onChange={(event) => {
-                    const option = activeDescriptions.find(item => item.id === event.target.value);
-                    const allowedTypes = financialCaptureEnabled
-                      ? getAllowedGroundSessionPaymentTypes(
-                        activeFlightTypes,
-                        option?.pricingMode,
-                        option?.rates,
-                      )
-                      : [];
-                    setFormData(current => ({
-                      ...current,
-                      description_option_id: event.target.value,
-                      ...(financialCaptureEnabled && {
-                        flight_type_id: allowedTypes.some(type => type.id === current.flight_type_id)
-                          ? current.flight_type_id
-                          : option?.flightTypeId && allowedTypes.some(type => type.id === option.flightTypeId)
-                            ? option.flightTypeId
-                            : '',
-                      }),
-                    }));
-                  }}
-                  className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                >
-                  <option value="">Select description</option>
-                  {activeDescriptions.map(option => (
-                    <option key={option.id} value={option.id}>
-                      {option.name}
-                    </option>
-                  ))}
-                </SearchableSelect>
-              </label>
-
-              {financialCaptureEnabled && (
-              <div className="rounded-lg border border-blue-100 bg-blue-50 px-4 py-3">
-                <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Estimated charge (incl. GST)</p>
-                <p className="mt-1 text-2xl font-bold text-blue-950">${estimatedCost.toFixed(2)}</p>
-                <p className="mt-1 text-xs text-blue-700">
-                  {selectedDescription?.pricingMode === 'fixed'
-                    ? `${selectedDescription.name} fixed price`
-                    : pricingFlightType
-                      ? `${pricingFlightType.name} at $${getGroundSessionHourlyRate(selectedDescription?.rates, pricingFlightType.id).toFixed(2)} per hour`
-                      : 'Select a Payment Type to calculate the hourly charge'}
-                </p>
               </div>
-              )}
-            </div>
 
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Notes</span>
-              <textarea
-                value={formData.notes}
-                onChange={(event) => setFormData(current => ({ ...current, notes: event.target.value }))}
-                rows={4}
-                className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                placeholder={financialCaptureEnabled
-                  ? 'Anything else to include on the ground session record or invoice.'
-                  : 'Anything else to include on the ground session record.'}
-              />
-            </label>
+              {financialCaptureEnabled && selectedDescription && (!requiresPaymentType || pricingFlightType) && (
+                <div className="rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-blue-950">
+                  <p className="text-sm font-semibold">
+                    {estimatedCost > 0 ? `$${estimatedCost.toFixed(2)} incl. GST` : 'No charge'}
+                    {pricingFlightType && selectedDescription.pricingMode === 'flight_type_hourly'
+                      ? ` · ${getGroundSessionHourlyRate(selectedDescription.rates, pricingFlightType.id).toFixed(2)}/h`
+                      : ''}
+                  </p>
+                  {estimatedCost > 0 && <p className="mt-1 text-xs">An admin reviews the charge before the Xero invoice is created.</p>}
+                </div>
+              )}
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Notes</span>
+                <textarea
+                  value={formData.notes}
+                  onChange={(event) => setFormData(current => ({ ...current, notes: event.target.value }))}
+                  rows={4}
+                  className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  placeholder="Anything else to include on the ground session record."
+                />
+              </label>
+            </fieldset>
           </div>
 
           <div className="flex justify-end gap-2 border-t border-gray-200 bg-gray-50 px-5 py-4">
@@ -465,7 +377,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || isLoading || blockedPrepaidSelection || Boolean(financialProvidersError) || Boolean(billingSettingsError) || Boolean(descriptionError)}
+              disabled={isSubmitting || isLoading || invoiceLocked || (financialCaptureEnabled && requiresPaymentType && !pricingFlightType) || Boolean(financialProvidersError) || Boolean(billingSettingsError) || Boolean(descriptionError)}
               className="rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {mode === 'edit' ? 'Save Ground Session' : 'Log Ground Session'}

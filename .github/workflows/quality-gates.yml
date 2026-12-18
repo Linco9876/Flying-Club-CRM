@@ -38,6 +38,8 @@ jobs:
         run: npm run test:automation-alerts
       - name: Test shared flight amount entry
         run: node --experimental-strip-types --test src/utils/sharedFlightCharge.test.ts
+      - name: Test ground-session billing
+        run: npm run test:ground-session-billing
       - name: Test private aircraft bookings and pricing
         run: npm run test:private-aircraft
       - name: Test active and archived kiosk booking members
@@ -94,6 +96,10 @@ jobs:
           psql -d manual_flight_invoice_test -v ON_ERROR_STOP=1 -f tests/database/manual-flight-invoice-approval.sql -f supabase/migrations/20261217000000_manual_flight_invoice_approval.sql -f tests/database/manual-flight-invoice-approval-checks.sql
           psql -d manual_flight_invoice_test -v ON_ERROR_STOP=1 -f tests/database/flight-invoice-rate-suggestions.sql
           psql -d manual_flight_invoice_test -v ON_ERROR_STOP=1 -f tests/database/manual-flight-invoice-payment-checks.sql
+      - name: Verify ground-session invoice pricing and approval guards
+        run: |
+          createdb ground_session_invoice_test
+          psql -d ground_session_invoice_test -v ON_ERROR_STOP=1 -f tests/database/ground-session-invoice-approval.sql
       - name: Keep scholarship interview pairs together during profile promotion
         run: |
           createdb scholarship_profile_promotion

@@ -1,7 +1,14 @@
-export const groundSessionInvoiceAmounts = (cost: number, hours: number, fixed: boolean) => {
+const cents = (value: unknown) => value == null || value === '' ? NaN : Math.round(Number(value) * 100);
+
+export const groundSessionInvoiceAmounts = (cost: number, hours: number, fixed: boolean, hourlyRate?: number) => {
   if (!Number.isFinite(cost) || cost <= 0) throw new Error('This ground session has no billable amount.');
   if (!Number.isFinite(hours) || hours <= 0) throw new Error('Ground session duration must be positive.');
-  return { quantity: fixed ? 1 : hours, unitAmount: fixed ? cost : Math.round(cost / hours * 10000) / 10000 };
+  const quantity = fixed ? 1 : hours;
+  const unitAmount = fixed ? cost : Number(hourlyRate);
+  if (!Number.isFinite(unitAmount) || unitAmount <= 0 || Math.round(quantity * cents(unitAmount)) !== cents(cost)) {
+    throw new Error('The saved ground-session rate does not match the approved amount.');
+  }
+  return { quantity, unitAmount };
 };
 
 export const groundInvoicePaymentStatus = (invoice: { Status?: string; AmountDue?: number | string | null }) => {
@@ -10,3 +17,21 @@ export const groundInvoicePaymentStatus = (invoice: { Status?: string; AmountDue
   if (!["PAID", "AUTHORISED"].includes(status)) return "pending";
   return status === 'PAID' || (due !== null && due !== undefined && String(due).trim() !== "" && Number.isFinite(Number(due)) && Number(due) <= 0.005) ? 'paid' : 'pending';
 };
+
+export const firstGroundRelation = <T>(value: T | T[] | null | undefined): T | undefined =>
+  (Array.isArray(value) ? value[0] : value) ?? undefined;
+
+/** Check the actual Xero invoice before linking it or spending credit against it. */
+export function verifyGroundSessionInvoice(invoice: any, approved: any, amount: number) {
+  const actual = invoice?.LineItems?.[0];
+  const expected = approved.LineItems[0];
+  if (!invoice?.InvoiceID || !invoice.InvoiceNumber || invoice.Type !== 'ACCREC' ||
+      !['AUTHORISED', 'PAID'].includes(invoice.Status) || invoice.Contact?.ContactID !== approved.Contact.ContactID ||
+      invoice.CurrencyCode !== approved.CurrencyCode || invoice.Reference !== approved.Reference ||
+      invoice.LineAmountTypes !== approved.LineAmountTypes || cents(invoice.Total) !== cents(amount) ||
+      invoice.LineItems?.length !== 1 || actual.AccountCode !== expected.AccountCode ||
+      actual.TaxType !== expected.TaxType || (actual.ItemCode || '') !== (expected.ItemCode || '') ||
+      Number(actual.Quantity) !== expected.Quantity || Number(actual.UnitAmount) !== expected.UnitAmount) {
+    throw new Error('The Xero invoice does not match the approved ground-session charge.');
+  }
+}

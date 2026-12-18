@@ -14,6 +14,7 @@ import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { StripeTestModeBanner } from './StripeTestModeBanner';
 
 const ManualFlightInvoiceApprovals = lazy(() => import('./ManualFlightInvoiceApprovals').then(m => ({ default: m.ManualFlightInvoiceApprovals })));
+const GroundSessionInvoiceApprovals = lazy(() => import('./GroundSessionInvoiceApprovals').then(m => ({ default: m.GroundSessionInvoiceApprovals })));
 const SharedFlightCharges = lazy(() => import('./SharedFlightCharges').then(m => ({ default: m.SharedFlightCharges })));
 const FlightChargeSplitApprovals = lazy(() => import('./FlightChargeSplitApprovals').then(m => ({ default: m.FlightChargeSplitApprovals })));
 const PaymentReconciliation = lazy(() => import('./PaymentReconciliation').then(m => ({ default: m.PaymentReconciliation })));
@@ -25,6 +26,7 @@ const XeroSyncQueueCard = lazy(() => import('../Settings/XeroSyncQueueCard').the
 const sections = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'flight-invoices', label: 'Flight invoices', icon: ClipboardCheck },
+  { id: 'ground-invoices', label: 'Ground invoices', icon: FileText },
   { id: 'shared-flights', label: 'Shared flights', icon: Users },
   { id: 'split-approvals', label: 'Split charges', icon: Split },
   { id: 'transactions', label: 'Transactions', icon: FileText },
@@ -113,6 +115,7 @@ export function FinancialDashboard() {
             )}
             <Suspense fallback={<PortalSectionLoader message={`Opening ${activeSection.label.toLowerCase()}`} />}>
               {view === 'flight-invoices' && <div className={`${cardClass} p-4 sm:p-5`}><ManualFlightInvoiceApprovals /></div>}
+              {view === 'ground-invoices' && <div className={`${cardClass} p-4 sm:p-5`}><GroundSessionInvoiceApprovals /></div>}
               {view === 'shared-flights' && <SharedFlightCharges xeroConnected={capabilities.xero.accountingAvailable}
                 manualBillingAvailable={capabilities.xero.manualSharedFlightBillingAvailable === true}
                 postingPaused={capabilities.flightInvoicePolicy?.postingEnabled === false}
@@ -155,6 +158,7 @@ function FinanceOverview({ capabilities, refresh }: { capabilities: FinancialPro
           <ArrowRight className="h-5 w-5 shrink-0 text-blue-700 dark:text-blue-300" aria-hidden="true" />
         </Link>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <OverviewLink id="ground-invoices" title="Ground invoice approvals" description="Review ground sessions and match their payments in Xero." icon={FileText} />
           <OverviewLink id="shared-flights" title="Shared payer invoices" description="Review each payer’s invoice and prepaid credit on a shared flight." icon={Users} />
           {sectionAvailable('split-approvals', capabilities) && <OverviewLink id="split-approvals" title="Split charge approvals" description="Approve the member and club portions, including complimentary or maintenance time." icon={Split} />}
         </div>
