@@ -1,3 +1,4 @@
+import { FlightInvoiceCorrectionSummary } from './FlightInvoiceCorrectionSummary';
 import { createStripeTopupCheckout } from '../../lib/stripeTopupCheckout';
 import { ReadOnlyBillingView } from './ReadOnlyBillingView';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -875,9 +876,10 @@ export const BillingDashboard: React.FC = () => {
                     <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                       Invoice {formatInvoiceDate(invoice.date)} · Due {formatInvoiceDate(invoice.dueDate)}
                     </p>
+                    <FlightInvoiceCorrectionSummary invoice={invoice} />
                   </div>
                   <div className="lg:text-right">
-                    <p className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">Total</p>
+                    <p className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">{invoice.flightCorrection ? 'Original total' : 'Total'}</p>
                     <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">{currencyFormatter(Number(invoice.total || 0))}</p>
                   </div>
                   <div className="lg:text-right">
@@ -894,7 +896,7 @@ export const BillingDashboard: React.FC = () => {
                       className="inline-flex items-center justify-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-[#363b45] dark:text-gray-200 dark:hover:bg-[#20242c]"
                     >
                       {invoiceViewingId === invoice.invoiceId ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
-                      Invoice
+                      {invoice.flightCorrection ? 'Original invoice' : 'Invoice'}
                     </button>
                     {amountDue > 0.005 &&
                       (financialProviders.stripe.paymentsAvailable || xeroCredit.availableCredit + 0.005 >= amountDue) && (

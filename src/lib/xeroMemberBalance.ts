@@ -41,6 +41,7 @@ export interface XeroPortalInvoice {
   amountCredited: number;
   amountDue: number;
   url: string;
+  flightCorrection?: { total: number; adjustment: number; soloRate?: number; dualRate?: number };
 }
 
 export interface XeroPortalInvoicesResponse extends XeroMemberBalance {
