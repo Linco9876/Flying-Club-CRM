@@ -153,7 +153,7 @@ function FinanceOverview({ capabilities, refresh }: { capabilities: FinancialPro
           </span>
           <span className="min-w-0 flex-1">
             <span className="block font-semibold">Flight invoice approvals</span>
-            <span className="mt-1 block text-sm leading-5 text-blue-900 dark:text-blue-200">Check the rate and amount before creating an invoice. Apply verified prepaid credit after approval.</span>
+            <span className="mt-1 block text-sm leading-5 text-blue-900 dark:text-blue-200">Check the rate and amount before creating an invoice. Apply available Xero credit after approval.</span>
           </span>
           <ArrowRight className="h-5 w-5 shrink-0 text-blue-700 dark:text-blue-300" aria-hidden="true" />
         </Link>

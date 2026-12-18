@@ -20,6 +20,7 @@ import { manualMembershipCreditAction } from '../_shared/manualMembershipCreditA
 import { ManualMembershipCreditError } from '../_shared/manualMembershipCredit.ts';
 import { ManualMembershipInvoiceError, validateManualMembershipInvoice, membershipInvoiceCandidates } from '../_shared/manualMembershipInvoice.ts';
 import { readXeroPages } from '../_shared/xeroPagedRead.ts';
+import { readXeroFlightCreditNotes } from '../_shared/xeroFlightCreditNotes.ts';
 import { assertContactManagementConnection, contactDetailsPayload } from '../_shared/xeroContactManagement.ts';
 import { waitForXeroSlot } from '../_shared/xeroApiSlot.ts';
 import { BILLING_DISABLED_MESSAGE, assertBillingActionsEnabled, readOnlyXeroActions } from '../_shared/billingActions.ts';
@@ -1701,6 +1702,15 @@ const fetchContactCreditItems = async (ctx: any, contactId: string) => {
   return [...normaliseCreditItems(overpayments,contactId,"overpayment"),...normaliseCreditItems(prepayments,contactId,"prepayment")];
 };
 
+const fetchFlightAccountCreditItems = async (ctx: any, contactId: string) => {
+  const [funds, notes] = await Promise.all([
+    fetchContactCreditItems(ctx, contactId),
+    readXeroFlightCreditNotes(path => xeroRequest({ path, tenantId: ctx.connection.tenant_id,
+      accessToken: ctx.connection.access_token }), contactId),
+  ]);
+  return [...notes, ...funds];
+};
+
 const allocateCreditToInvoice = async (
   ctx: any,
   invoiceId: string,
@@ -1708,9 +1718,9 @@ const allocateCreditToInvoice = async (
   amount: number,
   date: string,
 ) => {
-  const path = credit.kind === "overpayment"
-    ? `Overpayments/${encodeURIComponent(credit.id)}/Allocations`
-    : `Prepayments/${encodeURIComponent(credit.id)}/Allocations`;
+  const collection = credit.kind === "credit_note" ? "CreditNotes"
+    : credit.kind === "overpayment" ? "Overpayments" : "Prepayments";
+  const path = `${collection}/${encodeURIComponent(credit.id)}/Allocations`;
 
   const result = await xeroRequest({
     method: "PUT",
@@ -1735,7 +1745,7 @@ const applyAvailableCreditToInvoice = async (
   contactId: string,
   amountDue: number,
   date = new Date().toISOString().slice(0, 10),
-  beforeFullAllocation?: () => Promise<void>,
+  manual?: { creditNoteAmount: number; beforeAllocation: () => Promise<void> },
 ) => {
   let remaining = money(amountDue);
   let applied = 0;
@@ -1743,17 +1753,21 @@ const applyAvailableCreditToInvoice = async (
   if (remaining <= 0.005) return { applied, allocations, remaining: 0 };
 
   return await withXeroCreditContact(xeroRateLimitAdminClient, contactId, async () => {
-    const credits = await fetchContactCreditItems(ctx, contactId);
+    const credits = manual ? await fetchFlightAccountCreditItems(ctx, contactId) : await fetchContactCreditItems(ctx, contactId);
     const available = money(credits.reduce((total, credit) => total + money(credit.amount), 0));
-    if (beforeFullAllocation) {
-      if (available < remaining) {
-        throw new ManualFlightReviewError(`Available Xero credit changed to $${available.toFixed(2)}. It must cover the amount you’re applying.`);
+    const availableNotes = money(credits.reduce((total, credit) => total + (credit.kind === 'credit_note' ? credit.amount : 0), 0));
+    let remainingNotes = manual?.creditNoteAmount ?? 0;
+    if (manual) {
+      if (availableNotes < remainingNotes || money(available - availableNotes) < money(remaining - remainingNotes)) {
+        throw new ManualFlightReviewError('The selected Xero credit changed. Refresh the balance and review the amounts before applying credit.');
       }
-      await beforeFullAllocation();
+      await manual.beforeAllocation();
     }
     for (const credit of credits) {
       if (remaining <= 0.005) break;
-      const amount = Math.min(remaining, money(credit.amount));
+      const fromNotes = credit.kind === 'credit_note';
+      const sourceDue = fromNotes ? remainingNotes : money(remaining - remainingNotes);
+      const amount = Math.min(sourceDue, money(credit.amount));
       if (amount <= 0.005) continue;
 
       const allocation = await allocateCreditToInvoice(
@@ -1773,9 +1787,11 @@ const applyAvailableCreditToInvoice = async (
       });
       applied = money(applied + amount);
       remaining = money(remaining - amount);
+      if (fromNotes) remainingNotes = money(remainingNotes - amount);
     }
 
-    return { applied, allocations, remaining, availableCreditAfter: money(available - applied) };
+    return { applied, allocations, remaining, availableCreditAfter: money(available - applied),
+      ...(manual && { creditNoteCreditAfter: money(availableNotes - manual.creditNoteAmount + remainingNotes) }) };
   });
 };
 
@@ -6596,9 +6612,9 @@ Deno.serve(async (req: Request) => {
             throw error;
           }
         },
-        creditItems: contactId => fetchContactCreditItems(ctx, contactId),
-        allocateCredit: (invoiceId, contactId, amount, beforeAllocation) =>
-          applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount, membershipLocalDate(), beforeAllocation),
+        creditItems: contactId => fetchFlightAccountCreditItems(ctx, contactId),
+        allocateCredit: (invoiceId, contactId, amount, creditNoteAmount, beforeAllocation) =>
+          applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount, membershipLocalDate(), { creditNoteAmount, beforeAllocation }),
         checkAccounting: type => checkFlightInvoiceAccounting(adminClient, ctx, type.id, type.xero_item_code),
         async confirmAccounting(flight, type) {
           const { accountCode, taxType } = await checkFlightInvoiceAccounting(adminClient, ctx, type.id, type.xero_item_code);
