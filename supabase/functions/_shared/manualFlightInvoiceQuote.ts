@@ -8,6 +8,7 @@ export const MANUAL_FLIGHT_ACTIONS = new Set([
   'resolve-manual-flight-invoice-correction', 'deliver-manual-flight-invoice',
   'preview-flight-overpayment', 'apply-flight-overpayment', 'resume-flight-overpayment', 'cancel-flight-overpayment',
   'preview-issued-flight-correction', 'save-issued-flight-correction', 'discard-stale-issued-flight-correction',
+  'void-manual-flight-invoice', 'preview-flight-replacement', 'issue-flight-replacement', 'recover-flight-replacement',
 ]);
 
 export const cleanFlightText = (value: unknown) => String(value ?? '').trim();

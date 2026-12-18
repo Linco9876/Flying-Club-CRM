@@ -21,6 +21,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   if (options.split) Object.assign(log, { flight_type_id: id(5), charge_split_status: 'approved',
     charge_split_gross: 345, calculated_cost: 172.5, aircraft_levy_amount: 15, aircraft_levy_snapshot: [levy] });
   const rows: Record<string, any[]> = {
+    account_transactions: [],
     flight_logs: [log], manual_flight_invoice_reviews: [], manual_flight_invoice_events: [], xero_operation_log: [],
     flight_charge_shares: [], ground_session_logs: [], membership_financial_periods: [], xero_invoice_portal_payments: [],
     manual_flight_invoice_adjustments: [], aircraft_rates: [{ ...rate, flight_type_id: id(5),
@@ -48,6 +49,9 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   let stripeConfigured = true;
   const contact = { ContactID: id(14), ContactStatus: 'ACTIVE', Name: 'BFC Visitor Flights', EmailAddress: '' };
   const otherInvoices: any[] = [];
+  let interruptVoid = false;
+  let interruptReplacement = false;
+  let alternateActive = true;
   let rejectionPending = options.rejectOnce;
   const creditNotes: Record<string, unknown> = {};
   let xeroInvoice: any = options.existing ? {
@@ -87,8 +91,9 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       if (_name === 'project_manual_flight_invoice') {
         Object.assign(review, { status: params.p_status, quote: params.p_quote, xero_invoice_id: params.p_invoice_id,
           xero_invoice_status: params.p_invoice_status, xero_invoice_number: params.p_number,
-          xero_amount_due_cents: params.p_due_cents });
-        Object.assign(log, { xero_invoice_id: params.p_invoice_id, payment_status: params.p_due_cents ? 'pending' : 'paid' });
+          xero_amount_due_cents: params.p_due_cents, last_error: null });
+        Object.assign(log, { xero_invoice_id: params.p_invoice_id, payment_status: params.p_due_cents === 0 &&
+          params.p_status === 'invoiced' ? 'paid' : 'pending' });
         return { data: structuredClone(review), error: null };
       }
       if (params.p_action === 'approve') {
@@ -106,7 +111,30 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       calls.push(`${args.method || 'GET'} ${args.path}`);
       if (args.path.startsWith('CreditNotes/')) return { CreditNotes: [creditNotes[args.path.split('/').at(-1)]] };
       if (args.path.startsWith('Contacts?')) return { Contacts: [contact] };
-      if (args.path.startsWith('Contacts/')) return { Contacts: [{ ContactID: id(4), ContactStatus: 'ACTIVE', Name: 'Fixture Pilot' }] };
+      if (args.path.startsWith('Contacts/')) return { Contacts: [args.path.endsWith(id(77)) ?
+        { ContactID: id(77), ContactStatus: alternateActive ? 'ACTIVE' : 'ARCHIVED', Name: 'TIF' } :
+        { ContactID: id(4), ContactStatus: 'ACTIVE', Name: 'Fixture Pilot' }] };
+      if (args.method === 'POST' && args.path === `Invoices/${id(7)}`) {
+        assertEquals(args.body.Invoices, [{ InvoiceID: id(7), Status: 'VOIDED' }]);
+        assertEquals(args.idempotencyKey, `flight-void-${id(7)}`);
+        Object.assign(xeroInvoice, { Status: 'VOIDED', AmountDue: 0 });
+        if (interruptVoid) throw new Error('Response lost after void');
+        return { Invoices: [xeroInvoice] };
+      }
+      if (args.method === 'POST' && args.idempotencyKey === `manual-flight-replacement-${id(7)}`) {
+        const payload = args.body.Invoices[0];
+        assertEquals(payload.Contact.ContactID, id(77));
+        assertEquals(payload.InvoiceNumber, undefined);
+        assertEquals(payload.LineAmountTypes, 'Inclusive');
+        assertEquals(payload.Reference, 'Fixture Pilot · 2026-12-10 · VH-BIU · replaces INV-11650');
+        assertEquals(new URL(payload.Url).searchParams.get('replaces'), id(7));
+        assertEquals(payload.LineItems.map((item: any) => [item.Description, item.AccountCode, item.TaxType, item.ItemCode, item.Quantity, item.UnitAmount]),
+          [['60 min Gift voucher', '280.1', 'OUTPUT', 'AIRCRAFT TRAINING TIF 60', 1, 250]]);
+        const issued = { ...payload, InvoiceID: id(78), InvoiceNumber: 'INV-11651', Total: 250, AmountDue: 250, AmountPaid: 0, AmountCredited: 0 };
+        otherInvoices.push(issued);
+        if (interruptReplacement) throw new Error('Response lost after replacement');
+        return { Invoices: [issued] };
+      }
       if (args.method === 'POST') {
         const payload = args.body.Invoices[0];
         if (rejectionPending) {
@@ -130,7 +158,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
         ]);
         assertEquals(payload.LineAmountTypes, 'Inclusive');
         const total = options.expectedHire === undefined ? (options.split ? 172.5 : 345) : options.expectedHire + 15;
-        xeroInvoice = { ...payload, InvoiceID: id(7), InvoiceNumber: 'INV-11650', Total: total, AmountDue: total };
+        xeroInvoice = { ...payload, InvoiceID: id(7), InvoiceNumber: 'INV-11650', Total: total, AmountDue: total, AmountPaid: 0 };
         if (options.lostResponse) throw new Error('Xero timed out');
         return { Invoices: [xeroInvoice] };
       }
@@ -139,12 +167,13 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       const byNumber = where.match(/InvoiceNumber=="([^"]+)"/)?.[1];
       return { Invoices: [xeroInvoice, ...otherInvoices].filter(invoice => invoice && (!byNumber || invoice.InvoiceNumber === byNumber)) };
     },
-    invoice: async () => structuredClone(xeroInvoice),
-    checkAccounting: async () => {
+    invoice: async (invoiceId?: string) => structuredClone(otherInvoices.find(invoice => invoice.InvoiceID === invoiceId) ?? xeroInvoice),
+    checkAccounting: async (type: any) => {
       if (accountingIssue) throw new ManualFlightReviewError(accountingIssue);
-      return { accountCode: '280', taxType: 'OUTPUT' };
+      return { accountCode: type?.id === id(79) ? '280.1' : '280', taxType: 'OUTPUT' };
     },
-    confirmAccounting: async () => ({ accountCode: '280', taxType: 'OUTPUT', tracking: [] }),
+    confirmAccounting: async (_flight: any, type: any) =>
+      ({ accountCode: type?.id === id(79) ? '280.1' : '280', taxType: 'OUTPUT', tracking: [] }),
     assertNoHold: async () => {
       if (pendingCollection) throw new ManualFlightReviewError('A payment is already in progress.');
     },
@@ -180,6 +209,10 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   return { run, preview, approve, calls, rows, creditNotes, settings, contact, otherInvoices, deps,
     setAccountingIssue: (issue: string) => { accountingIssue = issue; }, status: () => rows.manual_flight_invoice_reviews[0]?.status,
     disconnectStripe: () => { stripeConfigured = false; },
+    interruptVoid: () => { interruptVoid = true; },
+    interruptReplacement: () => { interruptReplacement = true; },
+    archiveAlternate: () => { alternateActive = false; },
+    setInvoiceCredits: (amount: number) => { xeroInvoice.AmountCredited = amount; },
     setCollectionBusy: (value: boolean) => { collectionBusy = value; },
     setPendingCollection: (value: boolean) => { pendingCollection = value; },
     useLegacyNumber: () => {
@@ -936,4 +969,86 @@ Deno.test('addition from a prepaid correction is unavailable as a separate fligh
   const preview = await f.preview() as any;
   assertEquals(preview.candidates, []);
   assertEquals(f.calls.some(call => call.startsWith('POST')), false);
+});
+
+
+const replacementInputs = { contactId: id(77), rateId: id(79), reviewedHireCents: 25000, reason: 'Legacy 60-minute trial flight' };
+const voidInput = { confirm: true, invoiceId: id(7), reason: 'Originally billed to the pilot' };
+async function issuedReplacementFixture() {
+  const f = fixture({ prepaid: true });
+  f.rows.flight_types.push({ id: id(79), name: '60 min Gift voucher', active: true, xero_item_code: 'AIRCRAFT TRAINING TIF 60' });
+  f.rows.aircraft_rates.push({ flight_type_id: id(79), flight_types: { name: '60 min Gift voucher', active: true },
+    charge_type: 'flat', solo_rate: 300, dual_rate: 300 });
+  await f.approve((await f.preview() as any).fingerprint);
+  return f;
+}
+
+Deno.test('voids the unpaid invoice and posts the reviewed $250 trial invoice to an alternate contact', async () => {
+  const f = await issuedReplacementFixture();
+  assertEquals((await f.list()).flights[0].review?.canVoid, true);
+  await assertRejects(() => f.run('issue-flight-replacement', { ...replacementInputs, confirm: true }),
+    ManualFlightReviewError, 'Verify the original invoice was voided');
+  const voided = await f.run('void-manual-flight-invoice', voidInput) as any;
+  assertEquals(voided.review.replacement.stage, 'voided');
+  assertEquals(voided.review.invoiceStatus, 'VOIDED');
+  assertEquals(voided.review.invoiceId, id(7));
+  const preview = await f.run('preview-flight-replacement', replacementInputs) as any;
+  assertEquals(preview.quote.totalCents, 25000);
+  assertEquals(preview.quote.levyCents, 0);
+  assertEquals(preview.quote.contactName, 'TIF');
+  assertEquals(preview.accounting.accountCode, '280.1');
+  await assertRejects(() => f.run('issue-flight-replacement', { ...replacementInputs, reviewedHireCents: 26000,
+    fingerprint: preview.fingerprint, confirm: true }), ManualFlightReviewError, 'details changed');
+  const issued = await f.run('issue-flight-replacement', { ...replacementInputs, fingerprint: preview.fingerprint, confirm: true }) as any;
+  assertEquals(issued.review.invoiceNumber, 'INV-11651');
+  assertEquals(issued.review.amountDueCents, 25000);
+  assertEquals(issued.review.quote.alternatePayer, true);
+  assertEquals(issued.review.replacedInvoices, [{ id: id(7), number: 'INV-11650' }]);
+  assertEquals(f.rows.flight_logs[0].student_id, id(3));
+  assertEquals(f.rows.flight_logs[0].student.xero_contact_id, id(4));
+  assertEquals(f.calls.includes('allocate prepaid'), false);
+  assertEquals(f.calls.filter(call => call.startsWith('POST Invoices')).length, 3);
+});
+
+Deno.test('a paid, partially credited or locally receipted invoice cannot be voided', async () => {
+  const f = await issuedReplacementFixture();
+  f.setInvoiceCredits(1);
+  await assertRejects(() => f.run('void-manual-flight-invoice', voidInput), ManualFlightReviewError, 'payment, credit or changed balance');
+  f.setInvoiceCredits(0);
+  f.setInvoiceDue(0);
+  await assertRejects(() => f.run('void-manual-flight-invoice', voidInput), ManualFlightReviewError, 'payment, credit or changed balance');
+  f.setInvoiceDue(345);
+  f.rows.account_transactions.push({ id: id(80), flight_log_id: id(1), verified_status: 'verified' });
+  await assertRejects(() => f.run('void-manual-flight-invoice', voidInput), ManualFlightReviewError, 'payment already recorded');
+  assertEquals(f.calls.filter(call => call === `POST Invoices/${id(7)}`).length, 0);
+  assertEquals(f.rows.manual_flight_invoice_reviews[0].status, 'invoiced');
+});
+
+Deno.test('recovers interrupted void and replacement without repeating either Xero write', async () => {
+  const f = await issuedReplacementFixture();
+  f.interruptVoid();
+  await assertRejects(() => f.run('void-manual-flight-invoice', voidInput), Error, 'Response lost after void');
+  assertEquals(f.rows.manual_flight_invoice_reviews[0].quote.replacement.stage, 'voiding');
+  await assertRejects(() => f.run('refresh-manual-flight-invoice'), ManualFlightReviewError, 'Continue the void or replacement');
+  await f.run('void-manual-flight-invoice', voidInput);
+  assertEquals(f.calls.filter(call => call === `POST Invoices/${id(7)}`).length, 1);
+  const preview = await f.run('preview-flight-replacement', replacementInputs) as any;
+  f.interruptReplacement();
+  await assertRejects(() => f.run('issue-flight-replacement', { ...replacementInputs, fingerprint: preview.fingerprint, confirm: true }),
+    Error, 'Response lost after replacement');
+  assertEquals(f.rows.manual_flight_invoice_reviews[0].quote.replacement.stage, 'issuing');
+  assertEquals(f.status(), 'issuing'); // The database guard freezes billing fields until recovery.
+  const recovered = await f.run('recover-flight-replacement', { confirm: true }) as any;
+  assertEquals(recovered.review.invoiceNumber, 'INV-11651');
+  assertEquals(f.calls.filter(call => call === 'POST Invoices?unitdp=4').length, 2);
+});
+
+Deno.test('a replacement cannot be issued to an archived contact or against an unapproved mapping', async () => {
+  const f = await issuedReplacementFixture();
+  await f.run('void-manual-flight-invoice', voidInput);
+  f.setAccountingIssue('Accounting review required for the 60 minute trial item.');
+  await assertRejects(() => f.run('preview-flight-replacement', replacementInputs), ManualFlightReviewError, 'Accounting review required');
+  f.archiveAlternate();
+  await assertRejects(() => f.run('preview-flight-replacement', replacementInputs), ManualFlightReviewError, 'Verify the payer');
+  assertEquals(f.calls.filter(call => call === 'POST Invoices?unitdp=4').length, 1);
 });
