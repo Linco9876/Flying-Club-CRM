@@ -51,3 +51,42 @@ begin
     raise exception 'Show only the confirmed Xero settlement status.';
   end if;
 end $$;
+
+\ir ../../supabase/migrations/20261218054327_allow_payg_flight_credit.sql
+
+do $$
+declare
+  flight_id constant uuid := 'f1000000-0000-4000-8000-000000000002';
+  actor constant uuid := '00000000-0000-4000-8000-000000000021';
+  token uuid := gen_random_uuid();
+  ordinary_quote constant jsonb := '{"mode":"payg","totalCents":34500}';
+  excluded_payer jsonb;
+begin
+  insert into public.flight_logs(id,start_time) values(flight_id, '2026-12-17 10:00 Australia/Sydney');
+  insert into public.manual_flight_invoice_reviews(flight_log_id,status,quote,xero_invoice_id,xero_amount_due_cents)
+  values(flight_id,'invoiced',ordinary_quote,'xero-payg-invoice',34500);
+
+  perform public.claim_manual_flight_invoice_review(flight_id,actor,token,'credit');
+  if not exists (select from public.manual_flight_invoice_reviews
+    where flight_log_id=flight_id and operation_token=token and quote=ordinary_quote and xero_amount_due_cents=34500) then
+    raise exception 'PAYG credit approval failed or rewrote the original invoice.';
+  end if;
+
+  for excluded_payer in select value from jsonb_array_elements('[
+    {"visitorReference":"Shared visitor"},
+    {"alternatePayer":true},
+    {"adjustments":[{"id":"another-document"}]},
+    {"overpaymentOperation":{"id":"pending-correction"}},
+    {"replacement":{"stage":"voiding"}},
+    {"mode":"other"}
+  ]'::jsonb) loop
+    update public.manual_flight_invoice_reviews set operation_token=null,operation_started_at=null,
+      quote=ordinary_quote || excluded_payer where flight_log_id=flight_id;
+    begin
+      perform public.claim_manual_flight_invoice_review(flight_id,actor,gen_random_uuid(),'credit');
+      raise exception 'An excluded invoice accepted account credit.';
+    exception when raise_exception then
+      if sqlerrm not like 'Review the flight invoice in Xero%' then raise; end if;
+    end;
+  end loop;
+end $$;

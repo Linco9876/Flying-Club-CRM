@@ -1747,7 +1747,7 @@ const applyAvailableCreditToInvoice = async (
     const available = money(credits.reduce((total, credit) => total + money(credit.amount), 0));
     if (beforeFullAllocation) {
       if (available < remaining) {
-        throw new ManualFlightReviewError(`Available Xero credit changed to $${available.toFixed(2)}. It must cover the full prepaid amount.`);
+        throw new ManualFlightReviewError(`Available Xero credit changed to $${available.toFixed(2)}. It must cover the amount you’re applying.`);
       }
       await beforeFullAllocation();
     }
