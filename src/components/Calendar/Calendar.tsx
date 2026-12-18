@@ -1900,9 +1900,19 @@ export const Calendar: React.FC<CalendarProps> = ({
       ? truncateNotes(booking.notes, estimatedHeight >= 120 ? 84 : 48)
       : '';
     const supervisingName = showSupervisionBlocks ? getSupervisingInstructorName(booking) : '';
-    const mobileStatus = isPhone && estimatedHeight >= 100
-      ? <span className="w-fit max-w-full truncate rounded bg-white/55 px-1.5 py-0.5 text-[10px] font-semibold">{booking.status === 'cancelled' ? 'Cancelled' : booking.hasConflict ? 'Waitlist' : booking.status === 'pending_approval' ? 'Pending approval' : booking.status === 'pending_supervision' && isStaffCalendarUser ? 'Needs supervision' : isBookingFlightLogged(booking) ? 'Logged' : 'Confirmed'}</span>
-      : null;
+    let mobileStatusLabel = '';
+    if (isPhone && estimatedHeight >= 100) {
+      if (booking.status === 'cancelled') mobileStatusLabel = 'Cancelled';
+      else if (booking.hasConflict) mobileStatusLabel = 'Waitlist';
+      else if (booking.status === 'pending_approval') mobileStatusLabel = 'Pending approval';
+      else if (booking.status === 'pending_supervision' && isStaffCalendarUser) mobileStatusLabel = 'Needs supervision';
+      else if (isBookingFlightLogged(booking)) mobileStatusLabel = 'Logged';
+    }
+    const mobileStatus = mobileStatusLabel ? (
+      <span className="w-fit max-w-full truncate rounded bg-white/55 px-1.5 py-0.5 text-[10px] font-semibold">
+        {mobileStatusLabel}
+      </span>
+    ) : null;
 
     if (density === 'name-only') {
       // A very short session stays visible as a booking bar. Its details open on tap.
