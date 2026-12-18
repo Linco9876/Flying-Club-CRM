@@ -695,17 +695,13 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
   const canSelectExternalInstructor = isStaffUser && Boolean(formData.aircraftId) && !isGroundSessionBooking && !isPrivateBooking
     && !formData.isGuestBooking && !formData.trialFlightVoucherId;
 
-  const bookingRegistration = (data: typeof formData) =>
-    isPrivateAircraft(data.aircraftId)
-      ? data.privateAircraftRegistration
-      : aircraft.find(item => item.id === data.aircraftId)?.registration;
-
-  const isStandardAircraftBooking = (data: typeof formData) =>
-    data.bookingKind === 'flight' && Boolean(data.aircraftId && data.studentId)
+  const isStandardFleetBooking = (data: typeof formData) =>
+    data.bookingKind === 'flight' && Boolean(data.aircraftId && data.studentId) && !isPrivateAircraft(data.aircraftId)
     && !data.isGuestBooking && !data.trialFlightVoucherId && !data.externalInstructorName && data.bookingPurpose === 'standard';
 
   const isStandardVhBooking = (data: typeof formData) =>
-    isStandardAircraftBooking(data) && /^VH[- ]/i.test(bookingRegistration(data)?.trim() || '');
+    isStandardFleetBooking(data)
+    && /^VH[- ]/i.test(aircraft.find(item => item.id === data.aircraftId)?.registration?.trim() || '');
 
   const selectedAircraftWeight = aircraft.find(item => item.id === formData.aircraftId)?.maxWeight || 0;
   const showClass2DualConditions = Boolean(formData.instructorId && formData.instructorId !== formData.studentId)
@@ -1727,8 +1723,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
         ...normalisedBookingData,
 
-        preflightAircraftMedicalSeries: isStandardAircraftBooking(data)
-          && (!isPrivateAircraft(data.aircraftId) || /^(VH[- ]|\d{2}[- ]\d{3,4}$)/i.test(bookingRegistration(data)?.trim() || '')),
+        preflightAircraftMedicalSeries: isStandardFleetBooking(data),
         recurrence: !isEdit && !normalisedBookingData.isGuestBooking && recurrence.enabled ? recurrence : undefined,
 
         recurringEditScope: isRecurringSeriesEdit ? recurringEditScope : 'single',
@@ -1753,7 +1748,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
   const getEndorsementWarning = (data: typeof formData) => {
 
-    if (isKioskMode || data.instructorId || data.externalInstructorName || data.bookingKind === 'ground') return null;
+    if (isKioskMode || isPrivateAircraft(data.aircraftId) || data.instructorId || data.externalInstructorName || data.bookingKind === 'ground') return null;
 
 
 
@@ -1938,10 +1933,11 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
     if (selectedPerson) {
 
       const flightAircraft = aircraft.find(item => item.id === data.aircraftId);
+      const privateBooking = isPrivateAircraft(data.aircraftId);
 
       const credentialContext = bookingCredentialContext(
 
-        isPrivateAircraft(data.aircraftId) ? data.privateAircraftRegistration || '' : flightAircraft?.registration || '',
+        privateBooking ? data.privateAircraftRegistration || '' : flightAircraft?.registration || '',
 
         flightAircraft?.requiredLicenceTypes,
 
@@ -1952,6 +1948,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
       const compliance = buildSafetyComplianceSummary(selectedPerson, safetySettings, flightLogs, {
 
         ...credentialContext,
+        requireRaausMembership: !privateBooking && credentialContext.requireRaausMembership,
 
         hasInstructor: Boolean(data.instructorId || data.externalInstructorName),
 
