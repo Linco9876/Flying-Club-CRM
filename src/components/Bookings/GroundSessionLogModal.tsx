@@ -97,7 +97,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
   );
   const pilotAccountMethod = groundSessionPilotAccount(providerPaymentMethods);
   const activePaymentMethods = providerPaymentMethods.filter(method =>
-    Boolean(pilotAccountMethod) || !isPrepaidPaymentTypeName(method.name)
+    method.id === pilotAccountMethod?.id || !isPrepaidPaymentTypeName(method.name)
   );
   const activeFlightTypes = flightTypes.filter(type => type.active &&
     (isPrepaidPaymentTypeName(type.name) || isPaymentTypeAvailable(type, activePaymentMethods, financialProviders))
@@ -344,6 +344,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
               <label className="space-y-1">
                 <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Payment Type</span>
                 <SearchableSelect
+                  aria-label="Payment type"
                   value={formData.flight_type_id}
                   onChange={(event) => setFormData(current => ({ ...current, flight_type_id: event.target.value }))}
                   className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
@@ -360,6 +361,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
               <label className="space-y-1">
                 <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Payment Method</span>
                 <SearchableSelect
+                  aria-label="Payment method"
                   value={paymentMethodName}
                   onChange={(event) => setFormData(current => ({ ...current, payment_type: event.target.value }))}
                   disabled={isPaymentMethodLocked}
@@ -390,6 +392,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
               <label className="space-y-1">
                 <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Description</span>
                 <SearchableSelect
+                  aria-label="Description"
                   value={formData.description_option_id}
                   onChange={(event) => {
                     const option = activeDescriptions.find(item => item.id === event.target.value);
