@@ -750,6 +750,7 @@ export interface GroundSessionLog {
   calculatedCost: number;
   paymentStatus: 'free' | 'pending' | 'paid';
   financialCaptureSuppressed?: boolean;
+  invoiceApproved?: boolean;
   xeroInvoiceId?: string | null;
   xeroInvoiceNumber?: string | null;
   xeroInvoiceStatus?: string | null;

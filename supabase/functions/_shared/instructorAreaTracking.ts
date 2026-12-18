@@ -13,6 +13,15 @@ export function resolveAreaTracking(mapping: any, categories: any[], tenantId: s
   return {TrackingCategoryID: mapping.category_id, TrackingOptionID: mapping.option_id};
 }
 
+export async function loadInvoiceAreaTracking(client: any, input: {
+  tenantId: string; instructorId: string | null; categories: () => Promise<any[]>;
+}) {
+  const { data: mapping, error } = await client.from('instructor_area_mappings').select('*')
+    .eq('mapping_key', input.instructorId || 'flying-school').maybeSingle();
+  if (error) throw error;
+  return resolveAreaTracking(mapping, await input.categories(), input.tenantId);
+}
+
 export async function invoiceAreaSnapshot(client: any, input: {
   entityType: 'flight' | 'ground'; entityId: string; tenantId: string;
   instructorId: string | null; aircraftTracking?: any[]; categories: () => Promise<any[]>;
@@ -21,10 +30,7 @@ export async function invoiceAreaSnapshot(client: any, input: {
     .eq('entity_type',input.entityType).eq('entity_id',input.entityId).eq('tenant_id',input.tenantId).maybeSingle();
   const saved = await query(); if (saved.error) throw saved.error;
   if (saved.data) return saved.data.tracking;
-  const {data: mapping,error} = await client.from('instructor_area_mappings').select('*')
-    .eq('mapping_key',input.instructorId || 'flying-school').maybeSingle();
-  if (error) throw error;
-  const area = resolveAreaTracking(mapping,await input.categories(),input.tenantId);
+  const area = await loadInvoiceAreaTracking(client, input);
   const tracking = [...(input.aircraftTracking || []),area];
   const inserted = await client.from('invoice_tracking_snapshots').upsert({
     entity_type:input.entityType,entity_id:input.entityId,tenant_id:input.tenantId,
