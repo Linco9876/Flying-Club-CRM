@@ -1735,6 +1735,7 @@ const applyAvailableCreditToInvoice = async (
   contactId: string,
   amountDue: number,
   date = new Date().toISOString().slice(0, 10),
+  beforeFullAllocation?: () => Promise<void>,
 ) => {
   let remaining = money(amountDue);
   let applied = 0;
@@ -1743,6 +1744,13 @@ const applyAvailableCreditToInvoice = async (
 
   return await withXeroCreditContact(xeroRateLimitAdminClient, contactId, async () => {
     const credits = await fetchContactCreditItems(ctx, contactId);
+    const available = money(credits.reduce((total, credit) => total + money(credit.amount), 0));
+    if (beforeFullAllocation) {
+      if (available < remaining) {
+        throw new ManualFlightReviewError(`Available Xero credit changed to $${available.toFixed(2)}. It must cover the full prepaid amount.`);
+      }
+      await beforeFullAllocation();
+    }
     for (const credit of credits) {
       if (remaining <= 0.005) break;
       const amount = Math.min(remaining, money(credit.amount));
@@ -1767,7 +1775,7 @@ const applyAvailableCreditToInvoice = async (
       remaining = money(remaining - amount);
     }
 
-    return { applied, allocations, remaining };
+    return { applied, allocations, remaining, availableCreditAfter: money(available - applied) };
   });
 };
 
@@ -6589,7 +6597,8 @@ Deno.serve(async (req: Request) => {
           }
         },
         creditItems: contactId => fetchContactCreditItems(ctx, contactId),
-        allocateCredit: (invoiceId, contactId, amount) => applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount, membershipLocalDate()),
+        allocateCredit: (invoiceId, contactId, amount, beforeAllocation) =>
+          applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount, membershipLocalDate(), beforeAllocation),
         checkAccounting: type => checkFlightInvoiceAccounting(adminClient, ctx, type.id, type.xero_item_code),
         async confirmAccounting(flight, type) {
           const { accountCode, taxType } = await checkFlightInvoiceAccounting(adminClient, ctx, type.id, type.xero_item_code);

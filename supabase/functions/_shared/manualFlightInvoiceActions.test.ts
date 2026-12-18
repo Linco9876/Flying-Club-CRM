@@ -162,10 +162,14 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       if (mode === 'stripe_link' && !stripeConfigured) throw new Error('Stripe is not configured');
       return { send: async () => { calls.push('deliver ' + mode); } };
     },
-    allocateCredit: async (_invoiceId: string, _contact: string, amount: number) => {
+    allocateCredit: async (_invoiceId: string, contactId: string, amount: number, beforeAllocation: () => Promise<void>) => {
+      calls.push(`read credit ${contactId}`);
+      if (availableCredit < amount) throw new ManualFlightReviewError('Available Xero credit changed. It must cover the full prepaid amount.');
+      await beforeAllocation();
       calls.push('allocate prepaid');
       xeroInvoice.AmountDue -= amount;
-      return { applied: amount, allocations: [{ amount }] };
+      availableCredit -= amount;
+      return { applied: amount, allocations: [{ amount }], availableCreditAfter: availableCredit };
     },
   };
   const run = (action: string, body: any = {}) =>
@@ -288,6 +292,36 @@ Deno.test('prepaid credit is a separate write on a verified invoice', async () =
   const result = await f.run('apply-manual-flight-credit', { confirm: true, expectedDueCents: 34500, amountCents: 34500 }) as any;
   assertEquals(result.review.amountDueCents, 0);
   assertEquals(f.calls.filter(call => call === 'allocate prepaid').length, 1);
+});
+
+Deno.test('an approved flight can apply its reviewed prepaid amount without a separate preview', async () => {
+  const f = fixture({ prepaid: true });
+  const approved = await f.approve((await f.preview() as any).fingerprint) as any;
+  assertEquals(approved.review.prepaidAllocationCents, 34500);
+  assertEquals(approved.prepaidBalance.contactId, id(4));
+  const apply = () => f.run('apply-manual-flight-credit', {
+    confirm: true, expectedDueCents: approved.review.amountDueCents, amountCents: approved.review.prepaidAllocationCents,
+  });
+  f.setCollectionBusy(true);
+  await assertRejects(apply, ManualFlightReviewError, 'already being paid or updated');
+  f.setCollectionBusy(false);
+  f.setCredit(344);
+  f.calls.length = 0;
+  await assertRejects(apply, ManualFlightReviewError, 'Available Xero credit changed');
+  assertEquals(f.calls.filter(call => call.startsWith('read credit')).length, 1);
+  assertEquals(f.calls.includes('allocate prepaid'), false);
+  assertEquals(f.rows.manual_flight_invoice_reviews[0].credit_review_required === true, false);
+
+  f.setCredit(400);
+  f.calls.length = 0;
+  const payment = await apply() as any;
+  assertEquals(f.calls.filter(call => call.startsWith('read credit')).length, 1);
+  assertEquals(f.calls.filter(call => call === 'allocate prepaid').length, 1);
+  assertEquals(f.calls.includes('lock collection'), true);
+  assertEquals(f.calls.includes('release collection'), true);
+  assertEquals(payment.review.amountDueCents, 0);
+  assertEquals(payment.review.prepaidAllocationCents, null);
+  assertEquals(payment.prepaidBalance.availableCents, 5500);
 });
 
 Deno.test('external instructor time follows solo hire; split time and levy follow the saved time', () => {
