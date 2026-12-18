@@ -46,6 +46,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     posting_enabled: true, scope: 'accounting.invoices accounting.payments' } };
   const calls: string[] = [];
   let availableCredit = 500;
+  let availableCreditNotes = 0;
   let stripeConfigured = true;
   const contact = { ContactID: id(14), ContactStatus: 'ACTIVE', Name: 'BFC Visitor Flights', EmailAddress: '' };
   const otherInvoices: any[] = [];
@@ -185,20 +186,30 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     },
     creditItems: async (contactId: string) => {
       calls.push(`read credit ${contactId}`);
-      return [{ amount: availableCredit }];
+      return [
+        { amount: availableCredit, kind: 'overpayment' as const },
+        { amount: availableCreditNotes, kind: 'credit_note' as const },
+      ];
     },
     prepareDelivery: async (mode: string) => {
       if (mode === 'stripe_link' && !stripeConfigured) throw new Error('Stripe is not configured');
       return { send: async () => { calls.push('deliver ' + mode); } };
     },
-    allocateCredit: async (_invoiceId: string, contactId: string, amount: number, beforeAllocation: () => Promise<void>) => {
+    allocateCredit: async (_invoiceId: string, contactId: string, amount: number, noteAmount: number, beforeAllocation: () => Promise<void>) => {
       calls.push(`read credit ${contactId}`);
-      if (availableCredit < amount) throw new ManualFlightReviewError('Available Xero credit changed. It must cover the full prepaid amount.');
+      if (availableCredit < amount - noteAmount || availableCreditNotes < noteAmount) {
+        throw new ManualFlightReviewError('Available Xero credit changed.');
+      }
       await beforeAllocation();
-      calls.push('allocate prepaid');
+      if (noteAmount) calls.push('allocate credit note');
+      if (amount > noteAmount) calls.push('allocate prepaid');
       xeroInvoice.AmountDue -= amount;
-      availableCredit -= amount;
-      return { applied: amount, allocations: [{ amount }], availableCreditAfter: availableCredit };
+      availableCredit -= amount - noteAmount;
+      availableCreditNotes -= noteAmount;
+      return { applied: amount, allocations: [
+        ...(noteAmount ? [{ kind: 'credit_note', amount: noteAmount }] : []),
+        ...(amount > noteAmount ? [{ kind: 'overpayment', amount: amount - noteAmount }] : []),
+      ], availableCreditAfter: availableCredit + availableCreditNotes, creditNoteCreditAfter: availableCreditNotes };
     },
   };
   const run = (action: string, body: any = {}) =>
@@ -207,6 +218,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   const approve = async (fingerprint: string, extra: Record<string, unknown> = {}) =>
     run('approve-manual-flight-invoice', { confirm: true, checkedExisting: true, fingerprint, ...extra });
   return { run, preview, approve, calls, rows, creditNotes, settings, contact, otherInvoices, deps,
+    setCreditNotes: (amount: number) => { availableCreditNotes = amount; },
     setAccountingIssue: (issue: string) => { accountingIssue = issue; }, status: () => rows.manual_flight_invoice_reviews[0]?.status,
     disconnectStripe: () => { stripeConfigured = false; },
     interruptVoid: () => { interruptVoid = true; },
@@ -410,6 +422,43 @@ Deno.test('PAYG credit is held if the payer changed or another payment is in pro
 
   f.setPendingCollection(true);
   await assertRejects(apply, ManualFlightReviewError, 'payment is already in progress');
+  assertEquals(f.calls.includes('allocate prepaid'), false);
+});
+
+Deno.test('flight invoice approval shows credit notes and allocates only the explicitly reviewed split', async () => {
+  const f = fixture({ prepaid: true });
+  f.setCredit(45);
+  f.setCreditNotes(300);
+  const approved = await f.approve((await f.preview() as any).fingerprint) as any;
+  assertEquals(approved.prepaidBalance, { contactId: id(4), availableCents: 34500, creditNoteCents: 30000 });
+  assertEquals(f.calls.includes('allocate credit note'), false);
+  const ap = (creditNoteCents?: number) => f.run('apply-manual-flight-credit', {
+    confirm: true, expectedDueCents: 34500, amountCents: 34500, creditNoteCents,
+  });
+  await assertRejects(() => ap(), ManualFlightReviewError, 'Available Xero credit changed');
+  await assertRejects(() => ap(34501), ManualFlightReviewError, 'valid amount of credit notes');
+  f.setCredit(60);
+  f.setCreditNotes(290);
+  await assertRejects(() => ap(30000), ManualFlightReviewError, 'Available Xero credit changed');
+  assertEquals(f.rows.manual_flight_invoice_reviews[0].credit_review_required === true, false);
+  f.setCreditNotes(310);
+  const paid = await ap(30000) as any;
+  assertEquals(paid.review.amountDueCents, 0);
+  assertEquals(paid.prepaidBalance, { contactId: id(4), availableCents: 2500, creditNoteCents: 1000 });
+  const details = f.rows.manual_flight_invoice_events.find(row => row.action === 'credit_allocation_result').details;
+  assertEquals(details.allocations, [{ kind: 'credit_note', amount: 300 }, { kind: 'overpayment', amount: 45 }]);
+});
+
+Deno.test('PAYG can apply a credit note alone and leave the remaining invoice due', async () => {
+  const f = fixture();
+  f.setCredit(0);
+  f.setCreditNotes(150);
+  await f.approve((await f.preview() as any).fingerprint);
+  const applied = await f.run('apply-manual-flight-credit', {
+    confirm: true, expectedDueCents: 34500, amountCents: 15000, creditNoteCents: 15000,
+  }) as any;
+  assertEquals(applied.review.quote.mode, 'payg');
+  assertEquals(applied.review.amountDueCents, 19500);
   assertEquals(f.calls.includes('allocate prepaid'), false);
 });
 
@@ -731,9 +780,9 @@ Deno.test('review reads verified credit before a rate is chosen, including for P
   const f = fixture();
   const balance = () => f.run('get-manual-flight-prepaid-balance', { rateId: undefined });
   f.setCredit(120.15);
-  assertEquals(await balance(), { availableCents: 12015, contactId: id(4) });
+  assertEquals(await balance(), { availableCents: 12015, creditNoteCents: 0, contactId: id(4) });
   f.setCredit(0);
-  assertEquals(await balance(), { availableCents: 0, contactId: id(4) });
+  assertEquals(await balance(), { availableCents: 0, creditNoteCents: 0, contactId: id(4) });
   assertEquals(f.calls, [`GET Contacts/${id(4)}`, `read credit ${id(4)}`, `GET Contacts/${id(4)}`, `read credit ${id(4)}`]);
   assertEquals(f.rows.manual_flight_invoice_reviews.length, 0);
   assertEquals(f.rows.manual_flight_invoice_events.length, 0);
