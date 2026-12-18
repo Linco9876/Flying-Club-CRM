@@ -7,7 +7,7 @@ import {
 import { flightHireDescription, flightInvoiceFields, recoverIssuedFlightInvoice, submitNumberedFlightInvoice } from './xeroFlightInvoiceFormat.ts';
 import { planFlightOverpayment, runFlightOverpayment, type OverpaymentOperation } from './flightOverpaymentCorrection.ts';
 import { priceIssuedFlightCorrection } from './issuedFlightChargeCorrection.ts';
-import { assertNoXeroCreditCorrection } from './xeroCreditCorrectionLock.ts';
+import { assertNoXeroCreditCorrection, isXeroFlightOverpaymentAdjustment } from './xeroCreditCorrectionLock.ts';
 import { hasSharedFlightBillingScope } from './sharedFlightBilling.ts';
 import { getVisitorFlightContact, isVisitorFlightContact, verifyVisitorInvoiceReference, visitorFlightReference, visitorInvoiceEmail } from './visitorFlightInvoice.ts';
 
@@ -323,7 +323,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     const result = await deps.request({ path: `Invoices?where=${encodeURIComponent(where)}&page=1` });
     if (!Array.isArray(result?.Invoices) || result.Invoices.length >= 100) throw new ManualFlightReviewError('Review this contact’s invoices in Xero before continuing.');
     const invoices = result.Invoices.filter((invoice: any) => uuid(invoice.InvoiceID) &&
-      ['AUTHORISED','PAID','DRAFT','SUBMITTED'].includes(invoice.Status) &&
+      !isXeroFlightOverpaymentAdjustment(invoice.Reference) && ['AUTHORISED','PAID','DRAFT','SUBMITTED'].includes(invoice.Status) &&
       (!quote.visitorReference || (clean(invoice.Reference) === quote.visitorReference &&
         (!clean(invoice.Url) || clean(invoice.Url) === flightInvoiceFields(flightId).Url))));
     const ids = invoices.map((invoice: any) => invoice.InvoiceID);

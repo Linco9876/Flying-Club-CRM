@@ -1,4 +1,4 @@
-import { withXeroCreditContact } from '../_shared/xeroCreditCorrectionLock.ts';
+import { isXeroFlightOverpaymentAdjustment, withXeroCreditContact } from '../_shared/xeroCreditCorrectionLock.ts';
 import { createInvoicePaymentCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
 import { refreshApplicationInvoiceStatus } from '../_shared/applicationInvoiceStatus.ts';
 import { remainingCustomerCredit, outstandingSalesInvoiceTotal } from '../_shared/memberBalanceAmounts.ts';
@@ -1041,7 +1041,7 @@ Deno.serve(async (req: Request) => {
       const correctionHold = await adminClient.from('manual_flight_invoice_reviews').select('flight_log_id')
         .eq('xero_invoice_id', invoiceId).eq('status', 'correction_required').maybeSingle();
       if (correctionHold.error) throw correctionHold.error;
-      if (correctionHold.data || / \/ flight correction [0-9a-f]{16}$/i.test(clean(invoice?.Reference))) {
+      if (correctionHold.data || isXeroFlightOverpaymentAdjustment(invoice?.Reference)) {
         return json({ error: 'This flight invoice is being corrected. Contact the club before paying it.' }, 409);
       }
       let amountDue = money(invoice?.AmountDue);

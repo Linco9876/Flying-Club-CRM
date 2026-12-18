@@ -892,3 +892,14 @@ Deno.test('approved allocation correction holds other review actions and resumes
   assertEquals(f.rows.flight_logs[0].payment_status, 'pending');
   assertEquals(f.rows.manual_flight_invoice_events.at(-1).action, 'flight_overpayment_verified');
 });
+
+Deno.test('addition from a prepaid correction is unavailable as a separate flight approval candidate', async () => {
+  const f = fixture();
+  f.otherInvoices.push({
+    InvoiceID: id(88), InvoiceNumber: 'INV-10003', Date: '2026-12-10', Total: 345, Status: 'AUTHORISED',
+    Reference: 'INV-10002 / flight correction f48e8c28421348e2',
+  });
+  const preview = await f.preview() as any;
+  assertEquals(preview.candidates, []);
+  assertEquals(f.calls.some(call => call.startsWith('POST')), false);
+});

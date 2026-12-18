@@ -1,3 +1,6 @@
+export const isXeroFlightOverpaymentAdjustment = (reference: unknown) =>
+  typeof reference === 'string' && / \/ flight correction [0-9a-f]{16}$/i.test(reference.trim());
+
 /** Serialize portal credit spending for a Xero contact, including retries across invoices. */
 export async function claimXeroCreditContact(db: any, contactId: string) {
   const token = crypto.randomUUID();
