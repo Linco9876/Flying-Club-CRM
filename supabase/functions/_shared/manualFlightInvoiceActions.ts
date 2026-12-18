@@ -84,7 +84,12 @@ const overpaymentSummary = (plan: Pick<OverpaymentOperation, 'allocatedCents' | 
   dueCents: plan.dueCents, reason: plan.reason,
 });
 
-const remainingApprovedCredit = (quote: any, dueCents: number) => quote.creditCapCents == null ? dueCents :
+const canApplyFlightAccountCredit = (review: any) => review?.status === 'invoiced' &&
+  Boolean(review.xero_invoice_id) && ['prepaid', 'payg'].includes(review.quote?.mode) &&
+  !review.credit_review_required && !review.quote.visitorReference && !review.quote.alternatePayer &&
+  !review.quote.replacement && !review.quote.overpaymentOperation && !review.quote.adjustments?.length;
+
+const remainingApprovedCredit = (quote: any, dueCents: number) => quote.mode === 'payg' || quote.creditCapCents == null ? dueCents :
   Math.min(dueCents, Math.max(0, quote.creditCapCents - (quote.totalCents - dueCents)));
 
 const summary = (review: any) => review ? {
@@ -106,8 +111,7 @@ const summary = (review: any) => review ? {
   replacedInvoices: (review.quote?.replacedInvoices ?? []).map((invoice: any) => ({
     id: invoice.id, number: invoice.number,
   })),
-  prepaidAllocationCents: review.status === 'invoiced' && review.quote?.mode === 'prepaid' &&
-    !review.quote.visitorReference && !review.quote.adjustments?.length && !review.credit_review_required &&
+  prepaidAllocationCents: canApplyFlightAccountCredit(review) &&
     review.xero_invoice_status === 'AUTHORISED' && Number.isSafeInteger(review.xero_amount_due_cents) &&
     review.xero_amount_due_cents > 0
     ? remainingApprovedCredit(review.quote, review.xero_amount_due_cents) : null,
@@ -551,8 +555,11 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   };
 
   if (action === 'preview-manual-flight-credit') {
-    if (review?.status !== 'invoiced' || review.quote?.mode !== 'prepaid' || review.quote.adjustments?.length || review.credit_review_required) {
-      throw new ManualFlightReviewError('Review the prepaid invoice before allocating credit.');
+    if (!canApplyFlightAccountCredit(review)) {
+      throw new ManualFlightReviewError('Review the flight invoice before allocating credit.');
+    }
+    if (!contactLinked || linkedContactId !== review.quote.contactId) {
+      throw new ManualFlightReviewError('The linked Xero payer changed. Review the invoice before applying credit.');
     }
     const posted = await readQuotedInvoice(review.quote, review.xero_invoice_id, review.xero_invoice_number);
     if (posted.totalCents !== review.quote.totalCents) throw new ManualFlightReviewError('The Xero invoice total changed. Reconcile it first.');
@@ -560,7 +567,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     const available = await availableCreditCents(review.quote.contactId);
     const required = remainingApprovedCredit(review.quote, posted.dueCents);
     return { invoiceNumber: posted.invoice.InvoiceNumber, dueCents: posted.dueCents,
-      availableCents: available, maxCents: available >= required ? required : 0 };
+      availableCents: available, maxCents: review.quote.mode === 'payg'
+        ? Math.min(required, available) : available >= required ? required : 0 };
   }
 
   const previewOverpayment = async (current: any) => {
@@ -1008,17 +1016,16 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       throw new ManualFlightReviewError('Preview the corrected charge before confirming the Xero outcome.');
     }
     if (operation === 'credit') {
-      if (review.status !== 'invoiced' || review.quote?.mode !== 'prepaid' || review.quote?.visitorReference ||
-          review.quote?.adjustments?.length || review.credit_review_required) {
-        throw new ManualFlightReviewError('Only an approved prepaid invoice can use prepaid credit.');
+      if (!canApplyFlightAccountCredit(review)) {
+        throw new ManualFlightReviewError('Only an approved invoice for the linked payer can use account credit.');
       }
       assertPosting(policy.creditEnabled, 'Flight invoice credit allocation');
     }
     locked = await claim(operation, correctionQuote ?? undefined);
     assertNoOverpaymentOperation(locked);
     if (operation === 'credit') {
-      if (locked.status !== 'invoiced' || locked.credit_review_required || locked.quote?.adjustments?.length) {
-        throw new ManualFlightReviewError('Resolve the invoice correction before applying prepaid credit.');
+      if (!canApplyFlightAccountCredit(locked)) {
+        throw new ManualFlightReviewError('Resolve the invoice review before applying credit.');
       }
       if (!contactLinked || linkedContactId !== locked.quote.contactId) {
         throw new ManualFlightReviewError('The linked Xero payer changed. Review the invoice before applying prepaid credit.');
@@ -1103,14 +1110,21 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         await attachInvoice(locked, current.invoice, current.dueCents);
         throw new ManualFlightReviewError('The Xero invoice balance changed. Check the updated amount before applying credit.');
       }
+      const creditLimit = remainingApprovedCredit(locked.quote, current.dueCents);
       if (!Number.isSafeInteger(body.amountCents) || body.amountCents <= 0 ||
-          body.amountCents !== remainingApprovedCredit(locked.quote, current.dueCents)) {
+          (locked.quote.mode === 'payg' && body.amountCents > creditLimit)) {
+        throw new ManualFlightReviewError('Enter a credit amount up to the current amount due.');
+      }
+      if (locked.quote.mode === 'prepaid' && body.amountCents !== creditLimit) {
         throw new ManualFlightReviewError('Prepaid credit must cover the full approved prepaid amount.');
       }
       await deps.assertNoHold(flightId, current.invoice.InvoiceID);
       const applied = await deps.allocateCredit(current.invoice.InvoiceID, locked.quote.contactId, body.amountCents / 100, async () => {
         await update({ credit_review_required: true });
-        await record('credit_allocation_approved', { amountCents: body.amountCents, invoiceId: current.invoice.InvoiceID });
+        await record('credit_allocation_approved', {
+          amountCents: body.amountCents, invoiceId: current.invoice.InvoiceID,
+          contactId: locked.quote.contactId, rateMode: locked.quote.mode,
+        });
       });
       const refreshed = await readQuotedInvoice(locked.quote, current.invoice.InvoiceID, locked.xero_invoice_number);
       await record('credit_allocation_result', { ...applied, amountDueCents: refreshed.dueCents });

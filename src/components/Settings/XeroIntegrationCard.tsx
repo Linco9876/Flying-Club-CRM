@@ -886,7 +886,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
           <div className="grid gap-3 md:grid-cols-2">
             {([
               ['manualFlightPostingEnabled', 'Allow approved flight invoices', 'Lets admins create a Xero invoice after checking the charge. When paused, reviews and existing invoice checks are still available.'],
-              ['manualFlightCreditEnabled', 'Allow prepaid credit allocation', 'Lets admins apply verified Xero credit to an issued flight invoice. Credit is applied only when an admin chooses it.'],
+              ['manualFlightCreditEnabled', 'Allow prepaid credit allocation', 'Lets admins apply verified Xero credit to issued PAYG and Pre-Paid flight invoices after review.'],
               ['manualFlightDeliveryEnabled', 'Allow emailing PAYG invoices', 'Lets admins email an approved PAYG invoice or its Stripe payment link when live Stripe and its clearing account are configured.'],
               ['flightInvoiceStatusSyncEnabled', 'Check flight invoice status automatically', 'Reads Xero balances for linked flight invoices so payments recorded in Xero appear in the portal. Corrections and payments on hold still need review.'],
             ] as const).map(([key, label, help]) => (

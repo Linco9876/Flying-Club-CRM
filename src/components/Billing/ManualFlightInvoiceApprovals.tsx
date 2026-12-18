@@ -444,6 +444,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const [showChargeEditor, setShowChargeEditor] = useState(false);
   const [showAllocation, setShowAllocation] = useState(false);
   const [allocationAmount, setAllocationAmount] = useState('');
+  const [paygCreditAmount, setPaygCreditAmount] = useState<string | null>(null);
   const [allocationReason, setAllocationReason] = useState('');
   const [overpaymentPreview, setOverpaymentPreview] = useState<OverpaymentPreview>();
   const [balance, setBalance] = useState<PrepaidBalance>();
@@ -476,6 +477,16 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const quote = preview?.quote;
   const accountingIssue = preview?.accounting && 'issue' in preview.accounting ? preview.accounting.issue : '';
   const prepaidRequired = quote?.mode === 'prepaid' ? quote.prepaidRequiredCents ?? quote.totalCents : null;
+  const isPaygCredit = flight.review?.quote?.mode === 'payg';
+  const maxPaygCredit = Math.min(allocationCents, allocatableBalance ?? 0);
+  const paygCreditInput = paygCreditAmount ?? dollarInput(maxPaygCredit);
+  let reviewedPaygCredit: number | undefined;
+  try {
+    reviewedPaygCredit = readCents(paygCreditInput, 'credit amount');
+  } catch {
+    // Keep the entered text visible while the admin corrects it.
+  }
+  const validPaygCredit = Boolean(reviewedPaygCredit && reviewedPaygCredit > 0 && reviewedPaygCredit <= maxPaygCredit);
   const quotedBalance = balance && balance.contactId === quote?.contactId ? balance.availableCents : null;
   const prepaidShortfall = prepaidRequired === null || quotedBalance === null ? null : Math.max(prepaidRequired - quotedBalance, 0);
   const prepaidApprovalBlocked = prepaidRequired !== null && !existingInvoice && (prepaidShortfall === null || prepaidShortfall > 0);
@@ -566,6 +577,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       }
       return;
     }
+    if (action === 'apply-manual-flight-credit') setPaygCreditAmount(null);
     setOverpaymentPreview(undefined);
     setShowAllocation(false);
     resetPreview();
@@ -760,10 +772,28 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     )}
     {canAllocateCredit && !showChargeEditor && !showAllocation && <div className="space-y-2">
       {creditPaused && <p>Prepaid credit allocation is paused in Xero settings.</p>}
-      {allocatableBalance != null && allocatableBalance < allocationCents && (
+      {isPaygCredit && maxPaygCredit > 0 && (
+        <>
+          <label className="block max-w-xs space-y-1">
+            <span>Account credit to apply</span>
+            <input type="text" inputMode="decimal" className={field} value={paygCreditInput}
+              disabled={busy || creditPaused} onChange={event => setPaygCreditAmount(event.target.value)} />
+          </label>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            {validPaygCredit ? `Remaining PAYG balance ${money((allocationDue ?? 0) - (reviewedPaygCredit ?? 0))}.`
+              : `Enter an amount up to ${money(maxPaygCredit)}.`}
+          </p>
+          <button type="button" className={primaryAction} disabled={busy || creditPaused || !validPaygCredit}
+            onClick={() => change('apply-manual-flight-credit', { expectedDueCents: allocationDue, amountCents: reviewedPaygCredit },
+              'Applied account credit to the PAYG invoice in Xero.')}>
+            {validPaygCredit ? `Apply ${money(reviewedPaygCredit)} account credit` : 'Apply account credit'}
+          </button>
+        </>
+      )}
+      {!isPaygCredit && allocatableBalance != null && allocatableBalance < allocationCents && (
         <p className="text-amber-800 dark:text-amber-200">Prepaid credit is short by {money(allocationCents - allocatableBalance)}.</p>
       )}
-      {allocatableBalance != null && allocatableBalance >= allocationCents && (
+      {!isPaygCredit && allocatableBalance != null && allocatableBalance >= allocationCents && (
         <button type="button" className={primaryAction} disabled={busy || creditPaused}
           onClick={() => change('apply-manual-flight-credit', { expectedDueCents: allocationDue, amountCents: allocationCents },
             'Applied prepaid credit in Xero.')}>

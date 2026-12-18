@@ -239,7 +239,9 @@ Deno.test('queue and preview remain local/read-only; one explicit approval posts
   await f.approve(quote.fingerprint);
   assertEquals(f.status(), 'invoiced');
   assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
-  await assertRejects(() => f.run('preview-manual-flight-credit'), Error, 'Review the prepaid invoice');
+  const previewCredit = await f.run('preview-manual-flight-credit') as any;
+  assertEquals(previewCredit.maxCents, 34500);
+  assertEquals(f.calls.includes('allocate prepaid'), false);
   f.setInvoiceDue(0);
   const updated = await f.run('refresh-manual-flight-invoice') as any;
   assertEquals(updated.review.amountDueCents, 0);
@@ -357,6 +359,60 @@ Deno.test('an approved flight can apply its reviewed prepaid amount without a se
   assertEquals(payment.prepaidBalance.availableCents, 5500);
 });
 
+Deno.test('an administrator can apply part or all of the payer’s credit to a PAYG invoice', async () => {
+  const f = fixture();
+  f.setCredit(125);
+  const approved = await f.approve((await f.preview() as any).fingerprint) as any;
+  assertEquals(approved.review.quote.mode, 'payg');
+  assertEquals(approved.review.prepaidAllocationCents, 34500);
+  assertEquals(f.calls.includes('allocate prepaid'), false);
+
+  const preview = await f.run('preview-manual-flight-credit') as any;
+  assertEquals(preview.maxCents, 12500);
+  const apply = (amountCents: number, expectedDueCents: number) =>
+    f.run('apply-manual-flight-credit', { confirm: true, amountCents, expectedDueCents });
+
+  await assertRejects(() => apply(34501, 34500), ManualFlightReviewError, 'up to the current amount due');
+  await assertRejects(() => apply(12501, 34500), ManualFlightReviewError, 'Available Xero credit changed');
+  assertEquals(f.calls.includes('allocate prepaid'), false);
+
+  const partial = await apply(7500, 34500) as any;
+  assertEquals(partial.review.amountDueCents, 27000);
+  assertEquals(partial.review.prepaidAllocationCents, 27000);
+  assertEquals(partial.review.approvedTotalCents, 34500);
+  assertEquals(partial.review.quote.mode, 'payg');
+  assertEquals(partial.prepaidBalance.availableCents, 5000);
+  assertEquals(f.rows.flight_logs[0].payment_status, 'pending');
+  await assertRejects(() => apply(5000, 34500), ManualFlightReviewError, 'invoice balance changed');
+
+  f.setCredit(300);
+  const paid = await apply(27000, 27000) as any;
+  assertEquals(paid.review.amountDueCents, 0);
+  assertEquals(paid.review.prepaidAllocationCents, null);
+  assertEquals(paid.review.quote.mode, 'payg');
+  assertEquals(f.rows.flight_logs[0].payment_status, 'paid');
+  assertEquals(f.calls.filter(call => call === 'allocate prepaid').length, 2);
+  assertEquals(f.rows.manual_flight_invoice_events
+    .filter(row => row.action === 'credit_allocation_approved')
+    .map(row => ({ mode: row.details.rateMode, contact: row.details.contactId, amount: row.details.amountCents })), [
+    { mode: 'payg', contact: id(4), amount: 7500 }, { mode: 'payg', contact: id(4), amount: 27000 },
+  ]);
+});
+
+Deno.test('PAYG credit is held if the payer changed or another payment is in progress', async () => {
+  const f = fixture();
+  await f.approve((await f.preview() as any).fingerprint);
+  const apply = () => f.run('apply-manual-flight-credit', { confirm: true, amountCents: 10000, expectedDueCents: 34500 });
+
+  f.rows.flight_logs[0].student.xero_contact_id = id(77);
+  await assertRejects(apply, ManualFlightReviewError, 'linked Xero payer changed');
+  f.rows.flight_logs[0].student.xero_contact_id = id(4);
+
+  f.setPendingCollection(true);
+  await assertRejects(apply, ManualFlightReviewError, 'payment is already in progress');
+  assertEquals(f.calls.includes('allocate prepaid'), false);
+});
+
 Deno.test('external instructor time follows solo hire; split time and levy follow the saved time', () => {
   assertEquals(priceManualFlight({ ...flight, instructor_id: id(11), solo_time: 0.4, dual_time: 0.6 },
     rate, [levy], '2026-12-10').totalCents, 43800);
@@ -413,7 +469,7 @@ Deno.test('corrects an already settled flight charge without editing hours or wr
   assertEquals(f.calls.slice(-2), ['lock collection', 'release collection']);
   assertEquals(f.rows.flight_logs[0].flight_duration, 1);
   assertEquals(f.rows.flight_logs[0].solo_time, 1);
-  await assertRejects(() => f.run('apply-manual-flight-credit', { confirm: true }), Error, 'Only an approved prepaid invoice');
+  await assertRejects(() => f.run('apply-manual-flight-credit', { confirm: true }), Error, 'Only an approved invoice for the linked payer');
 
   const finish = { confirm: true, adjustmentId: id(42) };
   f.creditNotes[id(42)] = {
@@ -856,7 +912,7 @@ Deno.test('one-off visitor uses one PAYG invoice with a distinct Xero reference 
   await assertRejects(() => f.approve(preview.fingerprint, { existingInvoiceId: id(61) }), Error, 'Choose an existing Xero invoice');
   const approved = await f.approve(preview.fingerprint) as any;
   assertEquals(approved.review.invoiceNumber, 'INV-11650');
-  await assertRejects(() => f.run('apply-manual-flight-credit', { confirm: true }), Error, 'Only an approved prepaid invoice');
+  await assertRejects(() => f.run('apply-manual-flight-credit', { confirm: true }), Error, 'Only an approved invoice for the linked payer');
   await assertRejects(() => f.run('deliver-manual-flight-invoice', { confirm: true, mode: 'xero_email' }), Error, 'individual payment link');
   assertEquals(f.calls.some(call => call.startsWith('read credit') || call === 'deliver xero_email'), false);
   await f.run('deliver-manual-flight-invoice', { confirm: true, mode: 'stripe_link' });
