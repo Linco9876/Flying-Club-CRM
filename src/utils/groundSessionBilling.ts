@@ -73,6 +73,10 @@ export const getGroundSessionHourlyRate = (
   return Number(rate?.hourlyRate || 0);
 };
 
+export const groundSessionPilotAccount = <T extends { systemKey?: string | null; active: boolean }>(
+  paymentMethods: T[],
+) => paymentMethods.find(method => method.systemKey === 'pilot_account' && method.active);
+
 export const resolveGroundSessionPaymentMethod = ({
   paymentTypeName,
   forcedPaymentMethodName,
@@ -85,7 +89,7 @@ export const resolveGroundSessionPaymentMethod = ({
   pilotAccountPaymentMethodName?: string | null;
 }) => {
   if (isPrepaidPaymentTypeName(paymentTypeName)) {
-    return pilotAccountPaymentMethodName || 'Pilot Account';
+    return pilotAccountPaymentMethodName || '';
   }
   return forcedPaymentMethodName || currentPaymentMethodName || '';
 };

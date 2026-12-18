@@ -18,6 +18,7 @@ import {
   buildGroundSessionBillingDefaults,
   getAllowedGroundSessionPaymentTypes,
   getGroundSessionHourlyRate,
+  groundSessionPilotAccount,
   isPrepaidPaymentTypeName,
   resolveGroundSessionPaymentMethod,
 } from '../../utils/groundSessionBilling';
@@ -91,11 +92,15 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
   });
 
   const activeDescriptions = descriptionOptions.filter(option => option.active);
-  const activeFlightTypes = flightTypes.filter(type =>
-    type.active && isPaymentTypeAvailable(type, paymentMethods, financialProviders)
-  );
-  const activePaymentMethods = paymentMethods.filter(method =>
+  const providerPaymentMethods = paymentMethods.filter(method =>
     isPaymentMethodAvailable(method, financialProviders)
+  );
+  const pilotAccountMethod = groundSessionPilotAccount(providerPaymentMethods);
+  const activePaymentMethods = providerPaymentMethods.filter(method =>
+    Boolean(pilotAccountMethod) || !isPrepaidPaymentTypeName(method.name)
+  );
+  const activeFlightTypes = flightTypes.filter(type => type.active &&
+    (isPrepaidPaymentTypeName(type.name) || isPaymentTypeAvailable(type, activePaymentMethods, financialProviders))
   );
   const selectedFlightType = activeFlightTypes.find(type => type.id === formData.flight_type_id);
   const forcedPaymentMethod = selectedFlightType?.forcedPaymentMethodId
@@ -103,6 +108,17 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
     : null;
   const isPrepaidPaymentType = isPrepaidPaymentTypeName(selectedFlightType?.name);
   const isPaymentMethodLocked = isPrepaidPaymentType || Boolean(forcedPaymentMethod);
+  const paymentMethodName = resolveGroundSessionPaymentMethod({
+    paymentTypeName: selectedFlightType?.name,
+    forcedPaymentMethodName: forcedPaymentMethod?.name,
+    currentPaymentMethodName: formData.payment_type,
+    pilotAccountPaymentMethodName: pilotAccountMethod?.name,
+  });
+  const prepaidUnavailable = !pilotAccountMethod;
+  const blockedPrepaidSelection = financialCaptureEnabled && prepaidUnavailable && isPrepaidPaymentType;
+  const prepaidUnavailableMessage = financialProviders.xero.accountingAvailable
+    ? 'Pre-Paid is unavailable for this session. Pilot Account is turned off in Billing & Rates.'
+    : 'Pre-Paid is unavailable for this session until Xero accounting is connected.';
   const selectedDescription = activeDescriptions.find(option => option.id === formData.description_option_id);
   const allowedPaymentTypes = getAllowedGroundSessionPaymentTypes(
     activeFlightTypes,
@@ -139,24 +155,6 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
     });
   }, [groundSessionLogId, logs, logsLoading, mode]);
 
-  useEffect(() => {
-    if (!financialCaptureEnabled) return;
-    if (!selectedFlightType) return;
-    const pilotAccountMethod = activePaymentMethods.find(method =>
-      method.systemKey === 'pilot_account'
-      || method.name.toLowerCase().includes('pilot account')
-    );
-    const nextPaymentMethod = resolveGroundSessionPaymentMethod({
-      paymentTypeName: selectedFlightType.name,
-      forcedPaymentMethodName: forcedPaymentMethod?.name,
-      currentPaymentMethodName: formData.payment_type,
-      pilotAccountPaymentMethodName: pilotAccountMethod?.name,
-    });
-    if (nextPaymentMethod && formData.payment_type !== nextPaymentMethod) {
-      setFormData(current => ({ ...current, payment_type: nextPaymentMethod }));
-    }
-  }, [activePaymentMethods, financialCaptureEnabled, forcedPaymentMethod?.name, formData.payment_type, selectedFlightType]);
-
   const sessionTimes = groundSessionTimes(formData.start_time, Number(formData.duration_hours));
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -180,15 +178,20 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
       toast.error('Ground session bookings need an instructor assigned');
       return;
     }
-    if (financialCaptureEnabled && !formData.payment_type) {
+    if (blockedPrepaidSelection) {
+      toast.error(prepaidUnavailableMessage);
+      return;
+    }
+    if (financialCaptureEnabled && formData.flight_type_id && !selectedFlightType) {
+      toast.error('This payment type is unavailable. Choose an enabled payment type.');
+      return;
+    }
+    if (financialCaptureEnabled && !paymentMethodName) {
       toast.error('Payment method is required');
       return;
     }
-    if (
-      financialCaptureEnabled
-      && !activePaymentMethods.some(method => method.name === formData.payment_type)
-    ) {
-      toast.error('Select another payment method');
+    if (financialCaptureEnabled && !activePaymentMethods.some(method => method.name === paymentMethodName)) {
+      toast.error('This payment method is unavailable. Choose an enabled payment method.');
       return;
     }
     if (!formData.description_option_id) {
@@ -220,7 +223,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
       ...sessionTimes,
       ...(financialCaptureEnabled && {
         flight_type_id: formData.flight_type_id,
-        payment_type: formData.payment_type,
+        payment_type: paymentMethodName,
       }),
       description_option_id: formData.description_option_id,
       description_text: selectedDescription?.name || formData.description_text || '',
@@ -347,7 +350,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
                 >
                   <option value="">Select payment type</option>
                   {allowedPaymentTypes.map(type => (
-                    <option key={type.id} value={type.id}>
+                    <option key={type.id} value={type.id} disabled={prepaidUnavailable && isPrepaidPaymentTypeName(type.name)}>
                       {type.name}
                     </option>
                   ))}
@@ -357,7 +360,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
               <label className="space-y-1">
                 <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Payment Method</span>
                 <SearchableSelect
-                  value={formData.payment_type}
+                  value={paymentMethodName}
                   onChange={(event) => setFormData(current => ({ ...current, payment_type: event.target.value }))}
                   disabled={isPaymentMethodLocked}
                   className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
@@ -369,12 +372,17 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
                     </option>
                   ))}
                 </SearchableSelect>
-                {isPrepaidPaymentType && (
+                {isPrepaidPaymentType && !prepaidUnavailable && (
                   <span className="block text-xs text-gray-500">
                     Prepaid sessions are charged to the Pilot Account.
                   </span>
                 )}
               </label>
+              {prepaidUnavailable && allowedPaymentTypes.some(type => isPrepaidPaymentTypeName(type.name)) && (
+                <p className="text-xs text-amber-800 md:col-span-2 dark:text-amber-200">
+                  {prepaidUnavailableMessage}
+                </p>
+              )}
             </div>
             )}
 
@@ -454,7 +462,7 @@ export const GroundSessionLogModal: React.FC<GroundSessionLogModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || isLoading || Boolean(financialProvidersError) || Boolean(billingSettingsError) || Boolean(descriptionError)}
+              disabled={isSubmitting || isLoading || blockedPrepaidSelection || Boolean(financialProvidersError) || Boolean(billingSettingsError) || Boolean(descriptionError)}
               className="rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {mode === 'edit' ? 'Save Ground Session' : 'Log Ground Session'}
