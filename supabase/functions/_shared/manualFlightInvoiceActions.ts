@@ -707,8 +707,10 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         const voidRequest = locked.quote.replacement ?? { stage: 'voiding', reason, requestedBy: actor, requestedAt: new Date().toISOString() };
         if (invoice.Status !== 'VOIDED') {
           assertPosting(policy.postingEnabled, 'Flight invoice changes');
-          const amountPaid = cents(invoice.AmountPaid);
-          const amountCredited = cents(invoice.AmountCredited);
+          // Xero omits zero amounts on some unpaid invoices. Verify the full
+          // balance and payment/credit collections as well as any amounts it returns.
+          const amountPaid = cents(invoice.AmountPaid ?? 0);
+          const amountCredited = cents(invoice.AmountCredited ?? 0);
           if (invoice.Status !== 'AUTHORISED' || cents(invoice.Total) !== locked.quote.totalCents ||
               cents(invoice.AmountDue) !== locked.quote.totalCents || amountPaid !== 0 || amountCredited !== 0 ||
               [invoice.Payments, invoice.CreditNotes, invoice.Prepayments, invoice.Overpayments].some(items => items?.length)) {

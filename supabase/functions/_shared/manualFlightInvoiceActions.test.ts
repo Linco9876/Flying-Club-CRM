@@ -158,7 +158,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
         ]);
         assertEquals(payload.LineAmountTypes, 'Inclusive');
         const total = options.expectedHire === undefined ? (options.split ? 172.5 : 345) : options.expectedHire + 15;
-        xeroInvoice = { ...payload, InvoiceID: id(7), InvoiceNumber: 'INV-11650', Total: total, AmountDue: total, AmountPaid: 0, AmountCredited: 0 };
+        xeroInvoice = { ...payload, InvoiceID: id(7), InvoiceNumber: 'INV-11650', Total: total, AmountDue: total, AmountPaid: 0 };
         if (options.lostResponse) throw new Error('Xero timed out');
         return { Invoices: [xeroInvoice] };
       }
