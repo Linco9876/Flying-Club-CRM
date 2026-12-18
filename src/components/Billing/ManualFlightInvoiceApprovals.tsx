@@ -7,6 +7,7 @@ import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionError
 import { xeroAccountingReviewLink } from '../../utils/settingsDeepLink';
 import { useFinancialProviders } from '../../context/financialProviderState';
 import { FlightInvoiceReplacement, VoidFlightInvoice, type ReplacementStage } from './FlightInvoiceReplacement';
+import { XeroInvoiceContactPicker, type XeroInvoiceContact } from './XeroInvoiceContactPicker';
 
 type HirePricing = 'aircraft' | 'hourly' | 'total';
 type ReviewedHourlyRates = { soloCents?: number; dualCents?: number };
@@ -56,13 +57,16 @@ type Flight = {
 };
 type Preview = {
   options: { id: string; label: string; chargeType?: string; soloRate?: number; dualRate?: number; requiresReviewedHire?: boolean }[];
+  canSelectPayer?: boolean;
+  needsXeroContact?: boolean;
+  payerBalance?: PrepaidBalance;
   hourlyHireHours?: { solo: number; dual: number };
   topup?: { amount: number; method: string; reference: string; paidOn: string } | null;
   flightDate: string; fingerprint?: string; hold?: string; approvedSplit?: boolean; requiresReviewedHire?: boolean; staleChargeCorrection?: boolean;
   accounting?: { accountCode: string; taxType: string } | { issue: string } | null;
   candidates?: { id: string; number: string; totalCents: number; status: string }[];
   quote?: {
-    mode: string; rateName: string; visitorReference?: string; contactId: string; contactName: string; dueDate?: string; prepaidRequiredCents?: number | null; hireCents: number; levyCents: number; totalCents: number;
+    mode: string; rateName: string; visitorReference?: string; alternatePayer?: boolean; alternatePayerReference?: string; contactId: string; contactName: string; dueDate?: string; prepaidRequiredCents?: number | null; hireCents: number; levyCents: number; totalCents: number;
     soloRate: number; dualRate: number; reviewedHourlyRates?: ReviewedHourlyRates; clubFundedCents?: number | null; lines: { levies: { name: string; quantity: number; unitAmount: number }[] };
   };
 };
@@ -432,6 +436,8 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const visitorEmail = flight.visitor?.email;
   const sendStripe = stripeAvailable && (sharedVisitor ? Boolean(visitorEmail) : flight.deliveryPreference === 'stripe_link');
   const [preview, setPreview] = useState<Preview>();
+  const [selectedContact, setSelectedContact] = useState<XeroInvoiceContact>();
+  const [choosingContact, setChoosingContact] = useState(false);
   const [rate, setRate] = useState(flight.review?.quote?.rateId ?? '');
   const approvedHourlyRates = flight.review?.quote?.reviewedHourlyRates;
   const [hirePricing, setHirePricing] = useState<HirePricing | null>(approvedHourlyRates ? 'hourly' : null);
@@ -462,6 +468,8 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const overpaymentOperation = flight.review?.overpaymentOperation;
   const canPreviewOverpayment = Boolean(flight.review?.canPreviewOverpayment && !preview?.staleChargeCorrection);
   const editable = !status || status === 'excluded' || (status === 'correction_required' && !savedChargeCorrection && !overpaymentOperation);
+  const initialContactId = !status || status === 'excluded' ? selectedContact?.contactId : undefined;
+  const showContactPicker = editable && preview?.canSelectPayer && (choosingContact || preview.needsXeroContact);
   const canEditCharge = Boolean(flight.review?.invoiceId && !flight.review.creditReviewRequired && preview &&
     !preview.approvedSplit && !preview.staleChargeCorrection && !overpaymentOperation && (status === 'invoiced' || savedChargeCorrection));
   const correctionHourlyHours = flight.review?.quote?.reviewedHireCents == null &&
@@ -470,7 +478,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const allocationCents = flight.review?.prepaidAllocationCents ?? 0;
   const allocationDue = flight.review?.amountDueCents;
   const canAllocateCredit = allocationCents > 0 && allocationDue != null && !overpaymentOperation;
-  const showBalance = !replacing && ((editable && !flight.hold && !flight.review?.invoiceNumber && !sharedVisitor) || canAllocateCredit);
+  const showBalance = !replacing && ((editable && !flight.hold && !flight.review?.invoiceNumber && !sharedVisitor && !initialContactId && !preview?.needsXeroContact) || canAllocateCredit);
   const key = balanceKey(flight);
   const allocationContact = flight.review?.quote?.contactId;
   const allocationBalance = balance?.contactId && balance.contactId === allocationContact ? balance : null;
@@ -506,7 +514,8 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     else if (creditNoteCents > availableNotes) splitError = `Credit notes are short by ${money(creditNoteCents - availableNotes)}.`;
     else if (prepaidCents > availablePrepaid) splitError = `Prepaid funds are short by ${money(prepaidCents - availablePrepaid)}.`;
   }
-  const quotedBalance = balance && balance.contactId === quote?.contactId ? balance.availableCents : null;
+  const payerBalance = quote?.alternatePayer ? preview?.payerBalance : balance;
+  const quotedBalance = payerBalance && payerBalance.contactId === quote?.contactId ? payerBalance.availableCents : null;
   const prepaidShortfall = prepaidRequired === null || quotedBalance === null ? null : Math.max(prepaidRequired - quotedBalance, 0);
   const prepaidApprovalBlocked = prepaidRequired !== null && !existingInvoice && (prepaidShortfall === null || prepaidShortfall > 0);
   const refreshBalance = () => {
@@ -523,9 +532,10 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const pricing = (hirePricing === 'hourly' && !hourlyAvailable) || (hirePricing === 'aircraft' && requiresReviewedHire)
     ? defaultPricing : hirePricing ?? defaultPricing;
   const requiresReason = !preview?.approvedSplit && pricing !== 'aircraft' && !(preview?.hold || flight.hold);
-  const resetPreview = () => {
+  const resetPreview = (reloadRates = false) => {
     setPreview(value => value && {
-      options: value.options, flightDate: value.flightDate, hold: value.hold,
+      options: reloadRates ? [] : value.options,
+      canSelectPayer: value.canSelectPayer, needsXeroContact: value.needsXeroContact, flightDate: value.flightDate, hold: value.hold,
       approvedSplit: value.approvedSplit, requiresReviewedHire: value.requiresReviewedHire, hourlyHireHours: value.hourlyHireHours,
       staleChargeCorrection: value.staleChargeCorrection,
     });
@@ -534,22 +544,31 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     setError('');
   };
 
+  const selectContact = (contact?: XeroInvoiceContact) => {
+    if (contact?.contactId === selectedContact?.contactId) return;
+    setSelectedContact(contact);
+    resetPreview(true);
+  };
+
   useEffect(() => {
     if (replacing) return;
     let active = true;
-    request<Preview>('preview-manual-flight-invoice', { flightId: flight.id })
+    request<Preview>('preview-manual-flight-invoice', { flightId: flight.id, contactId: initialContactId })
       .then(result => {
         if (!active) return;
         setPreview(result);
         const proposedId = flight.suggestedRate?.id;
         if (!flight.review?.quote?.rateId && !result.hold) {
-          if (proposedId && result.options.some(option => option.id === proposedId)) setRate(current => current || proposedId);
-          else if (sharedVisitor && result.options.length === 1) setRate(current => current || result.options[0].id);
+          setRate(current => {
+            if (result.options.some(option => option.id === current)) return current;
+            if (proposedId && result.options.some(option => option.id === proposedId)) return proposedId;
+            return sharedVisitor && result.options.length === 1 ? result.options[0].id : '';
+          });
         }
       })
       .catch(error => { if (active) setError(message(error)); });
     return () => { active = false; };
-  }, [flight.id, flight.review?.quote?.rateId, flight.suggestedRate?.id, sharedVisitor, replacing]);
+  }, [flight.id, flight.review?.quote?.rateId, flight.suggestedRate?.id, sharedVisitor, replacing, initialContactId]);
 
   useEffect(() => {
     if (!showBalance) return;
@@ -586,7 +605,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       reviewedHourlyRates = { soloCents, dualCents };
     }
     if (requiresReason && reason.trim().length < 5) throw new Error('Enter the source or reason for the custom hire price.');
-    return { flightId: flight.id, rateId: rate, reviewedHireCents, reviewedHourlyRates, reason };
+    return { flightId: flight.id, contactId: initialContactId, rateId: rate, reviewedHireCents, reviewedHourlyRates, reason };
   };
   const change = (action: string, payload: Record<string, unknown>, success: string) => void run(async () => {
     if (!await onAction(action, payload, success)) {
@@ -640,7 +659,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     <h3 className="font-semibold">Invoice review</h3>
     <p>{flight.hours} h total · {flight.dualHours ?? 0} dual · {flight.soloHours ?? 0} solo{flight.instructor && ` · ${flight.instructor}`}</p>
     {(preview?.hold || flight.hold) && <p>{preview?.hold || flight.hold}</p>}
-    {sharedVisitor && !(preview?.hold || flight.hold) && <div className="space-y-1 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900">
+    {sharedVisitor && !initialContactId && !(preview?.hold || flight.hold) && <div className="space-y-1 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900">
       <p><strong>{flight.payer}</strong> · One-off visitor PAYG</p>
       <p>Xero contact BFC Visitor Flights. The invoice reference identifies this visitor and aircraft.</p>
       {flight.review?.quote?.visitorReference && <p className="break-words"><strong>{flight.review.quote.visitorReference}</strong></p>}
@@ -652,6 +671,14 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       </p>}
       {preview && !preview.options.length && !flight.review?.invoiceNumber && <p>No PAYG rate is configured for this aircraft.</p>}
     </div>}
+    {editable && preview?.canSelectPayer && !showContactPicker && <button type="button" className={actionClass} disabled={busy}
+      onClick={() => { resetPreview(); setChoosingContact(true); }}>Choose another Xero contact</button>}
+    {showContactPicker && <section aria-label="Xero billing contact" className="space-y-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900">
+      <p>Choose who to invoice for <strong>{flight.payer}</strong>’s flight. This applies to this invoice only.</p>
+      <XeroInvoiceContactPicker request={request} contact={selectedContact} onSelect={selectContact} disabled={busy} />
+      {!preview?.needsXeroContact && <button type="button" className={actionClass} disabled={busy}
+        onClick={() => { selectContact(); setChoosingContact(false); }}>Use default Xero contact</button>}
+    </section>}
     {showBalance && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900">
       <div role="status">
         <p className="font-semibold">Available Xero credit</p>
@@ -782,7 +809,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
         </details>
       </>}
     </section>}
-    {status === 'invoiced' && !deliveryPaused && flight.review?.quote?.mode === 'payg' && !flight.review.creditReviewRequired && (flight.review.amountDueCents ?? 0) > 0 && (
+    {status === 'invoiced' && !deliveryPaused && flight.review?.quote?.mode === 'payg' && !flight.review.quote.alternatePayer && !flight.review.creditReviewRequired && (flight.review.amountDueCents ?? 0) > 0 && (
       flight.review.deliveryStatus === 'sent' ? <p>{flight.review.deliveryMode === 'stripe_link' ? 'Stripe payment link emailed.' : 'Xero invoice emailed.'}</p>
         : flight.review.deliveryStatus ? <p>Check the previous email attempt before sending again.</p>
           : <div className="flex flex-wrap gap-2">
@@ -895,7 +922,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       </label>
     </div>}
     <div className="flex flex-wrap gap-2">
-      {editable && !(preview?.hold || flight.hold) && <button className={primaryAction} disabled={busy || !rate || !preview} onClick={() => void run(async () => {
+      {editable && !(preview?.hold || flight.hold) && <button className={primaryAction} disabled={busy || !selectedRate || (showContactPicker && !initialContactId)} onClick={() => void run(async () => {
         setPreview(await request<Preview>('preview-manual-flight-invoice', amountFields()));
         setCheckedExisting(false);
       })}>Preview charge</button>}
@@ -906,7 +933,9 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     </div>
     {ready && preview?.quote && <div className="space-y-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900 sm:p-4">
       <p><strong>{preview.quote.rateName}</strong> · Flight date {preview.flightDate} · Xero contact {preview.quote.contactName}</p>
-      {preview.quote.visitorReference && <p className="break-words">Invoice reference <strong>{preview.quote.visitorReference}</strong></p>}
+      {(preview.quote.visitorReference || preview.quote.alternatePayerReference) && <p className="break-words">
+        Invoice reference <strong>{preview.quote.visitorReference ?? preview.quote.alternatePayerReference}</strong>
+      </p>}
       {preview.quote.dueDate && !flight.review?.invoiceNumber && !existingInvoice && <p>New invoice due {preview.quote.dueDate}</p>}
       {preview.accounting && ('issue' in preview.accounting
         ? <p role="alert" className="text-amber-800 dark:text-amber-200">{preview.accounting.issue}{' '}
@@ -937,12 +966,14 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
             </option>)}
           </select>
         </label>}
+        {preview.quote.alternatePayer && quotedBalance !== null && !existingInvoice &&
+          <p>Available Xero credit for {preview.quote.contactName} <strong>{money(quotedBalance)}</strong></p>}
         {prepaidRequired !== null && !existingInvoice && <p role="status" className={prepaidShortfall === 0
           ? 'text-emerald-800 dark:text-emerald-200' : 'text-amber-800 dark:text-amber-200'}>
           {prepaidShortfall === 0 ? `Verified credit covers the ${money(prepaidRequired)} Pre-Paid charge.`
             : prepaidShortfall !== null ? `Pre-Paid is short by ${money(prepaidShortfall)}. Wait for the top-up or review the PAYG rate.`
               : checkingBalance ? 'Verifying credit for this Pre-Paid charge…'
-                : balance?.contactId && balance.contactId !== quote?.contactId
+                : payerBalance?.contactId && payerBalance.contactId !== quote?.contactId
                   ? 'The Xero payer changed. Refresh credit before approving.'
                   : 'Verify the available credit before creating a Pre-Paid invoice.'}
         </p>}
