@@ -4,6 +4,7 @@ import { ChevronDown, ClipboardCheck, RefreshCw } from 'lucide-react';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
+import { xeroAccountingReviewLink } from '../../utils/settingsDeepLink';
 import { useFinancialProviders } from '../../context/financialProviderState';
 import { FlightInvoiceReplacement, VoidFlightInvoice, type ReplacementStage } from './FlightInvoiceReplacement';
 
@@ -909,7 +910,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       {preview.quote.dueDate && !flight.review?.invoiceNumber && !existingInvoice && <p>New invoice due {preview.quote.dueDate}</p>}
       {preview.accounting && ('issue' in preview.accounting
         ? <p role="alert" className="text-amber-800 dark:text-amber-200">{preview.accounting.issue}{' '}
-          <Link to="/settings?tab=integrations" className="font-semibold underline">Review Xero settings</Link></p>
+          <Link to={xeroAccountingReviewLink('flight', rate)} className="font-semibold underline">Review Xero settings</Link></p>
         : <p>Xero account {preview.accounting.accountCode} · GST code {preview.accounting.taxType}</p>)}
       {preview.topup && <p>Top-up reported · {money(Math.round(preview.topup.amount * 100))} · {preview.topup.method} · {preview.topup.paidOn}<br />{preview.topup.reference}</p>}
       {preview.approvedSplit ? <p>Approved member portion · Club-funded {money(preview.quote.clubFundedCents)}</p>
