@@ -6539,6 +6539,17 @@ Deno.serve(async (req: Request) => {
         day: membershipLocalDate,
         request: args => xeroRequest({ ...args, tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token }),
         invoice: id => getXeroInvoice(ctx, id),
+        async lockInvoiceCollection(invoiceId) {
+          const token = crypto.randomUUID();
+          const lock = await adminClient.rpc('claim_membership_invoice', { p_invoice_id: invoiceId, p_token: token });
+          if (lock.error) throw lock.error;
+          if (!lock.data) throw new ManualFlightReviewError('This invoice is already being paid or updated.');
+          return async () => {
+            const released = await adminClient.from('membership_invoice_locks').delete()
+              .eq('invoice_id', invoiceId).eq('token', token);
+            if (released.error) throw released.error;
+          };
+        },
         assertNoHold: async (flightId, invoiceId) => {
           await assertNoPaymentReconciliationHold(adminClient, { flightId });
           if (invoiceId) {
