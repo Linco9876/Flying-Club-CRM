@@ -1,0 +1,31 @@
+/** Serialize portal credit spending for a Xero contact, including retries across invoices. */
+export async function claimXeroCreditContact(db: any, contactId: string) {
+  const token = crypto.randomUUID();
+  const { data: claimed, error } = await db.rpc('claim_membership_invoice', { p_invoice_id: contactId, p_token: token });
+  if (error) throw error;
+  if (!claimed) throw new Error('Xero prepaid credit is already being updated. Please try again shortly.');
+  return async () => {
+    const { error: releaseError } = await db.from('membership_invoice_locks').delete()
+      .eq('invoice_id', contactId).eq('token', token);
+    if (releaseError) console.error('Xero credit lock release failed', releaseError.message);
+  };
+}
+
+export async function assertNoXeroCreditCorrection(db: any, contactId: string, flightId?: string) {
+  const query = db.from('manual_flight_invoice_reviews').select('flight_log_id')
+    .eq('status', 'correction_required').eq('quote->overpaymentOperation->>contactId', contactId);
+  if (flightId) query.neq('flight_log_id', flightId);
+  const { data, error } = await query.limit(1);
+  if (error) throw error;
+  if (data?.length) throw new Error('This Xero prepaid balance has an approved correction in progress. Try again after the club completes it.');
+}
+
+export async function withXeroCreditContact<T>(db: any, contactId: string, allocate: () => Promise<T>) {
+  const release = await claimXeroCreditContact(db, contactId);
+  try {
+    await assertNoXeroCreditCorrection(db, contactId);
+    return await allocate();
+  } finally {
+    await release();
+  }
+}

@@ -38,6 +38,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   };
   const settings: Record<string, unknown> = {};
   let accountingIssue = '';
+  const collectionLocks = new Set<string>();
   let collectionBusy = false;
   let pendingCollection = false;
   const ctx = { settings, connection: { tenant_id: id(9), expected_tenant_id: id(9), connection_mode: 'posting',
@@ -101,7 +102,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   };
   const deps = {
     day: (date?: Date) => date ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', dateStyle: 'short' }).format(date) : '2026-12-17',
-    request: async (args: any) => {
+    request: async (args: any): Promise<any> => {
       calls.push(`${args.method || 'GET'} ${args.path}`);
       if (args.path.startsWith('CreditNotes/')) return { CreditNotes: [creditNotes[args.path.split('/').at(-1)]] };
       if (args.path.startsWith('Contacts?')) return { Contacts: [contact] };
@@ -147,11 +148,11 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     assertNoHold: async () => {
       if (pendingCollection) throw new ManualFlightReviewError('A payment is already in progress.');
     },
-    lockInvoiceCollection: async () => {
-      if (collectionBusy) throw new ManualFlightReviewError('This invoice is already being paid or updated.');
+    lockInvoiceCollection: async (id: string) => {
+      if (collectionBusy || collectionLocks.has(id)) throw new ManualFlightReviewError('This invoice is already being paid or updated.');
       calls.push('lock collection');
-      collectionBusy = true;
-      return async () => { collectionBusy = false; calls.push('release collection'); };
+      collectionLocks.add(id);
+      return async () => { collectionLocks.delete(id); calls.push('release collection'); };
     },
     creditItems: async (contactId: string) => {
       calls.push(`read credit ${contactId}`);
@@ -172,7 +173,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   const preview = () => run('preview-manual-flight-invoice');
   const approve = async (fingerprint: string, extra: Record<string, unknown> = {}) =>
     run('approve-manual-flight-invoice', { confirm: true, checkedExisting: true, fingerprint, ...extra });
-  return { run, preview, approve, calls, rows, creditNotes, settings, contact, otherInvoices,
+  return { run, preview, approve, calls, rows, creditNotes, settings, contact, otherInvoices, deps,
     setAccountingIssue: (issue: string) => { accountingIssue = issue; }, status: () => rows.manual_flight_invoice_reviews[0]?.status,
     disconnectStripe: () => { stripeConfigured = false; },
     setCollectionBusy: (value: boolean) => { collectionBusy = value; },
@@ -833,4 +834,61 @@ Deno.test('visitor vouchers and recorded payments remain outside invoice creatio
   f.rows.flight_logs[0].payment_status = 'paid';
   assertEquals((await f.list()).flights[0].hold, 'Review the existing payment or no-charge record first.');
   await assertRejects(() => f.approve('irrelevant'), Error, 'Reconcile the existing payment or invoice first');
+});
+
+
+Deno.test('approved allocation correction holds other review actions and resumes after a lost Xero response', async () => {
+  const f = fixture({ prepaid: true });
+  await f.approve((await f.preview() as any).fingerprint);
+  const invoice = await f.deps.invoice();
+  const sourceId = id(80);
+  const first = id(81);
+  let latestId = first;
+  let allocated = 345;
+  let available = 200;
+  let writes = 0;
+  f.deps.invoice = async () => ({
+    ...invoice, AmountDue: 345 - allocated, AmountCredited: allocated, AmountPaid: 0,
+    Status: allocated === 345 ? 'PAID' : 'AUTHORISED',
+    Overpayments: allocated ? [{ OverpaymentID: sourceId }] : [],
+  });
+  f.deps.request = async ({ path, method, body }: any) => {
+    if (path === 'Organisation') return { Organisations: [{}] };
+    if (path === `Overpayments/${sourceId}`) return { Overpayments: [{
+      OverpaymentID: sourceId, Contact: { ContactID: id(4) }, Type: 'RECEIVE-OVERPAYMENT',
+      CurrencyCode: 'AUD', Status: 'AUTHORISED', RemainingCredit: available,
+      Allocations: allocated ? [{ AllocationID: latestId, Invoice: { InvoiceID: invoice.InvoiceID }, Date: '2026-12-17', Amount: allocated }] : [],
+    }] };
+    const stored = f.rows.manual_flight_invoice_reviews[0];
+    assertEquals(stored.status, 'correction_required');
+    assertEquals(stored.quote.overpaymentOperation.pending, method === 'DELETE' ? 'release' : 'allocate');
+    writes++;
+    if (method === 'DELETE') {
+      assertEquals(path, `Overpayments/${sourceId}/Allocations/${first}`);
+      allocated = 0;
+      available += 345;
+      throw new Error('Connection lost after Xero released the credit');
+    }
+    assertEquals(path, `Overpayments/${sourceId}/Allocations`);
+    allocated = body.Allocations[0].Amount;
+    available -= allocated;
+    latestId = id(82);
+    return { Allocations: [{ AllocationID: latestId, Amount: allocated }] };
+  };
+  const request = { targetCents: 30000, reason: 'Member will pay the balance separately' };
+  const checked = await f.run('preview-flight-overpayment', request) as any;
+  assertEquals(checked.dueCents, 4500);
+  assertEquals(writes, 0);
+  await assertRejects(() => f.run('apply-flight-overpayment', { ...request, confirm: true, fingerprint: 'stale' }), Error, 'changed');
+  assertEquals(writes, 0);
+  await assertRejects(() => f.run('apply-flight-overpayment', { ...request, confirm: true, fingerprint: checked.fingerprint }), Error, 'Connection lost');
+  assertEquals(writes, 1);
+  await assertRejects(() => f.run('refresh-manual-flight-invoice'), Error, 'Resume the approved overpayment');
+  await assertRejects(() => f.run('cancel-flight-overpayment', { confirm: true }), Error, 'may have been sent');
+  const restored = await f.run('resume-flight-overpayment', { confirm: true }) as any;
+  assertEquals(writes, 2);
+  assertEquals(restored.review.amountDueCents, 4500);
+  assertEquals(restored.review.approvedTotalCents, 34500);
+  assertEquals(f.rows.flight_logs[0].payment_status, 'pending');
+  assertEquals(f.rows.manual_flight_invoice_events.at(-1).action, 'flight_overpayment_verified');
 });

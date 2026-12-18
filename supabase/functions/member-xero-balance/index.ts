@@ -1,3 +1,4 @@
+import { withXeroCreditContact } from '../_shared/xeroCreditCorrectionLock.ts';
 import { createInvoicePaymentCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
 import { refreshApplicationInvoiceStatus } from '../_shared/applicationInvoiceStatus.ts';
 import { remainingCustomerCredit, outstandingSalesInvoiceTotal } from '../_shared/memberBalanceAmounts.ts';
@@ -473,23 +474,25 @@ const applyAvailableCreditToInvoice = async (ctx: any, invoiceId: string, contac
   const allocations: Array<Record<string, unknown>> = [];
   if (remaining <= 0) return { applied, allocations, remaining: 0 };
 
-  const credits = await fetchContactCreditItems(ctx, contactId);
-  for (const credit of credits) {
-    if (remaining <= 0.005) break;
-    const amount = Math.min(remaining, money(credit.amount));
-    if (amount <= 0) continue;
-    const allocation = await allocateCreditToInvoice(ctx, invoiceId, credit, amount);
-    allocations.push({
-      creditId: credit.id,
-      kind: credit.kind,
-      amount,
-      allocationId: clean(allocation?.AllocationID),
-    });
-    applied = money(applied + amount);
-    remaining = money(remaining - amount);
-  }
+  return await withXeroCreditContact(xeroRateLimitAdminClient, contactId, async () => {
+    const credits = await fetchContactCreditItems(ctx, contactId);
+    for (const credit of credits) {
+      if (remaining <= 0.005) break;
+      const amount = Math.min(remaining, money(credit.amount));
+      if (amount <= 0) continue;
+      const allocation = await allocateCreditToInvoice(ctx, invoiceId, credit, amount);
+      allocations.push({
+        creditId: credit.id,
+        kind: credit.kind,
+        amount,
+        allocationId: clean(allocation?.AllocationID),
+      });
+      applied = money(applied + amount);
+      remaining = money(remaining - amount);
+    }
 
-  return { applied, allocations, remaining };
+    return { applied, allocations, remaining };
+  });
 };
 
 const recordFlightPaymentTransaction = async ({
@@ -1038,7 +1041,9 @@ Deno.serve(async (req: Request) => {
       const correctionHold = await adminClient.from('manual_flight_invoice_reviews').select('flight_log_id')
         .eq('xero_invoice_id', invoiceId).eq('status', 'correction_required').maybeSingle();
       if (correctionHold.error) throw correctionHold.error;
-      if (correctionHold.data) return json({ error: 'This flight invoice is being corrected. Contact the club before paying it.' }, 409);
+      if (correctionHold.data || / \/ flight correction [0-9a-f]{16}$/i.test(clean(invoice?.Reference))) {
+        return json({ error: 'This flight invoice is being corrected. Contact the club before paying it.' }, 409);
+      }
       let amountDue = money(invoice?.AmountDue);
       const creditResult = body.useCredit === false
         ? { applied: 0, allocations: [], remaining: amountDue }

@@ -16,6 +16,13 @@ type ChargeCorrection = {
   amountDueCents: number;
   reason: string;
 };
+type OverpaymentChange = {
+  allocatedCents: number;
+  targetCents: number;
+  availableCents: number;
+  dueCents: number;
+};
+type OverpaymentPreview = OverpaymentChange & { fingerprint: string };
 type Review = {
   status: 'issuing' | 'invoiced' | 'correction_required' | 'excluded';
   invoiceNumber?: string;
@@ -24,6 +31,8 @@ type Review = {
   amountDueCents?: number;
   approvedTotalCents?: number;
   chargeCorrection?: ChargeCorrection;
+  canPreviewOverpayment?: boolean;
+  overpaymentOperation?: OverpaymentChange & { canCancel?: boolean };
   creditReviewRequired?: boolean;
   reason?: string;
   lastError?: string;
@@ -268,6 +277,23 @@ function IssuedChargeEditor({ flightId, hours, onClose, onSaved }: {
   </section>;
 }
 
+function OverpaymentAmounts({ change }: { change: OverpaymentChange }) {
+  const difference = change.targetCents - change.allocatedCents;
+  const amounts = [
+    { label: 'Credit applied', value: change.allocatedCents },
+    { label: 'Credit after change', value: change.targetCents },
+    { label: difference < 0 ? 'Return to original overpayment' : 'Use from original overpayment', value: Math.abs(difference) },
+    { label: 'Available on original overpayment after change', value: change.availableCents - difference },
+    { label: 'Invoice due after change', value: change.dueCents },
+  ];
+  return <dl className="grid grid-cols-2 gap-3 rounded-lg bg-blue-50 p-3 dark:bg-blue-950/50 sm:grid-cols-3">
+    {amounts.map(({ label, value }) => <div key={label}>
+      <dt className="text-xs text-gray-600 dark:text-slate-300">{label}</dt>
+      <dd className="font-semibold tabular-nums">{money(value)}</dd>
+    </div>)}
+  </dl>;
+}
+
 function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () => void }) {
   const { capabilities } = useFinancialProviders(false);
   const fieldId = useId();
@@ -291,6 +317,10 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
   const [existingInvoice, setExistingInvoice] = useState('');
   const [correctionDocument, setCorrectionDocument] = useState('');
   const [showChargeEditor, setShowChargeEditor] = useState(false);
+  const [showAllocation, setShowAllocation] = useState(false);
+  const [allocationAmount, setAllocationAmount] = useState('');
+  const [allocationReason, setAllocationReason] = useState('');
+  const [overpaymentPreview, setOverpaymentPreview] = useState<OverpaymentPreview>();
   const [credit, setCredit] = useState<Credit>();
   const [balance, setBalance] = useState<PrepaidBalance>();
   const [balanceUnavailable, setBalanceUnavailable] = useState(false);
@@ -300,9 +330,11 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
   const [error, setError] = useState('');
   const status = flight.review?.status;
   const savedChargeCorrection = flight.review?.chargeCorrection;
-  const editable = !status || status === 'excluded' || (status === 'correction_required' && !savedChargeCorrection);
+  const overpaymentOperation = flight.review?.overpaymentOperation;
+  const canPreviewOverpayment = Boolean(flight.review?.canPreviewOverpayment && !preview?.staleChargeCorrection);
+  const editable = !status || status === 'excluded' || (status === 'correction_required' && !savedChargeCorrection && !overpaymentOperation);
   const canEditCharge = Boolean(flight.review?.invoiceId && !flight.review.creditReviewRequired && preview &&
-    !preview.approvedSplit && !preview.staleChargeCorrection && (status === 'invoiced' || savedChargeCorrection));
+    !preview.approvedSplit && !preview.staleChargeCorrection && !overpaymentOperation && (status === 'invoiced' || savedChargeCorrection));
   const correctionHourlyHours = flight.review?.quote?.reviewedHireCents == null &&
     preview?.options.some(option => option.id === flight.review?.quote?.rateId && option.chargeType === 'tach')
     ? preview.hourlyHireHours : undefined;
@@ -406,12 +438,27 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
       onChanged();
     }
     setCredit(undefined);
+    setOverpaymentPreview(undefined);
+    setShowAllocation(false);
     resetPreview();
     if (action === 'discard-stale-issued-flight-correction') {
       setPreview(current => current && { ...current, staleChargeCorrection: false });
     }
     setFeedback(success);
   });
+
+  const overpaymentInput = () => savedChargeCorrection ? {} : {
+    targetCents: readCents(allocationAmount, 'amount of prepaid credit'),
+    reason: allocationReason,
+  };
+  const checkOverpayment = () => void run(async () => {
+    setOverpaymentPreview(undefined);
+    const input = overpaymentInput();
+    if (!savedChargeCorrection && input.targetCents === undefined) throw new Error('Enter the amount of prepaid credit to leave on this invoice.');
+    setOverpaymentPreview(await request<OverpaymentPreview>('preview-flight-overpayment', { flightId: flight.id, ...input }));
+  });
+  const applyOverpayment = () => change('apply-flight-overpayment',
+    { ...overpaymentInput(), fingerprint: overpaymentPreview?.fingerprint }, 'Verified the updated invoice and prepaid credit in Xero.');
 
   return <div className="space-y-4 rounded-b-xl border-t border-blue-100 bg-gray-50/80 p-3 dark:border-blue-900/70 dark:bg-slate-800/40 sm:p-4">
     <h3 className="font-semibold">Invoice review</h3>
@@ -453,10 +500,17 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
     </p>}
     {status === 'excluded' && <p>{flight.review?.reason}</p>}
     {status === 'issuing' && <button className={actionClass} disabled={busy} onClick={() => change('retry-manual-flight-invoice', {}, 'Checked the approved invoice in Xero.')}>Recover approved invoice</button>}
-    {flight.review?.invoiceNumber && <div className="flex flex-wrap gap-2">
+    {flight.review?.invoiceNumber && !overpaymentOperation && <div className="flex flex-wrap gap-2">
       <button className={actionClass} disabled={busy} onClick={() => change('refresh-manual-flight-invoice', {}, 'Xero status refreshed.')}>Refresh from Xero</button>
       {canEditCharge && !showChargeEditor && <button type="button" className={actionClass} disabled={busy}
-        onClick={() => setShowChargeEditor(true)}>{savedChargeCorrection ? 'Edit proposed charge' : 'Correct charge'}</button>}
+        onClick={() => { setOverpaymentPreview(undefined); setShowAllocation(false); setShowChargeEditor(true); }}>{savedChargeCorrection ? 'Edit proposed charge' : 'Correct charge'}</button>}
+
+      {status === 'invoiced' && canPreviewOverpayment && !showAllocation && !showChargeEditor &&
+        <button type="button" className={actionClass} disabled={busy} onClick={() => {
+          setAllocationAmount(dollarInput(Math.max(0, (flight.review?.approvedTotalCents ?? 0) - (flight.review?.amountDueCents ?? 0))));
+          setCredit(undefined);
+          setShowAllocation(true);
+        }}>Change prepaid allocation</button>}
 
       {status === 'invoiced' && flight.review.quote?.mode === 'prepaid' && !flight.review.quote.hasAdjustments && !flight.review.creditReviewRequired && (flight.review.amountDueCents ?? 0) > 0 &&
         <button className={actionClass} disabled={busy} onClick={() => void run(async () =>
@@ -470,7 +524,41 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
         setFeedback('Correction saved for Xero review.');
         onChanged();
       }} />}
-    {savedChargeCorrection && !showChargeEditor && <section className="space-y-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900 sm:p-4">
+    {overpaymentOperation && <section className="space-y-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900 sm:p-4">
+      <h4 className="font-semibold">Approved prepaid correction</h4>
+      <p>Resume to verify any changes already made in Xero and complete the approved correction.</p>
+      <OverpaymentAmounts change={overpaymentOperation} />
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={primaryAction} disabled={busy || creditPaused || (Boolean(savedChargeCorrection) && postingPaused)}
+          onClick={() => change('resume-flight-overpayment', {}, 'Verified the updated invoice and prepaid credit in Xero.')}>Resume prepaid correction</button>
+        {overpaymentOperation.canCancel && <button type="button" className={actionClass} disabled={busy}
+          onClick={() => change('cancel-flight-overpayment', {}, 'Cancelled the prepaid correction before any Xero change.')}>Cancel unapplied correction</button>}
+      </div>
+    </section>}
+    {showAllocation && status === 'invoiced' && !showChargeEditor && <section className="space-y-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900 sm:p-4">
+      <h4 className="font-semibold">Change prepaid allocation</h4>
+      <p>Set how much of this invoice is paid from the original overpayment. The invoice total stays the same.</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label>Prepaid credit to leave on invoice
+          <input inputMode="decimal" className={field} value={allocationAmount} disabled={busy}
+            onChange={event => { setAllocationAmount(event.target.value); setOverpaymentPreview(undefined); }} />
+        </label>
+        <label>Reason
+          <input className={field} value={allocationReason} disabled={busy} maxLength={500}
+            onChange={event => { setAllocationReason(event.target.value); setOverpaymentPreview(undefined); }} />
+        </label>
+      </div>
+      {overpaymentPreview && <OverpaymentAmounts change={overpaymentPreview} />}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={actionClass} disabled={busy}
+          onClick={() => { setShowAllocation(false); setOverpaymentPreview(undefined); }}>Cancel</button>
+        <button type="button" className={actionClass} disabled={busy || allocationReason.trim().length < 5}
+          onClick={checkOverpayment}>Preview Xero allocation</button>
+        {overpaymentPreview && <button type="button" className={primaryAction} disabled={busy || creditPaused}
+          onClick={applyOverpayment}>Approve allocation change</button>}
+      </div>
+    </section>}
+    {savedChargeCorrection && !showChargeEditor && !overpaymentOperation && <section className="space-y-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900 sm:p-4">
       <h4 className="font-semibold">Saved charge correction</h4>
       <ChargeCorrectionTotals correction={savedChargeCorrection} />
       <p>Reason for correction · {savedChargeCorrection.reason}</p>
@@ -481,14 +569,29 @@ function FlightApproval({ flight, onChanged }: { flight: Flight; onChanged: () =
           Discard stale proposal
         </button>
       </> : <>
-        <p>Ask the bookkeeper to reference {flight.review?.invoiceNumber} on the {savedChargeCorrection.differenceCents < 0
-          ? 'Xero credit note' : 'additional Xero invoice'} for {money(Math.abs(savedChargeCorrection.differenceCents))}.</p>
-        <label>{savedChargeCorrection.differenceCents < 0 ? 'Xero credit note ID' : 'Additional Xero invoice ID'}
-          <input value={correctionDocument} disabled={busy} className={field} onChange={e => setCorrectionDocument(e.target.value)} />
-        </label>
-        <button type="button" className={primaryAction} disabled={!preview || busy || !correctionDocument.trim()}
-          onClick={() => change('resolve-manual-flight-invoice-correction', { adjustmentId: correctionDocument },
-            'Verified the correction in Xero.')}>Confirm Xero correction</button>
+        {canPreviewOverpayment && <div className="space-y-3">
+          <p>{savedChargeCorrection.differenceCents < 0
+            ? 'Create a Xero credit note and return the difference to the original overpayment.'
+            : 'Create an additional Xero invoice and pay the difference from the original overpayment.'}</p>
+          {overpaymentPreview && <OverpaymentAmounts change={overpaymentPreview} />}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={actionClass} disabled={busy} onClick={checkOverpayment}>Check original overpayment</button>
+            {overpaymentPreview && <button type="button" className={primaryAction} disabled={busy || creditPaused || postingPaused}
+              onClick={applyOverpayment}>Approve prepaid correction</button>}
+          </div>
+          {(creditPaused || postingPaused) && <p>Enable Xero flight invoice posting and prepaid allocations in Integrations to apply this correction.</p>}
+        </div>}
+        <details className="space-y-2">
+          <summary className="cursor-pointer font-medium">Record a correction completed in Xero</summary>
+          <p>Ask the bookkeeper to reference {flight.review?.invoiceNumber} on the {savedChargeCorrection.differenceCents < 0
+            ? 'Xero credit note' : 'additional Xero invoice'} for {money(Math.abs(savedChargeCorrection.differenceCents))}.</p>
+          <label>{savedChargeCorrection.differenceCents < 0 ? 'Xero credit note ID' : 'Additional Xero invoice ID'}
+            <input value={correctionDocument} disabled={busy} className={field} onChange={e => setCorrectionDocument(e.target.value)} />
+          </label>
+          <button type="button" className={primaryAction} disabled={!preview || busy || !correctionDocument.trim()}
+            onClick={() => change('resolve-manual-flight-invoice-correction', { adjustmentId: correctionDocument },
+              'Verified the correction in Xero.')}>Confirm Xero correction</button>
+        </details>
       </>}
     </section>}
     {status === 'invoiced' && !deliveryPaused && flight.review?.quote?.mode === 'payg' && (flight.review.amountDueCents ?? 0) > 0 && (
