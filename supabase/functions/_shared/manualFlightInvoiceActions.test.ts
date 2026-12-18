@@ -1037,6 +1037,7 @@ Deno.test('recovers interrupted void and replacement without repeating either Xe
   await assertRejects(() => f.run('issue-flight-replacement', { ...replacementInputs, fingerprint: preview.fingerprint, confirm: true }),
     Error, 'Response lost after replacement');
   assertEquals(f.rows.manual_flight_invoice_reviews[0].quote.replacement.stage, 'issuing');
+  assertEquals(f.status(), 'issuing'); // The database guard freezes billing fields until recovery.
   const recovered = await f.run('recover-flight-replacement', { confirm: true }) as any;
   assertEquals(recovered.review.invoiceNumber, 'INV-11651');
   assertEquals(f.calls.filter(call => call === 'POST Invoices?unitdp=4').length, 2);

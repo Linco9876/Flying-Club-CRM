@@ -751,7 +751,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
           (!recovering && await stringHash([review.xero_invoice_id, quote]) !== body.fingerprint)) {
         throw new ManualFlightReviewError('The flight or billing details changed. Check the approved replacement before continuing.');
       }
-      locked = await claim('resolve', { basis: quote.basis });
+      locked = recovering ? await claim('retry') : await claim('resolve', { basis: quote.basis });
       if (locked.xero_invoice_id !== review.xero_invoice_id ||
           JSON.stringify(locked.quote.replacement) !== JSON.stringify(replacement)) {
         throw new ManualFlightReviewError('This replacement changed. Refresh its review before continuing.');
@@ -788,7 +788,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
           }};
           await record('replacement_charge_approved', { originalInvoiceId: original.InvoiceID, quote: approved });
           locked = await update({
-            quote: { ...locked.quote, replacement: { ...replacement, stage: 'issuing', approved } },
+            status: 'issuing', quote: { ...locked.quote, replacement: { ...replacement, stage: 'issuing', approved } },
             approved_by: actor, approved_at: new Date().toISOString(), last_error: null,
           });
         }
