@@ -1,4 +1,4 @@
-import { withXeroCreditContact } from '../_shared/xeroCreditCorrectionLock.ts';
+import { withXeroCreditContact, XeroCreditCorrectionError } from '../_shared/xeroCreditCorrectionLock.ts';
 import { flightHireDescription, flightInvoiceFields } from '../_shared/xeroFlightInvoiceFormat.ts';
 import { syncManualFlightInvoiceStatuses } from "../_shared/manualFlightStatusSync.ts";
 import { flightInvoiceDueDate, readFlightInvoicePolicy } from "../_shared/manualFlightInvoicePolicy.ts";
@@ -7634,7 +7634,7 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Unknown action" }, 400);
   } catch (error) {
     if (error instanceof XeroQueueControlError) return json({error:error.message},409);
-    if (error instanceof ManualFlightReviewError) return json({ error: error.message }, 409);
+    if (error instanceof ManualFlightReviewError || error instanceof XeroCreditCorrectionError) return json({ error: error.message }, 409);
     if (error instanceof AircraftTrackingValidationError) return json({error:error.message},400);
     if (error instanceof ManualMembershipInvoiceError) return json({error:error.message},409);
     if (error instanceof ManualMembershipCreditError) return json({error:error.message},409);
