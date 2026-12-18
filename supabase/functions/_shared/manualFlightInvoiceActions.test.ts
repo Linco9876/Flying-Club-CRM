@@ -12,8 +12,9 @@ const flight = {
   student: { name: 'Fixture Pilot', xero_contact_id: id(4), xero_tenant_id: id(9) },
 };
 
-function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; hideIssuedInvoice?: boolean; rejectOnce?: 400 | 'local-unavailable' | 'remote-unavailable'; existing?: boolean; expectedHire?: number; visitor?: boolean; namedVisitor?: boolean } = {}) {
+function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; hideIssuedInvoice?: boolean; rejectOnce?: 400 | 'local-unavailable' | 'remote-unavailable'; existing?: boolean; expectedHire?: number; visitor?: boolean; namedVisitor?: boolean; alternatePayer?: boolean; unlinked?: boolean } = {}) {
   const log = structuredClone(flight);
+  if (options.unlinked) Object.assign(log.student, { xero_contact_id: null, xero_tenant_id: null });
   if (options.visitor) Object.assign(log, { student_id: null, student: null, booking: {
     is_guest_booking: true, guest_name: 'Fixture Visitor', guest_email: 'test@example.org',
     casual: { xero_contact_id: options.namedVisitor ? id(4) : null },
@@ -115,7 +116,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       if (args.path.startsWith('Contacts?')) return { Contacts: [contact] };
       if (args.path.startsWith('Contacts/')) return { Contacts: [args.path.endsWith(id(77)) ?
         { ContactID: id(77), ContactStatus: alternateActive ? 'ACTIVE' : 'ARCHIVED', Name: 'TIF' } :
-        { ContactID: id(4), ContactStatus: 'ACTIVE', Name: 'Fixture Pilot' }] };
+        args.path.endsWith(id(14)) ? contact : { ContactID: id(4), ContactStatus: 'ACTIVE', Name: 'Fixture Pilot' }] };
       if (args.method === 'POST' && args.path === `Invoices/${id(7)}`) {
         assertEquals(args.body.Invoices, [{ InvoiceID: id(7), Status: 'VOIDED' }]);
         assertEquals(args.idempotencyKey, `flight-void-${id(7)}`);
@@ -128,7 +129,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
         assertEquals(payload.Contact.ContactID, id(77));
         assertEquals(payload.InvoiceNumber, undefined);
         assertEquals(payload.LineAmountTypes, 'Inclusive');
-        assertEquals(payload.Reference, 'Fixture Pilot · 2026-12-10 · VH-BIU · replaces INV-11650');
+        assertEquals(payload.Reference, `Fixture ${options.visitor ? 'Visitor' : 'Pilot'} · 2026-12-10 · VH-BIU · replaces INV-11650`);
         assertEquals(new URL(payload.Url).searchParams.get('replaces'), id(7));
         assertEquals(payload.LineItems.map((item: any) => [item.Description, item.AccountCode, item.TaxType, item.ItemCode, item.Quantity, item.UnitAmount]),
           [['60 min Gift voucher', '280.1', 'OUTPUT', 'AIRCRAFT TRAINING TIF 60', 1, 250]]);
@@ -151,8 +152,10 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
           throw Object.assign(new Error('Xero rejected the request'), { status: 400 });
         }
         assertEquals(payload.InvoiceNumber, undefined);
-        assertEquals(payload.Reference, options.visitor && !options.namedVisitor ? 'Visitor · Fixture Visitor · VH-BIU' : 'Flight');
-        assertEquals(payload.Contact.ContactID, options.visitor && !options.namedVisitor ? id(14) : id(4));
+        const sharedVisitor = options.visitor && !options.namedVisitor;
+        assertEquals(payload.Reference, options.visitor && (sharedVisitor || options.alternatePayer)
+          ? 'Visitor · Fixture Visitor · VH-BIU' : options.alternatePayer ? 'Flight · Fixture Pilot · VH-BIU' : 'Flight');
+        assertEquals(payload.Contact.ContactID, options.alternatePayer ? id(77) : sharedVisitor ? id(14) : id(4));
         assertEquals(new URL(payload.Url).searchParams.get('flight'), id(1));
         assertEquals(payload.LineItems.map((line: any) => [line.Description, line.UnitAmount]), [
           [options.prepaid ? 'Aircraft Hire Prepaid' : 'Aircraft Hire PAYG', options.expectedHire ?? (options.split ? 165 : 330)],
@@ -1049,6 +1052,58 @@ Deno.test('retains named visitor contacts and recovers an issued shared invoice 
   assertEquals(shared.calls.filter(call => call.startsWith('POST')).length, 1);
 });
 
+Deno.test('an unlinked pilot can use an active Xero contact without creating a permanent link', async () => {
+  const f = fixture({ unlinked: true, alternatePayer: true });
+  const contactId = id(77);
+  const options = await f.run('preview-manual-flight-invoice', { rateId: undefined }) as any;
+  assertEquals([options.canSelectPayer, options.needsXeroContact], [true, true]);
+  await assertRejects(f.preview, ManualFlightReviewError, 'Choose an active Xero contact');
+  await assertRejects(() => f.run('preview-manual-flight-invoice', { contactId: id(14) }), ManualFlightReviewError, 'Verify the payer');
+  f.otherInvoices.push({ InvoiceID: id(98), Contact: { ContactID: contactId }, Status: 'AUTHORISED', Total: 345 });
+  const preview = await f.run('preview-manual-flight-invoice', { contactId }) as any;
+  assertEquals(preview.candidates, []);
+  assertEquals(preview.quote.contactName, 'TIF');
+  assertEquals(preview.quote.alternatePayerReference, 'Flight · Fixture Pilot · VH-BIU');
+  await assertRejects(() => f.approve(preview.fingerprint, { contactId, existingInvoiceId: id(98) }),
+    ManualFlightReviewError, 'Choose an existing Xero invoice');
+  assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 0);
+  const issued = await f.approve(preview.fingerprint, { contactId }) as any;
+  assertEquals(issued.review.quote.contactId, contactId);
+  assertEquals(f.rows.flight_logs[0].student_id, id(3));
+  assertEquals(f.rows.flight_logs[0].student.xero_contact_id, null);
+  await assertRejects(() => f.run('deliver-manual-flight-invoice', { confirm: true }), ManualFlightReviewError);
+  await assertRejects(() => f.run('preview-manual-flight-credit'), ManualFlightReviewError);
+});
+
+Deno.test('a named visitor invoice checks the chosen contact’s prepaid balance and can recover once', async () => {
+  const f = fixture({ visitor: true, prepaid: true, alternatePayer: true, lostResponse: true });
+  const contactId = id(77);
+  const defaults = await f.run('preview-manual-flight-invoice', { rateId: undefined }) as any;
+  assertEquals([defaults.canSelectPayer, defaults.needsXeroContact, defaults.options.length], [true, false, 0]);
+  f.setCredit(300);
+  const preview = await f.run('preview-manual-flight-invoice', { contactId }) as any;
+  assertEquals(preview.options.length, 1);
+  assertEquals(preview.payerBalance.contactId, contactId);
+  assertEquals(preview.payerBalance.availableCents, 30000);
+  await assertRejects(() => f.approve(preview.fingerprint, { contactId }), ManualFlightReviewError, 'Verified Xero credit is still short');
+  f.setCredit(500);
+  await assertRejects(() => f.approve(preview.fingerprint, { contactId }), Error, 'timed out');
+  const recovered = await f.run('retry-manual-flight-invoice', { confirm: true }) as any;
+  assertEquals(recovered.review.quote.alternatePayerReference, 'Visitor · Fixture Visitor · VH-BIU');
+  assertEquals(recovered.review.quote.visitorReference, undefined);
+  assertEquals(recovered.prepaidBalance, undefined);
+  assertEquals(f.rows.flight_logs[0].booking.casual.xero_contact_id, null);
+  assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+  assertEquals(f.calls.some(call => call.startsWith('GET Contacts?')), false);
+});
+
+Deno.test('a linked member cannot switch the Xero contact through initial invoice approval', async () => {
+  const f = fixture();
+  const preview = await f.preview() as any;
+  assertEquals(preview.canSelectPayer, false);
+  await assertRejects(() => f.approve(preview.fingerprint, { contactId: id(77) }), ManualFlightReviewError, 'eligible visitor or unlinked flight');
+});
+
 Deno.test('visitor vouchers and recorded payments remain outside invoice creation', async () => {
   const f = fixture({ visitor: true });
   f.rows.flight_logs[0].booking.trial_flight_voucher_id = id(60);
@@ -1131,8 +1186,8 @@ Deno.test('addition from a prepaid correction is unavailable as a separate fligh
 
 const replacementInputs = { contactId: id(77), rateId: id(79), reviewedHireCents: 25000, reason: 'Legacy 60-minute trial flight' };
 const voidInput = { confirm: true, invoiceId: id(7), reason: 'Originally billed to the pilot' };
-async function issuedReplacementFixture() {
-  const f = fixture({ prepaid: true });
+async function issuedReplacementFixture(visitor = false) {
+  const f = fixture({ prepaid: !visitor, visitor });
   f.rows.flight_types.push({ id: id(79), name: '60 min Gift voucher', active: true, xero_item_code: 'AIRCRAFT TRAINING TIF 60' });
   f.rows.aircraft_rates.push({ flight_type_id: id(79), flight_types: { name: '60 min Gift voucher', active: true },
     charge_type: 'flat', solo_rate: 300, dual_rate: 300 });
@@ -1165,6 +1220,19 @@ Deno.test('voids the unpaid invoice and posts the reviewed $250 trial invoice to
   assertEquals(f.rows.flight_logs[0].student.xero_contact_id, id(4));
   assertEquals(f.calls.includes('allocate prepaid'), false);
   assertEquals(f.calls.filter(call => call.startsWith('POST Invoices')).length, 3);
+});
+
+Deno.test('an unpaid shared visitor invoice can be replaced under a named contact', async () => {
+  const f = await issuedReplacementFixture(true);
+  assertEquals((await f.list()).flights[0].review?.canVoid, true);
+  await f.run('void-manual-flight-invoice', voidInput);
+  const options = await f.run('preview-flight-replacement', { rateId: undefined }) as { options: { id: string }[] };
+  assertEquals(options.options?.some(option => option.id === id(79)), true);
+  const preview = await f.run('preview-flight-replacement', replacementInputs) as any;
+  const issued = await f.run('issue-flight-replacement', { ...replacementInputs, fingerprint: preview.fingerprint, confirm: true }) as any;
+  assertEquals(issued.review.quote.contactId, id(77));
+  assertEquals((await f.list()).flights[0].visitor?.usesSharedContact, false);
+  assertEquals(f.rows.flight_logs[0].booking.guest_name, 'Fixture Visitor');
 });
 
 Deno.test('a paid, partially credited or locally receipted invoice cannot be voided', async () => {

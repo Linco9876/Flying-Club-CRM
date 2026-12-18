@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { XeroInvoiceContactPicker, type XeroInvoiceContact } from './XeroInvoiceContactPicker';
 
 export type ReplacementStage = {
   stage: 'voiding' | 'voided' | 'issuing';
@@ -8,7 +9,6 @@ export type ReplacementStage = {
   totalCents?: number;
 };
 
-type Contact = { contactId: string; name: string; email?: string };
 type ReplacementPreview = {
   accounting?: { accountCode: string; taxType: string };
   fingerprint: string;
@@ -77,10 +77,7 @@ export function FlightInvoiceReplacement({ flightId, invoiceId, replacement, bus
   const [rateId, setRateId] = useState('');
   const [hire, setHire] = useState('');
   const [reason, setReason] = useState(replacement.reason);
-  const [search, setSearch] = useState('');
-  const [searched, setSearched] = useState(false);
-  const [contacts, setContacts] = useState<Contact[]>([]);
-  const [contact, setContact] = useState<Contact>();
+  const [contact, setContact] = useState<XeroInvoiceContact>();
   const [preview, setPreview] = useState<ReplacementPreview>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -131,32 +128,8 @@ export function FlightInvoiceReplacement({ flightId, invoiceId, replacement, bus
   return (
     <section aria-label="Review replacement invoice" className="space-y-4">
       <p><strong>{replacement.invoiceNumber} is voided in Xero.</strong> Choose the contact and review the replacement charge.</p>
-      <div className="space-y-2">
-        <label className="block space-y-1">
-          <span className="font-medium">Find Xero contact</span>
-          <input className={field} value={search} maxLength={100} disabled={busy || loading}
-            onChange={event => { setSearch(event.target.value); setContact(undefined); setContacts([]); setSearched(false); setPreview(undefined); }} />
-        </label>
-        <button type="button" className={button} disabled={busy || loading || search.trim().length < 2}
-          onClick={() => void run(async () => {
-            const result = await request<{ contacts: Contact[] }>('search-contacts', { search: search.trim() });
-            setContacts(result.contacts);
-            setSearched(true);
-          })}>Search Xero</button>
-        {searched && contacts.length === 0 && <p>No active contacts matched.</p>}
-        {contacts.length > 0 && (
-          <label className="block space-y-1">
-            <span className="font-medium">Invoice to</span>
-            <select className={field} value={contact?.contactId || ''} disabled={busy || loading}
-              onChange={event => { setContact(contacts.find(item => item.contactId === event.target.value)); setPreview(undefined); }}>
-              <option value="">Choose the Xero contact</option>
-              {contacts.map(item => <option key={item.contactId} value={item.contactId}>
-                {item.name}{item.email ? ` · ${item.email}` : ''}
-              </option>)}
-            </select>
-          </label>
-        )}
-      </div>
+      <XeroInvoiceContactPicker request={request} contact={contact} disabled={busy || loading}
+        onSelect={next => { setContact(next); setPreview(undefined); }} />
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1">
           <span className="font-medium">Flight rate</span>
