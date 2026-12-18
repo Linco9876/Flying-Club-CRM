@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseSettingsDeepLink } from './settingsDeepLink.ts';
+import { parseSettingsDeepLink, xeroAccountingReviewLink } from './settingsDeepLink.ts';
+
+test('opens the exact Xero mapping for the invoice rate', () => {
+  assert.equal(xeroAccountingReviewLink('flight', 'ga-rate'),
+    '/settings?tab=integrations&accountingReview=flight%3Aga-rate#xero-accounting-review');
+  assert.equal(xeroAccountingReviewLink('ground', 'prepaid'),
+    '/settings?tab=integrations&accountingReview=ground%3Aprepaid#xero-accounting-review');
+  assert.equal(xeroAccountingReviewLink('ground'), '/settings?tab=integrations#xero-accounting-review');
+});
 
 test('opens the requested settings section and named field group', () => {
   assert.deepEqual(

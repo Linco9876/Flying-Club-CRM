@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
+import { xeroAccountingReviewLink } from '../../utils/settingsDeepLink';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 
 type Session = {
@@ -143,7 +144,6 @@ export function GroundSessionInvoiceApprovals() {
         const canApply = balance?.status === 'AUTHORISED' && balance.amountDue != null && balance.amountDue > 0 &&
           balance.available != null && balance.available >= balance.amountDue && !session.credit_requested_by;
         const invoiceError = actionError || session.xero_sync_error;
-        const reviewKey = session.flight_type_id ? `ground:${session.flight_type_id}` : '';
         return (
           <article key={session.id} className="rounded-xl border border-slate-200 dark:border-slate-700">
             <div className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -171,7 +171,7 @@ export function GroundSessionInvoiceApprovals() {
                     {invoiceError}
                     {invoiceError.includes('Accounting review required') && (
                       <Link className="ml-2 font-semibold underline"
-                        to={`/settings?tab=integrations&accountingReview=${encodeURIComponent(reviewKey)}#xero-accounting-review`}>
+                        to={xeroAccountingReviewLink('ground', session.flight_type_id)}>
                         Review ground-session mapping
                       </Link>
                     )}
