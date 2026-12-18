@@ -1,3 +1,4 @@
+import { memberFlightInvoiceCorrection } from '../_shared/memberFlightInvoiceCorrection.ts';
 import { isXeroFlightOverpaymentAdjustment, withXeroCreditContact } from '../_shared/xeroCreditCorrectionLock.ts';
 import { createInvoicePaymentCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
 import { refreshApplicationInvoiceStatus } from '../_shared/applicationInvoiceStatus.ts';
@@ -944,10 +945,30 @@ Deno.serve(async (req: Request) => {
         });
       }
 
-      const [credit, invoices] = await Promise.all([
+      const tenantId = ctx.connection.tenant_id;
+      const [credit, invoices, reviews] = await Promise.all([
         fetchContactCredit(ctx, contactId),
         listContactInvoices(ctx, contactId),
+        readXeroPages(async page => {
+          const { data, error } = await adminClient.from('manual_flight_invoice_reviews')
+            .select('flight_log_id,xero_invoice_id,quote,flight_logs!inner(student_id)')
+            .eq('flight_logs.student_id', member.id).eq('status', 'invoiced')
+            .eq('quote->>tenantId', tenantId).eq('quote->>contactId', contactId)
+            .not('quote->adjustments', 'is', null)
+            .order('flight_log_id').range((page - 1) * 100, page * 100 - 1);
+          if (error) throw error;
+          return data ?? [];
+        }).catch(error => {
+          console.error('Could not load member invoice corrections:', error);
+          return [];
+        }),
       ]);
+      const byInvoiceId = new Map(reviews.map(review => [review.xero_invoice_id, review]));
+      const memberInvoices = invoices.map(invoice => {
+        const review = byInvoiceId.get(invoice.invoiceId);
+        const flightCorrection = review && memberFlightInvoiceCorrection(invoice, review, tenantId, contactId);
+        return flightCorrection ? { ...invoice, flightCorrection } : invoice;
+      });
       if(await billingActionsEnabled(adminClient)) await syncMembershipPeriodsFromInvoices(adminClient, member.id, invoices);
       const outstandingInvoiceTotal = getOutstandingInvoiceTotal(invoices);
 
@@ -962,7 +983,7 @@ Deno.serve(async (req: Request) => {
         ...credit,
         outstandingInvoiceTotal,
         netBalance: money(Number(credit.totalCredit ?? credit.availableCredit ?? 0) - outstandingInvoiceTotal),
-        invoices,
+        invoices: memberInvoices,
       });
     }
 
