@@ -469,4 +469,65 @@ begin
   b.instructor_id:=null;
   assert private.casa_class2_booking_operation(b) is null, 'A solo visitor booking does not get the dual exemption';
 end $$;
+-- Private aircraft are an instructor reservation, with aircraft identity optional until the log.
+alter table aircraft add column private_booking_enabled boolean not null default false;
+\ir ../../supabase/migrations/20261016090000_optional_private_aircraft_booking_details.sql
+create trigger aa_validate_private_aircraft_booking before insert or update on public.bookings
+for each row execute function public.validate_private_aircraft_booking();
+\ir ../../supabase/migrations/20261218033850_private_aircraft_booking_medical_exemption.sql
+
+do $$
+declare
+  private_aircraft uuid:='00000000-0000-4000-8000-000000000001';
+  fleet_aircraft uuid:='10000000-0000-0000-0000-000000000002';
+  pilot uuid:=gen_random_uuid();
+  instructor uuid:=gen_random_uuid();
+  course uuid:=gen_random_uuid();
+  starts timestamptz:=now()+interval '30 days';
+  ends timestamptz:=starts+interval '1 hour';
+  registration text;
+  booking bookings;
+  results jsonb;
+begin
+  update aircraft set private_booking_enabled=true where id=private_aircraft;
+  insert into users(id,role,name) values(pilot,'student','Private pilot fixture'),(instructor,'instructor','Private instructor fixture');
+  insert into training_courses(id,medical_requirement_mode,completion_licence_type)
+    values(course,'required','CASA Private Pilot Licence (PPL)');
+  insert into student_course_enrolments values(pilot,course,'active');
+
+  foreach registration in array array[null,'HLM','VH-HLM','24-4321']::text[] loop
+    insert into bookings(student_id,instructor_id,aircraft_id,start_time,end_time,status,booking_kind,private_aircraft_registration)
+      values(pilot,instructor,private_aircraft,starts,ends,'confirmed','flight',registration)
+      returning * into booking;
+    results:=booking.medical_eligibility_snapshot;
+    assert results->'pilot'->>'status'='not_required', 'Private aircraft do not gate the pilot on a licence or course medical';
+    assert results->'instructor'->>'status'='not_required', 'Private aircraft do not gate the instructor on a licence or medical';
+    assert booking.medical_operation is null, 'Private bookings do not use a fleet Class 2 operation';
+    assert public.check_booking_medicals(booking.id,true)->>'status'='not_required', 'Preflight follows the same booking policy';
+  end loop;
+
+  update bookings set private_aircraft_registration='HLM',end_time=ends+interval '15 minutes'
+    where id=booking.id returning * into booking;
+  assert booking.private_aircraft_registration='HLM' and booking.medical_eligibility_snapshot->>'status'='not_required',
+    'Editing aircraft details or times preserves the exemption';
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',pilot,'role','authenticated','aal','aal2')::text,true);
+  assert public.check_aircraft_series_medicals(private_aircraft,pilot,instructor,array[starts,starts+interval '7 days'],3600,'HLM'),
+    'Members can preflight a private-aircraft series without a licence or medical';
+  assert not public.check_aircraft_series_medicals(fleet_aircraft,pilot,instructor,array[starts,starts+interval '7 days'],3600,'HLM'),
+    'Private registration text cannot exempt a fleet aircraft';
+
+  begin
+    update bookings set aircraft_id=fleet_aircraft where id=booking.id;
+    raise exception 'Changing a private booking to fleet allowed an unqualified booking';
+  exception when others then
+    assert sqlerrm like 'Pilot licence/medical:%' or sqlerrm like 'Instructor licence/medical:%',sqlerrm;
+  end;
+  begin
+    insert into bookings(student_id,aircraft_id,start_time,end_time,status,booking_kind)
+      values(pilot,private_aircraft,starts,ends,'confirmed','flight');
+    raise exception 'An instructor-free private booking was accepted';
+  exception when others then
+    assert sqlerrm='Private aircraft instruction requires an instructor.',sqlerrm;
+  end;
+end $$;
 rollback;
