@@ -25,7 +25,8 @@ interface Dependencies {
   prepareDelivery?: (mode: 'xero_email' | 'stripe_link', invoice: any, flight: any, quote: any) => Promise<{
     send: () => Promise<void>; release?: () => Promise<void>;
   }>;
-  allocateCredit: (invoiceId: string, contactId: string, amount: number, creditNoteAmount: number, beforeAllocation: () => Promise<void>) =>
+  allocateCredit: (invoiceId: string, contactId: string, amount: number, creditNoteAmount: number,
+    beforeAllocation: () => Promise<void>, onAllocation: (source: Record<string, unknown>) => Promise<void>) =>
     Promise<{ applied: number; allocations: Record<string, unknown>[]; availableCreditAfter?: number; creditNoteCreditAfter?: number }>;
 }
 
@@ -977,6 +978,9 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       const mode = body.mode === 'stripe_link' ? 'stripe_link' : 'xero_email';
       locked = await claim('refresh');
       assertNoOverpaymentOperation(locked);
+      if (locked.credit_review_required) {
+        throw new ManualFlightReviewError('Reconcile the previous credit allocation before sending this invoice.');
+      }
       if (locked.status !== 'invoiced' || locked.delivery?.status) {
         throw new ManualFlightReviewError('Check the previous delivery before sending this invoice again.');
       }
@@ -1127,17 +1131,29 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       if (!Number.isSafeInteger(creditNoteCents) || creditNoteCents < 0 || creditNoteCents > body.amountCents) {
         throw new ManualFlightReviewError('Enter a valid amount of credit notes to apply.');
       }
+      const prepaidCents = body.amountCents - creditNoteCents;
+      if (body.prepaidCents !== undefined && body.prepaidCents !== prepaidCents) {
+        throw new ManualFlightReviewError('The amounts from credit notes and prepaid funds must add up to the credit you’re applying.');
+      }
       await deps.assertNoHold(flightId, current.invoice.InvoiceID);
       const applied = await deps.allocateCredit(current.invoice.InvoiceID, locked.quote.contactId, body.amountCents / 100, creditNoteCents / 100, async () => {
         await update({ credit_review_required: true });
         await record('credit_allocation_approved', {
           amountCents: body.amountCents, invoiceId: current.invoice.InvoiceID,
-          contactId: locked.quote.contactId, rateMode: locked.quote.mode, creditNoteCents,
+          contactId: locked.quote.contactId, rateMode: locked.quote.mode, creditNoteCents, prepaidCents, attemptId: token,
         });
+      }, async source => {
+        await record('credit_source_allocated', { ...source, invoiceId: current.invoice.InvoiceID, attemptId: token });
       });
       const refreshed = await readQuotedInvoice(locked.quote, current.invoice.InvoiceID, locked.xero_invoice_number);
-      await record('credit_allocation_result', { ...applied, amountDueCents: refreshed.dueCents });
-      if (cents(applied.applied) !== body.amountCents || refreshed.dueCents !== current.dueCents - body.amountCents) {
+      await record('credit_allocation_result', { ...applied, amountDueCents: refreshed.dueCents, attemptId: token });
+      const readSourceCents = (kind: 'credit_note' | 'prepaid') => applied.allocations.reduce((sum, source) => {
+        const matches = kind === 'credit_note' ? source.kind === 'credit_note'
+          : source.kind === 'overpayment' || source.kind === 'prepayment';
+        return matches ? sum + cents(source.amount) : sum;
+      }, 0);
+      if (cents(applied.applied) !== body.amountCents || refreshed.dueCents !== current.dueCents - body.amountCents ||
+          readSourceCents('credit_note') !== creditNoteCents || readSourceCents('prepaid') !== prepaidCents) {
         throw new ManualFlightReviewError('The credit allocation needs reconciliation in Xero before trying again.');
       }
       await attachInvoice(locked, refreshed.invoice, refreshed.dueCents);
