@@ -134,7 +134,7 @@ begin
   end if;
 
   if current_user in ('authenticated', 'anon') then
-    old_row := case when tg_op = 'UPDATE' then to_jsonb(old) else '{}'::jsonb end;
+    old_row := case when tg_op = 'UPDATE' then to_jsonb(old) else jsonb_build_object('xero_origin_verified', false) end;
     new_row := to_jsonb(new);
     foreach protected_column in array accounting_columns loop
       if nullif(new_row->protected_column, 'null'::jsonb)
