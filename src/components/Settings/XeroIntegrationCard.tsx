@@ -1,8 +1,8 @@
 import { XeroSettingHelp, XeroSetupGuide } from './XeroSetupHelp';
 import { clearXeroReadCache, readXeroReference } from '../../lib/xeroReadCache';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { SearchableSelect } from '../common/SearchableSelect';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ExternalLink, FileText, Loader2, RefreshCw, Settings2, Sparkles, Unlink, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { supabase } from '../../lib/supabase';
@@ -176,6 +176,9 @@ const missingRequiredScopes = (scope?: string | null) => {
 };
 
 export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdit, onFormChange }) => {
+  const { search, hash } = useLocation();
+  const reviewKey = new URLSearchParams(search).get('accountingReview');
+  const accountingReviewSection = useRef<HTMLDivElement>(null);
   const [xeroStatus, setXeroStatus] = useState<XeroStatus | null>(null);
   const [xeroLoading, setXeroLoading] = useState(true);
   const [xeroLoaded, setXeroLoaded] = useState(false);
@@ -206,6 +209,14 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
   const configured = Boolean(xeroStatus?.configured);
   const missingScopes = useMemo(() => connected ? missingRequiredScopes(xeroStatus?.scope) : [], [connected, xeroStatus?.scope]);
   const reconnectRequired = connected && missingScopes.length > 0;
+  const targetedReview = accountingReview.find(row => row.key === reviewKey);
+
+  useEffect(() => {
+    if (hash === '#xero-accounting-review' && connected && (accountingReview.length || reviewError)) {
+      accountingReviewSection.current?.focus({ preventScroll: true });
+      accountingReviewSection.current?.scrollIntoView({ block: 'start' });
+    }
+  }, [hash, reviewKey, connected, accountingReview.length, reviewError]);
 
   const loadXeroStatus = useCallback(async () => {
     setXeroLoading(true);
@@ -543,7 +554,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
     setMappingBusy(true);
     try {
       const { error } = await supabase.functions.invoke('xero-sync', {
-        body: { action: 'save-mapping-draft',includeOptional:includeOptionalReview },
+        body: { action: 'save-mapping-draft', includeOptional: includeOptionalReview, reviewKey: targetedReview?.key },
       });
       if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to save mapping draft'));
       await loadMappingVersions();
@@ -1137,7 +1148,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
         </div>
 
         {connected && (
-          <div className="mt-6 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
+          <div id="xero-accounting-review" ref={accountingReviewSection} tabIndex={-1} className="mt-6 scroll-mt-24 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
               <div>
                 <h4 className="text-sm font-semibold text-gray-950">Review and approve accounting settings</h4>
@@ -1158,11 +1169,12 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
             </div>
 
             {reviewError && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{reviewError}</p>}
-            <p className="mt-3 text-xs text-gray-600">Only enabled workflows are required. Optional workflows are hidden below and do not block approval.</p>
+            <p className="mt-3 text-xs text-gray-600">Configured ground-session rates are included. Previously approved mappings that still match the saved settings carry forward into new drafts.</p>
             <label className="mt-3 flex items-center gap-2 text-xs text-gray-700"><input type="checkbox" checked={includeOptionalReview} onChange={event=>setIncludeOptionalReview(event.target.checked)} />Show and include optional workflows in this review</label>
             <div className="mt-4 grid gap-3 md:grid-cols-2">
-              {accountingReview.filter(row=>row.required||includeOptionalReview).sort((a,b)=>Number(b.required)-Number(a.required)).map(row=>(
-                <div key={row.key} className="min-w-0 rounded-lg border border-gray-200 bg-white p-3 text-sm">
+              {accountingReview.filter(row => row.required || row === targetedReview || includeOptionalReview)
+                .sort((a, b) => Number(b === targetedReview) - Number(a === targetedReview) || Number(b.required) - Number(a.required)).map(row=>(
+                <div key={row.key} className={`min-w-0 rounded-lg border bg-white p-3 text-sm ${row === targetedReview ? 'border-indigo-500' : 'border-gray-200'}`}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <h5 className="font-semibold text-gray-900">{row.label}</h5>
                     <span className={`rounded-full px-2 py-1 text-xs font-medium ${row.state==='Approved'?'bg-green-50 text-green-800':'bg-amber-50 text-amber-900'}`}>{row.state}</span>
@@ -1190,7 +1202,8 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
               <button
                 type="button"
                 onClick={saveMappingDraft}
-                disabled={mappingBusy || Boolean(reviewError) || !accountingReview.length || accountingReview.some(row=>row.required&&row.issues.length>0)}
+                disabled={mappingBusy || Boolean(reviewError) || !accountingReview.length ||
+                  accountingReview.some(row => (row.required || row === targetedReview) && row.issues.length > 0)}
                 className="mt-3 inline-flex items-center gap-2 rounded-md bg-indigo-700 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {mappingBusy && <Loader2 className="h-4 w-4 animate-spin" />}
