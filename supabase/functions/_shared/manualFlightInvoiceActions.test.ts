@@ -1075,6 +1075,39 @@ Deno.test('an unlinked pilot can use an active Xero contact without creating a p
   await assertRejects(() => f.run('preview-manual-flight-credit'), ManualFlightReviewError);
 });
 
+Deno.test('flight-log corrections retain the approved alternate contact and reference', async () => {
+  const f = fixture({ unlinked: true, alternatePayer: true });
+  const contactId = id(77);
+  const original = await f.run('preview-manual-flight-invoice', { contactId }) as any;
+  await f.approve(original.fingerprint, { contactId });
+  f.setInvoiceDue(0);
+  f.rows.flight_logs[0].flight_duration = 0.9;
+  f.rows.flight_logs[0].end_tach = 100.9;
+  f.rows.flight_logs[0].solo_time = 0.9;
+  f.rows.manual_flight_invoice_reviews[0].status = 'correction_required';
+
+  const reason = 'Checked the signed journey log';
+  const correction = await f.run('preview-manual-flight-invoice', { reason }) as any;
+  assertEquals(correction.quote.contactId, contactId);
+  assertEquals(correction.quote.alternatePayerReference, original.quote.alternatePayerReference);
+  await assertRejects(() => f.run('preview-manual-flight-invoice', { reason, contactId: id(4) }),
+    ManualFlightReviewError, 'eligible visitor or unlinked flight');
+  const adjustmentId = id(42);
+  f.creditNotes[adjustmentId] = {
+    CreditNoteID: adjustmentId, Contact: { ContactID: id(4) }, CurrencyCode: 'AUD', Type: 'ACCRECCREDIT',
+    Status: 'AUTHORISED', Total: 34.5, Reference: 'Overcharge on INV-11650',
+  };
+  const confirm = { confirm: true, fingerprint: correction.fingerprint, reason, adjustmentId };
+  await assertRejects(() => f.run('resolve-manual-flight-invoice-correction', confirm), ManualFlightReviewError, 'credit note must match');
+  f.creditNotes[adjustmentId] = { ...f.creditNotes[adjustmentId] as object, Contact: { ContactID: contactId } };
+  const resolved = await f.run('resolve-manual-flight-invoice-correction', confirm) as any;
+  assertEquals(resolved.review.quote.contactId, contactId);
+  assertEquals(resolved.review.quote.alternatePayer, true);
+  assertEquals(resolved.review.approvedTotalCents, 31050);
+  assertEquals(f.rows.flight_logs[0].student.xero_contact_id, null);
+  assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+});
+
 Deno.test('a named visitor invoice checks the chosen contact’s prepaid balance and can recover once', async () => {
   const f = fixture({ visitor: true, prepaid: true, alternatePayer: true, lostResponse: true });
   const contactId = id(77);
