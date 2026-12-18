@@ -9,7 +9,7 @@ import { listManualFlightInvoices, manualFlightInvoiceAction } from '../_shared/
 import { FLIGHT_INVOICE_CUTOVER, MANUAL_FLIGHT_ACTIONS, ManualFlightReviewError } from '../_shared/manualFlightInvoiceQuote.ts';
 import { hasSharedFlightBillingScope, sharedFlightInvoiceLines } from "../_shared/sharedFlightBilling.ts";
 import { processSharedFlightCharge } from "../_shared/sharedFlightChargeActions.ts";
-import { loadAccountingReview, approvedAccountingReview, approvedRevenueAccount, assertAccountingReview, reviewState, stable } from '../_shared/accountingSettingsReview.ts';
+import { loadAccountingReview, approvedAccountingReview, approvedRevenueAccount, assertAccountingReview, reviewState, selectAccountingDraftRows, stable } from '../_shared/accountingSettingsReview.ts';
 import { runScopedFlightBilling } from "../_shared/scopedFlightBilling.ts";
 import { assertQueueRetryAllowed, claimPendingXeroQueueItem, XeroQueueControlError } from '../_shared/xeroQueueControls.ts';
 import { groundSessionInvoiceAmounts, groundInvoicePaymentStatus, firstGroundRelation, verifyGroundSessionInvoice } from '../_shared/groundSessionInvoice.ts';
@@ -769,10 +769,12 @@ const saveMappingDraft = async (
 ) => {
   const tenantId = clean(ctx.connection.tenant_id);
   // Never accept account choices from the review form. Snapshot saved source settings.
-  const review = await loadAccountingReview(adminClient,ctx,await listXeroAccounts(ctx));
-  const invalid=review.filter(row=>row.required&&row.issues.length);
-  if(invalid.length)throw new Error(`Fix required accounting settings first: ${invalid.map(r=>r.label).join(', ')}`);
-  const entries=review.filter(row=>!row.issues.length&&(row.required||body.includeOptional===true));
+  const [accounts, approved] = await Promise.all([
+    listXeroAccounts(ctx), approvedAccountingReview(adminClient, tenantId),
+  ]);
+  const review = await loadAccountingReview(adminClient, ctx, accounts);
+  const entries = selectAccountingDraftRows(review, approved?.xero_mapping_entries || [],
+    body.includeOptional === true, clean(body.reviewKey));
   if(!entries.length)throw new Error('No valid accounting settings to review.');
   const { data: latest, error: latestError } = await adminClient
     .from("xero_mapping_versions").select("version")
@@ -3496,7 +3498,7 @@ const listGroundSessionInvoices = async (db: SupabaseAdminClient, body: any) => 
   const page = Math.max(0, Math.min(10000, Math.trunc(Number(body.page) || 0)));
   const issued = body.view === 'issued';
   const query = db.from('ground_session_logs')
-    .select(`id, start_time, duration_hours, calculated_cost, billing_pricing_mode, billing_unit_amount, billing_prepaid,
+    .select(`id, flight_type_id, start_time, duration_hours, calculated_cost, billing_pricing_mode, billing_unit_amount, billing_prepaid,
       updated_at, description_text, payment_status, xero_invoice_id, xero_invoice_number,
       xero_invoice_status, xero_sync_status, xero_sync_error, credit_requested_by,
       approved:invoice_approval->approvedAt,
