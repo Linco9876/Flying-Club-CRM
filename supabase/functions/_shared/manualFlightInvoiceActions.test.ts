@@ -1,4 +1,4 @@
-import { assertEquals, assertRejects } from 'jsr:@std/assert';
+import { assertEquals, assertRejects, assertThrows } from 'jsr:@std/assert';
 import { FlightHireReviewError, listManualFlightInvoices, manualFlightInvoiceAction } from './manualFlightInvoiceActions.ts';
 import { ManualFlightReviewError, priceApprovedFlightSplit, priceManualFlight, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
 
@@ -398,6 +398,28 @@ Deno.test('an invoice with the approved total still needs the verified flight da
     let failed = false;
     try { verifyManualFlightInvoiceLines(invoice, { ...quote, flightDate: '2026-12-10' }); } catch { failed = true; }
     assertEquals(failed, true);
+  }
+});
+
+Deno.test('Xero catalogue casing verifies without accepting a different item, account or GST code', () => {
+  const flightDate = '2026-12-10';
+  const dueDate = '2026-12-17';
+  const hire = { Description: 'Aircraft Hire Prepaid', Quantity: 1, UnitAmount: 330, AccountCode: '280',
+    TaxType: 'OUTPUT', ItemCode: 'AIRCRAFT TRAINING PREPAID' };
+  const fuel = { Description: 'Fuel levy - VH-BIU', Quantity: 1, UnitAmount: 15, AccountCode: '280', TaxType: 'OUTPUT' };
+  const quote = { ...priceManualFlight(flight, rate, [levy], flightDate), flightDate, dueDate,
+    payload: { LineItems: [hire, fuel] } };
+  const issuedHire = { ...hire, ItemCode: 'Aircraft Training Prepaid' };
+  const invoice = { DateString: flightDate, DueDateString: dueDate, LineAmountTypes: 'Inclusive',
+    LineItems: [issuedHire, fuel] };
+
+  verifyManualFlightInvoiceLines(invoice, quote);
+  for (const mismatch of [
+    { ItemCode: 'Aircraft Training Non Prepaid' }, { ItemCode: undefined }, { AccountCode: '281' }, { TaxType: 'NONE' },
+  ]) {
+    assertThrows(() => verifyManualFlightInvoiceLines({
+      ...invoice, LineItems: [{ ...issuedHire, ...mismatch }, fuel],
+    }, quote), ManualFlightReviewError, 'Check the Xero invoice line accounts, GST codes and item codes');
   }
 });
 

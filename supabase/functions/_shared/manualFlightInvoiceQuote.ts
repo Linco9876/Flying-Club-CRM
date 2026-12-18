@@ -154,13 +154,15 @@ export function verifyManualFlightInvoiceLines(invoice: any, quote: any) {
   if (quote.payload?.LineItems && quote.dueDate) {
     const dueDate = xeroFlightInvoiceDay({ DateString: invoice.DueDateString, Date: invoice.DueDate });
     if (dueDate !== quote.dueDate) throw new ManualFlightReviewError('The invoice due date in Xero differs from the approved payment terms.');
-    const expectedLines = quote.payload.LineItems;
-    const verifiedLines = invoice.LineItems.map((line: any) => [
-      cleanFlightText(line.Description), cleanFlightText(line.AccountCode), cleanFlightText(line.TaxType), cleanFlightText(line.ItemCode),
-    ].join('\n')).sort();
-    const approvalLines = expectedLines.map((line: any) => [
-      cleanFlightText(line.Description), cleanFlightText(line.AccountCode), cleanFlightText(line.TaxType), cleanFlightText(line.ItemCode),
-    ].join('\n')).sort();
+    // Xero can return the catalogue's item-code casing instead of the casing sent in the approval.
+    const lineSignature = (line: any) => [
+      cleanFlightText(line.Description),
+      cleanFlightText(line.AccountCode),
+      cleanFlightText(line.TaxType),
+      cleanFlightText(line.ItemCode).toUpperCase(),
+    ].join('\n');
+    const verifiedLines = invoice.LineItems.map(lineSignature).sort();
+    const approvalLines = quote.payload.LineItems.map(lineSignature).sort();
     if (JSON.stringify(verifiedLines) !== JSON.stringify(approvalLines)) {
       throw new ManualFlightReviewError('Check the Xero invoice line accounts, GST codes and item codes against the approved charge.');
     }
