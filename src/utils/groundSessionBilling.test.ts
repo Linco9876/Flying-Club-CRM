@@ -5,6 +5,7 @@ import {
   buildGroundSessionBillingDefaults,
   getAllowedGroundSessionPaymentTypes,
   getGroundSessionHourlyRate,
+  groundSessionPilotAccount,
   resolveBookingBillingSelection,
   resolveGroundSessionPaymentMethod,
 } from './groundSessionBilling.ts';
@@ -121,6 +122,17 @@ test('a prepaid payment type always selects Pilot Account as the payment method'
     currentPaymentMethodName: 'Card',
     pilotAccountPaymentMethodName: 'Pilot Account',
   }), 'Pilot Account');
+});
+
+test('ground prepaid requires an active system Pilot Account, even if a legacy method has the same name', () => {
+  const legacy = { name: 'Pilot Account', systemKey: null, active: true };
+  const system = { name: 'Pilot Account', systemKey: 'pilot_account', active: false };
+  assert.equal(groundSessionPilotAccount([legacy, system]), undefined);
+  assert.equal(groundSessionPilotAccount([legacy, { ...system, active: true }])?.systemKey, 'pilot_account');
+  assert.equal(resolveGroundSessionPaymentMethod({
+    paymentTypeName: 'Pre-Paid',
+    currentPaymentMethodName: 'Cash',
+  }), '');
 });
 
 test('non-prepaid payment types keep their forced or current payment method', () => {
