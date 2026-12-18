@@ -445,7 +445,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const [showAllocation, setShowAllocation] = useState(false);
   const [allocationAmount, setAllocationAmount] = useState('');
   const [paygCreditAmount, setPaygCreditAmount] = useState<string | null>(null);
-  const [useCreditNotes, setUseCreditNotes] = useState(false);
+  const [creditSplit, setCreditSplit] = useState<{ notes: string; prepaid: string } | null>(null);
   const [allocationReason, setAllocationReason] = useState('');
   const [overpaymentPreview, setOverpaymentPreview] = useState<OverpaymentPreview>();
   const [balance, setBalance] = useState<PrepaidBalance>();
@@ -474,26 +474,37 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const allocationContact = flight.review?.quote?.contactId;
   const allocationBalance = balance?.contactId && balance.contactId === allocationContact ? balance : null;
   const availableNotes = allocationBalance?.creditNoteCents ?? 0;
-  const allocatableBalance = allocationBalance
-    ? allocationBalance.availableCents - (useCreditNotes ? 0 : availableNotes)
-    : null;
+  const availablePrepaid = allocationBalance ? allocationBalance.availableCents - availableNotes : null;
   const checkingBalance = !balance && !balanceUnavailable;
   const ready = Boolean(preview?.quote && preview.fingerprint);
   const quote = preview?.quote;
   const accountingIssue = preview?.accounting && 'issue' in preview.accounting ? preview.accounting.issue : '';
   const prepaidRequired = quote?.mode === 'prepaid' ? quote.prepaidRequiredCents ?? quote.totalCents : null;
   const isPaygCredit = flight.review?.quote?.mode === 'payg';
-  const maxPaygCredit = Math.min(allocationCents, allocatableBalance ?? 0);
+  const maxPaygCredit = Math.min(allocationCents, availablePrepaid ?? 0);
   const paygCreditInput = paygCreditAmount ?? dollarInput(maxPaygCredit);
-  let reviewedPaygCredit: number | undefined;
+  let prepaidCents: number | undefined;
+  let creditNoteCents: number | undefined;
   try {
-    reviewedPaygCredit = readCents(paygCreditInput, 'credit amount');
+    prepaidCents = creditSplit ? readCents(creditSplit.prepaid, 'prepaid amount')
+      : isPaygCredit ? readCents(paygCreditInput, 'credit amount') : allocationCents;
+    creditNoteCents = creditSplit ? readCents(creditSplit.notes, 'credit note amount') : 0;
   } catch {
     // Keep the entered text visible while the admin corrects it.
   }
-  const validPaygCredit = Boolean(reviewedPaygCredit && reviewedPaygCredit > 0 && reviewedPaygCredit <= maxPaygCredit);
-  const creditAmount = isPaygCredit ? (validPaygCredit ? reviewedPaygCredit ?? 0 : 0) : allocationCents;
-  const creditNoteCents = useCreditNotes ? Math.min(creditAmount, availableNotes) : 0;
+  const creditAmount = prepaidCents != null && creditNoteCents != null ? prepaidCents + creditNoteCents : 0;
+  const validCredit = availablePrepaid != null && prepaidCents != null && creditNoteCents != null &&
+    prepaidCents <= availablePrepaid && creditNoteCents <= availableNotes &&
+    creditAmount > 0 && (isPaygCredit ? creditAmount <= allocationCents : creditAmount === allocationCents);
+  let splitError = '';
+  if (creditSplit && availablePrepaid != null) {
+    if (prepaidCents == null || creditNoteCents == null) splitError = 'Enter both amounts in dollars and cents. Use 0 for any source you’re leaving out.';
+    else if (creditAmount <= 0) splitError = 'Enter an amount to apply.';
+    else if (creditAmount > allocationCents) splitError = `The two amounts can total up to ${money(allocationCents)}.`;
+    else if (!isPaygCredit && creditAmount !== allocationCents) splitError = `The two amounts must add up to ${money(allocationCents)}.`;
+    else if (creditNoteCents > availableNotes) splitError = `Credit notes are short by ${money(creditNoteCents - availableNotes)}.`;
+    else if (prepaidCents > availablePrepaid) splitError = `Prepaid funds are short by ${money(prepaidCents - availablePrepaid)}.`;
+  }
   const quotedBalance = balance && balance.contactId === quote?.contactId ? balance.availableCents : null;
   const prepaidShortfall = prepaidRequired === null || quotedBalance === null ? null : Math.max(prepaidRequired - quotedBalance, 0);
   const prepaidApprovalBlocked = prepaidRequired !== null && !existingInvoice && (prepaidShortfall === null || prepaidShortfall > 0);
@@ -586,7 +597,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     }
     if (action === 'apply-manual-flight-credit') {
       setPaygCreditAmount(null);
-      setUseCreditNotes(false);
+      setCreditSplit(null);
     }
     setOverpaymentPreview(undefined);
     setShowAllocation(false);
@@ -770,7 +781,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
         </details>
       </>}
     </section>}
-    {status === 'invoiced' && !deliveryPaused && flight.review?.quote?.mode === 'payg' && (flight.review.amountDueCents ?? 0) > 0 && (
+    {status === 'invoiced' && !deliveryPaused && flight.review?.quote?.mode === 'payg' && !flight.review.creditReviewRequired && (flight.review.amountDueCents ?? 0) > 0 && (
       flight.review.deliveryStatus === 'sent' ? <p>{flight.review.deliveryMode === 'stripe_link' ? 'Stripe payment link emailed.' : 'Xero invoice emailed.'}</p>
         : flight.review.deliveryStatus ? <p>Check the previous email attempt before sending again.</p>
           : <div className="flex flex-wrap gap-2">
@@ -785,41 +796,54 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     )}
     {canAllocateCredit && !showChargeEditor && !showAllocation && <div className="space-y-2">
       {creditPaused && <p>Flight credit allocation is paused in Xero settings.</p>}
-      {availableNotes > 0 && <label className="flex items-center gap-2">
-        <input type="checkbox" checked={useCreditNotes} disabled={busy || creditPaused}
-          onChange={event => { setUseCreditNotes(event.target.checked); setPaygCreditAmount(null); }} />
-        Use credit notes first
-      </label>}
-      {creditNoteCents > 0 && (allocatableBalance ?? 0) >= creditAmount && <p className="text-sm text-slate-600 dark:text-slate-300">
-        {money(creditNoteCents)} from credit notes{creditAmount > creditNoteCents && ` · ${money(creditAmount - creditNoteCents)} from prepaid funds`}
-      </p>}
-      {isPaygCredit && maxPaygCredit > 0 && (
+      {!creditSplit && availableNotes > 0 && <button type="button" className={actionClass} disabled={busy || creditPaused}
+        onClick={() => {
+          const half = Math.floor(allocationCents / 2);
+          setCreditSplit({ notes: dollarInput(half), prepaid: dollarInput(allocationCents - half) });
+        }}>Split credit sources</button>}
+      {creditSplit && <fieldset className="space-y-2" disabled={busy || creditPaused}>
+        <legend className="font-semibold">Split account credit</legend>
+        <div className="grid max-w-lg gap-3 sm:grid-cols-2">
+          <label className="block min-w-0 space-y-1">
+            <span>From credit notes</span>
+            <input type="text" inputMode="decimal" className={field} value={creditSplit.notes}
+              onChange={event => setCreditSplit({ ...creditSplit, notes: event.target.value })} />
+            {allocationBalance && <span className="block text-sm text-slate-600 dark:text-slate-300">{money(availableNotes)} available</span>}
+          </label>
+          <label className="block min-w-0 space-y-1">
+            <span>From prepaid funds</span>
+            <input type="text" inputMode="decimal" className={field} value={creditSplit.prepaid}
+              onChange={event => setCreditSplit({ ...creditSplit, prepaid: event.target.value })} />
+            {availablePrepaid != null && <span className="block text-sm text-slate-600 dark:text-slate-300">{money(availablePrepaid)} available</span>}
+          </label>
+        </div>
+        {splitError && <p role="status" className="text-amber-800 dark:text-amber-200">{splitError}</p>}
+        <button type="button" className={actionClass} onClick={() => setCreditSplit(null)}>Use prepaid funds only</button>
+      </fieldset>}
+      {!creditSplit && isPaygCredit && maxPaygCredit > 0 && (
         <>
           <label className="block max-w-xs space-y-1">
             <span>Account credit to apply</span>
             <input type="text" inputMode="decimal" className={field} value={paygCreditInput}
               disabled={busy || creditPaused} onChange={event => setPaygCreditAmount(event.target.value)} />
           </label>
-          <p className="text-sm text-slate-600 dark:text-slate-300">
-            {validPaygCredit ? `Remaining PAYG balance ${money((allocationDue ?? 0) - (reviewedPaygCredit ?? 0))}.`
-              : `Enter an amount up to ${money(maxPaygCredit)}.`}
-          </p>
-          <button type="button" className={primaryAction} disabled={busy || creditPaused || !validPaygCredit}
-            onClick={() => change('apply-manual-flight-credit', { expectedDueCents: allocationDue, amountCents: reviewedPaygCredit, creditNoteCents },
-              'Applied account credit to the PAYG invoice in Xero.')}>
-            {validPaygCredit ? `Apply ${money(reviewedPaygCredit)} account credit` : 'Apply account credit'}
-          </button>
+          {!validCredit && <p className="text-sm text-slate-600 dark:text-slate-300">Enter an amount up to {money(maxPaygCredit)}.</p>}
         </>
       )}
-      {!isPaygCredit && allocatableBalance != null && allocatableBalance < allocationCents && (
-        <p className="text-amber-800 dark:text-amber-200">{useCreditNotes ? 'Available credit' : 'Prepaid credit'} is short by {money(allocationCents - allocatableBalance)}.</p>
+      {!creditSplit && !isPaygCredit && availablePrepaid != null && availablePrepaid < allocationCents && (
+        <p className="text-amber-800 dark:text-amber-200">Prepaid credit is short by {money(allocationCents - availablePrepaid)}.</p>
       )}
-      {!isPaygCredit && allocatableBalance != null && allocatableBalance >= allocationCents && (
-        <button type="button" className={primaryAction} disabled={busy || creditPaused}
-          onClick={() => change('apply-manual-flight-credit', { expectedDueCents: allocationDue, amountCents: allocationCents, creditNoteCents },
-            'Applied account credit in Xero.')}>
-          Apply {money(allocationCents)} {creditNoteCents ? 'account' : 'prepaid'} credit
-        </button>
+      {(creditSplit || (isPaygCredit ? maxPaygCredit > 0 : validCredit)) && (
+        <>
+          {(creditSplit || isPaygCredit) && validCredit && <p className="text-sm text-slate-600 dark:text-slate-300">
+            Remaining invoice balance {money((allocationDue ?? 0) - creditAmount)}.
+          </p>}
+          <button type="button" className={primaryAction} disabled={busy || creditPaused || !validCredit}
+            onClick={() => change('apply-manual-flight-credit', { expectedDueCents: allocationDue, amountCents: creditAmount, creditNoteCents, prepaidCents },
+              'Applied account credit in Xero.')}>
+            {validCredit ? `Apply ${money(creditAmount)} ${creditSplit || isPaygCredit ? 'account' : 'prepaid'} credit` : 'Apply account credit'}
+          </button>
+        </>
       )}
     </div>}
     {(editable || flight.review?.creditReviewRequired) && <div className="grid gap-3 sm:grid-cols-2">

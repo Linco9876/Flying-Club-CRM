@@ -47,6 +47,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   const calls: string[] = [];
   let availableCredit = 500;
   let availableCreditNotes = 0;
+  let interruptPrepaid = false;
   let stripeConfigured = true;
   const contact = { ContactID: id(14), ContactStatus: 'ACTIVE', Name: 'BFC Visitor Flights', EmailAddress: '' };
   const otherInvoices: any[] = [];
@@ -195,21 +196,31 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       if (mode === 'stripe_link' && !stripeConfigured) throw new Error('Stripe is not configured');
       return { send: async () => { calls.push('deliver ' + mode); } };
     },
-    allocateCredit: async (_invoiceId: string, contactId: string, amount: number, noteAmount: number, beforeAllocation: () => Promise<void>) => {
+    allocateCredit: async (_invoiceId: string, contactId: string, amount: number, noteAmount: number, beforeAllocation: () => Promise<void>,
+      onAllocation: (source: Record<string, unknown>) => Promise<void>) => {
       calls.push(`read credit ${contactId}`);
       if (availableCredit < amount - noteAmount || availableCreditNotes < noteAmount) {
         throw new ManualFlightReviewError('Available Xero credit changed.');
       }
       await beforeAllocation();
-      if (noteAmount) calls.push('allocate credit note');
-      if (amount > noteAmount) calls.push('allocate prepaid');
-      xeroInvoice.AmountDue -= amount;
-      availableCredit -= amount - noteAmount;
-      availableCreditNotes -= noteAmount;
-      return { applied: amount, allocations: [
+      const allocations = [
         ...(noteAmount ? [{ kind: 'credit_note', amount: noteAmount }] : []),
         ...(amount > noteAmount ? [{ kind: 'overpayment', amount: amount - noteAmount }] : []),
-      ], availableCreditAfter: availableCredit + availableCreditNotes, creditNoteCreditAfter: availableCreditNotes };
+      ];
+      for (const source of allocations) {
+        if (source.kind === 'credit_note') {
+          calls.push('allocate credit note');
+          availableCreditNotes -= source.amount;
+        } else {
+          if (interruptPrepaid) throw new Error('The prepaid allocation failed after the credit note was applied.');
+          calls.push('allocate prepaid');
+          availableCredit -= source.amount;
+        }
+        xeroInvoice.AmountDue -= source.amount;
+        await onAllocation({ ...source, allocationId: id(source.kind === 'credit_note' ? 91 : 92) });
+      }
+      return { applied: amount, allocations, availableCreditAfter: availableCredit + availableCreditNotes,
+        creditNoteCreditAfter: availableCreditNotes };
     },
   };
   const run = (action: string, body: any = {}) =>
@@ -219,6 +230,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     run('approve-manual-flight-invoice', { confirm: true, checkedExisting: true, fingerprint, ...extra });
   return { run, preview, approve, calls, rows, creditNotes, settings, contact, otherInvoices, deps,
     setCreditNotes: (amount: number) => { availableCreditNotes = amount; },
+    interruptPrepaid: () => { interruptPrepaid = true; },
     setAccountingIssue: (issue: string) => { accountingIssue = issue; }, status: () => rows.manual_flight_invoice_reviews[0]?.status,
     disconnectStripe: () => { stripeConfigured = false; },
     interruptVoid: () => { interruptVoid = true; },
@@ -432,21 +444,61 @@ Deno.test('flight invoice approval shows credit notes and allocates only the exp
   const approved = await f.approve((await f.preview() as any).fingerprint) as any;
   assertEquals(approved.prepaidBalance, { contactId: id(4), availableCents: 34500, creditNoteCents: 30000 });
   assertEquals(f.calls.includes('allocate credit note'), false);
-  const ap = (creditNoteCents?: number) => f.run('apply-manual-flight-credit', {
-    confirm: true, expectedDueCents: 34500, amountCents: 34500, creditNoteCents,
+  const ap = (creditNoteCents?: number, prepaidCents?: number) => f.run('apply-manual-flight-credit', {
+    confirm: true, expectedDueCents: 34500, amountCents: 34500, creditNoteCents, prepaidCents,
   });
   await assertRejects(() => ap(), ManualFlightReviewError, 'Available Xero credit changed');
   await assertRejects(() => ap(34501), ManualFlightReviewError, 'valid amount of credit notes');
+  await assertRejects(() => ap(30000, 4499), ManualFlightReviewError, 'must add up');
   f.setCredit(60);
   f.setCreditNotes(290);
   await assertRejects(() => ap(30000), ManualFlightReviewError, 'Available Xero credit changed');
   assertEquals(f.rows.manual_flight_invoice_reviews[0].credit_review_required === true, false);
   f.setCreditNotes(310);
-  const paid = await ap(30000) as any;
+  const paid = await ap(30000, 4500) as any;
   assertEquals(paid.review.amountDueCents, 0);
   assertEquals(paid.prepaidBalance, { contactId: id(4), availableCents: 2500, creditNoteCents: 1000 });
   const details = f.rows.manual_flight_invoice_events.find(row => row.action === 'credit_allocation_result').details;
   assertEquals(details.allocations, [{ kind: 'credit_note', amount: 300 }, { kind: 'overpayment', amount: 45 }]);
+});
+
+Deno.test('a 50/50 allocation uses the verified amount from each source', async () => {
+  const f = fixture({ prepaid: true });
+  f.setCredit(4000);
+  f.setCreditNotes(4000);
+  await f.approve((await f.preview() as any).fingerprint);
+  const paid = await f.run('apply-manual-flight-credit', {
+    confirm: true, expectedDueCents: 34500, amountCents: 34500, creditNoteCents: 17250, prepaidCents: 17250,
+  }) as any;
+  assertEquals(paid.review.amountDueCents, 0);
+  assertEquals(paid.prepaidBalance, { contactId: id(4), availableCents: 765500, creditNoteCents: 382750 });
+  const events = f.rows.manual_flight_invoice_events;
+  const approved = events.find(row => row.action === 'credit_allocation_approved').details;
+  const sources = events.filter(row => row.action === 'credit_source_allocated').map(row => row.details);
+  assertEquals(sources.map(source => [source.kind, source.amount, source.attemptId]), [
+    ['credit_note', 172.5, approved.attemptId], ['overpayment', 172.5, approved.attemptId],
+  ]);
+});
+
+Deno.test('a partial Xero failure keeps the confirmed source in the audit and blocks a second allocation', async () => {
+  const f = fixture();
+  f.setCreditNotes(200);
+  await f.approve((await f.preview() as any).fingerprint);
+  const apply = () => f.run('apply-manual-flight-credit', {
+    confirm: true, expectedDueCents: 34500, amountCents: 34500, creditNoteCents: 17250, prepaidCents: 17250,
+  });
+  f.interruptPrepaid();
+  await assertRejects(apply, Error, 'prepaid allocation failed');
+  assertEquals(f.rows.manual_flight_invoice_reviews[0].credit_review_required, true);
+  const sources = f.rows.manual_flight_invoice_events.filter(row => row.action === 'credit_source_allocated');
+  assertEquals(sources.length, 1);
+  assertEquals(sources[0].details.allocationId, id(91));
+  assertEquals(sources[0].details.kind, 'credit_note');
+  assertEquals(sources[0].details.amount, 172.5);
+  await assertRejects(apply, ManualFlightReviewError, 'Only an approved invoice');
+  await assertRejects(() => f.run('deliver-manual-flight-invoice', { confirm: true }), ManualFlightReviewError, 'Reconcile the previous credit allocation');
+  assertEquals(f.calls.filter(call => call === 'allocate credit note').length, 1);
+  assertEquals((await f.run('refresh-manual-flight-invoice') as any).review.amountDueCents, 17250);
 });
 
 Deno.test('PAYG can apply a credit note alone and leave the remaining invoice due', async () => {

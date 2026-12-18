@@ -1059,11 +1059,13 @@ Deno.serve(async (req: Request) => {
 
 
       let invoice = await getContactInvoice(ctx, invoiceId, contactId);
-      const correctionHold = await adminClient.from('manual_flight_invoice_reviews').select('flight_log_id')
-        .eq('xero_invoice_id', invoiceId).eq('status', 'correction_required').maybeSingle();
+      const correctionHold = await adminClient.from('manual_flight_invoice_reviews').select('flight_log_id,credit_review_required')
+        .eq('xero_invoice_id', invoiceId).or('status.eq.correction_required,credit_review_required.eq.true').maybeSingle();
       if (correctionHold.error) throw correctionHold.error;
       if (correctionHold.data || isXeroFlightOverpaymentAdjustment(invoice?.Reference)) {
-        return json({ error: 'This flight invoice is being corrected. Contact the club before paying it.' }, 409);
+        return json({ error: correctionHold.data?.credit_review_required
+          ? 'A credit allocation on this flight invoice is being reviewed. Contact the club before paying it.'
+          : 'This flight invoice is being corrected. Contact the club before paying it.' }, 409);
       }
       let amountDue = money(invoice?.AmountDue);
       const creditResult = body.useCredit === false

@@ -1745,7 +1745,7 @@ const applyAvailableCreditToInvoice = async (
   contactId: string,
   amountDue: number,
   date = new Date().toISOString().slice(0, 10),
-  manual?: { creditNoteAmount: number; beforeAllocation: () => Promise<void> },
+  manual?: { creditNoteAmount: number; beforeAllocation: () => Promise<void>; onAllocation: (source: Record<string, unknown>) => Promise<void> },
 ) => {
   let remaining = money(amountDue);
   let applied = 0;
@@ -1779,12 +1779,14 @@ const applyAvailableCreditToInvoice = async (
       );
       const allocationId = clean(allocation?.AllocationID);
       if (!allocationId || Math.abs(money(allocation?.Amount)-amount)>0.005) throw makeXeroNeedsReviewError('Xero did not confirm the credit allocation amount. Reconcile before retrying.');
-      allocations.push({
+      const source = {
         allocationId,
         creditId: credit.id,
         kind: credit.kind,
         amount,
-      });
+      };
+      allocations.push(source);
+      await manual?.onAllocation(source);
       applied = money(applied + amount);
       remaining = money(remaining - amount);
       if (fromNotes) remainingNotes = money(remainingNotes - amount);
@@ -6613,8 +6615,8 @@ Deno.serve(async (req: Request) => {
           }
         },
         creditItems: contactId => fetchFlightAccountCreditItems(ctx, contactId),
-        allocateCredit: (invoiceId, contactId, amount, creditNoteAmount, beforeAllocation) =>
-          applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount, membershipLocalDate(), { creditNoteAmount, beforeAllocation }),
+        allocateCredit: (invoiceId, contactId, amount, creditNoteAmount, beforeAllocation, onAllocation) =>
+          applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount, membershipLocalDate(), { creditNoteAmount, beforeAllocation, onAllocation }),
         checkAccounting: type => checkFlightInvoiceAccounting(adminClient, ctx, type.id, type.xero_item_code),
         async confirmAccounting(flight, type) {
           const { accountCode, taxType } = await checkFlightInvoiceAccounting(adminClient, ctx, type.id, type.xero_item_code);
