@@ -5,6 +5,7 @@ import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
 import { useFinancialProviders } from '../../context/financialProviderState';
+import { FlightInvoiceReplacement, VoidFlightInvoice, type ReplacementStage } from './FlightInvoiceReplacement';
 
 type HirePricing = 'aircraft' | 'hourly' | 'total';
 type ReviewedHourlyRates = { soloCents?: number; dualCents?: number };
@@ -31,6 +32,9 @@ type Review = {
   amountDueCents?: number;
   approvedTotalCents?: number;
   prepaidAllocationCents?: number | null;
+  canVoid?: boolean;
+  replacement?: ReplacementStage | null;
+  replacedInvoices?: { id: string; number: string }[];
   chargeCorrection?: ChargeCorrection;
   canPreviewOverpayment?: boolean;
   overpaymentOperation?: OverpaymentChange & { canCancel?: boolean };
@@ -39,7 +43,7 @@ type Review = {
   lastError?: string;
   deliveryStatus?: 'sending' | 'sent' | 'needs_review';
   deliveryMode?: 'xero_email' | 'stripe_link';
-  quote?: { mode: string; rateId: string; contactId?: string; visitorReference?: string; hasAdjustments?: boolean; reviewedHireCents?: number | null; reviewedHourlyRates?: ReviewedHourlyRates; reason?: string };
+  quote?: { mode: string; rateId: string; contactId?: string; contactName?: string; alternatePayer?: boolean; visitorReference?: string; hasAdjustments?: boolean; reviewedHireCents?: number | null; reviewedHourlyRates?: ReviewedHourlyRates; reason?: string };
 };
 type Flight = {
   id: string; startedAt: string; aircraft: string; payer: string; instructor?: string;
@@ -99,6 +103,9 @@ function displayStatus(flight: Flight) {
   const r = flight.review;
   if (flight.visitor?.paymentNeedsReview) return 'Stripe payment needs review';
   if (r?.status === 'correction_required') return 'Invoice correction required';
+  if (r?.replacement?.stage === 'voiding') return 'Void awaiting verification';
+  if (r?.replacement?.stage === 'voided') return 'Voided · replacement needed';
+  if (r?.replacement?.stage === 'issuing') return 'Replacement approved · check Xero';
   if (r?.status === 'issuing') return 'Approved · check Xero posting';
   if (r?.status === 'excluded') return 'No invoice';
   if (r?.creditReviewRequired) return 'Credit allocation needs review';
@@ -447,6 +454,8 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const [error, setError] = useState('');
   const status = flight.review?.status;
   const savedChargeCorrection = flight.review?.chargeCorrection;
+  const replacement = flight.review?.replacement;
+  const replacing = Boolean(replacement);
   const overpaymentOperation = flight.review?.overpaymentOperation;
   const canPreviewOverpayment = Boolean(flight.review?.canPreviewOverpayment && !preview?.staleChargeCorrection);
   const editable = !status || status === 'excluded' || (status === 'correction_required' && !savedChargeCorrection && !overpaymentOperation);
@@ -458,7 +467,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const allocationCents = flight.review?.prepaidAllocationCents ?? 0;
   const allocationDue = flight.review?.amountDueCents;
   const canAllocateCredit = allocationCents > 0 && allocationDue != null && !overpaymentOperation;
-  const showBalance = (editable && !flight.hold && !flight.review?.invoiceNumber && !sharedVisitor) || canAllocateCredit;
+  const showBalance = !replacing && ((editable && !flight.hold && !flight.review?.invoiceNumber && !sharedVisitor) || canAllocateCredit);
   const key = balanceKey(flight);
   const allocationContact = flight.review?.quote?.contactId;
   const allocatableBalance = balance?.contactId && balance.contactId === allocationContact ? balance.availableCents : null;
@@ -496,6 +505,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   };
 
   useEffect(() => {
+    if (replacing) return;
     let active = true;
     request<Preview>('preview-manual-flight-invoice', { flightId: flight.id })
       .then(result => {
@@ -509,7 +519,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       })
       .catch(error => { if (active) setError(message(error)); });
     return () => { active = false; };
-  }, [flight.id, flight.review?.quote?.rateId, flight.suggestedRate?.id, sharedVisitor]);
+  }, [flight.id, flight.review?.quote?.rateId, flight.suggestedRate?.id, sharedVisitor, replacing]);
 
   useEffect(() => {
     if (!showBalance) return;
@@ -577,6 +587,21 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const applyOverpayment = () => change('apply-flight-overpayment',
     { ...overpaymentInput(), fingerprint: overpaymentPreview?.fingerprint }, 'Verified the updated invoice and prepaid credit in Xero.');
 
+  if (replacement && flight.review?.invoiceId) return (
+    <div className="space-y-3 rounded-b-xl border-t border-blue-100 bg-gray-50/80 p-4 dark:border-blue-900/70 dark:bg-slate-800/40">
+      <FlightInvoiceReplacement flightId={flight.id} invoiceId={flight.review.invoiceId} replacement={replacement}
+        busy={busy} postingPaused={postingPaused} request={request} change={change} />
+      {flight.review.lastError && <p className="text-amber-800 dark:text-amber-200">{flight.review.lastError}</p>}
+      {error && <p role="alert" className="text-red-700 dark:text-red-300">{error}</p>}
+    </div>
+  );
+
+  const canVoid = flight.review?.canVoid ?? Boolean(flight.review?.invoiceId && preview && !preview.approvedSplit &&
+    !flight.visitor && !savedChargeCorrection && !overpaymentOperation && !flight.review.creditReviewRequired &&
+    !flight.review.quote?.hasAdjustments && ['invoiced', 'correction_required'].includes(status || '') &&
+    flight.review.invoiceStatus === 'AUTHORISED' && (flight.review.amountDueCents ?? 0) > 0 &&
+    flight.review.amountDueCents === flight.review.approvedTotalCents);
+
   return <div className="space-y-4 rounded-b-xl border-t border-blue-100 bg-gray-50/80 p-3 dark:border-blue-900/70 dark:bg-slate-800/40 sm:p-4">
     <h3 className="font-semibold">Invoice review</h3>
     <p>{flight.hours} h total · {flight.dualHours ?? 0} dual · {flight.soloHours ?? 0} solo{flight.instructor && ` · ${flight.instructor}`}</p>
@@ -615,6 +640,19 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
         Xero {flight.review.invoiceNumber}
       </a> : `Xero ${flight.review.invoiceNumber}`} · Approved {money(flight.review.approvedTotalCents)} · Due {money(flight.review.amountDueCents)}
     </p>}
+    {flight.review?.replacedInvoices?.length ? (
+      <p className="text-sm">Replaces {flight.review.replacedInvoices.map(({ id, number }, index) => (
+        <span key={id}>{index > 0 && ', '}<a className="font-semibold underline" target="_blank" rel="noreferrer"
+          href={`https://go.xero.com/AccountsReceivable/View.aspx?InvoiceID=${encodeURIComponent(id)}`}>{number}</a></span>
+      ))}</p>
+    ) : null}
+    {flight.review?.quote?.alternatePayer && <p className="text-sm">
+      Xero contact <strong>{flight.review.quote.contactName || 'Selected payer'}</strong>. Match the payment or overpayment to this invoice in Xero.
+    </p>}
+    {canVoid && flight.review?.invoiceId && flight.review?.invoiceNumber && (
+      <VoidFlightInvoice invoiceId={flight.review.invoiceId} invoiceNumber={flight.review.invoiceNumber}
+        busy={busy || postingPaused} change={change} />
+    )}
     {status === 'excluded' && <p>{flight.review?.reason}</p>}
     {status === 'issuing' && <button className={actionClass} disabled={busy} onClick={() => change('retry-manual-flight-invoice', {}, 'Checked the approved invoice in Xero.')}>Recover approved invoice</button>}
     {flight.review?.invoiceNumber && !overpaymentOperation && <div className="flex flex-wrap gap-2">
