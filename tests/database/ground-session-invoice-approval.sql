@@ -9,7 +9,8 @@ create table public.ground_session_logs(
   id uuid primary key default gen_random_uuid(), booking_id uuid, start_time timestamptz not null default now(), duration_hours numeric not null,
   description_option_id uuid not null, flight_type_id uuid, calculated_cost numeric, payment_type text,
   payment_status text, financial_capture_suppressed boolean not null default false,
-  xero_invoice_id text, xero_payment_id text, updated_at timestamptz not null default now()
+  xero_invoice_id text, xero_origin_verified boolean not null default false, training_record_status text,
+  updated_at timestamptz not null default now()
 );
 create function public.apply_ground_session_rate_matrix() returns trigger language plpgsql as 'begin return new; end';
 revoke all on function public.apply_ground_session_rate_matrix() from public, anon, authenticated, service_role;
@@ -82,9 +83,11 @@ $$;
 
 set role service_role;
 update ground_session_logs set invoice_approval = '{"approved":true}' where id = '00000000-0000-0000-0000-000000000021';
-update ground_session_logs set xero_invoice_id = 'fake-xero-id', payment_status = 'paid' where id = '00000000-0000-0000-0000-000000000021';
+update ground_session_logs set xero_invoice_id = 'fake-xero-id', xero_invoice_synced_at = now(), xero_payment_id = 'fixture-credit',
+  xero_payment_synced_at = now(), xero_last_synced_at = now(), xero_origin_verified = true, payment_status = 'paid' where id = '00000000-0000-0000-0000-000000000021';
 
 set role authenticated;
+update ground_session_logs set training_record_status = 'complete' where id = '00000000-0000-0000-0000-000000000021';
 do $$
 begin
   begin

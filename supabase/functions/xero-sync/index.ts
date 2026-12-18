@@ -3588,7 +3588,7 @@ const approveGroundSessionInvoice = async (
     const { error } = await db.from('ground_session_logs').update({
       xero_invoice_id: invoice.InvoiceID, xero_invoice_number: clean(invoice.InvoiceNumber),
       xero_invoice_status: invoice.Status, xero_invoice_synced_at: new Date().toISOString(),
-      payment_status: groundInvoicePaymentStatus(invoice), xero_sync_status: 'synced', xero_sync_error: null,
+      payment_status: groundInvoicePaymentStatus(invoice), xero_origin_verified: true, xero_sync_status: 'synced', xero_sync_error: null,
     }).eq('id', session.id);
     if (error) throw error;
     return { invoiceId: invoice.InvoiceID, invoiceNumber: invoice.InvoiceNumber };

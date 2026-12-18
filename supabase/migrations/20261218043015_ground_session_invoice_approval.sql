@@ -3,7 +3,11 @@ alter table public.ground_session_logs
   add column billing_unit_amount numeric check (billing_unit_amount >= 0),
   add column billing_prepaid boolean not null default false,
   add column invoice_approval jsonb,
-  add column credit_requested_by uuid;
+  add column credit_requested_by uuid,
+  add column if not exists xero_invoice_synced_at timestamptz,
+  add column if not exists xero_payment_id text,
+  add column if not exists xero_payment_synced_at timestamptz,
+  add column if not exists xero_last_synced_at timestamptz;
 
 -- The currently configured price is recalculated at save, then frozen for review.
 create or replace function public.apply_ground_session_rate_matrix()
@@ -112,7 +116,7 @@ declare
   accounting_columns constant text[] := array[
     'invoice_approval', 'credit_requested_by', 'xero_invoice_id', 'xero_invoice_number',
     'xero_invoice_status', 'xero_invoice_synced_at', 'xero_payment_id',
-    'xero_payment_synced_at', 'xero_last_synced_at', 'xero_tenant_id',
+    'xero_payment_synced_at', 'xero_last_synced_at', 'xero_tenant_id', 'xero_origin_verified',
     'xero_sync_status', 'xero_sync_error'
   ];
 begin
@@ -120,8 +124,8 @@ begin
     if tg_op = 'DELETE' then
       raise exception 'This ground session has an approved or linked invoice.';
     end if;
-    if (to_jsonb(old) - accounting_columns - 'payment_status' - 'updated_at')
-       is distinct from (to_jsonb(new) - accounting_columns - 'payment_status' - 'updated_at') then
+    if (to_jsonb(old) - accounting_columns - array['payment_status', 'updated_at', 'training_record_status'])
+       is distinct from (to_jsonb(new) - accounting_columns - array['payment_status', 'updated_at', 'training_record_status']) then
       raise exception 'Review the approved invoice before changing this ground session.';
     end if;
   end if;
