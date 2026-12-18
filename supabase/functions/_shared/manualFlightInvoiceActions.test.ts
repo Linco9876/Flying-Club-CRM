@@ -389,6 +389,43 @@ Deno.test('holds the proposed correction against a stale preview or pending paym
   await assertRejects(() => save(), Error, 'Preview and confirm');
 });
 
+Deno.test('stale saved corrections can be discarded and the updated flight can be reviewed', async () => {
+  const f = fixture();
+  const initial = await f.preview() as any;
+  await f.approve(initial.fingerprint);
+  const inputs = { reviewedHireCents: 30000, reason: 'Confirmed agreed hire price' };
+  const proposed = await f.run('preview-issued-flight-correction', inputs) as any;
+  await f.run('save-issued-flight-correction', { ...inputs, confirm: true, fingerprint: proposed.fingerprint });
+  await assertRejects(() => f.run('discard-stale-issued-flight-correction', { confirm: true }), Error, 'flight details changed');
+
+  Object.assign(f.rows.flight_logs[0], { flight_duration: 0.9, end_tach: 100.9, solo_time: 0.9 });
+  assertEquals((await f.run('preview-manual-flight-invoice', { rateId: null }) as any).staleChargeCorrection, true);
+  await assertRejects(() => f.run('resolve-manual-flight-invoice-correction', { confirm: true, adjustmentId: id(42) }),
+    Error, 'Discard the saved proposal');
+  const discarded = await f.run('discard-stale-issued-flight-correction', { confirm: true }) as any;
+  assertEquals(discarded.review.status, 'correction_required');
+  assertEquals(discarded.review.approvedTotalCents, 34500);
+  assertEquals(discarded.review.chargeCorrection, undefined);
+  const correction = await f.run('preview-manual-flight-invoice', { reason: 'Corrected tach from journey log' }) as any;
+  assertEquals(correction.quote.totalCents, 31050);
+  assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+});
+
+Deno.test('a previously custom hire total is visible and corrected using another hire total', async () => {
+  const f = fixture({ expectedHire: 300 });
+  const prior = { reviewedHireCents: 30000, reason: 'Agreed fixed hire total' };
+  const quoted = await f.run('preview-manual-flight-invoice', prior) as any;
+  const approved = await f.approve(quoted.fingerprint, prior) as any;
+  assertEquals(approved.review.quote.reviewedHireCents, 30000);
+  await assertRejects(() => f.run('preview-issued-flight-correction', {
+    reviewedHourlyRates: { soloCents: 27000 }, reason: 'Confirmed different hire price',
+  }), Error, 'Enter the corrected hire total');
+  const correction = await f.run('preview-issued-flight-correction', {
+    reviewedHireCents: 27000, reason: 'Confirmed different hire price',
+  }) as any;
+  assertEquals(correction.correctedTotalCents, 28500);
+});
+
 Deno.test('unpaid overcharges require the matching credit note allocated to the invoice', async () => {
   const f = fixture();
   const initial = await f.preview() as any;

@@ -51,6 +51,7 @@ const quotePublic = (quote: any) => quote ? {
   hireCents: quote.hireCents, levyCents: quote.levyCents, payerName: quote.payerName,
   contactId: quote.contactId, contactName: quote.contactName, hasAdjustments: Boolean(quote.adjustments?.length),
   ...(quote.visitorReference && { visitorReference: quote.visitorReference }),
+  ...(quote.reviewedHireCents != null && { reviewedHireCents: quote.reviewedHireCents }),
   ...(quote.reviewedHourlyRates && { reviewedHourlyRates: quote.reviewedHourlyRates, reason: quote.reason }),
 } : null;
 const correctionSummary = (original: any, corrected: any, dueCents: number) => ({
@@ -388,6 +389,10 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     }));
   };
 
+  const currentBasis = flightInvoiceBasis(flight);
+  const staleChargeCorrection = (current: any) => Boolean(current?.quote?.chargeCorrection &&
+    JSON.stringify(current.quote.chargeCorrection.quote?.basis) !== JSON.stringify(currentBasis));
+
   if (action === 'preview-manual-flight-invoice') {
     const [rates, levies] = await Promise.all([optionRows(), beforeOriginalLevyRollout ? activeLevies() : []]);
     const options = rates.map(rate => ({ ...rate, requiresReviewedHire: needsReviewedHire(levies, rate.id) }));
@@ -395,7 +400,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       ? needsReviewedHire(levies, body.rateId)
       : options.every(option => option.requiresReviewedHire));
     const hold = review?.xero_invoice_id ? '' : postingBlocked(flight) || (!review && flight.xero_invoice_id ? 'Already linked to a Xero invoice.' : '');
-    if (!body.rateId || (hold && !review?.xero_invoice_id)) return { options, hold, review: summary(review), flightDate, approvedSplit, requiresReviewedHire, hourlyHireHours };
+    if (!body.rateId || (hold && !review?.xero_invoice_id)) return { options, hold, review: summary(review), flightDate, approvedSplit, requiresReviewedHire, hourlyHireHours,
+      staleChargeCorrection: staleChargeCorrection(review) };
     const quote = await makeQuote();
     const [candidates, accounting] = await Promise.all([
       review?.xero_invoice_id ? [] : candidatesForDay(quote),
@@ -417,7 +423,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   const canCorrectIssuedCharge = (current: any) => Boolean(current?.xero_invoice_id && current?.quote &&
     (current.status === 'invoiced' || (current.status === 'correction_required' && current.quote.chargeCorrection)) &&
     !approvedSplit && !current.credit_review_required &&
-    JSON.stringify(current.quote.basis) === JSON.stringify(flightInvoiceBasis(flight)));
+    JSON.stringify(current.quote.basis) === JSON.stringify(currentBasis));
   const correctingIssuedCharge = ['preview-issued-flight-correction', 'save-issued-flight-correction'].includes(action);
   let issuedCorrection: ReturnType<typeof priceIssuedFlightCorrection> | undefined;
   if (correctingIssuedCharge) {
@@ -539,6 +545,20 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       return { review: summary(await attachInvoice(locked, invoice, verified.dueCents)) };
     }
 
+    if (action === 'discard-stale-issued-flight-correction') {
+      if (body.confirm !== true || review?.status !== 'correction_required' || !staleChargeCorrection(review)) {
+        throw new ManualFlightReviewError('Only a saved proposal made before the flight details changed can be discarded here.');
+      }
+      // The resolve claim verifies the current flight basis under the database lock.
+      locked = await claim('resolve', { basis: currentBasis });
+      if (!staleChargeCorrection(locked)) throw new ManualFlightReviewError('The saved correction changed. Refresh the review.');
+      const { chargeCorrection, ...quote } = locked.quote;
+      await record('stale_charge_correction_discarded', {
+        invoiceId: locked.xero_invoice_id, previousProposal: chargeCorrection, currentBasis,
+      });
+      return { review: summary(await update({ quote, last_error: null })) };
+    }
+
     if (issuedCorrection && action === 'save-issued-flight-correction') {
       if (!deps.lockInvoiceCollection) throw new ManualFlightReviewError('Invoice payment controls are unavailable.');
       locked = await claim('refresh');
@@ -615,6 +635,9 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     if (!operation || !review?.xero_invoice_id) throw new ManualFlightReviewError('Recover or approve the invoice first.');
     if (operation !== 'refresh' && body.confirm !== true) throw new ManualFlightReviewError('Confirm this invoice action.');
     const savedCorrection = operation === 'resolve' ? review.quote?.chargeCorrection?.quote : undefined;
+    if (savedCorrection && staleChargeCorrection(review)) {
+      throw new ManualFlightReviewError('The logged details changed. Discard the saved proposal and review the updated flight.');
+    }
     const correctionQuote = operation === 'resolve' ? savedCorrection ?? await makeQuote() : null;
     if (correctionQuote && (review.status !== 'correction_required' ||
         (!savedCorrection && await stringHash(correctionQuote) !== body.fingerprint))) {
