@@ -1029,6 +1029,10 @@ Deno.serve(async (req: Request) => {
       if(lockError)throw lockError;
       if(!locked)return json({error:"This invoice is being updated. Please try again shortly."},409);
       try {
+      const correctionHold = await adminClient.from('manual_flight_invoice_reviews').select('flight_log_id')
+        .eq('xero_invoice_id', invoiceId).eq('status', 'correction_required').maybeSingle();
+      if (correctionHold.error) throw correctionHold.error;
+      if (correctionHold.data) return json({ error: 'This flight invoice is being corrected. Contact the club before paying it.' }, 409);
       const {data:pending,error:pendingError}=await adminClient.from("xero_invoice_portal_payments").select("id").eq("xero_invoice_id",invoiceId).in("status",["pending","needs_review"]).limit(1);
       if(pendingError)throw pendingError;
       if(pending?.length)return json({error:"A payment is already in progress for this invoice. Please wait for confirmation before paying again."},409);

@@ -38,6 +38,8 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   };
   const settings: Record<string, unknown> = {};
   let accountingIssue = '';
+  let collectionBusy = false;
+  let pendingCollection = false;
   const ctx = { settings, connection: { tenant_id: id(9), expected_tenant_id: id(9), connection_mode: 'posting',
     posting_enabled: true, scope: 'accounting.invoices accounting.payments' } };
   const calls: string[] = [];
@@ -142,7 +144,15 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       return { accountCode: '280', taxType: 'OUTPUT' };
     },
     confirmAccounting: async () => ({ accountCode: '280', taxType: 'OUTPUT', tracking: [] }),
-    assertNoHold: async () => {},
+    assertNoHold: async () => {
+      if (pendingCollection) throw new ManualFlightReviewError('A payment is already in progress.');
+    },
+    lockInvoiceCollection: async () => {
+      if (collectionBusy) throw new ManualFlightReviewError('This invoice is already being paid or updated.');
+      calls.push('lock collection');
+      collectionBusy = true;
+      return async () => { collectionBusy = false; calls.push('release collection'); };
+    },
     creditItems: async (contactId: string) => {
       calls.push(`read credit ${contactId}`);
       return [{ amount: availableCredit }];
@@ -165,6 +175,8 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   return { run, preview, approve, calls, rows, creditNotes, settings, contact, otherInvoices,
     setAccountingIssue: (issue: string) => { accountingIssue = issue; }, status: () => rows.manual_flight_invoice_reviews[0]?.status,
     disconnectStripe: () => { stripeConfigured = false; },
+    setCollectionBusy: (value: boolean) => { collectionBusy = value; },
+    setPendingCollection: (value: boolean) => { pendingCollection = value; },
     useLegacyNumber: () => {
       const payload = rows.manual_flight_invoice_reviews[0].quote.payload;
       delete payload.Url;
@@ -307,6 +319,96 @@ Deno.test('a lowered paid charge is closed only after its matching Xero credit n
   assertEquals(result.review.approvedTotalCents, 31050);
   assertEquals(f.rows.manual_flight_invoice_adjustments[0].signed_amount_cents, -3450);
   assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+});
+
+Deno.test('corrects an already settled flight charge without editing hours or writing to Xero', async () => {
+  const f = fixture({ prepaid: true });
+  const initial = await f.preview() as any;
+  await f.approve(initial.fingerprint);
+  f.setInvoiceDue(0);
+  // A later fuel schedule change must not reprice an issued invoice.
+  f.rows.aircraft_levies[0].amount = 20;
+  const inputs = { reviewedHourlyRates: { soloCents: 30000 }, reason: 'Approved lower solo rate' };
+  const proposed = await f.run('preview-issued-flight-correction', inputs) as any;
+  assertEquals(proposed.originalTotalCents, 34500);
+  assertEquals(proposed.correctedTotalCents, 31500);
+  assertEquals(proposed.differenceCents, -3000);
+  assertEquals(proposed.levyCents, 1500);
+  assertEquals(f.status(), 'invoiced');
+
+  const reviewed = await f.run('save-issued-flight-correction', { ...inputs, confirm: true, fingerprint: proposed.fingerprint }) as any;
+  assertEquals(reviewed.review.status, 'correction_required');
+  assertEquals(reviewed.review.approvedTotalCents, 34500);
+  assertEquals(reviewed.review.chargeCorrection, { originalTotalCents: 34500, correctedTotalCents: 31500,
+    differenceCents: -3000, levyCents: 1500, amountDueCents: 0, reason: inputs.reason });
+  assertEquals((await f.list()).flights[0].review?.chargeCorrection, reviewed.review.chargeCorrection);
+  assertEquals(f.calls.slice(-2), ['lock collection', 'release collection']);
+  assertEquals(f.rows.flight_logs[0].flight_duration, 1);
+  assertEquals(f.rows.flight_logs[0].solo_time, 1);
+  await assertRejects(() => f.run('apply-manual-flight-credit', { confirm: true }), Error, 'Only an approved prepaid invoice');
+
+  const finish = { confirm: true, adjustmentId: id(42) };
+  f.creditNotes[id(42)] = {
+    CreditNoteID: id(42), Contact: { ContactID: id(4) }, CurrencyCode: 'AUD', Type: 'ACCRECCREDIT',
+    Status: 'AUTHORISED', Total: 30, Reference: 'INV-unrelated',
+  };
+  await assertRejects(() => f.run('resolve-manual-flight-invoice-correction', finish), Error, 'credit note must match');
+  (f.creditNotes[id(42)] as any).Reference = 'Overcharge on INV-11650';
+  const finished = await f.run('resolve-manual-flight-invoice-correction', finish) as any;
+  assertEquals(finished.review.status, 'invoiced');
+  assertEquals(finished.review.approvedTotalCents, 31500);
+  assertEquals(finished.review.amountDueCents, 0);
+  assertEquals(finished.review.invoiceNumber, 'INV-11650');
+  assertEquals(finished.review.chargeCorrection, undefined);
+  assertEquals(f.rows.manual_flight_invoice_adjustments[0].signed_amount_cents, -3000);
+  assertEquals(f.calls.filter(call => call.startsWith('POST')), ['POST Invoices?unitdp=4']);
+  assertEquals(f.calls.includes('allocate prepaid'), false);
+});
+
+Deno.test('holds the proposed correction against a stale preview or pending payment', async () => {
+  const f = fixture();
+  const initial = await f.preview() as any;
+  await f.approve(initial.fingerprint);
+  const inputs = { reviewedHireCents: 30000, reason: 'Confirmed agreed hire price' };
+  const proposed = await f.run('preview-issued-flight-correction', inputs) as any;
+  const save = (changes: Record<string, unknown> = {}) => f.run('save-issued-flight-correction', {
+    ...inputs, confirm: true, fingerprint: proposed.fingerprint, ...changes,
+  });
+  await assertRejects(() => save({ reviewedHireCents: 30001 }), Error, 'Preview and confirm');
+  await assertRejects(() => save({ reason: '' }), Error, 'reason');
+  f.setCollectionBusy(true);
+  await assertRejects(() => save(), Error, 'already being paid');
+  assertEquals(f.status(), 'invoiced');
+  f.setCollectionBusy(false);
+  f.setPendingCollection(true);
+  await assertRejects(() => save(), Error, 'payment is already in progress');
+  assertEquals(f.status(), 'invoiced');
+  f.setPendingCollection(false);
+  await save();
+  assertEquals(f.status(), 'correction_required');
+  await assertRejects(() => save(), Error, 'Preview and confirm');
+});
+
+Deno.test('unpaid overcharges require the matching credit note allocated to the invoice', async () => {
+  const f = fixture();
+  const initial = await f.preview() as any;
+  await f.approve(initial.fingerprint);
+  const inputs = { reviewedHireCents: 30000, reason: 'Confirmed agreed hire price' };
+  const proposed = await f.run('preview-issued-flight-correction', inputs) as any;
+  await f.run('save-issued-flight-correction', { ...inputs, confirm: true, fingerprint: proposed.fingerprint });
+  const note = { CreditNoteID: id(42), Contact: { ContactID: id(4) }, CurrencyCode: 'AUD', Type: 'ACCRECCREDIT',
+    Status: 'AUTHORISED', Total: 30, Reference: 'INV-11650',
+    Allocations: [] as { Invoice: { InvoiceID: string }; Amount: number }[],
+  };
+  f.creditNotes[id(42)] = note;
+  const confirm = { confirm: true, adjustmentId: id(42) };
+  await assertRejects(() => f.run('resolve-manual-flight-invoice-correction', confirm), Error, 'allocated to the original');
+  f.setInvoiceDue(315);
+  note.Allocations = [{ Invoice: { InvoiceID: id(7) }, Amount: 30 }];
+  const correction = await f.run('resolve-manual-flight-invoice-correction', confirm) as any;
+  assertEquals(correction.review.amountDueCents, 31500);
+  assertEquals(correction.review.approvedTotalCents, 31500);
+  assertEquals(correction.review.status, 'invoiced');
 });
 
 Deno.test('a pre-levy historical flight needs a reviewed hire amount', async () => {

@@ -10,7 +10,7 @@ interface LevyLine extends LineAmount {
 const cents = (value: number) =>
   Math.round(value * 100 + Math.abs(value) * Number.EPSILON * 100);
 
-function invoiceLineAmount(amountCents: number, quantity: number): LineAmount {
+export function invoiceLineAmount(amountCents: number, quantity: number): LineAmount {
   if (quantity > 0) {
     const unitAmount = Math.round(amountCents / quantity * 100) / 10000;
     if (cents(quantity * unitAmount) === amountCents) {
