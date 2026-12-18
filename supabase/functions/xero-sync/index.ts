@@ -1,3 +1,4 @@
+import { withXeroCreditContact, XeroCreditCorrectionError } from '../_shared/xeroCreditCorrectionLock.ts';
 import { flightHireDescription, flightInvoiceFields } from '../_shared/xeroFlightInvoiceFormat.ts';
 import { syncManualFlightInvoiceStatuses } from "../_shared/manualFlightStatusSync.ts";
 import { flightInvoiceDueDate, readFlightInvoicePolicy } from "../_shared/manualFlightInvoicePolicy.ts";
@@ -1738,32 +1739,34 @@ const applyAvailableCreditToInvoice = async (
   const allocations: Array<Record<string, unknown>> = [];
   if (remaining <= 0.005) return { applied, allocations, remaining: 0 };
 
-  const credits = await fetchContactCreditItems(ctx, contactId);
-  for (const credit of credits) {
-    if (remaining <= 0.005) break;
-    const amount = Math.min(remaining, money(credit.amount));
-    if (amount <= 0.005) continue;
+  return await withXeroCreditContact(xeroRateLimitAdminClient, contactId, async () => {
+    const credits = await fetchContactCreditItems(ctx, contactId);
+    for (const credit of credits) {
+      if (remaining <= 0.005) break;
+      const amount = Math.min(remaining, money(credit.amount));
+      if (amount <= 0.005) continue;
 
-    const allocation = await allocateCreditToInvoice(
-      ctx,
-      invoiceId,
-      credit,
-      amount,
-      date,
-    );
-    const allocationId = clean(allocation?.AllocationID);
-    if (!allocationId || Math.abs(money(allocation?.Amount)-amount)>0.005) throw makeXeroNeedsReviewError('Xero did not confirm the credit allocation amount. Reconcile before retrying.');
-    allocations.push({
-      allocationId,
-      creditId: credit.id,
-      kind: credit.kind,
-      amount,
-    });
-    applied = money(applied + amount);
-    remaining = money(remaining - amount);
-  }
+      const allocation = await allocateCreditToInvoice(
+        ctx,
+        invoiceId,
+        credit,
+        amount,
+        date,
+      );
+      const allocationId = clean(allocation?.AllocationID);
+      if (!allocationId || Math.abs(money(allocation?.Amount)-amount)>0.005) throw makeXeroNeedsReviewError('Xero did not confirm the credit allocation amount. Reconcile before retrying.');
+      allocations.push({
+        allocationId,
+        creditId: credit.id,
+        kind: credit.kind,
+        amount,
+      });
+      applied = money(applied + amount);
+      remaining = money(remaining - amount);
+    }
 
-  return { applied, allocations, remaining };
+    return { applied, allocations, remaining };
+  });
 };
 
 const getTopupCreditCandidates = async (ctx: any, member: any, tx: any) => {
@@ -7631,7 +7634,7 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Unknown action" }, 400);
   } catch (error) {
     if (error instanceof XeroQueueControlError) return json({error:error.message},409);
-    if (error instanceof ManualFlightReviewError) return json({ error: error.message }, 409);
+    if (error instanceof ManualFlightReviewError || error instanceof XeroCreditCorrectionError) return json({ error: error.message }, 409);
     if (error instanceof AircraftTrackingValidationError) return json({error:error.message},400);
     if (error instanceof ManualMembershipInvoiceError) return json({error:error.message},409);
     if (error instanceof ManualMembershipCreditError) return json({error:error.message},409);

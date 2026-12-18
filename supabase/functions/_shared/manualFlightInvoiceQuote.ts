@@ -6,6 +6,7 @@ export const MANUAL_FLIGHT_ACTIONS = new Set([
   'exclude-manual-flight-invoice', 'retry-manual-flight-invoice', 'refresh-manual-flight-invoice',
   'get-manual-flight-prepaid-balance', 'preview-manual-flight-credit', 'apply-manual-flight-credit', 'confirm-manual-flight-credit-review',
   'resolve-manual-flight-invoice-correction', 'deliver-manual-flight-invoice',
+  'preview-flight-overpayment', 'apply-flight-overpayment', 'resume-flight-overpayment', 'cancel-flight-overpayment',
   'preview-issued-flight-correction', 'save-issued-flight-correction', 'discard-stale-issued-flight-correction',
 ]);
 

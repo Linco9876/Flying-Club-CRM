@@ -5,7 +5,9 @@ import {
   verifyManualFlightInvoice, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay,
 } from './manualFlightInvoiceQuote.ts';
 import { flightHireDescription, flightInvoiceFields, recoverIssuedFlightInvoice, submitNumberedFlightInvoice } from './xeroFlightInvoiceFormat.ts';
+import { planFlightOverpayment, runFlightOverpayment, type OverpaymentOperation } from './flightOverpaymentCorrection.ts';
 import { priceIssuedFlightCorrection } from './issuedFlightChargeCorrection.ts';
+import { assertNoXeroCreditCorrection, isXeroFlightOverpaymentAdjustment } from './xeroCreditCorrectionLock.ts';
 import { hasSharedFlightBillingScope } from './sharedFlightBilling.ts';
 import { getVisitorFlightContact, isVisitorFlightContact, verifyVisitorInvoiceReference, visitorFlightReference, visitorInvoiceEmail } from './visitorFlightInvoice.ts';
 
@@ -60,6 +62,11 @@ const correctionSummary = (original: any, corrected: any, dueCents: number) => (
   amountDueCents: dueCents, reason: corrected.reason,
 });
 
+const overpaymentSummary = (plan: Pick<OverpaymentOperation, 'allocatedCents' | 'targetCents' | 'availableCents' | 'dueCents' | 'reason'>) => ({
+  allocatedCents: plan.allocatedCents, targetCents: plan.targetCents, availableCents: plan.availableCents,
+  dueCents: plan.dueCents, reason: plan.reason,
+});
+
 const summary = (review: any) => review ? {
   status: review.status, invoiceId: review.xero_invoice_id, invoiceNumber: review.xero_invoice_number,
   invoiceStatus: review.xero_invoice_status, amountDueCents: review.xero_amount_due_cents,
@@ -67,6 +74,11 @@ const summary = (review: any) => review ? {
   lastError: review.last_error, approvedAt: review.approved_at,
   deliveryStatus: review.delivery?.status, deliveryMode: review.delivery?.mode,
   approvedTotalCents: review.quote?.totalCents ?? null, quote: quotePublic(review.quote),
+  ...(review.quote?.overpaymentOperation && { overpaymentOperation: { ...overpaymentSummary(review.quote.overpaymentOperation),
+    canCancel: !review.quote.overpaymentOperation.pending && review.quote.overpaymentOperation.completed.length === 0 } }),
+  canPreviewOverpayment: Boolean(review.xero_invoice_id && !review.credit_review_required && !review.quote?.visitorReference &&
+    !review.quote?.adjustments?.length && (review.quote?.verifiedOverpaymentId ||
+      (review.quote?.totalCents ?? 0) > (review.xero_amount_due_cents ?? Infinity))),
   ...(review.quote?.chargeCorrection && { chargeCorrection: correctionSummary(
     review.quote, review.quote.chargeCorrection.quote, review.xero_amount_due_cents,
   ) }),
@@ -311,7 +323,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     const result = await deps.request({ path: `Invoices?where=${encodeURIComponent(where)}&page=1` });
     if (!Array.isArray(result?.Invoices) || result.Invoices.length >= 100) throw new ManualFlightReviewError('Review this contact’s invoices in Xero before continuing.');
     const invoices = result.Invoices.filter((invoice: any) => uuid(invoice.InvoiceID) &&
-      ['AUTHORISED','PAID','DRAFT','SUBMITTED'].includes(invoice.Status) &&
+      !isXeroFlightOverpaymentAdjustment(invoice.Reference) && ['AUTHORISED','PAID','DRAFT','SUBMITTED'].includes(invoice.Status) &&
       (!quote.visitorReference || (clean(invoice.Reference) === quote.visitorReference &&
         (!clean(invoice.Url) || clean(invoice.Url) === flightInvoiceFields(flightId).Url))));
     const ids = invoices.map((invoice: any) => invoice.InvoiceID);
@@ -420,6 +432,13 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         soloRate: quote.soloRate, dualRate: quote.dualRate } };
   }
 
+  const overpaymentAction = ['preview-flight-overpayment', 'apply-flight-overpayment', 'resume-flight-overpayment', 'cancel-flight-overpayment'].includes(action);
+  const assertNoOverpaymentOperation = (current: any) => {
+    if (current?.quote?.overpaymentOperation) {
+      throw new ManualFlightReviewError('Resume the approved overpayment correction before using other invoice actions.');
+    }
+  };
+  if (!overpaymentAction) assertNoOverpaymentOperation(review);
   const canCorrectIssuedCharge = (current: any) => Boolean(current?.xero_invoice_id && current?.quote &&
     (current.status === 'invoiced' || (current.status === 'correction_required' && current.quote.chargeCorrection)) &&
     !approvedSplit && !current.credit_review_required &&
@@ -465,8 +484,119 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       availableCents: available, maxCents: available >= required ? required : 0 };
   }
 
+  const previewOverpayment = async (current: any) => {
+    assertNoOverpaymentOperation(current);
+    if (!canCorrectIssuedCharge(current) || current.quote.visitorReference || booking?.is_guest_booking ||
+        current.quote.adjustments?.length || staleChargeCorrection(current)) {
+      throw new ManualFlightReviewError('Review the invoice and flight details before changing this overpayment.');
+    }
+    const quote = current.quote;
+    if (!contactLinked || linkedContactId !== quote.contactId) {
+      throw new ManualFlightReviewError('The approved payer no longer matches the member’s linked Xero contact.');
+    }
+    const { invoice } = await readQuotedInvoice(quote, current.xero_invoice_id, current.xero_invoice_number);
+    const proposal = quote.chargeCorrection?.quote;
+    if (proposal) verifyManualFlightInvoiceLines(invoice, quote);
+    let history: { sourceId: string; allocationId?: string } | undefined;
+    if (quote.verifiedOverpaymentId) {
+      history = { sourceId: quote.verifiedOverpaymentId, allocationId: quote.verifiedOverpaymentAllocationId };
+    } else if (cents(invoice.AmountCredited) > 0) {
+      const events = dataOf(await db.from('manual_flight_invoice_events').select('details')
+        .eq('flight_log_id', flightId).eq('action', 'credit_allocation_result')
+        .order('created_at', { ascending: false }).limit(1)) as any[];
+      const allocations = events[0]?.details?.allocations;
+      if (allocations?.length === 1 && allocations[0].kind === 'overpayment' &&
+          cents(allocations[0].amount) === cents(invoice.AmountCredited)) {
+        history = { sourceId: allocations[0].creditId, allocationId: allocations[0].allocationId };
+      }
+    }
+    const date = deps.day();
+    const plan = await planFlightOverpayment(deps.request, invoice, quote, proposal, history, body.targetCents, body.reason, date);
+    return { plan, date, fingerprint: await stringHash([quote, plan, date]) };
+  };
+
+  if (action === 'preview-flight-overpayment') {
+    await deps.assertNoHold(flightId, review?.xero_invoice_id);
+    const { plan, fingerprint } = await previewOverpayment(review);
+    return { ...overpaymentSummary(plan), fingerprint };
+  }
+
   let locked: any;
   try {
+    if (overpaymentAction) {
+      if (body.confirm !== true || !deps.lockInvoiceCollection || !review?.xero_invoice_id) {
+        throw new ManualFlightReviewError('Confirm the reviewed overpayment change before applying it.');
+      }
+      const lock = deps.lockInvoiceCollection;
+      locked = await claim('refresh');
+      const releaseInvoice = await lock(locked.xero_invoice_id);
+      try {
+        if (action === 'cancel-flight-overpayment') {
+          const { overpaymentOperation, ...quote } = locked.quote;
+          if (!overpaymentOperation || overpaymentOperation.pending || overpaymentOperation.completed.length) {
+            throw new ManualFlightReviewError('Check and resume the Xero correction once a change may have been sent.');
+          }
+          await record('flight_overpayment_cancelled', { operationId: overpaymentOperation.id, invoiceId: locked.xero_invoice_id });
+          return { review: summary(await update({ quote, status: quote.chargeCorrection ? 'correction_required' : 'invoiced', last_error: null })) };
+        }
+        await deps.assertNoHold(flightId, locked.xero_invoice_id);
+        let approved: OverpaymentOperation = locked.quote?.overpaymentOperation;
+        if (action === 'apply-flight-overpayment') {
+          const { plan, fingerprint, date } = await previewOverpayment(locked);
+          if (body.fingerprint !== fingerprint) {
+            throw new ManualFlightReviewError('The Xero balance or invoice changed. Preview the overpayment again.');
+          }
+          approved = { ...plan, id: crypto.randomUUID(), date, dueDate: flightInvoiceDueDate(date, policy.dueDays), completed: [] };
+        } else if (!approved || approved.invoiceId !== locked.xero_invoice_id || approved.contactId !== linkedContactId ||
+            locked.quote.tenantId !== tenantId || staleChargeCorrection(locked) ||
+            JSON.stringify(locked.quote.basis) !== JSON.stringify(currentBasis)) {
+          throw new ManualFlightReviewError('The approved overpayment change or its payer has changed. Review it in Xero before continuing.');
+        }
+        assertPosting(policy.creditEnabled, 'Flight invoice credit allocation');
+        if (approved.correctedCents !== approved.originalCents) assertPosting(policy.postingEnabled, 'Flight invoice posting');
+        const releaseCredit = await lock(approved.contactId);
+        try {
+          await assertNoXeroCreditCorrection(db, approved.contactId, flightId);
+          if (action === 'apply-flight-overpayment') {
+            const verified = await previewOverpayment(locked);
+            if (verified.fingerprint !== body.fingerprint) {
+              throw new ManualFlightReviewError('The original overpayment changed. Preview it again.');
+            }
+          }
+          const originalQuote = locked.quote;
+          const save = async (operation: OverpaymentOperation) => {
+            await record('flight_overpayment_checkpoint', {
+              operationId: operation.id, sourceId: operation.sourceId, invoiceId: operation.invoiceId,
+              pending: operation.pending ?? null, completed: operation.completed, documentId: operation.documentId ?? null,
+            });
+            await update({ status: 'correction_required', quote: { ...originalQuote, overpaymentOperation: operation }, last_error: null });
+          };
+          if (action === 'apply-flight-overpayment') {
+            await record('flight_overpayment_approved', approved);
+            await save(approved);
+          }
+          const result = await runFlightOverpayment(deps.request, deps.invoice, approved, save,
+            () => deps.assertNoHold(flightId, approved.invoiceId));
+          const { overpaymentOperation: _operation, chargeCorrection, ...quote } = originalQuote;
+          if (result.adjustment) await registerAdjustment(result.adjustment);
+          const corrected = result.adjustment ? {
+            ...chargeCorrection.quote, adjustments: [result.adjustment], rootInvoiceTotalCents: approved.originalCents,
+          } : quote;
+          await record('flight_overpayment_verified', {
+            operationId: approved.id, sourceId: approved.sourceId, invoiceId: approved.invoiceId,
+            rootAllocationId: result.rootAllocationId, extraAllocationId: result.extraAllocationId,
+            availableCents: result.availableCents, amountDueCents: result.dueCents, adjustment: result.adjustment,
+          });
+          return { review: summary(await attachInvoice(locked, result.invoice, result.dueCents, 'invoiced',
+            { ...corrected, verifiedOverpaymentId: approved.sourceId, verifiedOverpaymentAllocationId: result.rootAllocationId })) };
+        } finally {
+          await releaseCredit().catch(console.error);
+        }
+      } finally {
+        await releaseInvoice().catch(console.error);
+      }
+    }
+
     if (action === 'approve-manual-flight-invoice') {
       if (!clean(body.existingInvoiceId)) assertPosting(policy.postingEnabled, 'Flight invoice posting');
       if (body.confirm !== true || body.checkedExisting !== true) throw new ManualFlightReviewError('Confirm the amount and check for an existing invoice or receipt.');
@@ -551,6 +681,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       }
       // The resolve claim verifies the current flight basis under the database lock.
       locked = await claim('resolve', { basis: currentBasis });
+      assertNoOverpaymentOperation(locked);
       if (!staleChargeCorrection(locked)) throw new ManualFlightReviewError('The saved correction changed. Refresh the review.');
       const { chargeCorrection, ...quote } = locked.quote;
       await record('stale_charge_correction_discarded', {
@@ -562,6 +693,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     if (issuedCorrection && action === 'save-issued-flight-correction') {
       if (!deps.lockInvoiceCollection) throw new ManualFlightReviewError('Invoice payment controls are unavailable.');
       locked = await claim('refresh');
+      assertNoOverpaymentOperation(locked);
       if (!canCorrectIssuedCharge(locked) || locked.xero_invoice_id !== review.xero_invoice_id ||
           await stringHash([locked.quote, issuedCorrection]) !== body.fingerprint) {
         throw new ManualFlightReviewError('The original invoice review changed. Preview the correction again.');
@@ -600,6 +732,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       }
       const mode = body.mode === 'stripe_link' ? 'stripe_link' : 'xero_email';
       locked = await claim('refresh');
+      assertNoOverpaymentOperation(locked);
       if (locked.status !== 'invoiced' || locked.delivery?.status) {
         throw new ManualFlightReviewError('Check the previous delivery before sending this invoice again.');
       }
@@ -650,6 +783,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       assertPosting(policy.creditEnabled, 'Flight invoice credit allocation');
     }
     locked = await claim(operation, correctionQuote ?? undefined);
+    assertNoOverpaymentOperation(locked);
     if (operation === 'credit' && locked.status !== 'invoiced') {
       throw new ManualFlightReviewError('Resolve the invoice correction before applying prepaid credit.');
     }

@@ -6,15 +6,18 @@ const pid='11111111-1111-4111-8111-111111111111',rid='22222222-2222-4222-8222-22
 function fixture(options:{failWrite?:number;failSync?:boolean;credit?:number}={}) {
  const period={id:pid,xero_invoice_id:'invoice',xero_tenant_id:'tenant',xero_origin_verified:true,amount_due:100,fee_disposition:'invoiced'};
  const invoice={InvoiceID:'invoice',Contact:{ContactID:'contact'},Type:'ACCREC',Status:'AUTHORISED',CurrencyCode:'AUD',Total:100,AmountDue:100,InvoiceNumber:'INV-1'};
- const rows:Record<string,any[]>={manual_membership_credit_requests:[],membership_status_events:[],membership_invoice_locks:[],xero_invoice_portal_payments:[],payment_reconciliation_cases:[]};let writes=0,locked=false,syncs=0;
- const db={rpc:async()=>{if(locked)return{data:false};locked=true;return{data:true};},from:(table:string)=>{
+ const rows:Record<string,any[]>={manual_membership_credit_requests:[],membership_status_events:[],membership_invoice_locks:[],xero_invoice_portal_payments:[],payment_reconciliation_cases:[],manual_flight_invoice_reviews:[]};let writes=0,syncs=0;
+ const db={rpc:async(_name:string,{p_invoice_id,p_token}:any)=>{
+   if(rows.membership_invoice_locks.some(row=>row.invoice_id===p_invoice_id))return{data:false};
+   rows.membership_invoice_locks.push({invoice_id:p_invoice_id,token:p_token});return{data:true};
+ },from:(table:string)=>{
    const filters:Array<(r:any)=>boolean>=[];
    let mode='select',payload:any;
    const q:any={select:()=>q,eq:(k:string,v:any)=>{filters.push(r=>r[k]===v);return q;},in:(k:string,v:any[])=>{filters.push(r=>v.includes(r[k]));return q;},limit:()=>q,insert:(p:any)=>{mode='insert';payload=p;return q;},update:(p:any)=>{mode='update';payload=p;return q;},delete:()=>{mode='delete';return q;},maybeSingle:()=>q.then((r:any)=>({...r,data:r.data?.[0]||null})),then:(resolve:any)=>{
     let data=rows[table].filter(r=>filters.every(f=>f(r)));
     if(mode==='insert'){const row={status:'processing',...payload};rows[table].push(row);data=[row];}
     if(mode==='update')data.forEach(r=>Object.assign(r,payload));
-    if(mode==='delete'){locked=false;rows[table]=rows[table].filter(r=>!data.includes(r));}
+    if(mode==='delete')rows[table]=rows[table].filter(r=>!data.includes(r));
     return Promise.resolve({data,error:null}).then(resolve);
    }};return q;
  }};
@@ -67,4 +70,14 @@ Deno.test('pending payments and reconciliation cases block credit application',a
   const f=fixture();f.rows[table].push(table==='xero_invoice_portal_payments'?{xero_invoice_id:'invoice',status:'pending'}:{invoice_id:'invoice',status:'open'});
   await fails(()=>manualMembershipCreditAction(f.args));ok(f.counts().writes===0);
  }
+});
+
+Deno.test('a pending flight correction reserves the contact credit during membership approval',async()=>{
+ const f=fixture();
+ f.rows.manual_flight_invoice_reviews.push({flight_log_id:'flight',status:'correction_required','quote->overpaymentOperation->>contactId':'contact'});
+ await fails(()=>manualMembershipCreditAction(f.args));
+ ok(f.counts().writes===0&&f.rows.manual_membership_credit_requests.length===0&&f.rows.membership_invoice_locks.length===0);
+ f.rows.manual_flight_invoice_reviews.length=0;
+ const result=await manualMembershipCreditAction(f.args);
+ ok(result.applied===60&&f.rows.membership_invoice_locks.length===0);
 });

@@ -1,3 +1,4 @@
+import { assertNoXeroCreditCorrection, claimXeroCreditContact } from './xeroCreditCorrectionLock.ts';
 import { ManualMembershipCreditError, creditMoney, loadMembershipCredits, planMembershipCredit, validateMembershipCreditInvoice } from './manualMembershipCredit.ts';
 
 // This action never creates an invoice, charges a card or queues automatic billing.
@@ -26,6 +27,7 @@ export async function manualMembershipCreditAction({db, body, actorId, tenantId,
     if(data?.length)throw new ManualMembershipCreditError('A previous credit application is pending or needs reconciliation. Review its history in Xero before applying more credit.');
   };
   if (body.action === 'preview-membership-credit') {
+    await assertNoXeroCreditCorrection(db, contactId);
     await checkPending();
     const invoice=await readInvoice();
     const credits=await loadMembershipCredits(request,contactId);
@@ -44,9 +46,12 @@ export async function manualMembershipCreditAction({db, body, actorId, tenantId,
   const {data:locked,error:lockError}=await db.rpc('claim_membership_invoice',{p_invoice_id:invoiceId,p_token:token});
   if(lockError)throw lockError;
   if(!locked)throw new ManualMembershipCreditError('This invoice is being updated. Please wait and refresh.');
+  let releaseCredit: (() => Promise<void>) | undefined;
   let started=false;
   const allocations:any[]=[];
   try {
+    releaseCredit = await claimXeroCreditContact(db, contactId);
+    await assertNoXeroCreditCorrection(db, contactId);
     await checkPending();
     const invoice=await readInvoice();
     if(invoice.InvoiceID!==body.invoiceId || creditMoney(body.expectedDue)!==invoice.AmountDue)throw new ManualMembershipCreditError('The invoice balance changed. Refresh the preview and confirm again.');
@@ -85,5 +90,11 @@ export async function manualMembershipCreditAction({db, body, actorId, tenantId,
       throw new ManualMembershipCreditError('Credit application needs review. Some credit may already have been applied in Xero. Further applications are blocked until reconciled. '+message);
     }
     throw error;
-  } finally {await db.from('membership_invoice_locks').delete().eq('invoice_id',invoiceId).eq('token',token);}
+  } finally {
+    try {
+      await releaseCredit?.();
+    } finally {
+      await db.from('membership_invoice_locks').delete().eq('invoice_id',invoiceId).eq('token',token);
+    }
+  }
 }
