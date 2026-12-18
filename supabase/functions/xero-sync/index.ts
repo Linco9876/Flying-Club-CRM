@@ -13,7 +13,7 @@ import { loadAccountingReview, approvedAccountingReview, approvedRevenueAccount,
 import { runScopedFlightBilling } from "../_shared/scopedFlightBilling.ts";
 import { assertQueueRetryAllowed, claimPendingXeroQueueItem, XeroQueueControlError } from '../_shared/xeroQueueControls.ts';
 import { groundSessionInvoiceAmounts, groundInvoicePaymentStatus, firstGroundRelation, verifyGroundSessionInvoice } from '../_shared/groundSessionInvoice.ts';
-import { flightTrackingInstructor, invoiceAreaSnapshot } from '../_shared/instructorAreaTracking.ts';
+import { flightTrackingInstructor, invoiceAreaSnapshot, loadInvoiceAreaTracking } from '../_shared/instructorAreaTracking.ts';
 import { AircraftTrackingValidationError, findExistingAircraftTracking } from '../_shared/aircraftTracking.ts';
 import { processMembershipApplications } from '../_shared/membershipApplicationBilling.ts';
 import { manualMembershipCreditAction } from '../_shared/manualMembershipCreditAction.ts';
@@ -3526,9 +3526,11 @@ const approveGroundSessionInvoice = async (
       throw new ManualFlightReviewError('The accounting mapping changed after approval. Check the existing invoice in Xero before retrying.');
     }
   } else {
-    const tracking = await invoiceAreaSnapshot(db, {
-      entityType: 'ground', entityId: session.id, tenantId,
-      instructorId: session.instructor_id, categories: () => listXeroTrackingCategories(ctx),
+    const area = await loadInvoiceAreaTracking(db, {
+      tenantId, instructorId: session.instructor_id, categories: () => listXeroTrackingCategories(ctx),
+    }).catch(error => {
+      if (error instanceof Error && error.message.startsWith('Xero Area mapping')) throw new ManualFlightReviewError(error.message);
+      throw error;
     });
     const member = firstGroundRelation(session.student);
     if (member?.xero_tenant_id && member.xero_tenant_id !== tenantId) {
@@ -3556,7 +3558,7 @@ const approveGroundSessionInvoice = async (
         LineItems: [{
           Description: [description, instructor?.name && `Instructor ${instructor.name}`].filter(Boolean).join(' - '),
           Quantity: quantity, UnitAmount: unitAmount, AccountCode: account.accountCode, TaxType: account.taxType,
-          ...(itemCode && { ItemCode: itemCode.toUpperCase() }), Tracking: tracking || [],
+          ...(itemCode && { ItemCode: itemCode.toUpperCase() }), Tracking: [area],
         }],
       },
     };
@@ -3650,7 +3652,10 @@ const applyReviewedGroundSessionCredit = async (
       throw new ManualFlightReviewError('The Xero balance changed. Refresh the invoice before allocating credit.');
     }
 
-    const { error: claimError } = await db.from('ground_session_logs').update({ credit_requested_by: actorId }).eq('id', session.id);
+    const { error: claimError } = await db.from('ground_session_logs').update({
+      credit_requested_by: actorId, xero_sync_status: 'syncing',
+      xero_sync_error: 'A prepaid allocation was requested. Check its status in Xero before matching a payment.',
+    }).eq('id', session.id);
     if (claimError) throw claimError;
     try {
       const allocations = [];
