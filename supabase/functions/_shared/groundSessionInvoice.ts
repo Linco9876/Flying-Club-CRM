@@ -25,12 +25,14 @@ export const firstGroundRelation = <T>(value: T | T[] | null | undefined): T | u
 export function verifyGroundSessionInvoice(invoice: any, approved: any, amount: number) {
   const actual = invoice?.LineItems?.[0];
   const expected = approved.LineItems[0];
+  // Xero can return the catalogue's casing for the same item code.
+  const itemCode = (value: unknown) => String(value ?? '').trim().toUpperCase();
   if (!invoice?.InvoiceID || !invoice.InvoiceNumber || invoice.Type !== 'ACCREC' ||
       !['AUTHORISED', 'PAID'].includes(invoice.Status) || invoice.Contact?.ContactID !== approved.Contact.ContactID ||
       invoice.CurrencyCode !== approved.CurrencyCode || invoice.Reference !== approved.Reference ||
       invoice.LineAmountTypes !== approved.LineAmountTypes || cents(invoice.Total) !== cents(amount) ||
       invoice.LineItems?.length !== 1 || actual.AccountCode !== expected.AccountCode ||
-      actual.TaxType !== expected.TaxType || (actual.ItemCode || '') !== (expected.ItemCode || '') ||
+      actual.TaxType !== expected.TaxType || itemCode(actual.ItemCode) !== itemCode(expected.ItemCode) ||
       Number(actual.Quantity) !== expected.Quantity || Number(actual.UnitAmount) !== expected.UnitAmount) {
     throw new Error('The Xero invoice does not match the approved ground-session charge.');
   }

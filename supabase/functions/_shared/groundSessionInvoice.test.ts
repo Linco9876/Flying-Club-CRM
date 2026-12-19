@@ -29,12 +29,17 @@ Deno.test('recovery and credit require a matching Xero invoice and accounting li
   const approved = {
     Type: 'ACCREC', CurrencyCode: 'AUD', Reference: 'Ground - Pilot - GS-123',
     LineAmountTypes: 'Inclusive', Contact: { ContactID: 'contact-id' },
-    LineItems: [{ AccountCode: '280', TaxType: 'OUTPUT', ItemCode: 'TRAINING', Quantity: 0.5, UnitAmount: 140 }],
+    LineItems: [{ AccountCode: '280', TaxType: 'OUTPUT', ItemCode: 'AIRCRAFT TRAINING PREPAID', Quantity: 0.5, UnitAmount: 140 }],
   };
   const invoice = { ...approved, InvoiceID: 'invoice-id', InvoiceNumber: 'INV-123', Status: 'AUTHORISED', Total: 70 };
   verifyGroundSessionInvoice(invoice, approved, 70);
+  verifyGroundSessionInvoice({
+    ...invoice, LineItems: [{ ...invoice.LineItems[0], ItemCode: 'Aircraft Training Prepaid' }],
+  }, approved, 70);
   for (const different of [
     { Reference: 'another session' }, { Status: 'DRAFT' }, { CurrencyCode: 'USD' }, { Total: 70.01 },
     { Contact: { ContactID: 'wrong-contact' } }, { LineItems: [{ ...invoice.LineItems[0], TaxType: 'NONE' }] },
+    { LineItems: [{ ...invoice.LineItems[0], ItemCode: 'Aircraft Training Non Prepaid' }] },
+    { LineItems: [{ ...invoice.LineItems[0], ItemCode: '' }] },
   ]) assertThrows(() => verifyGroundSessionInvoice({ ...invoice, ...different }, approved, 70));
 });
