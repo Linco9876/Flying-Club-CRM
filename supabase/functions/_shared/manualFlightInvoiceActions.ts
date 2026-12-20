@@ -54,7 +54,7 @@ const postingBlocked = (flight: any, allowFree = false) => {
 };
 const noInvoiceCategories = ['Maintenance', 'BFC Ops', 'Complimentary'];
 const canRecordNoInvoice = (flight: any, review: any) => !flight.xero_invoice_id && !review?.xero_invoice_id &&
-  (!review || review.status === 'excluded') && !flight.charge_split_status && !postingBlocked(flight, true);
+  (!review || ['excluded', 'correction_required'].includes(review.status)) && !flight.charge_split_status && !postingBlocked(flight, true);
 const readNoInvoice = (reason: string) => {
   const [category, ...notes] = clean(reason).split('\n');
   return noInvoiceCategories.includes(category) ? { noInvoiceCategory: category, reason: notes.join('\n') } : {};
@@ -107,7 +107,7 @@ const summary = (review: any) => review ? {
   status: review.status, invoiceId: review.xero_invoice_id, invoiceNumber: review.xero_invoice_number,
   invoiceStatus: review.xero_invoice_status, amountDueCents: review.xero_amount_due_cents,
   creditReviewRequired: review.credit_review_required, reason: review.review_reason,
-  ...(review.status === 'excluded' && readNoInvoice(review.review_reason)),
+  ...(!review.xero_invoice_id && readNoInvoice(review.review_reason)),
   lastError: review.last_error, approvedAt: review.approved_at,
   deliveryStatus: review.delivery?.status, deliveryMode: review.delivery?.mode,
   approvedTotalCents: review.quote?.totalCents ?? null, quote: quotePublic(review.quote),

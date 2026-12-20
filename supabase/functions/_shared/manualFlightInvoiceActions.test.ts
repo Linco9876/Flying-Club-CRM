@@ -310,6 +310,21 @@ Deno.test('manual no-invoice reasons and a later explicit invoice review remain 
     ManualFlightReviewError, 'existing invoice');
 });
 
+Deno.test('a changed flight can be marked no invoice again after a previous no-invoice review', async () => {
+  const f = fixture();
+  await f.run('exclude-manual-flight-invoice', { category: 'Maintenance', reason: 'Engine test', confirm: true });
+  f.rows.flight_logs[0].flight_duration = 1.2;
+  f.rows.manual_flight_invoice_reviews[0].status = 'correction_required';
+  const changed = (await f.list()).flights[0];
+  assertEquals(changed.canRecordNoInvoice, true);
+  assertEquals(changed.review?.noInvoiceCategory, 'Maintenance');
+  assertEquals(changed.review?.reason, 'Engine test');
+  await f.run('exclude-manual-flight-invoice', { category: 'BFC Ops', confirm: true });
+  assertEquals((await f.list()).flights[0].review?.noInvoiceCategory, 'BFC Ops');
+  assertEquals(f.status(), 'excluded');
+  assertEquals(f.calls, []);
+});
+
 Deno.test('no-invoice classification respects splits and recorded or pending payments', async () => {
   const f = fixture({ split: true });
   const mark = () => f.run('exclude-manual-flight-invoice', { category: 'Complimentary', confirm: true });

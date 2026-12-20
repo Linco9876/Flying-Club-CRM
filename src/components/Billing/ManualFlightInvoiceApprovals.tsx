@@ -110,7 +110,7 @@ const message = (error: unknown) => error instanceof Error ? error.message : 'Tr
 function displayStatus(flight: Flight) {
   const r = flight.review;
   if (flight.visitor?.paymentNeedsReview) return 'Stripe payment needs review';
-  if (r?.status === 'correction_required') return 'Invoice correction required';
+  if (r?.status === 'correction_required') return r.invoiceId ? 'Invoice correction required' : 'Flight changed · review required';
   if (r?.replacement?.stage === 'voiding') return 'Void awaiting verification';
   if (r?.replacement?.stage === 'voided') return 'Voided · replacement needed';
   if (r?.replacement?.stage === 'issuing') return 'Replacement approved · check Xero';
@@ -449,10 +449,11 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const [dualRate, setDualRate] = useState(() => dollarInput(approvedHourlyRates?.dualCents));
   const [override, setOverride] = useState('');
   const [reason, setReason] = useState(approvedHourlyRates ? flight.review?.quote?.reason ?? '' : '');
+  const previousNoInvoiceReason = !flight.review?.invoiceId ? flight.review?.reason ?? '' : '';
   const [noInvoiceCategory, setNoInvoiceCategory] = useState(flight.review?.noInvoiceCategory ??
-    (flight.review?.status === 'excluded' ? 'Other' : ''));
+    (previousNoInvoiceReason ? 'Other' : ''));
   const [reopenInvoice, setReopenInvoice] = useState(false);
-  const [noInvoiceReason, setNoInvoiceReason] = useState(flight.review?.status === 'excluded' ? flight.review.reason ?? '' : '');
+  const [noInvoiceReason, setNoInvoiceReason] = useState(previousNoInvoiceReason);
   const [checkedExisting, setCheckedExisting] = useState(false);
   const [existingInvoice, setExistingInvoice] = useState('');
   const [correctionDocument, setCorrectionDocument] = useState('');
@@ -477,7 +478,8 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const canPreviewOverpayment = Boolean(flight.review?.canPreviewOverpayment && !preview?.staleChargeCorrection);
   const excluded = status === 'excluded';
   const editable = !status || (excluded && reopenInvoice) || (status === 'correction_required' && !savedChargeCorrection && !overpaymentOperation);
-  const canRecordNoInvoice = flight.canRecordNoInvoice && (!status || excluded);
+  const canRecordNoInvoice = flight.canRecordNoInvoice &&
+    (!status || excluded || (status === 'correction_required' && !flight.review?.invoiceId));
   const initialContactId = !status || status === 'excluded' ? selectedContact?.contactId : undefined;
   const showContactPicker = editable && preview?.canSelectPayer && (choosingContact || preview.needsXeroContact);
   const canEditCharge = Boolean(flight.review?.invoiceId && !flight.review.creditReviewRequired && preview &&
@@ -708,7 +710,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
           }, 'Saved as no invoice.')}>Save as no invoice</button>
       </div>
     </details>}
-    {sharedVisitor && !initialContactId && !(preview?.hold || flight.hold) && <div className="space-y-1 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900">
+    {sharedVisitor && (!excluded || reopenInvoice) && !initialContactId && !(preview?.hold || flight.hold) && <div className="space-y-1 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900">
       <p><strong>{flight.payer}</strong> · One-off visitor PAYG</p>
       <p>Xero contact BFC Visitor Flights. The invoice reference identifies this visitor and aircraft.</p>
       {flight.review?.quote?.visitorReference && <p className="break-words"><strong>{flight.review.quote.visitorReference}</strong></p>}
