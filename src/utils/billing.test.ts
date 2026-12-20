@@ -10,22 +10,15 @@ const tachRate = {
   weekendSurcharge: 0,
 };
 
-test('mixed tach flights charge their dual and solo portions at the correct rates', () => {
-  assert.equal(calculateFlightCost({
-    rate: tachRate,
-    durationHours: 1.2,
-    isDual: true,
-    dualHours: 0.8,
-    soloHours: 0.4,
-  }), 320);
+test('hourly hire uses the full duration at the booked instructor rate', () => {
+  assert.equal(calculateFlightCost({ rate: tachRate, durationHours: 1.2, isDual: true }), 360);
+  assert.equal(calculateFlightCost({ rate: tachRate, durationHours: 1.2, isDual: false }), 240);
 });
 
-test('billing keeps the legacy whole-flight rate when no complete allocation is supplied', () => {
+test('legacy flight log edits retain their original logged-hour pricing rules', () => {
   assert.equal(calculateFlightCost({
-    rate: tachRate,
-    durationHours: 1.2,
-    isDual: true,
-  }), 360);
+    rate: tachRate, durationHours: 1.2, isDual: true, legacyLoggedHours: { solo: 0.4, dual: 0.8 },
+  }), 320);
 });
 
 test('incomplete dates cannot crash zoned price previews', () => {
@@ -40,7 +33,7 @@ test('an external flight check bills aircraft hire and the fuel levy for all dua
     id: 'fuel', aircraft_id: 'aircraft', name: 'Fuel levy', reason: '', amount: 15, basis: 'hour' as const,
     starts_on: '2026-01-01', ends_on: '2026-12-31', enabled: true, flight_type_ids: ['payg'],
   }] };
-  const flight = { rate, durationHours: 1.2, isDual: true, dualHours: 1.2, soloHours: 0, startTime: '2026-12-14' };
+  const flight = { rate, durationHours: 1.2, isDual: true, startTime: '2026-12-14' };
   assert.equal(calculateFlightCost({ ...flight, externalInstructorName: 'Alex Smith' }), 258);
   assert.equal(calculateFlightCost(flight), 378);
   assert.equal(calculateFlightCost({

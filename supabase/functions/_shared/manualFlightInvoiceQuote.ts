@@ -48,9 +48,11 @@ export function priceManualFlight(
   const hours = Number(flight.flight_duration);
   const dual = Number(flight.dual_time);
   const solo = Number(flight.solo_time);
+  const booking = Array.isArray(flight.booking) ? flight.booking[0] : flight.booking;
+  const hasInstructor = Boolean(flight.instructor_id || booking?.instructor_id);
   if (!Number.isFinite(hours) || hours <= 0 || !Number.isFinite(dual) || !Number.isFinite(solo) ||
       dual < 0 || solo < 0 || Math.abs(dual + solo - hours) > 0.051 ||
-      (dual > 0 && !flight.instructor_id && !flight.external_instructor_name)) {
+      (dual > 0 && !hasInstructor && !flight.external_instructor_name)) {
     throw new ManualFlightReviewError('Correct the logged hours and dual/solo split before invoicing.');
   }
   if (!rate || !['tach', 'flat', 'per_pax'].includes(rate.charge_type)) {
@@ -70,10 +72,11 @@ export function priceManualFlight(
   }
   const weekday = new Date(day + 'T00:00:00Z').getUTCDay();
   const surcharge = flat + ([0, 6].includes(weekday) ? weekend : 0);
-  const baseRate = flight.instructor_id && !flight.external_instructor_name ? dualRate : soloRate;
+  const useDualRate = hasInstructor && !flight.external_instructor_name;
+  const baseRate = useDualRate ? dualRate : soloRate;
   const hire = (rate.charge_type === 'flat' ? baseRate : rate.charge_type === 'per_pax'
-    ? baseRate * Math.max(1, Number(flight.passengers ?? 1)) : solo * soloRate + dual * dualRate)
-    + surcharge;
+    ? baseRate * Math.max(1, Number(flight.passengers ?? 1)) : baseRate * hours) + surcharge;
+  const useDefaultHourlyHire = rate.charge_type === 'tach' && !reviewedHourlyRates && reviewedHireCents === undefined;
   const configuredHireCents = flightMoneyCents(hire);
   const reviewedSoloRate = reviewedHourlyRates?.soloCents === undefined ? soloRate : reviewedHourlyRates.soloCents / 100;
   const reviewedDualRate = flight.external_instructor_name ? reviewedSoloRate
@@ -95,7 +98,11 @@ export function priceManualFlight(
     flightHours: hours, levyAmount: levyCents / 100, levySnapshot: levies, splitGross: null,
   });
   return {
-    configuredHireCents, hireCents, levyCents, totalCents, lines, soloRate: reviewedSoloRate, dualRate: reviewedDualRate, clubFundedCents: null,
+    configuredHireCents, hireCents, levyCents, totalCents, lines, clubFundedCents: null,
+    // Keep the rates actually billed for corrections to the issued invoice.
+    soloRate: useDefaultHourlyHire ? baseRate : reviewedSoloRate,
+    dualRate: useDefaultHourlyHire ? baseRate : reviewedDualRate,
+    hourlyHireBasis: useDefaultHourlyHire ? (useDualRate ? 'dual' as const : 'solo' as const) : undefined,
   };
 }
 

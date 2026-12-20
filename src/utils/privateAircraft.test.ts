@@ -46,8 +46,8 @@ test('logbook presents the real private aircraft, preserving the source record',
 
 test('instruction-only pricing uses flying hours and the existing billing calculation', () => {
   const rate = { chargeType: 'tach' as const, soloRate: 0, dualRate: 150, flatSurcharge: 10, weekendSurcharge: 20 };
-  assert.equal(calculateFlightCost({ rate, durationHours: 1.2, dualHours: 1.2, soloHours: 0, isDual: true, startTime: new Date(2026, 8, 9) }), 190);
-  assert.equal(calculateFlightCost({ rate, durationHours: 1.2, dualHours: 1.2, soloHours: 0, isDual: true, startTime: new Date(2026, 8, 12) }), 210);
+  assert.equal(calculateFlightCost({ rate, durationHours: 1.2, isDual: true, startTime: new Date(2026, 8, 9) }), 190);
+  assert.equal(calculateFlightCost({ rate, durationHours: 1.2, isDual: true, startTime: new Date(2026, 8, 12) }), 210);
   assert.equal(calculateFlightCost({ rate: { ...rate, chargeType: 'free' }, durationHours: 1.2, isDual: true }), 0);
   assert.equal(calculateFlightCost({ rate, durationHours: 1.2, isDual: true, startTime: '2026-09-06T15:30:00Z', timeZone: 'Australia/Sydney' }), 190, 'Monday in Bendigo must not attract Sunday pricing');
 });
