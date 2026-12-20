@@ -3,9 +3,10 @@ import { supabase } from '../../lib/supabase';
 import { priceFlightChargeSplit, type FlightChargeSplit } from '../../utils/flightChargeSplit';
 import toast from 'react-hot-toast';
 import type { useBillingAccounts } from '../../hooks/useBillingAccounts';
+import { FlightObservations } from './FlightObservations';
 import { FlightChargeSplitEditor } from '../Bookings/FlightChargeSplitEditor';
 
-interface Request { id: string; student_id: string; start_time: string; flight_duration: number; charge_split: FlightChargeSplit; charge_split_gross: number; charge_split_status: string; student: {name: string} | null; }
+interface Request { id: string; student_id: string; start_time: string; flight_duration: number; observations?: string | null; charge_split: FlightChargeSplit; charge_split_gross: number; charge_split_status: string; student: {name: string} | null; }
 export function FlightChargeSplitApprovals({ billing, allowCollection = true }: { billing: ReturnType<typeof useBillingAccounts>; allowCollection?: boolean }) {
   const [rows, setRows] = useState<Request[]>([]);
   const [methods, setMethods] = useState<Record<string,string>>({});
@@ -20,7 +21,7 @@ export function FlightChargeSplitApprovals({ billing, allowCollection = true }: 
   const load = useCallback(async () => {
     setLoading(true); setError('');
     const [requests, payments] = await Promise.all([
-      supabase.from('flight_logs').select('id,student_id,start_time,flight_duration,charge_split,charge_split_gross,charge_split_status,student:users!flight_logs_student_id_fkey(name)').eq('charge_split_status', showApproved ? 'approved' : 'pending').order('start_time', { ascending: false }).limit(100),
+      supabase.from('flight_logs').select('id,student_id,start_time,flight_duration,observations,charge_split,charge_split_gross,charge_split_status,student:users!flight_logs_student_id_fkey(name)').eq('charge_split_status', showApproved ? 'approved' : 'pending').order('start_time', { ascending: false }).limit(100),
       supabase.from('payment_methods').select('id,name,system_key'),
     ]);
     if (requests.error || payments.error) setError(requests.error?.message || payments.error!.message);
@@ -82,6 +83,7 @@ export function FlightChargeSplitApprovals({ billing, allowCollection = true }: 
       try { pricing = priceFlightChargeSplit(row.charge_split, Number(row.flight_duration), Number(row.charge_split_gross)); } catch(e) { pricingError = (e as Error).message; }
       return <article key={row.id} className="space-y-3 rounded-xl border border-gray-200 p-4 dark:border-gray-700">
         <h3 className="font-semibold">{row.student?.name || 'Member'} · {new Date(row.start_time).toLocaleDateString('en-AU', {timeZone:'Australia/Sydney'})} · {Number(row.flight_duration).toFixed(1)} hours</h3>
+        <FlightObservations observations={row.observations} />
         {pricingError ? <p role="alert">{pricingError}</p> : <><div className="overflow-auto"><table className="w-full text-left text-sm"><thead><tr><th className="py-2">Allocation</th><th>Hours / amount</th><th>Charge</th><th>Reason</th></tr></thead><tbody>{pricing!.rows.map((r,i) => <tr key={i}><td className="py-2">{r.destination === 'payment' ? methods[r.paymentMethodId!] || 'Payment method' : {maintenance:'Maintenance',bfc_ops:'BFC Operations',complimentary:'Complimentary'}[r.destination]}</td><td>{r.value} {row.charge_split.basis === 'hours' ? 'hr' : 'AUD'}</td><td>${r.amount.toFixed(2)}</td><td>{r.reason || '—'}</td></tr>)}</tbody></table></div><p className="font-semibold">Member ${pricing!.memberAmount.toFixed(2)} · Club-funded ${(Number(row.charge_split_gross)-pricing!.memberAmount).toFixed(2)}</p></>}
         {!showApproved && <button disabled={Boolean(busy) || Boolean(pricingError)} type="button" onClick={() => void approve(row)} className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy===row.id?'Approving…':'Approve split charges'}</button>}
         {!showApproved && <button type="button" className="ml-3 rounded-lg border px-4 py-2" disabled={Boolean(busy)} onClick={()=>setEditing({id:row.id,plan:row.charge_split})}>Edit split</button>}
