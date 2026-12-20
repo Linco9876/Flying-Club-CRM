@@ -7,6 +7,7 @@ import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionError
 import { xeroAccountingReviewLink } from '../../utils/settingsDeepLink';
 import { useFinancialProviders } from '../../context/financialProviderState';
 import { FlightInvoiceReplacement, VoidFlightInvoice, type ReplacementStage } from './FlightInvoiceReplacement';
+import { FlightObservations } from './FlightObservations';
 import { XeroInvoiceContactPicker, type XeroInvoiceContact } from './XeroInvoiceContactPicker';
 
 type HirePricing = 'aircraft' | 'hourly' | 'total';
@@ -42,6 +43,7 @@ type Review = {
   overpaymentOperation?: OverpaymentChange & { canCancel?: boolean };
   creditReviewRequired?: boolean;
   reason?: string;
+  noInvoiceCategory?: string;
   lastError?: string;
   deliveryStatus?: 'sending' | 'sent' | 'needs_review';
   deliveryMode?: 'xero_email' | 'stripe_link';
@@ -50,6 +52,7 @@ type Review = {
 type Flight = {
   id: string; startedAt: string; aircraft: string; payer: string; instructor?: string;
   hours: number; dualHours: number; soloHours: number; hold?: string; review?: Review;
+  observations?: string; canRecordNoInvoice?: boolean;
   suggestedRate?: { id: string; name: string } | null;
   deliveryPreference?: 'xero_email' | 'stripe_link';
   prepaidContactId?: string | null;
@@ -112,7 +115,7 @@ function displayStatus(flight: Flight) {
   if (r?.replacement?.stage === 'voided') return 'Voided · replacement needed';
   if (r?.replacement?.stage === 'issuing') return 'Replacement approved · check Xero';
   if (r?.status === 'issuing') return 'Approved · check Xero posting';
-  if (r?.status === 'excluded') return 'No invoice';
+  if (r?.status === 'excluded') return r.noInvoiceCategory ? `${r.noInvoiceCategory} · No invoice` : 'No invoice';
   if (r?.creditReviewRequired) return 'Credit allocation needs review';
   if (r?.status === 'invoiced') return r.amountDueCents == null ? 'Invoice created' : r.amountDueCents === 0 ? 'Paid in Xero' : 'Outstanding in Xero';
   return flight.hold ? 'Needs review' : 'Awaiting invoice approval';
@@ -120,7 +123,7 @@ function displayStatus(flight: Flight) {
 
 function statusTone(flight: Flight) {
   const review = flight.review;
-  if (flight.visitor?.paymentNeedsReview || flight.hold || review?.status === 'correction_required' || review?.status === 'issuing' || review?.creditReviewRequired) {
+  if (flight.visitor?.paymentNeedsReview || (flight.hold && review?.status !== 'excluded') || review?.status === 'correction_required' || review?.status === 'issuing' || review?.creditReviewRequired) {
     return 'bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-200';
   }
   if (review?.status === 'invoiced' && review.amountDueCents === 0) return 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200';
@@ -204,9 +207,10 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
     if (pendingFlights.current.size >= maxQueuedActions) throw new Error('The Xero queue is full. Wait for a queued action to finish.');
     pendingFlights.current.add(id);
     const show = (task: FlightTask) => setTasks(current => ({ ...current, [id]: task }));
-    show({ state: 'queued', message: 'Queued for Xero' });
+    const localReview = action === 'exclude-manual-flight-invoice';
+    show({ state: 'queued', message: localReview ? 'Review queued' : 'Queued for Xero' });
     const work = writeTail.current.then(async () => {
-      show({ state: 'working', message: 'Processing in Xero…' });
+      show({ state: 'working', message: localReview ? 'Saving review…' : 'Processing in Xero…' });
       const key = balanceKey(flight);
       try {
         const result = await request<ActionResult>(action, { flightId: id, confirm: true, ...payload });
@@ -255,7 +259,7 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
         </button>
       </div>
       {pendingCount > 0 && <p role="status" className="text-sm text-blue-800 dark:text-blue-200">
-        {pendingCount} {pendingCount === 1 ? 'action' : 'actions'} in the Xero queue. You can keep reviewing flights while they run.
+        {pendingCount} {pendingCount === 1 ? 'action' : 'actions'} in the queue. You can keep reviewing flights while they run.
       </p>}
       {loading && !data && <PortalSectionLoader compact message="Loading flight invoices" />}
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800 dark:bg-red-950/50 dark:text-red-200">{error}</p>}
@@ -445,6 +449,10 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const [dualRate, setDualRate] = useState(() => dollarInput(approvedHourlyRates?.dualCents));
   const [override, setOverride] = useState('');
   const [reason, setReason] = useState(approvedHourlyRates ? flight.review?.quote?.reason ?? '' : '');
+  const [noInvoiceCategory, setNoInvoiceCategory] = useState(flight.review?.noInvoiceCategory ??
+    (flight.review?.status === 'excluded' ? 'Other' : ''));
+  const [reopenInvoice, setReopenInvoice] = useState(false);
+  const [noInvoiceReason, setNoInvoiceReason] = useState(flight.review?.status === 'excluded' ? flight.review.reason ?? '' : '');
   const [checkedExisting, setCheckedExisting] = useState(false);
   const [existingInvoice, setExistingInvoice] = useState('');
   const [correctionDocument, setCorrectionDocument] = useState('');
@@ -467,7 +475,9 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const replacing = Boolean(replacement);
   const overpaymentOperation = flight.review?.overpaymentOperation;
   const canPreviewOverpayment = Boolean(flight.review?.canPreviewOverpayment && !preview?.staleChargeCorrection);
-  const editable = !status || status === 'excluded' || (status === 'correction_required' && !savedChargeCorrection && !overpaymentOperation);
+  const excluded = status === 'excluded';
+  const editable = !status || (excluded && reopenInvoice) || (status === 'correction_required' && !savedChargeCorrection && !overpaymentOperation);
+  const canRecordNoInvoice = flight.canRecordNoInvoice && (!status || excluded);
   const initialContactId = !status || status === 'excluded' ? selectedContact?.contactId : undefined;
   const showContactPicker = editable && preview?.canSelectPayer && (choosingContact || preview.needsXeroContact);
   const canEditCharge = Boolean(flight.review?.invoiceId && !flight.review.creditReviewRequired && preview &&
@@ -551,7 +561,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   };
 
   useEffect(() => {
-    if (replacing) return;
+    if (replacing || (excluded && !reopenInvoice)) return;
     let active = true;
     request<Preview>('preview-manual-flight-invoice', { flightId: flight.id, contactId: initialContactId })
       .then(result => {
@@ -568,7 +578,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       })
       .catch(error => { if (active) setError(message(error)); });
     return () => { active = false; };
-  }, [flight.id, flight.review?.quote?.rateId, flight.suggestedRate?.id, sharedVisitor, replacing, initialContactId]);
+  }, [flight.id, flight.review?.quote?.rateId, flight.suggestedRate?.id, sharedVisitor, replacing, initialContactId, excluded, reopenInvoice]);
 
   useEffect(() => {
     if (!showBalance) return;
@@ -615,6 +625,11 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       }
       return;
     }
+    if (action === 'exclude-manual-flight-invoice') {
+      setReopenInvoice(false);
+      setChoosingContact(false);
+      setSelectedContact(undefined);
+    }
     if (action === 'apply-manual-flight-credit') {
       setPaygCreditAmount(null);
       setCreditSplit(null);
@@ -642,6 +657,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
 
   if (replacement && flight.review?.invoiceId) return (
     <div className="space-y-3 rounded-b-xl border-t border-blue-100 bg-gray-50/80 p-4 dark:border-blue-900/70 dark:bg-slate-800/40">
+      <FlightObservations observations={flight.observations} />
       <FlightInvoiceReplacement flightId={flight.id} invoiceId={flight.review.invoiceId} replacement={replacement}
         busy={busy} postingPaused={postingPaused} request={request} change={change} />
       {flight.review.lastError && <p className="text-amber-800 dark:text-amber-200">{flight.review.lastError}</p>}
@@ -658,7 +674,40 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   return <div className="space-y-4 rounded-b-xl border-t border-blue-100 bg-gray-50/80 p-3 dark:border-blue-900/70 dark:bg-slate-800/40 sm:p-4">
     <h3 className="font-semibold">Invoice review</h3>
     <p>{flight.hours} h total · {flight.dualHours ?? 0} dual · {flight.soloHours ?? 0} solo{flight.instructor && ` · ${flight.instructor}`}</p>
-    {(preview?.hold || flight.hold) && <p>{preview?.hold || flight.hold}</p>}
+    <FlightObservations observations={flight.observations} />
+    {excluded ? <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+      <strong>{flight.review?.noInvoiceCategory || 'No invoice'}</strong>{flight.review?.reason && ` · ${flight.review.reason}`}
+    </p> : (preview?.hold || flight.hold) && <p>{preview?.hold || flight.hold}</p>}
+    {excluded && !reopenInvoice && !(preview?.hold || flight.hold) && <button type="button" className={actionClass}
+      disabled={busy} onClick={() => setReopenInvoice(true)}>Review for invoicing</button>}
+    {canRecordNoInvoice && <details className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900">
+      <summary className="cursor-pointer font-semibold">{status === 'excluded' ? 'Change no-invoice reason' : 'Mark as no invoice'}</summary>
+      <div className="mt-3 space-y-3">
+        <div className="space-y-1">
+          <label htmlFor={`${fieldId}-no-invoice-category`}>Category</label>
+          <select id={`${fieldId}-no-invoice-category`} value={noInvoiceCategory} className={field} disabled={busy}
+            onChange={e => setNoInvoiceCategory(e.target.value)}>
+            <option value="">Choose a category</option>
+            <option>Maintenance</option>
+            <option>BFC Ops</option>
+            <option>Complimentary</option>
+            <option>Other</option>
+          </select>
+        </div>
+        <label className="block space-y-1">
+          <span>{noInvoiceCategory === 'Other' ? 'Reason' : 'Note (optional)'}</span>
+          <textarea rows={2} value={noInvoiceReason} className={field} disabled={busy}
+            maxLength={noInvoiceCategory && noInvoiceCategory !== 'Other' ? 499 - noInvoiceCategory.length : 500}
+            onChange={e => setNoInvoiceReason(e.target.value)} />
+        </label>
+        <button type="button" className={actionClass} disabled={busy || !noInvoiceCategory ||
+          (noInvoiceCategory === 'Other' && noInvoiceReason.trim().length < 5) ||
+          (noInvoiceCategory !== 'Other' && noInvoiceCategory.length + noInvoiceReason.trim().length >= 500)}
+          onClick={() => change('exclude-manual-flight-invoice', {
+            category: noInvoiceCategory === 'Other' ? undefined : noInvoiceCategory, reason: noInvoiceReason,
+          }, 'Saved as no invoice.')}>Save as no invoice</button>
+      </div>
+    </details>}
     {sharedVisitor && !initialContactId && !(preview?.hold || flight.hold) && <div className="space-y-1 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900">
       <p><strong>{flight.payer}</strong> · One-off visitor PAYG</p>
       <p>Xero contact BFC Visitor Flights. The invoice reference identifies this visitor and aircraft.</p>
@@ -717,7 +766,6 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       <VoidFlightInvoice invoiceId={flight.review.invoiceId} invoiceNumber={flight.review.invoiceNumber}
         busy={busy || postingPaused} change={change} />
     )}
-    {status === 'excluded' && <p>{flight.review?.reason}</p>}
     {status === 'issuing' && <button className={actionClass} disabled={busy} onClick={() => change('retry-manual-flight-invoice', {}, 'Checked the approved invoice in Xero.')}>Recover approved invoice</button>}
     {flight.review?.invoiceNumber && !overpaymentOperation && <div className="flex flex-wrap gap-2">
       <button className={actionClass} disabled={busy} onClick={() => change('refresh-manual-flight-invoice', {}, 'Xero status refreshed.')}>Refresh from Xero</button>
@@ -926,8 +974,6 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
         setPreview(await request<Preview>('preview-manual-flight-invoice', amountFields()));
         setCheckedExisting(false);
       })}>Preview charge</button>}
-      {editable && !flight.review?.invoiceNumber && <button className={actionClass} disabled={busy || reason.trim().length < 5}
-        onClick={() => change('exclude-manual-flight-invoice', { reason }, 'Recorded as no invoice.')}>Mark no invoice</button>}
       {flight.review?.creditReviewRequired && <button className={actionClass} disabled={busy || reason.trim().length < 5}
         onClick={() => change('confirm-manual-flight-credit-review', { reason }, 'Recorded the Xero reconciliation.')}>Confirm reviewed in Xero</button>}
     </div>

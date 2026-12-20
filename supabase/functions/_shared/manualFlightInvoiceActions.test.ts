@@ -99,8 +99,20 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
           params.p_status === 'invoiced' ? 'paid' : 'pending' });
         return { data: structuredClone(review), error: null };
       }
+      if (params.p_action === 'exclude') {
+        if (!review) {
+          review = { flight_log_id: params.p_flight_id };
+          rows.manual_flight_invoice_reviews.push(review);
+          Object.assign(log, { review });
+        }
+        Object.assign(review, { status: 'excluded', review_reason: params.p_reason });
+        rows.manual_flight_invoice_events.push({ flight_log_id: params.p_flight_id, action: 'no_invoice',
+          actor_id: params.p_actor, details: { reason: params.p_reason } });
+        return { data: structuredClone(review), error: null };
+      }
       if (params.p_action === 'approve') {
-        if (review) return { error: new Error('Already approved') };
+        if (review && review.status !== 'excluded') return { error: new Error('Already approved') };
+        if (review) rows.manual_flight_invoice_reviews.length = 0;
         review = { flight_log_id: params.p_flight_id, operation_token: params.p_token, status: 'issuing', quote: params.p_quote };
         rows.manual_flight_invoice_reviews.push(review);
         Object.assign(log, { review });
@@ -254,6 +266,64 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       xeroInvoice.Status = amount === 0 ? 'PAID' : 'AUTHORISED';
     } };
 }
+
+Deno.test('the finance queue displays the saved multiline flight observations', async () => {
+  const f = fixture();
+  const observations = 'Crosswind circuits.\nInstructor confirmed no member charge.';
+  Object.assign(f.rows.flight_logs[0], { observations });
+  assertEquals((await f.list()).flights[0].observations, observations);
+  assertEquals(f.calls, []);
+});
+
+Deno.test('records and updates each no-invoice category without changing the flight or calling Xero', async () => {
+  const f = fixture();
+  Object.assign(f.rows.flight_logs[0], { payment_status: 'free' });
+  assertEquals((await f.list()).flights[0].canRecordNoInvoice, true);
+  const note = 'Approved by club operations.';
+  for (const category of ['Maintenance', 'BFC Ops', 'Complimentary']) {
+    const result = await f.run('exclude-manual-flight-invoice', { category, reason: note, confirm: true }) as any;
+    assertEquals(result.review.status, 'excluded');
+    assertEquals(result.review.noInvoiceCategory, category);
+    assertEquals(result.review.reason, note);
+    assertEquals((await f.list()).flights[0].review?.noInvoiceCategory, category);
+    assertEquals(f.rows.manual_flight_invoice_events.at(-1).details.reason, category + '\n' + note);
+  }
+  assertEquals(f.rows.flight_logs[0].payment_status, 'free');
+  assertEquals(f.rows.flight_logs[0].flight_duration, flight.flight_duration);
+  assertEquals(f.calls, []);
+});
+
+Deno.test('manual no-invoice reasons and a later explicit invoice review remain available', async () => {
+  const f = fixture();
+  await assertRejects(() => f.run('exclude-manual-flight-invoice', { category: 'Not a category', confirm: true }),
+    ManualFlightReviewError, 'valid no-invoice category');
+  await assertRejects(() => f.run('exclude-manual-flight-invoice', { category: 'Maintenance' }),
+    ManualFlightReviewError, 'Confirm that this flight');
+  const result = await f.run('exclude-manual-flight-invoice', { reason: 'Club receipt was checked', confirm: true }) as any;
+  assertEquals(result.review.reason, 'Club receipt was checked');
+  assertEquals(result.review.noInvoiceCategory, undefined);
+  const preview = await f.preview() as any;
+  await f.approve(preview.fingerprint);
+  assertEquals((await f.list()).flights[0].canRecordNoInvoice, false);
+  assertEquals(f.status(), 'invoiced');
+  await assertRejects(() => f.run('exclude-manual-flight-invoice', { category: 'Complimentary', confirm: true }),
+    ManualFlightReviewError, 'existing invoice');
+});
+
+Deno.test('no-invoice classification respects splits and recorded or pending payments', async () => {
+  const f = fixture({ split: true });
+  const mark = () => f.run('exclude-manual-flight-invoice', { category: 'Complimentary', confirm: true });
+  assertEquals((await f.list()).flights[0].canRecordNoInvoice, false);
+  await assertRejects(mark, ManualFlightReviewError, 'voucher or split');
+  f.rows.flight_logs[0].charge_split_status = null;
+  f.rows.account_transactions.push({ id: id(9), flight_log_id: id(1) });
+  await assertRejects(mark, ManualFlightReviewError, 'payment recorded against this flight');
+  f.rows.account_transactions.length = 0;
+  f.setPendingCollection(true);
+  await assertRejects(mark, ManualFlightReviewError, 'payment is already in progress');
+  assertEquals(f.status(), undefined);
+  assertEquals(f.calls, []);
+});
 
 Deno.test('queue and preview remain local/read-only; one explicit approval posts the two invoice lines', async () => {
   const f = fixture();

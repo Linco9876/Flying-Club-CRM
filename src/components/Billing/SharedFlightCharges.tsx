@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
+import { FlightObservations } from './FlightObservations';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 
 type ChargeAction = 'create-shared-flight-invoice' | 'apply-shared-flight-credit' | 'refresh-shared-flight-invoice';
@@ -14,7 +15,7 @@ interface Share {
   xero_invoice_status: string | null;
   credit_review_required: boolean;
   payer: { name: string } | null;
-  flight: { start_time: string; private_aircraft_registration?: string; aircraft: { registration: string } | null } | null;
+  flight: { start_time: string; observations?: string | null; private_aircraft_registration?: string; aircraft: { registration: string } | null } | null;
 }
 
 const pageSize = 24;
@@ -38,7 +39,7 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
     setLoadError('');
     const load = async () => {
       const { data, error } = await supabase.from('flight_charge_shares')
-        .select('id,flight_log_id,amount_cents,amount_due_cents,xero_invoice_number,xero_invoice_status,credit_review_required,payer:users!flight_charge_shares_payer_id_fkey(name),flight:flight_logs(start_time,private_aircraft_registration,aircraft:aircraft_id(registration))')
+        .select('id,flight_log_id,amount_cents,amount_due_cents,xero_invoice_number,xero_invoice_status,credit_review_required,payer:users!flight_charge_shares_payer_id_fkey(name),flight:flight_logs(start_time,observations,private_aircraft_registration,aircraft:aircraft_id(registration))')
         .order('created_at', { ascending: false }).order('flight_log_id').order('payer_order')
         .range(page * pageSize, (page + 1) * pageSize - 1);
       if (!active) return;
@@ -106,6 +107,9 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
           <h3 className="bg-slate-50 px-4 py-3 text-sm font-semibold dark:bg-slate-800">
             {flight.private_aircraft_registration || flight.aircraft?.registration || 'Flight'} · {flightDate.format(new Date(flight.start_time))}
           </h3>
+          {flight.observations?.trim() && <div className="p-4">
+            <FlightObservations observations={flight.observations} />
+          </div>}
           {flightShares.map(share => (
             <div key={share.id} className="space-y-2 p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">

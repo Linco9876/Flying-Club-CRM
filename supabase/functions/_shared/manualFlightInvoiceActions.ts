@@ -41,14 +41,23 @@ const usesSharedVisitorContact = (booking: any, review: any) => Boolean(review?.
   (booking?.is_guest_booking === true && !uuid(clean(one(booking.casual)?.xero_contact_id)) && !review?.quote?.alternatePayer && !review?.xero_invoice_id);
 const inlineFields = 'status,xero_invoice_id,xero_invoice_number,xero_invoice_status,xero_amount_due_cents,credit_review_required,review_reason,last_error,approved_at,quote,delivery';
 const flightJoins = 'aircraft:aircraft_id(registration,make,model,xero_tracking_category_id,xero_tracking_category_name,xero_tracking_option_id,xero_tracking_option_name),student:student_id(name,xero_contact_id,xero_tenant_id),instructor:instructor_id(name),booking:booking_id(id,instructor_id,supervising_instructor_id,booking_purpose,is_guest_booking,guest_name,guest_email,casual_contact_id,trial_flight_voucher_id,casual:casual_contacts(xero_contact_id))';
-const postingBlocked = (flight: any) => {
+const postingBlocked = (flight: any, allowFree = false) => {
   if (flight.has_shared_charge) return 'Approve each payer in Shared flight charges.';
   if (flight.charge_split_status && flight.charge_split_status !== 'approved') return 'Approve the allocation in Split charge approvals first.';
   const booking = one(flight.booking);
   if (booking?.trial_flight_voucher_id) return 'Covered by the voucher workflow.';
   if (flight.stripe_payment_intent_id || flight.stripe_checkout_session_id || flight.xero_payment_id ||
-      ['paid', 'free'].includes(flight.payment_status)) return 'Review the existing payment or no-charge record first.';
+      flight.payment_status === 'paid' || (!allowFree && flight.payment_status === 'free')) {
+    return 'Review the existing payment or no-charge record first.';
+  }
   return '';
+};
+const noInvoiceCategories = ['Maintenance', 'BFC Ops', 'Complimentary'];
+const canRecordNoInvoice = (flight: any, review: any) => !flight.xero_invoice_id && !review?.xero_invoice_id &&
+  (!review || review.status === 'excluded') && !flight.charge_split_status && !postingBlocked(flight, true);
+const readNoInvoice = (reason: string) => {
+  const [category, ...notes] = clean(reason).split('\n');
+  return noInvoiceCategories.includes(category) ? { noInvoiceCategory: category, reason: notes.join('\n') } : {};
 };
 const canReplaceFlight = (flight: any, booking: any, review: any) => Boolean(
   review?.xero_invoice_id && review.quote && !flight.has_shared_charge &&
@@ -98,6 +107,7 @@ const summary = (review: any) => review ? {
   status: review.status, invoiceId: review.xero_invoice_id, invoiceNumber: review.xero_invoice_number,
   invoiceStatus: review.xero_invoice_status, amountDueCents: review.xero_amount_due_cents,
   creditReviewRequired: review.credit_review_required, reason: review.review_reason,
+  ...(review.status === 'excluded' && readNoInvoice(review.review_reason)),
   lastError: review.last_error, approvedAt: review.approved_at,
   deliveryStatus: review.delivery?.status, deliveryMode: review.delivery?.mode,
   approvedTotalCents: review.quote?.totalCents ?? null, quote: quotePublic(review.quote),
@@ -137,7 +147,7 @@ export async function listManualFlightInvoices(db: any, body: any) {
   const flightId = clean(body.flightId);
   if (flightId && !uuid(flightId)) throw new ManualFlightReviewError('Choose a valid flight log.');
   const query = db.from('flight_logs').select(
-    `id,start_time,flight_duration,dual_time,solo_time,private_aircraft_registration,has_shared_charge,charge_split_status,payment_status,xero_invoice_id,xero_payment_id,stripe_checkout_session_id,stripe_payment_intent_id,invoice_rate_type_id,flight_type_id,invoice_delivery_preference,${flightJoins},review:manual_flight_invoice_reviews(${inlineFields})`,
+    `id,start_time,flight_duration,dual_time,solo_time,observations,private_aircraft_registration,has_shared_charge,charge_split_status,payment_status,xero_invoice_id,xero_payment_id,stripe_checkout_session_id,stripe_payment_intent_id,invoice_rate_type_id,flight_type_id,invoice_delivery_preference,${flightJoins},review:manual_flight_invoice_reviews(${inlineFields})`,
     { count: 'exact' },
   ).or(`start_time.gte.${new Date(FLIGHT_INVOICE_CUTOVER).toISOString()},review.not.is.null`).not('is_test_mode', 'is', true)
     .or('stripe_mode.is.null,stripe_mode.neq.test');
@@ -167,7 +177,8 @@ export async function listManualFlightInvoices(db: any, body: any) {
       const rateName = rateNames.get(rateId);
       return {
         id: flight.id, startedAt: flight.start_time, hours: flight.flight_duration,
-        dualHours: flight.dual_time, soloHours: flight.solo_time,
+        dualHours: flight.dual_time, soloHours: flight.solo_time, observations: clean(flight.observations),
+        canRecordNoInvoice: canRecordNoInvoice(flight, review),
         aircraft: flight.private_aircraft_registration || one(flight.aircraft)?.registration || 'Aircraft pending',
         payer: (booking?.is_guest_booking ? booking.guest_name : one(flight.student)?.name) || 'Payer pending',
         instructor: one(flight.instructor)?.name || '', purpose: booking?.booking_purpose,
@@ -252,9 +263,27 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     return saved;
   };
 
+  const assertNoRecordedFlightReceipts = async (message = 'Reconcile the payment already recorded against this flight before replacing the invoice.') => {
+    const receipts = dataOf(await db.from('account_transactions').select('id').eq('flight_log_id', flightId)
+      .or('verified_status.is.null,verified_status.neq.rejected').limit(1)) as any[];
+    if (receipts?.length) throw new ManualFlightReviewError(message);
+  };
+
   if (action === 'exclude-manual-flight-invoice') {
     if (body.confirm !== true) throw new ManualFlightReviewError('Confirm that this flight does not need an invoice.');
-    return { review: summary(await claim('exclude', undefined, clean(body.reason))) };
+    if (!canRecordNoInvoice(flight, review)) {
+      throw new ManualFlightReviewError('Review the existing invoice, payment, voucher or split before marking this flight as no invoice.');
+    }
+    const category = clean(body.category);
+    if (category && !noInvoiceCategories.includes(category)) throw new ManualFlightReviewError('Choose a valid no-invoice category.');
+    const note = clean(body.reason);
+    const reason = [category, note].filter(Boolean).join('\n');
+    if (reason.length < 5 || reason.length > 500) {
+      throw new ManualFlightReviewError('Enter a reason between 5 and 500 characters.');
+    }
+    await deps.assertNoHold(flightId);
+    await assertNoRecordedFlightReceipts('Reconcile the payment recorded against this flight before marking it as no invoice.');
+    return { review: summary(await claim('exclude', undefined, reason)) };
   }
   if (!tenantId || tenantId !== ctx.connection.expected_tenant_id || ctx.connection.disconnected_at ||
       !hasSharedFlightBillingScope(ctx.connection.scope)) {
@@ -484,12 +513,6 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   const currentBasis = flightInvoiceBasis(flight);
   const staleChargeCorrection = (current: any) => Boolean(current?.quote?.chargeCorrection &&
     JSON.stringify(current.quote.chargeCorrection.quote?.basis) !== JSON.stringify(currentBasis));
-
-  const assertNoRecordedFlightReceipts = async () => {
-    const receipts = dataOf(await db.from('account_transactions').select('id').eq('flight_log_id', flightId)
-      .or('verified_status.is.null,verified_status.neq.rejected').limit(1)) as any[];
-    if (receipts?.length) throw new ManualFlightReviewError('Reconcile the payment already recorded against this flight before replacing the invoice.');
-  };
 
   const replacement = review?.quote?.replacement;
   if (replacement && !['void-manual-flight-invoice', 'preview-flight-replacement', 'issue-flight-replacement',
