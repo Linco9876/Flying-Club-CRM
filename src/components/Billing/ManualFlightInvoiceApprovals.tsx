@@ -70,7 +70,7 @@ type Preview = {
   candidates?: { id: string; number: string; totalCents: number; status: string }[];
   quote?: {
     mode: string; rateName: string; visitorReference?: string; alternatePayer?: boolean; alternatePayerReference?: string; contactId: string; contactName: string; dueDate?: string; prepaidRequiredCents?: number | null; hireCents: number; levyCents: number; totalCents: number;
-    soloRate: number; dualRate: number; reviewedHourlyRates?: ReviewedHourlyRates; clubFundedCents?: number | null; lines: { levies: { name: string; quantity: number; unitAmount: number }[] };
+    soloRate: number; dualRate: number; hourlyHireBasis?: 'solo' | 'dual'; reviewedHourlyRates?: ReviewedHourlyRates; clubFundedCents?: number | null; lines: { levies: { name: string; quantity: number; unitAmount: number }[] };
   };
 };
 type PrepaidBalance = { availableCents: number; contactId: string; creditNoteCents?: number } | { availableCents: null; contactId: null; creditNoteCents?: never };
@@ -991,7 +991,9 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
         : <p>Xero account {preview.accounting.accountCode} · GST code {preview.accounting.taxType}</p>)}
       {preview.topup && <p>Top-up reported · {money(Math.round(preview.topup.amount * 100))} · {preview.topup.method} · {preview.topup.paidOn}<br />{preview.topup.reference}</p>}
       {preview.approvedSplit ? <p>Approved member portion · Club-funded {money(preview.quote.clubFundedCents)}</p>
-        : hourlyAvailable && pricing !== 'total' && <p>{preview.quote.reviewedHourlyRates ? 'Reviewed hourly hire' : 'Hourly hire'} · {[
+        : preview.quote.hourlyHireBasis && pricing === 'aircraft' ? <p>
+          Hourly hire · {flight.hours} h at the {preview.quote.hourlyHireBasis} rate · {currency.format(preview.quote.dualRate)}/h
+        </p> : hourlyAvailable && pricing !== 'total' && <p>{preview.quote.reviewedHourlyRates ? 'Reviewed hourly hire' : 'Hourly hire'} · {[
           ...(hourlyHours && hourlyHours.solo > 0 ? [`Solo ${currency.format(preview.quote.soloRate)}/h`] : []),
           ...(hourlyHours && hourlyHours.dual > 0 ? [`Dual ${currency.format(preview.quote.dualRate)}/h`] : []),
         ].join(' · ')}</p>}

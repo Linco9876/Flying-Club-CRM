@@ -8,8 +8,7 @@ export interface BillingCalculationInput {
   durationHours: number;
   isDual: boolean;
   externalInstructorName?: string | null;
-  dualHours?: number | null;
-  soloHours?: number | null;
+  legacyLoggedHours?: { solo: number; dual: number };
   passengerCount?: number | null;
   startTime?: string | Date | null;
   timeZone?: string;
@@ -47,8 +46,7 @@ export const calculateFlightCost = ({
   durationHours,
   isDual,
   externalInstructorName,
-  dualHours,
-  soloHours,
+  legacyLoggedHours,
   passengerCount,
   startTime,
   timeZone,
@@ -63,19 +61,17 @@ export const calculateFlightCost = ({
   const duration = Math.max(0, Number(durationHours) || 0);
   const passengers = Math.max(1, Number(passengerCount) || 1);
 
-  let subtotal = 0;
+  let subtotal = baseRate * duration;
   if (rate.chargeType === 'flat') {
     subtotal = baseRate;
   } else if (rate.chargeType === 'per_pax') {
     subtotal = baseRate * passengers;
-  } else {
-    const allocatedDual = Math.max(0, Number(dualHours) || 0);
-    const allocatedSolo = Math.max(0, Number(soloHours) || 0);
-    const hasCompleteAllocation = allocatedDual + allocatedSolo > 0
-      && Math.abs((allocatedDual + allocatedSolo) - duration) <= 0.051;
-    subtotal = hasCompleteAllocation
-      ? (dualRate * allocatedDual) + (soloRate * allocatedSolo)
-      : baseRate * duration;
+  } else if (legacyLoggedHours) {
+    const soloHours = Math.max(0, Number(legacyLoggedHours.solo) || 0);
+    const dualHours = Math.max(0, Number(legacyLoggedHours.dual) || 0);
+    if (soloHours + dualHours > 0 && Math.abs(soloHours + dualHours - duration) <= 0.051) {
+      subtotal = soloRate * soloHours + dualRate * dualHours;
+    }
   }
 
   return Math.max(0, Number((subtotal + flatSurcharge + weekendSurcharge + levyCharge(rate.levies || [], startTime, duration)).toFixed(2)));

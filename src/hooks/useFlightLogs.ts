@@ -553,8 +553,6 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         durationHours: normalisedLogData.flight_duration,
         isDual: !!normalisedLogData.instructor_id,
         externalInstructorName: normalisedLogData.external_instructor_name,
-        dualHours: normalisedLogData.dual_time,
-        soloHours: normalisedLogData.solo_time,
         passengerCount: normalisedLogData.passengers,
         startTime: normalisedLogData.start_time,
         timeZone: sharedCharge || normalisedLogData.external_instructor_name || isPrivateAircraft(normalisedLogData.aircraft_id) ? 'Australia/Sydney' : undefined,

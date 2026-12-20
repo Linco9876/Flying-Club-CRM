@@ -20,7 +20,7 @@ create table aircraft_rates (
 create table flight_types (id uuid primary key, active boolean, name text);
 create table trial_flight_voucher_products (flight_type_id uuid);
 create table bookings (
-  id uuid primary key, student_id uuid, is_guest_booking boolean default false, trial_flight_voucher_id uuid, flight_logged boolean
+  id uuid primary key, student_id uuid, is_guest_booking boolean default false, trial_flight_voucher_id uuid, flight_logged boolean, instructor_id uuid
 );
 create table flight_logs (
   id uuid primary key default gen_random_uuid(), created_by uuid, student_id uuid, instructor_id uuid,
@@ -30,10 +30,16 @@ create table flight_logs (
   financial_capture_suppressed boolean not null default false, payment_type text, flight_billing_choice text,
   declared_topup jsonb, charge_split jsonb, payment_status text,
   xero_invoice_id text, xero_payment_id text, xero_sync_status text, stripe_checkout_session_id text,
-  is_test_mode boolean, stripe_mode text, private_aircraft_registration text, private_aircraft_type text
+  is_test_mode boolean, stripe_mode text, private_aircraft_registration text, private_aircraft_type text,
+  external_instructor_name text, created_at timestamptz not null default now()
 );
 create table training_records (flight_log_id uuid, booking_id uuid);
 create table account_transactions (flight_log_id uuid, amount numeric);
+create table financial_operation_controls(id boolean, flight_invoicing_enabled boolean, flight_billing_enabled_at timestamptz);
+insert into financial_operation_controls values (true, false, now() - interval '1 day');
+create table xero_sync_queue(entity_id uuid, payload jsonb, status text);
+create function private.assert_function_permission_manifest() returns void
+  language plpgsql as $$ begin return; end $$;
 create temporary table queue_activity (scope text, flight_id uuid);
 create function public.queue_xero_flight_invoice_sync() returns trigger language plpgsql as $$
 begin insert into pg_temp.queue_activity values ('legacy', new.id); return new; end; $$;
@@ -45,6 +51,10 @@ create trigger queue_scoped_flight_billing after insert or update on flight_logs
   for each row execute function private.queue_scoped_flight_billing();
 
 \ir ../../supabase/migrations/20261209062627_flight_second_payer.sql
+\ir ../../supabase/migrations/20261118125000_flight_billing_pending_lock.sql
+create trigger aa_prepare_scoped_flight_billing before insert or update on flight_logs
+  for each row execute function private.prepare_scoped_flight_billing();
+\ir ../../supabase/migrations/20261220045506_default_booked_instructor_dual_hire.sql
 
 insert into users values
   ('00000000-0000-0000-0000-000000000001', 'instructor', true, 'full'),
@@ -57,13 +67,14 @@ insert into bookings values
   ('00000000-0000-0000-0000-000000000015', '00000000-0000-0000-0000-000000000002', false, null, true);
 insert into flight_logs (calculated_cost) values (20);
 
-create function pg_temp.insert_shared_flight(second_amount bigint, quoted_total bigint, second_payer uuid default '00000000-0000-0000-0000-000000000003')
+create function pg_temp.insert_shared_flight(second_amount bigint, quoted_total bigint,
+    second_payer uuid default '00000000-0000-0000-0000-000000000003', logged_dual numeric default 0)
 returns uuid language sql as $$
   insert into flight_logs (created_by, student_id, aircraft_id, flight_type_id, booking_id, start_time,
     flight_duration, dual_time, solo_time, aircraft_levy_amount, shared_charge_request)
   values (auth.uid(), '00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000010',
     '00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000015', '2026-12-09 00:00Z',
-    1, 0, 1, 15, jsonb_build_object('payerId', second_payer, 'amountCents', second_amount, 'totalCents', quoted_total))
+    1, logged_dual, 1 - logged_dual, 15, jsonb_build_object('payerId', second_payer, 'amountCents', second_amount, 'totalCents', quoted_total))
   returning id
 $$;
 
@@ -154,5 +165,44 @@ do $$ begin
   end if;
 end $$;
 reset role;
+
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","aal":"aal2"}', true);
+update financial_operation_controls set flight_invoicing_enabled = true;
+update bookings set instructor_id = '00000000-0000-0000-0000-000000000001';
+do $$
+declare
+  shared_flight uuid;
+  scoped_flight flight_logs;
+begin
+  shared_flight := pg_temp.insert_shared_flight(25000, 50000, logged_dual => 0.5);
+  if (select array_agg(amount_cents order by payer_order) from flight_charge_shares where flight_log_id = shared_flight)
+      is distinct from array[25000, 25000]::bigint[] then
+    raise exception 'Shared flight with a booked instructor did not use the full dual rate plus one levy';
+  end if;
+  if not exists (select 1 from flight_logs where id = shared_flight and dual_time = 0.5 and solo_time = 0.5) then
+    raise exception 'Billing replaced the logged solo/dual split';
+  end if;
+
+  insert into flight_logs(student_id, aircraft_id, flight_type_id, booking_id, start_time,
+    flight_duration, dual_time, solo_time, flight_billing_choice)
+  values ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000010',
+    '00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000015', '2026-12-09 00:00Z',
+    1, 0, 1, 'payg_no_credit')
+  returning * into scoped_flight;
+  if scoped_flight.calculated_cost is distinct from 485 or scoped_flight.solo_time is distinct from 1 then
+    raise exception 'Supervised solo hire did not use the dual rate while preserving solo logbook time';
+  end if;
+
+  update bookings set instructor_id = null;
+  insert into flight_logs(student_id, aircraft_id, flight_type_id, booking_id, start_time,
+    flight_duration, dual_time, solo_time, external_instructor_name, flight_billing_choice)
+  values ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000010',
+    '00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000015', '2026-12-09 00:00Z',
+    1, 1, 0, 'Visiting instructor', 'payg_no_credit')
+  returning * into scoped_flight;
+  if scoped_flight.calculated_cost is distinct from 330.01 then
+    raise exception 'External instruction did not use the solo hire rate';
+  end if;
+end $$;
 set constraints all immediate;
 rollback;

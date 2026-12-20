@@ -322,8 +322,8 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
     durationHours: formData.flight_duration === '' ? 0 : formData.flight_duration,
     isDual: isDualFlight,
     externalInstructorName: booking.externalInstructorName,
-    dualHours: formData.dual_time,
-    soloHours: formData.solo_time,
+    legacyLoggedHours: mode === 'edit' && !manualInvoiceReview
+      ? { solo: formData.solo_time, dual: formData.dual_time } : undefined,
     passengerCount: formData.passengers,
     startTime: formData.start_time,
     timeZone: sharedCharge || isPrivateFlight || booking.externalInstructorName ? 'Australia/Sydney' : undefined,

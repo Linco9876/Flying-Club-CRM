@@ -571,7 +571,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     return { options, hold, review: summary(review), flightDate, candidates, accounting, approvedSplit, requiresReviewedHire, hourlyHireHours, topup, canSelectPayer, needsXeroContact, payerBalance, fingerprint: await stringHash(quote),
       quote: { ...quotePublic(quote), dueDate: quote.dueDate, prepaidRequiredCents: quote.mode === 'prepaid' ? quote.creditCapCents ?? quote.totalCents : null,
         rateName: quote.rateName, lines: quote.lines, clubFundedCents: quote.clubFundedCents, configuredHireCents: quote.configuredHireCents,
-        soloRate: quote.soloRate, dualRate: quote.dualRate } };
+        soloRate: quote.soloRate, dualRate: quote.dualRate,
+        ...('hourlyHireBasis' in quote && { hourlyHireBasis: quote.hourlyHireBasis }) } };
   }
 
   const overpaymentAction = ['preview-flight-overpayment', 'apply-flight-overpayment', 'resume-flight-overpayment', 'cancel-flight-overpayment'].includes(action);

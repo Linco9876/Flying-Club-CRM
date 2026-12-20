@@ -602,10 +602,30 @@ Deno.test('PAYG can apply a credit note alone and leave the remaining invoice du
   assertEquals(f.calls.includes('allocate prepaid'), false);
 });
 
-Deno.test('external instructor time follows solo hire; split time and levy follow the saved time', () => {
-  assertEquals(priceManualFlight({ ...flight, instructor_id: id(11), solo_time: 0.4, dual_time: 0.6 },
-    rate, [levy], '2026-12-10').totalCents, 43800);
-  assertEquals(priceManualFlight({ ...flight, external_instructor_name: 'External', solo_time: 0, dual_time: 1 },
+Deno.test('a booked BFC instructor bills the full flight at the dual rate', async () => {
+  const f = fixture({ expectedHire: 485 });
+  Object.assign(f.rows.flight_logs[0], { booking: { instructor_id: id(11) }, solo_time: 0.4, dual_time: 0.6, instructor_id: id(11) });
+  const preview = await f.preview() as any;
+  assertEquals(preview.quote.hourlyHireBasis, 'dual');
+  assertEquals(preview.quote.soloRate, 485);
+  assertEquals(preview.quote.dualRate, 485);
+  assertEquals(preview.quote.totalCents, 50000);
+  assertEquals(preview.quote.lines.levies[0].quantity, 1);
+  await f.approve(preview.fingerprint);
+  assertEquals(f.rows.flight_logs[0].solo_time, 0.4);
+  assertEquals(f.rows.flight_logs[0].dual_time, 0.6);
+
+  const corrected = await f.run('preview-issued-flight-correction', {
+    reviewedHourlyRates: { soloCents: 33000 }, reason: 'Bill the solo portion at solo rate',
+  }) as any;
+  assertEquals(corrected.correctedTotalCents, 43800);
+});
+
+Deno.test('booked instructor assignment sets hourly hire even when the log records solo time only', () => {
+  const supervised = priceManualFlight({ ...flight, booking: { instructor_id: id(11) } }, rate, [levy], '2026-12-10');
+  assertEquals(supervised.totalCents, 50000);
+  assertEquals(priceManualFlight(flight, rate, [levy], '2026-12-10').hourlyHireBasis, 'solo');
+  assertEquals(priceManualFlight({ ...flight, external_instructor_name: 'External', solo_time: 0.4, dual_time: 0.6 },
     rate, [levy], '2026-12-10').totalCents, 34500);
 });
 

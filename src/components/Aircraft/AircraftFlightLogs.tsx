@@ -177,7 +177,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
       const { data: logsData, error: logsError } = await loadPagedQuery((from, to) => {
         const query = supabase
           .from('flight_logs')
-          .select('id,booking_id,aircraft_id,student_id,instructor_id,external_instructor_name,start_time,end_time,start_tach,end_tach,tach_start,tach_end,flight_duration,dual_time,solo_time,has_shared_charge,landings,observations,hobbs_start,hobbs_end,fuel_start,fuel_end,fuel_added,fuel_type,oil_start,oil_end,oil_added,aircraft_condition,maintenance_notes,created_at,passengers,booking:booking_id(is_guest_booking,guest_name,trial_flight_voucher_id,casual_contact:casual_contact_id(name))')
+          .select('id,booking_id,aircraft_id,student_id,instructor_id,external_instructor_name,start_time,end_time,start_tach,end_tach,tach_start,tach_end,flight_duration,dual_time,solo_time,has_shared_charge,landings,observations,hobbs_start,hobbs_end,fuel_start,fuel_end,fuel_added,fuel_type,oil_start,oil_end,oil_added,aircraft_condition,maintenance_notes,created_at,passengers,booking:booking_id(instructor_id,is_guest_booking,guest_name,trial_flight_voucher_id,casual_contact:casual_contact_id(name))')
           .eq('aircraft_id', aircraftId);
         if (monthBounds) query.gte('start_time', monthBounds[0]).lt('start_time', monthBounds[1]);
         return query.order('start_time', { ascending: false }).order('id', { ascending: false }).range(from, to);
@@ -262,6 +262,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
         const rate = financial
           ? ratesData?.find((item: any) => item.flight_type_id === financial.flight_type_id)
           : null;
+        const usesInvoiceReview = usesManualInvoiceReview(log.start_time);
         const calculatedCost = !xeroLinked
           ? null
           : financial?.calculated_cost != null
@@ -275,10 +276,9 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
               weekendSurcharge: parseFloat(rate.weekend_surcharge || 0),
             } : null,
             durationHours: parseFloat(log.flight_duration || 0),
-            isDual: !!log.instructor_id,
+            isDual: Boolean(log.instructor_id || (usesInvoiceReview && log.booking?.instructor_id)),
             externalInstructorName: log.external_instructor_name,
-            dualHours: parseFloat(log.dual_time || 0),
-            soloHours: parseFloat(log.solo_time || 0),
+            legacyLoggedHours: usesInvoiceReview ? undefined : { solo: log.solo_time, dual: log.dual_time },
             passengerCount: log.passengers,
             startTime: log.start_time,
             timeZone: log.external_instructor_name ? 'Australia/Sydney' : undefined,
@@ -575,10 +575,9 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
           weekendSurcharge: parseFloat(rate.weekend_surcharge || 0),
         } : null,
         durationHours: duration,
-        isDual: !!editingLog.instructor_id,
+        isDual: Boolean(editingLog.instructor_id),
         externalInstructorName: editingLog.external_instructor_name,
-        dualHours: dualTime,
-        soloHours: soloTime,
+        legacyLoggedHours: { solo: soloTime, dual: dualTime },
         startTime: new Date(editForm.start_time).toISOString(),
         timeZone: editingLog.external_instructor_name ? 'Australia/Sydney' : undefined,
       });
