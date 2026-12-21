@@ -6,13 +6,13 @@ import { createInvoicePaymentCheckout, prepareStripeInvoiceCheckout } from '../_
 import { sendFlightInvoicePaymentLink } from '../_shared/manualFlightInvoiceDelivery.ts';
 import { getVisitorFlightContact, isVisitorFlightContact, verifyVisitorInvoiceReference, visitorFlightReference, visitorInvoiceEmail } from '../_shared/visitorFlightInvoice.ts';
 import { listManualFlightInvoices, manualFlightInvoiceAction } from '../_shared/manualFlightInvoiceActions.ts';
-import { FLIGHT_INVOICE_CUTOVER, MANUAL_FLIGHT_ACTIONS, ManualFlightReviewError } from '../_shared/manualFlightInvoiceQuote.ts';
+import { FLIGHT_INVOICE_CUTOVER, MANUAL_FLIGHT_ACTIONS, ManualFlightReviewError, validFlightUuid } from '../_shared/manualFlightInvoiceQuote.ts';
 import { hasSharedFlightBillingScope, sharedFlightInvoiceLines } from "../_shared/sharedFlightBilling.ts";
 import { processSharedFlightCharge } from "../_shared/sharedFlightChargeActions.ts";
 import { loadAccountingReview, approvedAccountingReview, approvedRevenueAccount, assertAccountingReview, reviewState, selectAccountingDraftRows, stable } from '../_shared/accountingSettingsReview.ts';
 import { runScopedFlightBilling } from "../_shared/scopedFlightBilling.ts";
 import { assertQueueRetryAllowed, claimPendingXeroQueueItem, XeroQueueControlError } from '../_shared/xeroQueueControls.ts';
-import { groundSessionInvoiceAmounts, groundInvoicePaymentStatus, firstGroundRelation, verifyGroundSessionInvoice } from '../_shared/groundSessionInvoice.ts';
+import { groundSessionInvoiceAmounts, groundInvoicePaymentStatus, groundSessionCreditBlocked, firstGroundRelation, verifyGroundSessionInvoice } from '../_shared/groundSessionInvoice.ts';
 import { flightTrackingInstructor, invoiceAreaSnapshot, loadInvoiceAreaTracking } from '../_shared/instructorAreaTracking.ts';
 import { AircraftTrackingValidationError, findExistingAircraftTracking } from '../_shared/aircraftTracking.ts';
 import { processMembershipApplications } from '../_shared/membershipApplicationBilling.ts';
@@ -24,6 +24,8 @@ import { readXeroFlightCreditNotes } from '../_shared/xeroFlightCreditNotes.ts';
 import { assertContactManagementConnection, contactDetailsPayload } from '../_shared/xeroContactManagement.ts';
 import { waitForXeroSlot } from '../_shared/xeroApiSlot.ts';
 import { BILLING_DISABLED_MESSAGE, assertBillingActionsEnabled, readOnlyXeroActions } from '../_shared/billingActions.ts';
+import { voucherSaleFundingIssue } from '../_shared/voucherSaleAccounting.ts';
+import { creditCents, invoiceCreditBalance, reviewedCreditAmount } from '../_shared/invoiceCreditReview.ts';
 import { assertNoPaymentReconciliationHold } from '../_shared/paymentReconciliation.ts';
 import { verifyExistingAllocation } from '../_shared/creditAllocationRecovery.ts';
 import { resolveRawReceiptAccount, resolveReceiptAccount } from '../_shared/paymentAccountMapping.ts';
@@ -1676,6 +1678,7 @@ const normaliseCreditItems = (
         contactId: itemContactId,
         currency: clean(item?.CurrencyCode),
         type: clean(item?.Type),
+        validationError: item?.HasValidationErrors === true,
         date: clean(item?.DateString || item?.Date) || null,
         reference: clean(item?.Reference || item?.Type) || null,
       };
@@ -1710,7 +1713,10 @@ const fetchFlightAccountCreditItems = async (ctx: any, contactId: string) => {
     readXeroFlightCreditNotes(path => xeroRequest({ path, tenantId: ctx.connection.tenant_id,
       accessToken: ctx.connection.access_token }), contactId),
   ]);
-  return [...notes, ...funds];
+  return [...notes, ...funds.filter(credit =>
+    validFlightUuid(credit.id) && credit.status === 'AUTHORISED' && credit.currency === 'AUD' && !credit.validationError &&
+    credit.type === `RECEIVE-${credit.kind.toUpperCase()}`
+  )];
 };
 
 const allocateCreditToInvoice = async (
@@ -1780,7 +1786,10 @@ const applyAvailableCreditToInvoice = async (
         date,
       );
       const allocationId = clean(allocation?.AllocationID);
-      if (!allocationId || Math.abs(money(allocation?.Amount)-amount)>0.005) throw makeXeroNeedsReviewError('Xero did not confirm the credit allocation amount. Reconcile before retrying.');
+      if (!allocationId || allocation?.HasValidationErrors || (allocation.Invoice && allocation.Invoice.InvoiceID !== invoiceId) ||
+          Math.abs(money(allocation?.Amount) - amount) > 0.005) {
+        throw makeXeroNeedsReviewError('Xero did not confirm the credit allocation amount. Reconcile before retrying.');
+      }
       const source = {
         allocationId,
         creditId: credit.id,
@@ -2586,7 +2595,7 @@ const getGroundSessionLog = async (
       id, booking_id, student_id, instructor_id, created_by, start_time, end_time, duration_hours,
       calculated_cost, payment_status, flight_type_id, description_text, updated_at,
       billing_pricing_mode, billing_unit_amount, billing_prepaid, invoice_approval, credit_requested_by, xero_tenant_id,
-      xero_invoice_id, xero_invoice_number, xero_invoice_status, xero_payment_id,
+      xero_invoice_id, xero_invoice_number, xero_invoice_status, xero_payment_id, xero_sync_status,
       student:student_id(id, name, xero_contact_id, xero_tenant_id),
       instructor:instructor_id(name),
       ground_session_description_options(name, pricing_mode),
@@ -3511,11 +3520,11 @@ const listGroundSessionInvoices = async (db: SupabaseAdminClient, body: any) => 
   return { sessions: data.slice(0, 25), hasMore: data.length > 25 };
 };
 
-const lockGroundInvoice = async <T,>(db: SupabaseAdminClient, id: string, run: () => Promise<T>) => {
+const withInvoiceReviewLock = async <T,>(db: SupabaseAdminClient, id: string, run: () => Promise<T>) => {
   const token = crypto.randomUUID();
   const { error, data } = await db.rpc('claim_membership_invoice', { p_invoice_id: id, p_token: token });
   if (error) throw error;
-  if (!data) throw new ManualFlightReviewError('This ground-session charge is already being processed. Refresh shortly.');
+  if (!data) throw new ManualFlightReviewError('This invoice is already being paid or updated. Refresh shortly.');
   try {
     return await run();
   } finally {
@@ -3599,10 +3608,9 @@ const approveGroundSessionInvoice = async (
   }
 
   try {
-    // If the last request was interrupted, recover by the saved reference before posting again.
-    const matches = session.invoice_approval
-      ? (await request({ path: `Invoices?where=${encodeURIComponent(`Reference=="${approval.invoice.Reference}"`)}&page=1` })).Invoices || []
-      : [];
+    // Check the saved reference before posting, including invoices created outside the portal.
+    const matches = (await request({ path: `Invoices?where=${encodeURIComponent(`Reference=="${approval.invoice.Reference}"`)}&page=1` })).Invoices;
+    if (!Array.isArray(matches)) throw new ManualFlightReviewError('Could not check existing Xero invoices. Try recovery before posting again.');
     if (matches.length > 1) throw new ManualFlightReviewError('Several Xero invoices match this ground session. Review them in Xero.');
     let invoice = matches[0]?.InvoiceID ? await getXeroInvoice(ctx, matches[0].InvoiceID) : null;
     if (!invoice && matches.length) throw new ManualFlightReviewError('The existing Xero invoice could not be verified. Check it in Xero.');
@@ -3644,77 +3652,87 @@ const groundInvoiceState = async (db: SupabaseAdminClient, session: any, invoice
   return { amountDue: invoice.AmountDue == null ? null : money(invoice.AmountDue), status: invoice.Status };
 };
 
-const groundCreditItems = async (ctx: any, contactId: string) =>
-  (await fetchContactCreditItems(ctx, contactId)).filter(credit =>
-    credit.status === 'AUTHORISED' && credit.currency === 'AUD' && credit.type === `RECEIVE-${credit.kind.toUpperCase()}`
-  );
+const assertInvoiceCollectionClear = async (db: SupabaseAdminClient, invoiceId: string) => {
+  await assertNoPaymentReconciliationHold(db, { invoiceId });
+  const { data, error } = await db.from('xero_invoice_portal_payments').select('id')
+    .eq('xero_invoice_id', invoiceId).in('status', ['pending', 'needs_review']).limit(1);
+  if (error) throw error;
+  if (data?.length) throw new ManualFlightReviewError('A payment is already in progress for this invoice. Reconcile it in Xero first.');
+};
 
 const applyReviewedGroundSessionCredit = async (
   db: SupabaseAdminClient, ctx: any, session: any, invoice: any, body: any, actorId: string,
 ) => {
   const invoiceId = session.xero_invoice_id;
   const contactId = session.invoice_approval.invoice.Contact.ContactID;
-  const amountDue = money(invoice.AmountDue);
-  if (!session.billing_prepaid || session.credit_requested_by || session.xero_payment_id) {
-    throw new ManualFlightReviewError('This charge is ineligible for another prepaid allocation. Check the linked Xero invoice.');
+  const dueCents = creditCents(money(invoice.AmountDue));
+  if (body.confirm !== true || invoice.Status !== 'AUTHORISED' || groundSessionCreditBlocked(session)) {
+    throw new ManualFlightReviewError('Check the existing invoice or credit attempt in Xero before applying credit.');
   }
-  if (body.confirm !== true || invoice.Status !== 'AUTHORISED' || amountDue <= 0 || body.amount !== amountDue) {
-    throw new ManualFlightReviewError('Check the current Xero balance before applying prepaid credit.');
-  }
+  const legacyAmount = body.amountCents === undefined && session.billing_prepaid && body.amount === money(invoice.AmountDue);
+  const { amountCents, creditNoteCents } = reviewedCreditAmount(
+    legacyAmount ? { expectedCents: dueCents, amountCents: dueCents } : body, dueCents, session.billing_prepaid);
   verifyGroundSessionInvoice(invoice, session.invoice_approval.invoice, money(session.calculated_cost));
-  await assertNoPaymentReconciliationHold(db, { invoiceId });
-  const { data: checkout, error: checkoutError } = await db.from('xero_invoice_portal_payments').select('id')
-    .eq('xero_invoice_id', invoiceId).in('status', ['pending', 'needs_review']).limit(1);
-  if (checkoutError) throw checkoutError;
-  if (checkout?.length) throw new ManualFlightReviewError('A payment is already in progress for this invoice. Reconcile it in Xero first.');
-
-  return await withXeroCreditContact(db, contactId, async () => {
-    const credits = await groundCreditItems(ctx, contactId);
-    const available = money(credits.reduce((total: number, credit: any) => total + money(credit.amount), 0));
-    if (available < amountDue) {
-      throw new ManualFlightReviewError(`Only $${available.toFixed(2)} in Xero credit is available. The invoice is open for payment.`);
-    }
-    const latestInvoice = await getXeroInvoice(ctx, invoiceId);
-    verifyGroundSessionInvoice(latestInvoice, session.invoice_approval.invoice, money(session.calculated_cost));
-    if (latestInvoice.Status !== 'AUTHORISED' || money(latestInvoice.AmountDue) !== amountDue) {
-      throw new ManualFlightReviewError('The Xero balance changed. Refresh the invoice before allocating credit.');
-    }
-
-    const { error: claimError } = await db.from('ground_session_logs').update({
-      credit_requested_by: actorId, xero_sync_status: 'syncing',
-      xero_sync_error: 'A prepaid allocation was requested. Check its status in Xero before matching a payment.',
-    }).eq('id', session.id);
-    if (claimError) throw claimError;
-    try {
-      const allocations = [];
-      let remaining = amountDue;
-      for (const credit of credits) {
-        const amount = Math.min(remaining, money(credit.amount));
-        if (amount <= 0) break;
-        const allocation = await allocateCreditToInvoice(ctx, invoiceId, credit, amount, membershipLocalDate());
-        if (!allocation?.AllocationID || money(allocation.Amount) !== amount) {
-          throw new Error('Xero did not confirm the allocation.');
+  await assertInvoiceCollectionClear(db, invoiceId);
+  const operationId = `ground-credit-${session.id}-${crypto.randomUUID()}`;
+  const allocations: Record<string, unknown>[] = [];
+  const details = { actorId, groundSessionLogId: session.id, expectedCents: dueCents, amountCents, creditNoteCents };
+  const saveAudit = async (status: string) => {
+    const { error } = await db.from('xero_operation_log').upsert({
+      tenant_id: ctx.connection.tenant_id, operation_id: operationId, action: 'apply-ground-session-credit',
+      xero_object_id: invoiceId, xero_object_type: 'invoice', status,
+      response_summary: { ...details, allocations }, updated_at: new Date().toISOString(),
+    }, { onConflict: 'tenant_id,operation_id' });
+    if (error) throw error;
+  };
+  let started = false;
+  try {
+    const result = await applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amountCents / 100, membershipLocalDate(), {
+      creditNoteAmount: creditNoteCents / 100,
+      async beforeAllocation() {
+        const latest = await getXeroInvoice(ctx, invoiceId);
+        verifyGroundSessionInvoice(latest, session.invoice_approval.invoice, money(session.calculated_cost));
+        if (latest.Status !== 'AUTHORISED' || creditCents(money(latest.AmountDue)) !== dueCents) {
+          throw new ManualFlightReviewError('The invoice balance changed. Refresh the Xero balance and review the amount again.');
         }
-        allocations.push(allocation.AllocationID);
-        remaining = money(remaining - amount);
-      }
-      const paidInvoice = await getXeroInvoice(ctx, invoiceId);
-      if (remaining !== 0 || groundInvoicePaymentStatus(paidInvoice || {}) !== 'paid') {
-        throw new Error('Xero did not confirm the invoice was fully paid.');
-      }
-      const { error } = await db.from('ground_session_logs').update({
-        xero_payment_id: `credit-allocation:${allocations.join(',')}`,
-        xero_payment_synced_at: new Date().toISOString(), xero_sync_status: 'synced', xero_sync_error: null,
-      }).eq('id', session.id);
-      if (error) throw error;
-      return await groundInvoiceState(db, session, paidInvoice);
-    } catch (error) {
-      const reason = 'Check the credit allocation in Xero before matching or retrying payment.';
-      await db.from('ground_session_logs').update({ xero_sync_status: 'needs_review', xero_sync_error: reason }).eq('id', session.id);
-      console.error('Ground session credit review', session.id, getErrorMessage(error));
-      throw new ManualFlightReviewError(reason);
+        await assertInvoiceCollectionClear(db, invoiceId);
+        const { error } = await db.from('ground_session_logs').update({
+          credit_requested_by: actorId, xero_sync_status: 'syncing',
+          xero_sync_error: 'A credit allocation is in progress. Check its status in Xero before matching a payment.',
+        }).eq('id', session.id);
+        if (error) throw error;
+        started = true;
+        await saveAudit('submitted');
+      },
+      async onAllocation(source) {
+        allocations.push(source);
+        await saveAudit('submitted');
+      },
+    });
+    const updated = await getXeroInvoice(ctx, invoiceId);
+    verifyGroundSessionInvoice(updated, session.invoice_approval.invoice, money(session.calculated_cost));
+    if (creditCents(result.applied) !== amountCents || creditCents(money(updated.AmountDue)) !== dueCents - amountCents) {
+      throw new Error('The resulting invoice balance needs reconciliation.');
     }
-  });
+    await saveAudit('confirmed');
+    const existingAllocations = clean(session.xero_payment_id).replace(/^credit-allocation:/, '');
+    const allocationIds = [existingAllocations, ...allocations.map(source => source.allocationId)].filter(Boolean).join(',');
+    const { error } = await db.from('ground_session_logs').update({
+      xero_payment_id: `credit-allocation:${allocationIds}`,
+      xero_invoice_status: updated.Status, payment_status: groundInvoicePaymentStatus(updated),
+      xero_payment_synced_at: new Date().toISOString(), xero_last_synced_at: new Date().toISOString(),
+      xero_sync_status: 'synced', xero_sync_error: null,
+    }).eq('id', session.id);
+    if (error) throw error;
+    return { status: updated.Status, amountDue: money(updated.AmountDue), appliedCents: amountCents };
+  } catch (error) {
+    if (!started) throw error;
+    const reason = 'Check the credit allocation in Xero before matching or retrying payment.';
+    await db.from('ground_session_logs').update({ xero_sync_status: 'needs_review', xero_sync_error: reason }).eq('id', session.id);
+    await saveAudit('needs_review').catch(console.error);
+    console.error('Ground session credit review', session.id, getErrorMessage(error));
+    throw new ManualFlightReviewError(reason);
+  }
 };
 
 const groundSessionInvoiceAction = async (
@@ -3740,7 +3758,7 @@ const groundSessionInvoiceAction = async (
     }
   }
 
-  return await lockGroundInvoice(db, id, async () => {
+  return await withInvoiceReviewLock(db, id, async () => {
     const session = await getGroundSessionLog(db, id);
     if (!session.billing_pricing_mode || money(session.calculated_cost) <= 0 ||
         (session.xero_tenant_id && session.xero_tenant_id !== ctx.connection.tenant_id)) {
@@ -3748,14 +3766,17 @@ const groundSessionInvoiceAction = async (
     }
     if (action === 'approve-ground-session-invoice') return await approveGroundSessionInvoice(db, ctx, session, body, actorId);
     if (!session.xero_invoice_id || !session.invoice_approval) throw new ManualFlightReviewError('Approve the ground session invoice first.');
-    return await lockGroundInvoice(db, session.xero_invoice_id, async () => {
+    return await withInvoiceReviewLock(db, session.xero_invoice_id, async () => {
       const invoice = await getXeroInvoice(ctx, session.xero_invoice_id);
       const state = await groundInvoiceState(db, session, invoice);
       if (!refresh) return await applyReviewedGroundSessionCredit(db, ctx, session, invoice, body, actorId);
-      const available = session.billing_prepaid && invoice.Status === 'AUTHORISED' && !session.credit_requested_by
-        ? money((await groundCreditItems(ctx, invoice.Contact.ContactID)).reduce((total: number, credit: any) => total + money(credit.amount), 0))
-        : null;
-      return { ...state, available };
+      if (invoice.Status !== 'AUTHORISED' || !state.amountDue || groundSessionCreditBlocked(session)) {
+        return { ...state, available: null };
+      }
+      verifyGroundSessionInvoice(invoice, session.invoice_approval.invoice, money(session.calculated_cost));
+      await assertInvoiceCollectionClear(db, session.xero_invoice_id);
+      const credit = invoiceCreditBalance(await fetchFlightAccountCreditItems(ctx, invoice.Contact.ContactID));
+      return { ...state, available: credit.prepaidCents / 100, credit };
     });
   });
 };
@@ -3895,6 +3916,9 @@ const syncVoucherLifecycle = async (
     return { skipped: true, reason: "voucher_not_paid" };
   }
 
+  const fundingIssue = voucherSaleFundingIssue(voucher);
+  if (fundingIssue) return await setNeedsReview(fundingIssue);
+
   if (scoped && (
     voucher.is_test_mode || voucher.stripe_mode !== 'live' || voucher.payment_source !== 'stripe' ||
     !voucher.paid_at || Date.parse(voucher.paid_at) < Date.parse(ctx.settings.voucher_sync_enabled_at)
@@ -3911,7 +3935,7 @@ const syncVoucherLifecycle = async (
     );
   }
 
-  let saleJournalId = clean(voucher.xero_sale_journal_id);
+  const saleJournalId = clean(voucher.xero_sale_journal_id);
   let saleBankTransactionId = clean(voucher.xero_sale_bank_transaction_id);
   let purchaserContactId = clean(voucher.xero_purchaser_contact_id);
   let redemptionJournalId = clean(voucher.xero_redemption_journal_id);
@@ -3927,95 +3951,38 @@ const syncVoucherLifecycle = async (
       );
     }
 
-    let fundingAccountCode = "";
-    let saleNarration = `Gift voucher sale ${voucherCode} - ${productName}`;
-
-    if (clean(voucher.payment_source) === "stripe") {
-      fundingAccountCode = clean(ctx.settings?.stripe_payment_account_code);
-      if (!fundingAccountCode) {
-        return await setNeedsReview(
-          "Set the Stripe payment clearing account before syncing Stripe-paid vouchers.",
-        );
-      }
-
-      const purchaserContact = await syncVoucherPurchaserContact(ctx, voucher);
-      purchaserContactId = purchaserContact.contactId;
-      const saleReceipt = await createVoucherSaleReceipt({
-        ctx,
-        voucherId: voucher.id,
-        voucherCode,
-        productName,
-        purchaserContactId,
-        date: membershipLocalDate(new Date(voucher.paid_at || now)),
-        amount: voucherAmount,
-        fundingAccountCode,
-        liabilityAccountCode: voucherLiabilityAccountCode,
-      });
-      saleBankTransactionId = saleReceipt.bankTransactionId;
-      result.saleBankTransactionId = saleBankTransactionId;
-      result.purchaserContactId = purchaserContactId;
-
-      await adminClient.from("trial_flight_vouchers").update({
-        xero_sale_bank_transaction_id: saleBankTransactionId,
-        xero_purchaser_contact_id: purchaserContactId,
-        xero_sale_synced_at: now,
-        xero_last_synced_at: now,
-        xero_sync_status: "synced",
-        xero_sync_error: null,
-      }).eq("id", voucher.id);
-    } else if (clean(voucher.payment_source) === "prepaid") {
-      fundingAccountCode = clean(ctx.settings?.topup_account_code);
-      if (!fundingAccountCode) {
-        return await setNeedsReview(
-          "Set the Member prepaid liability account before syncing prepaid-funded vouchers.",
-        );
-      }
-      saleNarration =
-        `Gift voucher funded from member prepaid balance ${voucherCode} - ${productName}`;
-    } else if (clean(voucher.payment_source) === "manual") {
+    const fundingAccountCode = clean(ctx.settings?.stripe_payment_account_code);
+    if (!fundingAccountCode) {
       return await setNeedsReview(
-        "Manual-paid vouchers are left for review so the club can choose the correct bank or cash account in Xero.",
-      );
-    } else if (clean(voucher.payment_source) === "waived") {
-      return await setNeedsReview(
-        "Complimentary or waived vouchers are not auto-posted. Review this voucher manually in Xero.",
-      );
-    } else {
-      return await setNeedsReview(
-        "Voucher payment source is not set. Save the voucher again or review it manually.",
+        "Set the Stripe payment clearing account before syncing Stripe-paid vouchers.",
       );
     }
 
-    if (clean(voucher.payment_source) !== "stripe") {
-      const saleJournal = await createManualJournal({
-        ctx,
-        date: membershipLocalDate(new Date(voucher.paid_at || now)),
-        narration: saleNarration,
-        idempotencyKey: `voucher-sale-${voucher.id}`,
-        lines: [
-          {
-            accountCode: fundingAccountCode,
-            amount: voucherAmount,
-            description: `Funding received for voucher ${voucherCode}`,
-          },
-          {
-            accountCode: voucherLiabilityAccountCode,
-            amount: -voucherAmount,
-            description: `Voucher liability created for ${voucherCode}`,
-          },
-        ],
-      });
+    const purchaserContact = await syncVoucherPurchaserContact(ctx, voucher);
+    purchaserContactId = purchaserContact.contactId;
+    const saleReceipt = await createVoucherSaleReceipt({
+      ctx,
+      voucherId: voucher.id,
+      voucherCode,
+      productName,
+      purchaserContactId,
+      date: membershipLocalDate(new Date(voucher.paid_at || now)),
+      amount: voucherAmount,
+      fundingAccountCode,
+      liabilityAccountCode: voucherLiabilityAccountCode,
+    });
+    saleBankTransactionId = saleReceipt.bankTransactionId;
+    result.saleBankTransactionId = saleBankTransactionId;
+    result.purchaserContactId = purchaserContactId;
 
-      saleJournalId = saleJournal.journalId;
-      result.saleJournalId = saleJournalId;
-      await adminClient.from("trial_flight_vouchers").update({
-        xero_sale_journal_id: saleJournalId,
-        xero_sale_synced_at: now,
-        xero_last_synced_at: now,
-        xero_sync_status: "synced",
-        xero_sync_error: null,
-      }).eq("id", voucher.id);
-    }
+    await adminClient.from("trial_flight_vouchers").update({
+      xero_sale_bank_transaction_id: saleBankTransactionId,
+      xero_purchaser_contact_id: purchaserContactId,
+      xero_sale_synced_at: now,
+      xero_last_synced_at: now,
+      xero_sync_status: "synced",
+      xero_sync_error: null,
+    }).eq("id", voucher.id);
   }
 
   const redemptionFlight = await getVoucherRedemptionFlight(
@@ -6404,7 +6371,9 @@ async function checkFlightInvoiceAccounting(adminClient: SupabaseAdminClient, ct
   }
 }
 
-const sharedFlightActions = new Set(['create-shared-flight-invoice', 'apply-shared-flight-credit', 'refresh-shared-flight-invoice']);
+const sharedFlightActions = new Set([
+  'create-shared-flight-invoice', 'preview-shared-flight-credit', 'apply-shared-flight-credit', 'refresh-shared-flight-invoice',
+]);
 
 const sharedFlightBillingDependencies = (adminClient: SupabaseAdminClient, ctx: any) => ({
   getFlight: (id: string) => getFlightLog(adminClient, id),
@@ -6412,8 +6381,12 @@ const sharedFlightBillingDependencies = (adminClient: SupabaseAdminClient, ctx: 
   request: (args: Pick<Parameters<typeof xeroRequest>[0], 'path' | 'method' | 'body' | 'idempotencyKey'>) =>
     xeroRequest({ ...args, tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token }),
   assertNoHold: (flightId: string) => assertNoPaymentReconciliationHold(adminClient, { flightId }),
-  allocateCredit: (invoiceId: string, contactId: string, amount: number) =>
-    applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount, membershipLocalDate()),
+  withInvoiceLock: <T,>(invoiceId: string, run: () => Promise<T>) => withInvoiceReviewLock(adminClient, invoiceId, run),
+  assertInvoiceClear: (invoiceId: string) => assertInvoiceCollectionClear(adminClient, invoiceId),
+  creditBalance: async (contactId: string) => invoiceCreditBalance(await fetchFlightAccountCreditItems(ctx, contactId)),
+  allocateCredit: (invoiceId: string, contactId: string, amount: number,
+    options: NonNullable<Parameters<typeof applyAvailableCreditToInvoice>[5]>) =>
+    applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount, membershipLocalDate(), options),
   async makeInvoice(flight: any, share: any, { contactId, totalCents, shareCents, legacyNumber }: {
     contactId: string; totalCents: number; shareCents: number; legacyNumber?: string;
   }) {
@@ -6519,11 +6492,7 @@ Deno.serve(async (req: Request) => {
         assertNoHold: async (flightId, invoiceId) => {
           await assertNoPaymentReconciliationHold(adminClient, { flightId });
           if (invoiceId) {
-            await assertNoPaymentReconciliationHold(adminClient, { invoiceId });
-            const { data, error } = await adminClient.from('xero_invoice_portal_payments').select('id')
-              .eq('xero_invoice_id', invoiceId).in('status', ['pending','needs_review']).limit(1);
-            if (error) throw error;
-            if (data?.length) throw new Error('An existing payment needs reconciliation before applying prepaid credit.');
+            await assertInvoiceCollectionClear(adminClient, invoiceId);
           }
         },
         async prepareDelivery(mode, invoice, flight, quote) {

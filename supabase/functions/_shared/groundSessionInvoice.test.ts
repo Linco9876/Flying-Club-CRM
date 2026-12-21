@@ -1,5 +1,5 @@
 import { assertEquals, assertThrows } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { groundSessionInvoiceAmounts, groundInvoicePaymentStatus, verifyGroundSessionInvoice } from './groundSessionInvoice.ts';
+import { groundSessionInvoiceAmounts, groundInvoicePaymentStatus, groundSessionCreditBlocked, verifyGroundSessionInvoice } from './groundSessionInvoice.ts';
 Deno.test('exam uses one fixed GST-inclusive invoice charge regardless of duration',()=>{
  for(const duration of [.25,1,2.25]) assertEquals(groundSessionInvoiceAmounts(140,duration,true),{quantity:1,unitAmount:140});
 });
@@ -42,4 +42,14 @@ Deno.test('recovery and credit require a matching Xero invoice and accounting li
     { LineItems: [{ ...invoice.LineItems[0], ItemCode: 'Aircraft Training Non Prepaid' }] },
     { LineItems: [{ ...invoice.LineItems[0], ItemCode: '' }] },
   ]) assertThrows(() => verifyGroundSessionInvoice({ ...invoice, ...different }, approved, 70));
+});
+
+Deno.test('a completed partial credit can be followed by another, but unresolved or recorded cash payments hold new credit', () => {
+  const partial = { credit_requested_by: 'admin', xero_sync_status: 'synced', xero_payment_id: 'credit-allocation:source-1' };
+  assertEquals(groundSessionCreditBlocked({}), false);
+  assertEquals(groundSessionCreditBlocked(partial), false);
+  assertEquals(groundSessionCreditBlocked({ ...partial, xero_sync_status: 'syncing' }), true);
+  assertEquals(groundSessionCreditBlocked({ ...partial, xero_sync_status: 'needs_review' }), true);
+  assertEquals(groundSessionCreditBlocked({ ...partial, xero_payment_id: null }), true);
+  assertEquals(groundSessionCreditBlocked({ xero_payment_id: 'payment-1' }), true);
 });

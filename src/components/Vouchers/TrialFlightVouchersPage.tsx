@@ -1,5 +1,5 @@
 import { PhoneInput } from '../common/PhoneNumber';
-import { phoneSearchValues } from '../../utils/phoneNumbers';
+import { Link, useSearchParams } from 'react-router-dom';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { loadBatchedQuery } from '../../utils/trainingRecordQueries';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -7,7 +7,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CalendarDays, CheckCircle, Copy, Download, ExternalLink, Mail, Maximize2, Minimize2, Pencil, Plane, Plus, Save, Search, ShieldCheck, Ticket, Users, XCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useAircraft } from '../../hooks/useAircraft';
-import { useStudents } from '../../hooks/useStudents';
 import { useTrialFlightVouchers } from '../../hooks/useTrialFlightVouchers';
 import { useUsers } from '../../hooks/useUsers';
 import { TrialFlightVoucher, TrialFlightVoucherAddon, TrialFlightVoucherAircraftMode, TrialFlightVoucherPaymentStatus, TrialFlightVoucherProduct } from '../../types';
@@ -101,8 +100,6 @@ const emptyIssueForm = () => ({
   recipientDeliveryAt: '',
   expiresAt: defaultVoucherExpiryDate(),
   paymentHandling: 'paid' as VoucherIssuePaymentHandling,
-  prepaidPayerUserId: '',
-  prepaidPayerSearch: '',
   notes: '',
 });
 
@@ -161,15 +158,14 @@ interface StripePriceCreationResult {
 }
 
 type VoucherAdminTab = 'products' | 'public-page' | 'issue' | 'recent';
-type VoucherIssuePaymentHandling = 'paid' | 'stripe_link' | 'prepaid' | 'waived';
+type VoucherIssuePaymentHandling = 'paid' | 'stripe_link' | 'waived';
 const SHOW_LEGACY_VOUCHER_CONTROLS = false;
 
 export const TrialFlightVouchersPage: React.FC = () => {
   const { user } = useAuth();
   const { aircraft } = useAircraft();
-  const { students: members } = useStudents();
   const { getInstructors } = useUsers();
-  const { products, addons, vouchers, loading, refetch, saveProduct, saveProductDescription, saveAddon, issueVoucher, sendVoucherPaymentLink, issueVoucherUsingPrepaid, sendVoucherEmail, markVoucherReady, processDueVoucherEmails, releaseVoucherBooking, cancelVoucher } = useTrialFlightVouchers();
+  const { products, addons, vouchers, loading, refetch, saveProduct, saveProductDescription, saveAddon, issueVoucher, sendVoucherPaymentLink, sendVoucherEmail, markVoucherReady, processDueVoucherEmails, releaseVoucherBooking, cancelVoucher } = useTrialFlightVouchers();
   const [productForm, setProductForm] = useState(emptyProduct);
   const [addonForm, setAddonForm] = useState<Omit<TrialFlightVoucherAddon, 'id' | 'createdAt' | 'updatedAt'>>({
     name: '',
@@ -186,7 +182,8 @@ export const TrialFlightVouchersPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const { capabilities, loading: stripeStatusLoading } = useFinancialProviders();
   const [stripeCreationLoading, setStripeCreationLoading] = useState(false);
-  const [activeVoucherTab, setActiveVoucherTab] = useState<VoucherAdminTab>('products');
+  const [params] = useSearchParams();
+  const [activeVoucherTab, setActiveVoucherTab] = useState<VoucherAdminTab>(() => params.get('tab') === 'recent' ? 'recent' : 'products');
   const [voucherSearch, setVoucherSearch] = useState('');
   const [expandedVoucherIds, setExpandedVoucherIds] = useState<Set<string>>(() => new Set());
 
@@ -256,23 +253,6 @@ export const TrialFlightVouchersPage: React.FC = () => {
       .filter(Boolean)
       .some(value => String(value).toLowerCase().includes(query));
   });
-  const prepaidMemberOptions = members
-    .filter(member => member.isActive !== false)
-    .filter(member => {
-      const query = issueForm.prepaidPayerSearch.trim().toLowerCase();
-      if (!query) return true;
-      return [
-        member.name,
-        member.email,
-        ...phoneSearchValues(member.phone, member.mobilePhone),
-        member.raausId,
-        member.casaId,
-      ].filter(Boolean).some(value => String(value).toLowerCase().includes(query));
-    })
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .slice(0, 30);
-  const selectedPrepaidMember = members.find(member => member.id === issueForm.prepaidPayerUserId);
-
   const toggleVoucherExpanded = (voucherId: string) => {
     setExpandedVoucherIds(current => {
       const next = new Set(current);
@@ -653,11 +633,6 @@ export const TrialFlightVouchersPage: React.FC = () => {
         return;
       }
     }
-    if (issueForm.paymentHandling === 'prepaid' && !issueForm.prepaidPayerUserId) {
-      toast.error('Select the member prepaid account that will pay for this voucher.');
-      return;
-    }
-
     setSaving(true);
     try {
       const voucherPayload = {
@@ -675,13 +650,6 @@ export const TrialFlightVouchersPage: React.FC = () => {
 
       if (issueForm.paymentHandling === 'stripe_link') {
         await sendVoucherPaymentLink(voucherPayload);
-      } else if (issueForm.paymentHandling === 'prepaid') {
-        await issueVoucherUsingPrepaid({
-          ...voucherPayload,
-          paymentAmount: selectedProduct?.price,
-          paymentCurrency: 'AUD',
-          createdBy: user?.id,
-        }, issueForm.prepaidPayerUserId);
       } else {
         await issueVoucher({
           ...voucherPayload,
@@ -2545,15 +2513,14 @@ export const TrialFlightVouchersPage: React.FC = () => {
                   onChange={e => setIssueForm(f => ({ ...f, paymentHandling: e.target.value as VoucherIssuePaymentHandling }))}
                   className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 dark:border-[#2c2f36] dark:bg-[#111827] dark:text-gray-100"
                 >
-                  <option value="paid">Paid outside CRM (cash / EFT / other)</option>
+                  <option value="paid">Record payment received</option>
                   <option value="stripe_link">Send payment link</option>
-                  <option value="prepaid">Pay using prepaid account</option>
                   <option value="waived">Complimentary / waived</option>
                 </SearchableSelect>
               </label>
               {issueForm.paymentHandling === 'paid' && (
                 <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs leading-5 text-emerald-900 dark:border-emerald-400/30 dark:bg-emerald-950/30 dark:text-emerald-100">
-                  This marks the voucher as paid now and sends the voucher email immediately, or schedules it if a future recipient send time is set.
+                  Confirm the payment before issuing. For member prepaid funds, have the bookkeeper verify the deduction in Xero first.
                 </div>
               )}
               {issueForm.paymentHandling === 'stripe_link' && (
@@ -2565,36 +2532,6 @@ export const TrialFlightVouchersPage: React.FC = () => {
                   {voucherCheckoutAvailable
                     ? 'The purchaser receives a secure Stripe payment email. The voucher is only issued after Stripe confirms payment.'
                     : 'Enable voucher checkout in Settings → Integrations before sending payment links.'}
-                </div>
-              )}
-              {issueForm.paymentHandling === 'prepaid' && (
-                <div className="grid gap-3 rounded-xl border border-sky-100 bg-sky-50 p-3 dark:border-sky-400/20 dark:bg-sky-950/20">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-200">
-                    Prepaid account payer
-                  </p>
-                  <input
-                    value={issueForm.prepaidPayerSearch}
-                    onChange={e => setIssueForm(f => ({ ...f, prepaidPayerSearch: e.target.value }))}
-                    placeholder="Search member by name, email, phone, RAAus or CASA..."
-                    className="rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm dark:border-sky-400/30 dark:bg-[#111827] dark:text-gray-100"
-                  />
-                  <SearchableSelect
-                    value={issueForm.prepaidPayerUserId}
-                    onChange={e => setIssueForm(f => ({ ...f, prepaidPayerUserId: e.target.value }))}
-                    className="rounded-lg border border-sky-200 bg-white px-3 py-2 dark:border-sky-400/30 dark:bg-[#111827] dark:text-gray-100"
-                  >
-                    <option value="">Select member account</option>
-                    {prepaidMemberOptions.map(member => (
-                    <option key={member.id} value={member.id}>
-                        {member.name} - {member.email}
-                      </option>
-                    ))}
-                  </SearchableSelect>
-                  {selectedPrepaidMember && selectedProduct && (
-                    <div className="rounded-lg bg-sky-100 px-3 py-2 text-xs leading-5 text-sky-900 dark:bg-sky-950/40 dark:text-sky-100">
-                      Verified prepaid funds are checked when the voucher is issued. The member needs a positive verified prepaid balance and enough funds to cover the voucher. Top-ups can only be made in $1,000 increments.
-                    </div>
-                  )}
                 </div>
               )}
               {issueForm.paymentHandling === 'waived' && (
@@ -2755,6 +2692,19 @@ export const TrialFlightVouchersPage: React.FC = () => {
                   </div>
                   {isExpanded && (
                     <>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm dark:border-slate-700 dark:bg-slate-800">
+                    <div>
+                      <p className="font-semibold">Xero accounting</p>
+                      <p className="text-slate-600 dark:text-slate-300">
+                        {voucher.accountingStatus === 'needs_review' ? 'Needs attention in the Xero queue'
+                          : voucher.redemptionRecordedInXero ? 'Sale and flight redemption recorded'
+                            : voucher.saleRecordedInXero ? 'Sale recorded · redemption pending'
+                              : ['queued', 'syncing'].includes(voucher.accountingStatus ?? '') ? 'Waiting for Xero sync'
+                                : 'No voucher accounting entry confirmed'}
+                      </p>
+                    </div>
+                    <Link className="font-medium text-blue-700 underline dark:text-blue-300" to="/financial-dashboard?view=xero-sync">Open Xero queue</Link>
+                  </div>
                   <div className={`mt-3 rounded-lg border px-3 py-2 text-xs leading-5 ${
                     delivery.state === 'due'
                       ? 'border-amber-200 bg-amber-100 text-amber-950 dark:border-amber-400/30 dark:bg-amber-950/30 dark:text-amber-100'

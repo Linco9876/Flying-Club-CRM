@@ -506,6 +506,9 @@ export interface TrialFlightVoucher {
   paymentStatus?: TrialFlightVoucherPaymentStatus;
   paymentAmount?: number;
   paymentCurrency?: string;
+  accountingStatus?: string;
+  saleRecordedInXero?: boolean;
+  redemptionRecordedInXero?: boolean;
   selectedAddons?: TrialFlightVoucherAddon[];
   stripeCheckoutSessionId?: string;
   stripePaymentIntentId?: string;

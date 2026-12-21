@@ -3,7 +3,6 @@ import { loadBatchedQuery } from '../utils/trainingRecordQueries';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
-import { fetchUserPrepaidLedgerBalance } from '../lib/prepaidLedger';
 import { usePageLoadState } from '../context/PageLoadContext';
 import {
   TrialFlightVoucher,
@@ -73,6 +72,9 @@ const mapVoucher = (
   paymentStatus: (row.payment_status || 'manual') as TrialFlightVoucherPaymentStatus,
   paymentAmount: row.payment_amount === null || row.payment_amount === undefined ? undefined : Number(row.payment_amount),
   paymentCurrency: row.payment_currency || 'AUD',
+  accountingStatus: row.xero_sync_status || undefined,
+  saleRecordedInXero: Boolean(row.xero_sale_bank_transaction_id || row.xero_sale_journal_id),
+  redemptionRecordedInXero: Boolean(row.xero_redemption_journal_id),
   selectedAddons: Array.isArray(row.selected_addons) ? row.selected_addons : [],
   stripeCheckoutSessionId: row.stripe_checkout_session_id || undefined,
   stripePaymentIntentId: row.stripe_payment_intent_id || undefined,
@@ -465,86 +467,6 @@ export const useTrialFlightVouchers = () => {
     return data as { sent: boolean; checkoutUrl: string; sessionId: string; voucherId: string; to: string };
   };
 
-  const getPilotAccountPaymentMethodId = async () => {
-    const { data, error } = await supabase
-      .from('payment_methods')
-      .select('id,name')
-      .eq('active', true);
-    if (error) throw error;
-
-    return (data || []).find((method: any) => {
-      const name = String(method.name || '').toLowerCase();
-      return name.includes('pilot account') || name.includes('pre-paid') || name.includes('prepaid');
-    })?.id ?? null;
-  };
-
-  const issueVoucherUsingPrepaid = async (
-    voucher: {
-      productId: string;
-      purchaserName: string;
-      purchaserEmail: string;
-      purchaserPhone?: string;
-      recipientName?: string;
-      recipientEmail?: string;
-      sendToRecipient: boolean;
-      recipientDeliveryAt?: string;
-      expiresAt?: string;
-      notes?: string;
-      createdBy?: string;
-      paymentAmount?: number;
-      paymentCurrency?: string;
-    },
-    payerUserId: string
-  ) => {
-    const amount = Math.round(((voucher.paymentAmount ?? 0) + Number.EPSILON) * 100) / 100;
-    if (!payerUserId) throw new Error('Select the member account that will pay for this voucher.');
-    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Voucher price must be greater than $0.');
-
-    const ledger = await fetchUserPrepaidLedgerBalance(payerUserId);
-    const currentBalance = Number(ledger.verifiedBalance ?? 0);
-    const topUpIncrement = 1000;
-    if (!ledger.xeroConnected) {
-      throw new Error('Prepaid cannot be used until Xero credit can be confirmed. The old CRM prepaid balance is no longer used.');
-    }
-    if (currentBalance <= 0.005) {
-      throw new Error(`Prepaid is locked until the member has positive Xero credit. Top-ups can only be made in $${topUpIncrement.toFixed(2)} increments.`);
-    }
-    if (amount > currentBalance + 0.005) {
-      const requiredTopUp = Math.max(topUpIncrement, Math.ceil((amount - currentBalance) / topUpIncrement) * topUpIncrement);
-      throw new Error(`Selected prepaid account only has $${currentBalance.toFixed(2)} of Xero credit available, so it cannot cover this voucher. Add a $${requiredTopUp.toFixed(2)} top-up first. Top-ups can only be made in $${topUpIncrement.toFixed(2)} increments.`);
-    }
-
-    const paymentMethodId = await getPilotAccountPaymentMethodId();
-    const newBalance = Math.round((currentBalance - amount + Number.EPSILON) * 100) / 100;
-    const description = `Gift voucher prepaid payment - ${voucher.purchaserName}`;
-
-    const { error: txError } = await supabase
-      .from('account_transactions')
-      .insert({
-        user_id: payerUserId,
-        type: 'flight_charge',
-        amount,
-        description,
-        payment_method_id: paymentMethodId,
-        balance_after: newBalance,
-        verified_status: 'verified',
-      });
-    if (txError) throw txError;
-
-    await issueVoucher({
-      ...voucher,
-      paymentStatus: 'paid',
-      paymentAmount: amount,
-      paymentCurrency: voucher.paymentCurrency || 'AUD',
-      notes: [
-        voucher.notes,
-        `Paid from prepaid account ${payerUserId}.`,
-      ].filter(Boolean).join('\n'),
-      paymentSource: 'prepaid',
-      payerUserId,
-    });
-  };
-
   const sendVoucherEmail = async (voucherId: string, options?: { force?: boolean }) => {
     const { data, error } = await supabase.functions.invoke('send-trial-voucher-email', {
       body: {
@@ -666,7 +588,6 @@ export const useTrialFlightVouchers = () => {
     saveAddon,
     issueVoucher,
     sendVoucherPaymentLink,
-    issueVoucherUsingPrepaid,
     sendVoucherEmail,
     markVoucherReady,
     processDueVoucherEmails,

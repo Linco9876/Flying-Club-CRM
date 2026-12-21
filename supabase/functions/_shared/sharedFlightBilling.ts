@@ -54,7 +54,7 @@ export function verifySharedFlightInvoice(
     invoice.Contact?.ContactID !== expected.contactId ||
     totalValue == null || totalCents !== expected.totalCents || dueValue == null ||
     !Number.isSafeInteger(dueCents) || dueCents < 0 || dueCents > totalCents ||
-    !['AUTHORISED', 'PAID'].includes(invoice.Status)) {
+    (!['AUTHORISED', 'PAID'].includes(invoice.Status) || (invoice.Status === 'PAID' && dueCents !== 0))) {
     throw new Error('The linked Xero invoice needs review. Check its contact, amount and status in Xero.');
   }
   return dueCents;
