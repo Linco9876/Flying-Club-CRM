@@ -56,19 +56,31 @@ export function InvoiceCreditReview({ balance, maxCents = balance.dueCents, requ
   const [source, setSource] = useState<'prepaid' | 'notes' | 'split'>();
   const [amount, setAmount] = useState<string>();
   const [split, setSplit] = useState<{ prepaid: string; notes: string }>();
+  const splitAllowed = noteCents > 0 && prepaidCents > 0;
   const needsSplit = requireFull && Math.max(prepaidCents, noteCents) < limit && prepaidCents + noteCents >= limit;
-  const defaultSource = prepaidCents > 0 && (!requireFull || prepaidCents >= limit || noteCents === 0) ? 'prepaid' : 'notes';
-  const mode = source ?? (needsSplit ? 'split' : defaultSource);
+  const defaultSource = needsSplit ? 'split'
+    : prepaidCents > 0 && (!requireFull || prepaidCents >= limit || noteCents === 0) ? 'prepaid' : 'notes';
+  const sourceUnavailable = source === 'split' ? !splitAllowed
+    : source === 'notes' ? noteCents <= 0 : source === 'prepaid' && prepaidCents <= 0;
+  const mode = sourceUnavailable ? defaultSource : source ?? defaultSource;
+  const enteredAmount = sourceUnavailable ? undefined : amount;
+  const enteredSplit = sourceUnavailable ? undefined : split;
+  useEffect(() => {
+    if (sourceUnavailable) {
+      setSource(undefined);
+      setAmount(undefined);
+      setSplit(undefined);
+    }
+  }, [sourceUnavailable]);
   const sourceLimit = Math.min(limit, mode === 'notes' ? noteCents : prepaidCents);
   const initialNotes = Math.min(noteCents, Math.max(Math.floor(limit / 2), limit - prepaidCents));
-  const creditNoteCents = mode === 'split' ? toCents(split?.notes ?? decimal(initialNotes))
-    : mode === 'notes' ? (requireFull ? limit : toCents(amount ?? decimal(sourceLimit))) : 0;
-  const fromPrepaid = mode === 'split' ? toCents(split?.prepaid ?? decimal(Math.min(prepaidCents, limit - initialNotes)))
-    : mode === 'prepaid' ? (requireFull ? limit : toCents(amount ?? decimal(sourceLimit))) : 0;
+  const creditNoteCents = mode === 'split' ? toCents(enteredSplit?.notes ?? decimal(initialNotes))
+    : mode === 'notes' ? (requireFull ? limit : toCents(enteredAmount ?? decimal(sourceLimit))) : 0;
+  const fromPrepaid = mode === 'split' ? toCents(enteredSplit?.prepaid ?? decimal(Math.min(prepaidCents, limit - initialNotes)))
+    : mode === 'prepaid' ? (requireFull ? limit : toCents(enteredAmount ?? decimal(sourceLimit))) : 0;
   const amountCents = creditNoteCents + fromPrepaid;
   const valid = Number.isSafeInteger(amountCents) && amountCents > 0 && amountCents <= limit &&
     creditNoteCents <= noteCents && fromPrepaid <= prepaidCents && (!requireFull || amountCents === limit);
-  const splitAllowed = noteCents > 0 && prepaidCents > 0;
   const hasCredit = prepaidCents + noteCents > 0;
   const changeSplit = (key: 'notes' | 'prepaid', value: string) =>
     setSplit(current => ({ notes: current?.notes ?? decimal(initialNotes),
@@ -98,16 +110,16 @@ export function InvoiceCreditReview({ balance, maxCents = balance.dueCents, requ
         {mode === 'split' ? <div className="grid gap-3 sm:grid-cols-2">
           <label className="block min-w-0 font-medium">From prepaid funds
             <input inputMode="decimal" className={invoiceField} disabled={busy}
-              value={split?.prepaid ?? decimal(Math.min(prepaidCents, limit - initialNotes))}
+              value={enteredSplit?.prepaid ?? decimal(Math.min(prepaidCents, limit - initialNotes))}
               onChange={event => changeSplit('prepaid', event.target.value)} />
           </label>
           <label className="block min-w-0 font-medium">From credit notes
             <input inputMode="decimal" className={invoiceField} disabled={busy}
-              value={split?.notes ?? decimal(initialNotes)} onChange={event => changeSplit('notes', event.target.value)} />
+              value={enteredSplit?.notes ?? decimal(initialNotes)} onChange={event => changeSplit('notes', event.target.value)} />
           </label>
         </div> : !requireFull && <label className="block max-w-xs font-medium">Credit to apply
           <input inputMode="decimal" className={invoiceField} disabled={busy}
-            value={amount ?? decimal(sourceLimit)} onChange={event => setAmount(event.target.value)} />
+            value={enteredAmount ?? decimal(sourceLimit)} onChange={event => setAmount(event.target.value)} />
         </label>}
         {valid ? <p>Remaining invoice balance <strong>{invoiceMoney(dueCents - amountCents)}</strong></p>
           : <p role="status" className="text-amber-800 dark:text-amber-200">{requireFull
