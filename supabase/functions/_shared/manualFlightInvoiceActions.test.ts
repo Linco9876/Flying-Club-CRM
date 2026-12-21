@@ -248,6 +248,9 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     confirmAccounting: async (_flight: any, type: any) =>
       ({ accountCode: type?.id === id(79) ? '280.1' : '280', taxType: 'OUTPUT', tracking: [] }),
     scholarshipAccounting: async () => ({ accountCode: '815', taxType: 'BASEXCLUDED', itemCode: 'BFC-SCHOLARSHIP' }),
+    ensureScholarshipItem: async (line: { ItemCode: string }) => {
+      calls.push(`ensure item ${line.ItemCode}`);
+    },
     assertNoHold: async () => {
       if (pendingCollection) throw new ManualFlightReviewError('A payment is already in progress.');
     },
@@ -902,12 +905,24 @@ Deno.test('a private-aircraft visitor can bill $234 for GA and $6 to scholarship
   assertEquals([approved.quote.hireCents, approved.quote.scholarshipCents, approved.quote.totalCents], [23400, 600, 24000]);
   assertEquals([approved.quote.mode, approved.quote.contactId], ['payg', id(14)]);
   await assertRejects(() => f.approve(approved.fingerprint, { scholarshipCents: 500 }), Error, 'billing details changed');
+  assertEquals(f.calls.filter(call => call.startsWith('ensure item')), []);
   await assertRejects(() => f.approve(approved.fingerprint, { scholarshipCents: 600 }), Error, 'timed out');
   const recovered = await f.run('retry-manual-flight-invoice', { confirm: true }) as any;
   assertEquals([recovered.review.amountDueCents, recovered.review.quote.scholarshipCents], [24000, 600]);
+  assertEquals(f.calls.filter(call => call.startsWith('ensure item')), ['ensure item BFC-SCHOLARSHIP']);
   assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
   const correction = await f.run('preview-issued-flight-correction', { reviewedHireCents: 23000, reason: 'Correct the flying charge' }) as any;
   assertEquals(correction.correctedTotalCents, 23600);
+});
+
+Deno.test('an invoice with scholarship can retry after JSONB reorders the saved mapping', async () => {
+  const f = fixture({ scholarshipCents: 600, rejectOnce: 400 });
+  const quote = await f.run('preview-manual-flight-invoice', { scholarshipCents: 600 }) as any;
+  await assertRejects(() => f.approve(quote.fingerprint, { scholarshipCents: 600 }), Error, 'Xero rejected');
+  const saved = f.rows.manual_flight_invoice_reviews[0].quote;
+  saved.scholarshipLine = Object.fromEntries(Object.entries(saved.scholarshipLine).reverse());
+  const result = await f.run('retry-manual-flight-invoice', { confirm: true }) as any;
+  assertEquals([result.review.status, result.review.approvedTotalCents, result.review.quote.scholarshipCents], ['invoiced', 35100, 600]);
 });
 
 for (const [name, hourly, hours, totalCents] of [

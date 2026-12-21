@@ -851,11 +851,13 @@ const ensureMembershipSalesItem = async (
     name,
     description,
     accountCode,
+    taxType,
   }: {
     code: string;
     name: string;
     description: string;
     accountCode?: string;
+    taxType?: string;
   },
 ) => {
   const itemCode = clean(code);
@@ -888,7 +890,7 @@ const ensureMembershipSalesItem = async (
           IsTrackedAsInventory: false,
           SalesDetails: {
             AccountCode: revenueAccountCode,
-            TaxType: clean(ctx.settings?.tax_type) || undefined,
+            TaxType: taxType || clean(ctx.settings?.tax_type) || undefined,
           },
         }],
       },
@@ -924,7 +926,7 @@ const ensureMembershipSalesItem = async (
         IsTrackedAsInventory: false,
         SalesDetails: {
           AccountCode: revenueAccountCode,
-          TaxType: clean(ctx.settings?.tax_type) || undefined,
+          TaxType: taxType || clean(ctx.settings?.tax_type) || undefined,
         },
       }],
     },
@@ -6660,6 +6662,15 @@ Deno.serve(async (req: Request) => {
             }
             throw error;
           }
+        },
+        async ensureScholarshipItem(line) {
+          await ensureMembershipSalesItem(ctx, {
+            code: line.ItemCode,
+            name: "BFC Scholarship Contribution",
+            description: "Optional Bendigo Flying Club scholarship contribution",
+            accountCode: line.AccountCode,
+            taxType: line.TaxType,
+          });
         },
         async confirmAccounting(flight, type) {
           const { accountCode, taxType } = await checkFlightInvoiceAccounting(adminClient, ctx, type.id, type.xero_item_code);

@@ -22,6 +22,7 @@ interface Dependencies {
   checkAccounting?: (type: any) => Promise<{ accountCode: string; taxType: string }>;
   confirmAccounting: (flight: any, type: any) => Promise<{ accountCode: string; taxType: string; tracking: unknown[] }>;
   scholarshipAccounting?: (preview: boolean) => Promise<{ accountCode: string; taxType: string; itemCode: string }>;
+  ensureScholarshipItem?: (line: { ItemCode: string; AccountCode: string; TaxType: string }) => Promise<void>;
   assertNoHold: (flightId: string, invoiceId?: string) => Promise<void>;
   lockInvoiceCollection?: (invoiceId: string) => Promise<() => Promise<void>>;
   creditItems: (contactId: string) => Promise<{ amount: number; kind: 'overpayment' | 'prepayment' | 'credit_note' }[]>;
@@ -405,7 +406,9 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       ItemCode: mapping.itemCode, AccountCode: mapping.accountCode, TaxType: mapping.taxType };
   };
   const assertScholarshipMapping = async (quote: any) => {
-    if (quote.scholarshipCents && JSON.stringify(await scholarshipLine(quote.scholarshipCents, false)) !== JSON.stringify(quote.scholarshipLine)) {
+    if (!quote.scholarshipCents) return;
+    const current = await scholarshipLine(quote.scholarshipCents, false);
+    if (!Object.entries(current).every(([key, value]) => quote.scholarshipLine?.[key] === value)) {
       throw new ManualFlightReviewError('Scholarship accounting changed. Check the approved invoice before posting.');
     }
   };
@@ -1176,6 +1179,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
             if (approved.mode === 'prepaid') await assertPrepaidCoverage(approved);
             await assertScholarshipMapping(approved);
           }
+          if (approved.scholarshipLine) await deps.ensureScholarshipItem?.(approved.scholarshipLine);
           invoice = await submitNumberedFlightInvoice({ ...operation, payload: approved.payload });
         }
         const verified = verifyManualFlightInvoice(invoice, approved.contactId);
@@ -1196,6 +1200,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       }
     }
 
+    let reviewedExistingInvoice;
     if (action === 'approve-manual-flight-invoice') {
       if (!clean(body.existingInvoiceId)) assertPosting(policy.postingEnabled, 'Flight invoice posting');
       if (body.confirm !== true || body.checkedExisting !== true) throw new ManualFlightReviewError('Confirm the amount and check for an existing invoice or receipt.');
@@ -1209,6 +1214,12 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       const matching = candidates.filter((invoice: any) => invoice.totalCents === quote.totalCents);
       if (existingId && (!uuid(existingId) || !matching.some((invoice: any) => invoice.id === existingId))) {
         throw new ManualFlightReviewError('Choose an existing Xero invoice for the same contact, date and amount.');
+      }
+      if (existingId && quote.scholarshipLine) {
+        reviewedExistingInvoice = await deps.invoice(existingId);
+        if (!invoiceHasFlightScholarship(reviewedExistingInvoice, quote)) {
+          throw new ManualFlightReviewError('The existing Xero invoice needs the approved scholarship contribution line.');
+        }
       }
       if (!existingId && matching.length) throw new ManualFlightReviewError('A Xero invoice already matches the payer, date and amount. Review and link it before creating another.');
       if (!existingId) verifiedPrepaidBalance = await assertPrepaidCoverage(quote);
@@ -1241,7 +1252,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       const legacyNumber = clean(quote.payload?.InvoiceNumber) || undefined;
       let invoice;
       if (quote.existingId) {
-        invoice = await deps.invoice(quote.existingId);
+        invoice = reviewedExistingInvoice ?? await deps.invoice(quote.existingId);
       } else {
         invoice = await recoverIssuedFlightInvoice({
           ...operation, readInvoice: deps.invoice, contactId: quote.contactId, flightDate: quote.flightDate,
@@ -1262,6 +1273,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
           }
           if (action === 'retry-manual-flight-invoice') verifiedPrepaidBalance = await assertPrepaidCoverage(quote);
           if (action === 'retry-manual-flight-invoice') await assertScholarshipMapping(quote);
+          if (quote.scholarshipLine) await deps.ensureScholarshipItem?.(quote.scholarshipLine);
           await record('invoice_submission_started', legacyNumber ? { invoiceNumber: legacyNumber } : { sourceUrl: quote.payload.Url });
           invoice = legacyNumber ? (await deps.request({
             method: 'POST', path: 'Invoices?unitdp=4', idempotencyKey: operationId,
