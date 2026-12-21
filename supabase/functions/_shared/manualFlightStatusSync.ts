@@ -1,6 +1,19 @@
 import { ManualFlightReviewError, verifyManualFlightInvoice, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
 import { verifyVisitorInvoiceReference } from './visitorFlightInvoice.ts';
 
+export function indexXeroInvoiceBatch(ids: string[], invoices: unknown) {
+  if (!Array.isArray(invoices)) throw new ManualFlightReviewError('Xero did not confirm the invoice status list.');
+  const requested = new Set(ids);
+  const byId = new Map();
+  for (const invoice of invoices) {
+    if (!requested.has(invoice?.InvoiceID) || byId.has(invoice.InvoiceID)) {
+      throw new ManualFlightReviewError('Xero returned unexpected invoices in the status check.');
+    }
+    byId.set(invoice.InvoiceID, invoice);
+  }
+  return byId;
+}
+
 export function compareFlightInvoiceStatus(review: any, invoice: any) {
   const quote = review.quote;
   if (invoice?.InvoiceID !== review.xero_invoice_id ||
@@ -24,7 +37,7 @@ export function compareFlightInvoiceStatus(review: any, invoice: any) {
   }
 }
 
-export async function syncManualFlightInvoiceStatuses(db: any, tenantId: string, readInvoice: (id: string) => Promise<any>) {
+export async function syncManualFlightInvoiceStatuses(db: any, tenantId: string, readInvoices: (ids: string[]) => Promise<unknown>) {
   const now = new Date();
   const dueBefore = new Date(now.getTime() - 9 * 60_000).toISOString();
   const leaseExpired = new Date(now.getTime() - 10 * 60_000).toISOString();
@@ -36,13 +49,17 @@ export async function syncManualFlightInvoiceStatuses(db: any, tenantId: string,
     .eq('quote->>tenantId', tenantId).not('xero_invoice_id', 'is', null)
     .or('quote->>adjustments.is.null,quote->>adjustments.eq.[]')
     .or(`xero_status_checked_at.is.null,and(xero_amount_due_cents.gt.0,xero_status_checked_at.lt.${dueBefore}),xero_status_checked_at.lt.${settledBefore}`)
-    .order('xero_status_checked_at', { ascending: true, nullsFirst: true }).order('flight_log_id').limit(5);
+    .order('xero_status_checked_at', { ascending: true, nullsFirst: true }).order('flight_log_id').limit(25);
   if (error) throw error;
+  if (!reviews?.length) return { processed: 0, refreshed: 0, needsReview: 0 };
+
+  const ids = [...new Set<string>(reviews.map((review: any) => review.xero_invoice_id))];
+  const byId = indexXeroInvoiceBatch(ids, await readInvoices(ids));
 
   let refreshed = 0;
   let needsReview = 0;
-  for (const review of reviews ?? []) {
-    const invoice = await readInvoice(review.xero_invoice_id);
+  for (const review of reviews) {
+    const invoice = byId.get(review.xero_invoice_id);
     const checkedAt = new Date().toISOString();
     const result = compareFlightInvoiceStatus(review, invoice);
     const updateCurrent = (values: Record<string, unknown>) => db.from('manual_flight_invoice_reviews').update(values)
@@ -85,5 +102,5 @@ export async function syncManualFlightInvoiceStatuses(db: any, tenantId: string,
     }
     if (releaseError) throw releaseError;
   }
-  return { processed: reviews?.length ?? 0, refreshed, needsReview };
+  return { processed: reviews.length, refreshed, needsReview };
 }

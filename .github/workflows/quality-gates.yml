@@ -97,6 +97,10 @@ jobs:
           psql -d manual_flight_invoice_test -v ON_ERROR_STOP=1 -f tests/database/flight-invoice-rate-suggestions.sql
           psql -d manual_flight_invoice_test -v ON_ERROR_STOP=1 -f tests/database/manual-flight-invoice-payment-checks.sql
           psql -d manual_flight_invoice_test -v ON_ERROR_STOP=1 -f tests/database/financial-flight-invoice-filters.sql
+      - name: Verify Xero invoice capacity and rate-limit pauses
+        run: |
+          createdb xero_api_budget_test
+          psql -d xero_api_budget_test -v ON_ERROR_STOP=1 -f tests/database/xero-api-budget.sql
       - name: Verify ground-session invoice pricing and approval guards
         run: |
           createdb ground_session_invoice_test

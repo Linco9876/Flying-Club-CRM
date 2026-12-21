@@ -1,3 +1,4 @@
+import { waitForXeroSlot, xeroWorkload } from '../_shared/xeroApiSlot.ts';
 import { visitorInvoiceCanAcceptPayment, visitorPaymentMatchesCheckout } from '../_shared/visitorFlightInvoice.ts';
 import { verifyStripeSignature } from "../_shared/stripeWebhookSignature.ts";
 import { resolveRawReceiptAccount } from '../_shared/paymentAccountMapping.ts';
@@ -156,41 +157,6 @@ const xeroMaxWaitMs = Math.max(
   Number(Deno.env.get("XERO_RATE_LIMIT_MAX_WAIT_MS") || 30_000),
 );
 
-const waitForXeroApiSlot = async () => {
-  if (!xeroRateLimitAdminClient) return;
-
-  for (let attempt = 1; attempt <= 8; attempt += 1) {
-    const { data, error } = await xeroRateLimitAdminClient.rpc(
-      "claim_xero_api_slot",
-      {
-        max_calls_per_minute: xeroMaxCallsPerMinute,
-        max_calls_per_day: xeroMaxCallsPerDay,
-        spacing_ms: xeroSpacingMs,
-      },
-    );
-
-    if (error) {
-      console.warn("Xero rate-limit guard unavailable:", error.message);
-      return;
-    }
-
-    if (data?.granted) return;
-
-    const waitMs = Math.max(250, Number(data?.waitMs || xeroSpacingMs || 1000));
-    if (waitMs > xeroMaxWaitMs) {
-      const retryAfterSeconds = Math.ceil(waitMs / 1000);
-      throw Object.assign(
-        new Error(
-          `Xero is busy. The CRM is pausing Xero calls and will retry in about ${retryAfterSeconds} seconds.`,
-        ),
-        { status: 429, retryAfterSeconds },
-      );
-    }
-
-    await sleep(waitMs);
-  }
-};
-
 const noteXeroRateLimit = async (retryAfterSeconds: number | null) => {
   if (!xeroRateLimitAdminClient) return;
   const { error } = await xeroRateLimitAdminClient.rpc("note_xero_rate_limit", {
@@ -218,7 +184,9 @@ const xeroRequest = async ({
 }) => {
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    await waitForXeroApiSlot();
+    await waitForXeroSlot(xeroRateLimitAdminClient, {
+      minute: xeroMaxCallsPerMinute, day: xeroMaxCallsPerDay, spacing: xeroSpacingMs, maxWait: xeroMaxWaitMs,
+    }, sleep, { workload: xeroWorkload('stripe-settlement', method, path) });
 
     const response = await fetch(`https://api.xero.com/api.xro/2.0/${path}`, {
       method,
