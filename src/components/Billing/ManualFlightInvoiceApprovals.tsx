@@ -81,7 +81,10 @@ const emptyFilters: InvoiceFilters = { search: '', status: '', billing: '', from
 type FlightTask = { state: 'queued' | 'working' | 'complete' | 'error'; message: string };
 type ActionResult = { review?: Review; prepaidBalance?: PrepaidBalance };
 type BalanceEntry = { balance?: PrepaidBalance; expiresAt: number };
-const balanceKey = (flight: Flight) => flight.prepaidContactId ?? flight.id;
+const balanceKey = (flight: Flight) => {
+  const quote = flight.review?.quote;
+  return (quote?.alternatePayer && !quote.visitorReference ? quote.contactId : flight.prepaidContactId) ?? flight.id;
+};
 const balanceLifetimeMs = 60_000;
 const maxQueuedActions = 8;
 
@@ -282,7 +285,10 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
         const result = await request<ActionResult>(action, { flightId: id, confirm: true, ...payload });
         if (result.review) updateFlight(id, { review: result.review });
         else await refreshFlight(id);
-        if (result.prepaidBalance && (result.prepaidBalance.contactId === key || key === id)) refreshBalance(key, result.prepaidBalance);
+        const updatedKey = result.review ? balanceKey({ ...flight, review: result.review }) : key;
+        if (result.prepaidBalance && (result.prepaidBalance.contactId === updatedKey || updatedKey === id)) {
+          refreshBalance(updatedKey, result.prepaidBalance);
+        }
         else if (['apply-manual-flight-credit', 'apply-flight-overpayment', 'resume-flight-overpayment',
           'confirm-manual-flight-credit-review', 'refresh-manual-flight-invoice'].includes(action)) refreshBalance(key);
         show({ state: 'complete', message: success });
@@ -811,7 +817,8 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
         <p className="font-semibold">Available Xero credit</p>
         <p className="mt-1 text-gray-700 dark:text-slate-200">{checkingBalance ? 'Checking Xero…'
           : balanceUnavailable ? 'Could not verify credit in Xero.'
-            : balance?.availableCents == null ? 'No active Xero contact linked to this payer.'
+            : balance?.availableCents == null ? canAllocateCredit ? 'Could not verify the invoice’s Xero contact.'
+              : 'No active Xero contact linked to this payer.'
               : <><strong>{money(balance.availableCents)}</strong> in Xero</>}</p>
         {balance?.availableCents != null && (balance.creditNoteCents ?? 0) > 0 && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
           Prepaid funds {money(balance.availableCents - (balance.creditNoteCents ?? 0))} · Credit notes {money(balance.creditNoteCents)}
@@ -838,7 +845,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       ))}</p>
     ) : null}
     {flight.review?.quote?.alternatePayer && <p className="text-sm">
-      Xero contact <strong>{flight.review.quote.contactName || 'Selected payer'}</strong>. Match the payment or overpayment to this invoice in Xero.
+      Xero contact <strong>{flight.review.quote.contactName || 'Selected payer'}</strong>
     </p>}
     {canVoid && flight.review?.invoiceId && flight.review?.invoiceNumber && (
       <VoidFlightInvoice invoiceId={flight.review.invoiceId} invoiceNumber={flight.review.invoiceNumber}
