@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects, assertThrows } from 'jsr:@std/assert';
 import { FlightHireReviewError, listManualFlightInvoices, manualFlightInvoiceAction } from './manualFlightInvoiceActions.ts';
 import { ManualFlightReviewError, priceApprovedFlightSplit, priceManualFlight, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
+import { PRIVATE_AIRCRAFT_ID } from './privateAircraftIdentity.ts';
 
 const id = (end: number) => `00000000-0000-4000-8000-${String(end).padStart(12, '0')}`;
 const rate = { charge_type: 'tach', solo_rate: 330, dual_rate: 485 };
@@ -12,8 +13,11 @@ const flight = {
   student: { name: 'Fixture Pilot', xero_contact_id: id(4), xero_tenant_id: id(9) },
 };
 
-function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; hideIssuedInvoice?: boolean; rejectOnce?: 400 | 'local-unavailable' | 'remote-unavailable'; existing?: boolean; expectedHire?: number; visitor?: boolean; namedVisitor?: boolean; alternatePayer?: boolean; unlinked?: boolean } = {}) {
+function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; hideIssuedInvoice?: boolean; rejectOnce?: 400 | 'local-unavailable' | 'remote-unavailable'; existing?: boolean; expectedHire?: number; visitor?: boolean; namedVisitor?: boolean; alternatePayer?: boolean; unlinked?: boolean;
+  privateInstruction?: { name: string; hourly: number; hours: number };
+} = {}) {
   const log = structuredClone(flight);
+  const instruction = options.privateInstruction;
   if (options.unlinked) Object.assign(log.student, { xero_contact_id: null, xero_tenant_id: null });
   if (options.visitor) Object.assign(log, { student_id: null, student: null, booking: {
     is_guest_booking: true, guest_name: 'Fixture Visitor', guest_email: 'test@example.org',
@@ -39,6 +43,15 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       ] }],
   };
   const settings: Record<string, unknown> = {};
+  if (instruction) {
+    Object.assign(log, { aircraft_id: PRIVATE_AIRCRAFT_ID, aircraft: { registration: 'Private aircraft' },
+      instructor_id: id(10), private_aircraft_registration: 'VH-TST',
+      start_time: '2026-12-03T09:00:00+11:00', end_time: '2026-12-03T10:06:00+11:00',
+      start_tach: 0, end_tach: instruction.hours, flight_duration: instruction.hours, dual_time: instruction.hours, solo_time: 0 });
+    Object.assign(rows.aircraft_rates[0], { charge_type: 'tach', solo_rate: 0, dual_rate: instruction.hourly,
+      flight_types: { name: instruction.name, active: true } });
+    Object.assign(rows.flight_types[0], { name: instruction.name, xero_item_code: 'AIRCRAFT TRAINING OWN PLANE' });
+  }
   let accountingIssue = '';
   const collectionLocks = new Set<string>();
   let collectionBusy = false;
@@ -169,12 +182,17 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
           ? 'Visitor · Fixture Visitor · VH-BIU' : options.alternatePayer ? 'Flight · Fixture Pilot · VH-BIU' : 'Flight');
         assertEquals(payload.Contact.ContactID, options.alternatePayer ? id(77) : sharedVisitor ? id(14) : id(4));
         assertEquals(new URL(payload.Url).searchParams.get('flight'), id(1));
-        assertEquals(payload.LineItems.map((line: any) => [line.Description, line.UnitAmount]), [
+        if (instruction) {
+          assertEquals(payload.LineItems, [{ AccountCode: '280', TaxType: 'OUTPUT', Tracking: [],
+            Description: instruction.name, Quantity: instruction.hours, UnitAmount: instruction.hourly,
+            ItemCode: 'AIRCRAFT TRAINING OWN PLANE' }]);
+        } else assertEquals(payload.LineItems.map((line: any) => [line.Description, line.UnitAmount]), [
           [options.prepaid ? 'Aircraft Hire Prepaid' : 'Aircraft Hire PAYG', options.expectedHire ?? (options.split ? 165 : 330)],
           ['Fuel levy - VH-BIU', options.split ? 7.5 : 15],
         ]);
         assertEquals(payload.LineAmountTypes, 'Inclusive');
-        const total = options.expectedHire === undefined ? (options.split ? 172.5 : 345) : options.expectedHire + 15;
+        const total = instruction ? Math.round(instruction.hours * instruction.hourly * 100) / 100
+          : options.expectedHire === undefined ? (options.split ? 172.5 : 345) : options.expectedHire + 15;
         xeroInvoice = { ...payload, InvoiceID: id(7), InvoiceNumber: 'INV-11650', Total: total, AmountDue: total, AmountPaid: 0 };
         if (options.lostResponse) throw new Error('Xero timed out');
         return { Invoices: [xeroInvoice] };
@@ -799,6 +817,30 @@ Deno.test('a pre-levy historical flight needs a reviewed hire amount', async () 
   assertEquals(preview.quote.totalCents, 34500);
   assertEquals(f.calls.some(call => call.startsWith('POST')), false);
 });
+
+for (const [name, hourly, hours, totalCents] of [
+  ['GA Instruction', 195, 1.1, 21450],
+  ['RAAus Instruction', 155, 1.1, 17050],
+] as const) {
+  Deno.test(`private aircraft can invoice ${name} at its configured rate before the club fuel levy rollout`, async () => {
+    const f = fixture({ privateInstruction: { name, hourly, hours } });
+    const listed = (await f.list()).flights[0];
+    assertEquals([listed.privateInstruction, listed.aircraft], [true, 'VH-TST']);
+    const initial = await f.run('preview-manual-flight-invoice', { rateId: undefined }) as any;
+    assertEquals(initial.requiresReviewedHire, false);
+    assertEquals(initial.options.map((option: any) => [option.label, option.dualRate, option.requiresReviewedHire]),
+      [[name, hourly, false]]);
+    const preview = await f.preview() as any;
+    assertEquals(preview.quote.rateName, name);
+    assertEquals(preview.quote.totalCents, totalCents);
+    assertEquals(preview.quote.lines, { hire: { quantity: hours, unitAmount: hourly }, levies: [] });
+    assertEquals(preview.accounting, { accountCode: '280', taxType: 'OUTPUT' });
+    assertEquals(f.calls.some(call => call.startsWith('POST')), false);
+    const approved = await f.approve(preview.fingerprint) as any;
+    assertEquals(approved.review.approvedTotalCents, totalCents);
+    assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+  });
+}
 
 Deno.test('custom hourly hire prices the logged solo and dual time and keeps the levy separate', async () => {
   const f = fixture({ expectedHire: 372 });

@@ -52,7 +52,7 @@ type Review = {
 type Flight = {
   id: string; startedAt: string; aircraft: string; payer: string; instructor?: string;
   hours: number; dualHours: number; soloHours: number; hold?: string; review?: Review;
-  observations?: string; canRecordNoInvoice?: boolean;
+  observations?: string; canRecordNoInvoice?: boolean; privateInstruction?: boolean;
   suggestedRate?: { id: string; name: string } | null;
   deliveryPreference?: 'xero_email' | 'stripe_link';
   prepaidContactId?: string | null;
@@ -1013,7 +1013,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
           There is no saved hire price for this flight. Enter the original hourly rates or hire total for the date flown.
         </p>}
         <div>
-          <label htmlFor={`${fieldId}-rate`}>Flight rate</label>
+          <label htmlFor={`${fieldId}-rate`}>{flight.privateInstruction ? 'Instruction rate' : 'Flight rate'}</label>
           <select id={`${fieldId}-rate`} value={rate} className={field} disabled={busy || !preview}
             onChange={event => { setRate(event.target.value); resetPreview(); }}>
             <option value="">Select the rate agreed for the flight</option>
@@ -1021,10 +1021,10 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
           </select>
         </div>
         {preview && !preview.approvedSplit && <div>
-          <label htmlFor={`${fieldId}-hire-pricing`}>Hire pricing</label>
+          <label htmlFor={`${fieldId}-hire-pricing`}>{flight.privateInstruction ? 'Instruction pricing' : 'Hire pricing'}</label>
           <select id={`${fieldId}-hire-pricing`} className={field} value={pricing} disabled={busy}
             onChange={event => { setHirePricing(event.target.value as HirePricing); resetPreview(); }}>
-            {!requiresReviewedHire && <option value="aircraft">Use aircraft rates</option>}
+            {!requiresReviewedHire && <option value="aircraft">{flight.privateInstruction ? 'Use configured instruction rate' : 'Use aircraft rates'}</option>}
             {hourlyAvailable && <option value="hourly">Custom hourly rates</option>}
             <option value="total">Custom hire total</option>
           </select>
@@ -1075,12 +1075,12 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       {preview.topup && <p>Top-up reported · {money(Math.round(preview.topup.amount * 100))} · {preview.topup.method} · {preview.topup.paidOn}<br />{preview.topup.reference}</p>}
       {preview.approvedSplit ? <p>Approved member portion · Club-funded {money(preview.quote.clubFundedCents)}</p>
         : preview.quote.hourlyHireBasis && pricing === 'aircraft' ? <p>
-          Hourly hire · {flight.hours} h at the {preview.quote.hourlyHireBasis} rate · {currency.format(preview.quote.dualRate)}/h
+          {flight.privateInstruction ? 'Hourly instruction' : 'Hourly hire'} · {flight.hours} h at the {preview.quote.hourlyHireBasis} rate · {currency.format(preview.quote.dualRate)}/h
         </p> : hourlyAvailable && pricing !== 'total' && <p>{preview.quote.reviewedHourlyRates ? 'Reviewed hourly hire' : 'Hourly hire'} · {[
           ...(hourlyHours && hourlyHours.solo > 0 ? [`Solo ${currency.format(preview.quote.soloRate)}/h`] : []),
           ...(hourlyHours && hourlyHours.dual > 0 ? [`Dual ${currency.format(preview.quote.dualRate)}/h`] : []),
         ].join(' · ')}</p>}
-      <p>Aircraft hire {money(preview.quote.hireCents)}{preview.quote.lines.levies.map(levy =>
+      <p>{flight.privateInstruction ? 'Instruction charge' : 'Aircraft hire'} {money(preview.quote.hireCents)}{preview.quote.lines.levies.map(levy =>
         ` · ${levy.name} ${currency.format(levy.quantity * levy.unitAmount)}`)} · <strong>{money(preview.quote.totalCents)} incl. GST</strong></p>
       {status === 'correction_required' && flight.review?.invoiceNumber ? <>
         <p>Difference to the approved invoice <strong>{money(preview.quote.totalCents - (flight.review.approvedTotalCents ?? 0))}</strong></p>
