@@ -580,7 +580,6 @@ export const TrialFlightVouchersPage: React.FC = () => {
 
   const resolveIssueButtonLabel = (handling: VoucherIssuePaymentHandling) => {
     if (handling === 'stripe_link') return 'Send payment link';
-    if (handling === 'prepaid') return 'Pay from prepaid & send';
     if (handling === 'waived') return 'Send complimentary voucher';
     return 'Mark paid & send voucher';
   };
