@@ -37,10 +37,10 @@ import {
   type LogbookFilterState,
 } from '../../utils/logbookFilters';
 import {
-  buildLogbookLessonDestination,
   calculateLogbookRoleHours,
   toLogbookDateKey,
 } from '../../utils/logbookEntries';
+import { logbookCommentLines, type LogbookRecordComment } from '../../utils/logbookRecordComments';
 import {
   calculateLifetimeLogbookTotals,
   DEFAULT_LOGBOOK_TIME_ZONE,
@@ -135,6 +135,27 @@ const ReadOnlyNote: React.FC<{ value: string }> = ({ value }) => (
 );
 
 const linkClass = 'rounded-sm font-semibold text-blue-700 no-underline transition hover:text-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:text-blue-300 dark:hover:text-blue-100';
+
+const FlightComments: React.FC<{ comment?: string | null; records: LogbookRecordComment[] }> = ({ comment, records }) => (
+  <div className="space-y-1.5 break-words">
+    {comment?.trim() && <p className="whitespace-pre-wrap">{comment.trim()}</p>}
+    {records.length > 0 && (
+      <ul className="space-y-1.5">
+        {records.map(record => (
+          <li key={record.id}>
+            {record.destination ? (
+              <Link to={record.destination} className={`${linkClass} inline-flex items-start gap-1`}>
+                {record.title}<ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              </Link>
+            ) : <span className="font-medium">{record.title}</span>}
+            {record.detail && <span className="block text-xs text-gray-500 dark:text-gray-400">{record.detail}</span>}
+          </li>
+        ))}
+      </ul>
+    )}
+    {!comment?.trim() && records.length === 0 && '—'}
+  </div>
+);
 
 interface LogbookPerson {
   id: string | null;
@@ -235,16 +256,9 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
       otherPilotOrCrewId: instructor ? (student?.id || null) : null,
       hoursDual: roleHours.dualHours,
       hoursPic: roleHours.picHours,
-      lessonName: context.lessonName,
       bookingDescription: context.bookingDescription,
       flightTypeName: context.flightTypeName,
-      courseTitle: context.courseTitle,
-      lessonDestination: buildLogbookLessonDestination({
-        studentId: student.id,
-        courseId: context.courseId,
-        lessonId: context.lessonId,
-        trainingRecordId: context.trainingRecordId,
-      }),
+      recordComments: context.recordComments,
       personalNote: notesByFlightId[log.id] || '',
     };
   }), [aircraftList, baseline, contextByFlightId, emptyContext, flightLogs, logbookTimeZone, notesByFlightId, userId, users]);
@@ -282,7 +296,7 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
       solo_time: Number(entry.pic_hours || 0),
       takeoffs: entry.takeoffs,
       landings: entry.landings,
-      comments: entry.comments,
+      comments: entry.comments || 'External flight',
       payment_type: 'external',
       created_at: entry.created_at || `${entry.flight_date}T12:00:00`,
       aircraft: {
@@ -299,11 +313,9 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
       otherPilotOrCrewId: entry.dual_hours > 0 ? userId : null,
       hoursDual: Number(entry.dual_hours || 0),
       hoursPic: Number(entry.pic_hours || 0),
-      lessonName: entry.comments || 'External flight',
       bookingDescription: entry.description,
       flightTypeName: 'External flight',
-      courseTitle: '',
-      lessonDestination: null,
+      recordComments: [],
       personalNote: entry.notes,
     };
   }), [baseline, externalEntries, logbookTimeZone, userId, userName]);
@@ -388,7 +400,7 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
       'PIC Hours': Number(formatHours(log.hoursPic)),
       Takeoffs: log.takeoffs ?? '',
       Landings: log.landings ?? '',
-      Comments: log.lessonName || log.comments || '',
+      Comments: logbookCommentLines(log.comments, log.recordComments),
       Description: log.bookingDescription || '',
       Notes: log.personalNote || '',
       'Included in Opening Balance': log.includedInBaseline ? 'Yes' : 'No',
@@ -526,7 +538,7 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
               {visibleLogs.length === allLogs.length
                 ? `${allLogs.length} entries`
                 : `Showing ${visibleLogs.length} of ${allLogs.length} entries`}
-              {detailsLoading ? ' · Loading lesson details…' : ''}
+              {detailsLoading ? ' · Loading linked records…' : ''}
             </p>
             <p className="mt-1 text-xs text-gray-500">
               {isInstructor
@@ -684,7 +696,7 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
                     </dl>
 
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <div><p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Comments</p><div className="mt-1 text-sm text-gray-800">{log.lessonDestination ? <Link to={log.lessonDestination} className={`${linkClass} inline-flex items-center gap-1`}>{log.lessonName || log.comments || 'Open lesson'}<ExternalLink className="h-3.5 w-3.5" aria-hidden="true" /></Link> : (log.lessonName || log.comments || '—')}{log.courseTitle && <p className="mt-0.5 text-xs text-gray-500">{log.courseTitle}</p>}</div></div>
+                      <div><p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Comments</p><div className="mt-1 text-sm text-gray-800"><FlightComments comment={log.comments} records={log.recordComments} /></div></div>
                       <div><p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Description</p><p className="mt-1 text-sm text-gray-800">{log.bookingDescription || '—'}</p></div>
                     </div>
                     <div>
@@ -739,7 +751,7 @@ export const LogbookTab: React.FC<LogbookTabProps> = ({ userId, userName, isInst
                       <td className="px-3 py-3 text-center">{log.hoursPic > 0 ? <span className="logbook-hours-badge logbook-hours-badge--solo inline-flex w-14 items-center justify-center rounded border border-orange-200 bg-orange-50 py-0.5 text-xs font-semibold text-orange-700">{formatHours(log.hoursPic)}</span> : <span className="text-gray-400">—</span>}</td>
                       <td className="px-3 py-3 text-center font-medium text-gray-700">{log.takeoffs ?? '—'}</td>
                       <td className="px-3 py-3 text-center font-medium text-gray-700">{log.landings ?? '—'}</td>
-                      <td className="max-w-64 px-3 py-3 text-gray-700">{log.lessonDestination ? <Link to={log.lessonDestination} className={`${linkClass} inline-flex items-start gap-1`}>{log.lessonName || log.comments || 'Open lesson'}<ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /></Link> : (log.lessonName || log.comments || '—')}{log.courseTitle && <span className="mt-0.5 block text-xs text-gray-500">{log.courseTitle}</span>}</td>
+                      <td className="max-w-64 px-3 py-3 text-gray-700"><FlightComments comment={log.comments} records={log.recordComments} /></td>
                       <td className="max-w-64 px-3 py-3 text-gray-600"><span className="line-clamp-3">{log.bookingDescription || '—'}</span></td>
                       <td className="px-3 py-3">
                         {log.source === 'portal' && canEditNotes

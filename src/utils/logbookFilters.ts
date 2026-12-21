@@ -1,3 +1,5 @@
+import type { LogbookRecordComment } from './logbookRecordComments';
+
 export type LogbookFlightMode = 'all' | 'dual' | 'solo';
 export type LogbookSort =
   | 'date_desc'
@@ -26,6 +28,8 @@ export interface LogbookFilterableEntry {
   hoursPic?: number | null;
   comments?: string | null;
   lessonName?: string | null;
+  recordComments?: LogbookRecordComment[];
+  flightTypeName?: string | null;
   bookingDescription?: string | null;
   personalNote?: string | null;
   payment_type?: string | null;
@@ -101,6 +105,8 @@ export const filterAndSortLogbookEntries = <T extends LogbookFilterableEntry>(
         entry.pilotInCommand,
         entry.otherPilotOrCrew,
         entry.lessonName,
+        entry.flightTypeName,
+        ...(entry.recordComments ?? []).flatMap(record => [record.title, record.detail]),
         entry.bookingDescription,
         entry.personalNote,
         entry.comments,
