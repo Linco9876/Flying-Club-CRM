@@ -47,7 +47,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   const rows: Record<string, any[]> = {
     account_transactions: [],
     flight_logs: [log], manual_flight_invoice_reviews: [], manual_flight_invoice_events: [], xero_operation_log: [],
-    flight_charge_shares: [], ground_session_logs: [], membership_financial_periods: [], xero_invoice_portal_payments: [],
+    flight_charge_shares: [], shared_flight_invoice_statuses: [], ground_session_logs: [], membership_financial_periods: [], xero_invoice_portal_payments: [],
     manual_flight_invoice_adjustments: [], aircraft_rates: [{ ...rate, flight_type_id: id(5),
       flight_types: { name: options.prepaid ? 'Pre-Paid' : 'PAYG', active: true } }],
     aircraft_levies: [{ ...levy, aircraft_id: id(2), enabled: true, flight_type_ids: [id(5)],
@@ -345,6 +345,10 @@ Deno.test('an administrator can save a reviewed split on one existing flight wit
     { flight_log_id: id(1), payer_id: id(82), amount_cents: 14000 },
   ]);
   assertEquals((await f.list()).flights[0].sharedCharge, true);
+  f.rows.shared_flight_invoice_statuses.push({ flight_log_id: id(1), status: 'paid' });
+  const callsBeforeListing = f.calls.length;
+  assertEquals((await f.list()).flights[0].sharedInvoiceStatus, 'paid');
+  assertEquals(f.calls.length, callsBeforeListing);
   assertEquals(f.rows.flight_logs.length, 1);
   assertEquals(f.calls.some(call => call.startsWith('POST') || call.startsWith('read credit')), false);
   await assertRejects(() => f.run('share-manual-flight-charge', inputs), ManualFlightReviewError, 'outside the standard approval queue');
