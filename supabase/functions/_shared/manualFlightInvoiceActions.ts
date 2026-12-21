@@ -96,12 +96,19 @@ const overpaymentSummary = (plan: Pick<OverpaymentOperation, 'allocatedCents' | 
   dueCents: plan.dueCents, reason: plan.reason,
 });
 
+const allowsPartialFlightCredit = (quote: any) => quote?.mode === 'payg' || (
+  quote?.mode === 'other' && isPrivateAircraft(quote.basis?.[2]) &&
+  ['ga instruction', 'raaus instruction'].includes(clean(quote.rateName).toLowerCase()) &&
+  quote.creditCapCents == null && !quote.replacedInvoices?.length
+);
+
 const canApplyFlightAccountCredit = (review: any) => review?.status === 'invoiced' &&
-  Boolean(review.xero_invoice_id) && ['prepaid', 'payg'].includes(review.quote?.mode) && uuid(review.quote.contactId) &&
+  Boolean(review.xero_invoice_id) && (review.quote?.mode === 'prepaid' || allowsPartialFlightCredit(review.quote)) &&
+  uuid(review.quote.contactId) &&
   !review.credit_review_required && !review.quote.visitorReference &&
   !review.quote.replacement && !review.quote.overpaymentOperation && !review.quote.adjustments?.length;
 
-const remainingApprovedCredit = (quote: any, dueCents: number) => quote.mode === 'payg' || quote.creditCapCents == null ? dueCents :
+const remainingApprovedCredit = (quote: any, dueCents: number) => allowsPartialFlightCredit(quote) || quote.creditCapCents == null ? dueCents :
   Math.min(dueCents, Math.max(0, quote.creditCapCents - (quote.totalCents - dueCents)));
 
 const summary = (review: any) => review ? {
@@ -112,6 +119,7 @@ const summary = (review: any) => review ? {
   lastError: review.last_error, approvedAt: review.approved_at,
   deliveryStatus: review.delivery?.status, deliveryMode: review.delivery?.mode,
   approvedTotalCents: review.quote?.totalCents ?? null, quote: quotePublic(review.quote),
+  allowsPartialCredit: allowsPartialFlightCredit(review.quote),
   replacement: review.quote?.replacement ? {
     stage: review.quote.replacement.stage,
     reason: review.quote.replacement.reason,
@@ -705,7 +713,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     const { availableCents, creditNoteCents } = await creditBalance(review.quote.contactId);
     const required = remainingApprovedCredit(review.quote, posted.dueCents);
     return { invoiceNumber: posted.invoice.InvoiceNumber, dueCents: posted.dueCents,
-      availableCents, creditNoteCents, maxCents: review.quote.mode === 'payg'
+      availableCents, creditNoteCents, maxCents: allowsPartialFlightCredit(review.quote)
         ? Math.min(required, availableCents) : availableCents >= required ? required : 0 };
   }
 
@@ -1259,7 +1267,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       }
       const creditLimit = remainingApprovedCredit(locked.quote, current.dueCents);
       if (!Number.isSafeInteger(body.amountCents) || body.amountCents <= 0 ||
-          (locked.quote.mode === 'payg' && body.amountCents > creditLimit)) {
+          (allowsPartialFlightCredit(locked.quote) && body.amountCents > creditLimit)) {
         throw new ManualFlightReviewError('Enter a credit amount up to the current amount due.');
       }
       if (locked.quote.mode === 'prepaid' && body.amountCents !== creditLimit) {

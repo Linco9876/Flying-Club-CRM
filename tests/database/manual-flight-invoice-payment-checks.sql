@@ -128,3 +128,45 @@ begin
     raise exception 'The approved invoice for the named contact must support the same credit lock.';
   end if;
 end $$;
+
+\ir ../../supabase/migrations/20261221032653_allow_private_instruction_invoice_credit.sql
+
+do $$
+declare
+  flight_id constant uuid := 'f1000000-0000-4000-8000-000000000004';
+  actor constant uuid := '00000000-0000-4000-8000-000000000021';
+  private_asset constant uuid := '00000000-0000-4000-8000-000000000001';
+  instruction_quote constant jsonb := jsonb_build_object(
+    'mode','other','rateName','GA Instruction','basis',jsonb_build_array(null,null,private_asset),'creditCapCents',null
+  );
+  token uuid := gen_random_uuid();
+  blocked jsonb;
+begin
+  insert into public.flight_logs(id,start_time,aircraft_id) values (flight_id,'2026-12-18 11:00 Australia/Sydney',private_asset);
+  insert into public.manual_flight_invoice_reviews(flight_log_id,status,quote,xero_invoice_id,xero_amount_due_cents)
+  values (flight_id,'invoiced',instruction_quote,'xero-private-instruction-invoice',19500);
+
+  for blocked in select value from jsonb_array_elements('[
+    {"rateName":"Maintenance"},
+    {"basis":[null,null,"f1000000-0000-4000-8000-000000000099"]},
+    {"basis":null},
+    {"creditCapCents":0},
+    {"visitorReference":"Shared visitor"},
+    {"replacedInvoices":[{"id":"original-invoice"}]},
+    {"adjustments":[{"id":"credit-note"}]}
+  ]'::jsonb) loop
+    update public.manual_flight_invoice_reviews set quote=instruction_quote || blocked where flight_log_id=flight_id;
+    begin
+      perform public.claim_manual_flight_invoice_review(flight_id,actor,gen_random_uuid(),'credit');
+      raise exception 'An ineligible instruction invoice accepted account credit.';
+    exception when raise_exception then
+      if sqlerrm not like 'Review the flight invoice in Xero%' then raise; end if;
+    end;
+  end loop;
+
+  update public.manual_flight_invoice_reviews set quote=instruction_quote where flight_log_id=flight_id;
+  if (select claimed.operation_token from public.claim_manual_flight_invoice_review(flight_id,actor,token,'credit') claimed)
+      is distinct from token then
+    raise exception 'The private instruction invoice must support the same credit lock.';
+  end if;
+end $$;
