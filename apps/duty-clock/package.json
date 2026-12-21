@@ -33,6 +33,7 @@
   },
   "overrides": {
     "image-size": "file:vendor/image-size",
+    "plist": "5.0.1",
     "uuid": "^11.1.1",
     "@expo/fingerprint": {
       "minimatch": "11.0.10"
