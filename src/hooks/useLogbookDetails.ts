@@ -4,27 +4,18 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import type { FlightLog } from './useFlightLogs';
 import { canEditLogbookNotes } from '../utils/logbookNotePermissions';
+import {
+  buildLogbookRecordComments,
+  type LogbookComplianceRecord,
+  type LogbookRecordComment,
+  type LogbookReviewRecord,
+  type LogbookTrainingRecord,
+} from '../utils/logbookRecordComments';
 
 export interface LogbookEntryContext {
   bookingDescription: string;
-  courseId: string | null;
-  courseTitle: string;
   flightTypeName: string;
-  lessonId: string | null;
-  lessonName: string;
-  trainingRecordId: string | null;
-}
-
-interface TrainingRecordRow {
-  id: string;
-  booking_id: string | null;
-  flight_log_id: string | null;
-  course_id: string | null;
-  lesson_id: string | null;
-  status: string;
-  updated_at: string | null;
-  training_courses?: { title?: string | null } | null;
-  training_lessons?: { name?: string | null } | null;
+  recordComments: LogbookRecordComment[];
 }
 
 interface BookingRow {
@@ -38,22 +29,14 @@ interface BookingRow {
 
 const EMPTY_CONTEXT: LogbookEntryContext = {
   bookingDescription: '',
-  courseId: null,
-  courseTitle: '',
   flightTypeName: '',
-  lessonId: null,
-  lessonName: '',
-  trainingRecordId: null,
+  recordComments: [],
 };
 
-const statusRank = (status: string) => ({ locked: 3, submitted: 2, draft: 1 }[status] || 0);
-
-const preferTrainingRecord = (left: TrainingRecordRow | undefined, right: TrainingRecordRow) => {
-  if (!left) return right;
-  const rankDifference = statusRank(right.status) - statusRank(left.status);
-  if (rankDifference !== 0) return rankDifference > 0 ? right : left;
-  return String(right.updated_at || '').localeCompare(String(left.updated_at || '')) > 0 ? right : left;
-};
+const trainingSelect = 'id,student_id,booking_id,flight_log_id,course_id,lesson_id,is_flight_review,flight_review_record_id,flight_review_type,flight_review_result,training_courses:course_id(title),training_lessons:lesson_id(name,is_flight_test)';
+// Only request the title from the review snapshot. Review contents stay in the linked record.
+const reviewSelect = 'id,candidate_id,booking_id,flight_log_id,source_training_record_id,template_title:template_snapshot->>title,review_type,status';
+const complianceSelect = 'id,candidate_instructor_id,booking_id,flight_log_id,check_type,status,outcome';
 
 export const useLogbookDetails = (flightLogs: FlightLog[], logbookOwnerId: string) => {
   const { user } = useAuth();
@@ -82,20 +65,28 @@ export const useLogbookDetails = (flightLogs: FlightLog[], logbookOwnerId: strin
         setContextByFlightId({});
         setNotesByFlightId({});
         setError(null);
+        setLoading(false);
         return;
       }
 
       setLoading(true);
       setError(null);
       try {
-        const recordSelect = 'id,booking_id,flight_log_id,course_id,lesson_id,status,updated_at,training_courses:course_id(title),training_lessons:lesson_id(name)';
         const directRecordsPromise = loadBatchedQuery(flightIds, (batchIds, from, to) => supabase
           .from('training_records')
-          .select(recordSelect)
-          .in('flight_log_id', batchIds).order('id').range(from, to));
-        const bookingRecordsPromise = bookingIds.length > 0
-          ? loadBatchedQuery(bookingIds, (batchIds, from, to) => supabase.from('training_records').select(recordSelect).in('booking_id', batchIds).order('id').range(from, to))
-          : Promise.resolve({ data: [], error: null });
+          .select(trainingSelect)
+          .in('flight_log_id', batchIds).is('ground_session_log_id', null).order('id').range(from, to));
+        const bookingRecordsPromise = loadBatchedQuery(bookingIds, (batchIds, from, to) => supabase
+          .from('training_records').select(trainingSelect).in('booking_id', batchIds)
+          .is('flight_log_id', null).is('ground_session_log_id', null).order('id').range(from, to));
+        const directReviewsPromise = loadBatchedQuery(flightIds, (batchIds, from, to) => supabase
+          .from('flight_review_records').select(reviewSelect).in('flight_log_id', batchIds).order('id').range(from, to));
+        const bookingReviewsPromise = loadBatchedQuery(bookingIds, (batchIds, from, to) => supabase
+          .from('flight_review_records').select(reviewSelect).in('booking_id', batchIds).is('flight_log_id', null).order('id').range(from, to));
+        const directCompliancePromise = loadBatchedQuery(flightIds, (batchIds, from, to) => supabase
+          .from('instructor_compliance_records').select(complianceSelect).in('flight_log_id', batchIds).order('id').range(from, to));
+        const bookingCompliancePromise = loadBatchedQuery(bookingIds, (batchIds, from, to) => supabase
+          .from('instructor_compliance_records').select(complianceSelect).in('booking_id', batchIds).is('flight_log_id', null).order('id').range(from, to));
         const bookingsPromise = bookingIds.length > 0
           ? loadBatchedQuery(bookingIds, (batchIds, from, to) => supabase
             .from('bookings')
@@ -110,30 +101,38 @@ export const useLogbookDetails = (flightLogs: FlightLog[], logbookOwnerId: strin
             .in('flight_log_id', batchIds).order('id').range(from, to))
           : Promise.resolve({ data: [], error: null });
 
-        const [directResult, bookingRecordResult, bookingResult, notesResult] = await Promise.all([
+        const [directResult, bookingRecordResult, bookingResult, notesResult, directReviews, bookingReviews, directCompliance, bookingCompliance] = await Promise.all([
           directRecordsPromise,
           bookingRecordsPromise,
           bookingsPromise,
           notesPromise,
+          directReviewsPromise,
+          bookingReviewsPromise,
+          directCompliancePromise,
+          bookingCompliancePromise,
         ]);
 
-        const firstError = directResult.error || bookingRecordResult.error || bookingResult.error || notesResult.error;
-        if (firstError) throw firstError;
-
         const allRecords = [
-          ...((directResult.data || []) as unknown as TrainingRecordRow[]),
-          ...((bookingRecordResult.data || []) as unknown as TrainingRecordRow[]),
+          ...((directResult.data || []) as unknown as LogbookTrainingRecord[]),
+          ...((bookingRecordResult.data || []) as unknown as LogbookTrainingRecord[]),
         ];
-        const recordByFlightId = new Map<string, TrainingRecordRow>();
-        const recordByBookingId = new Map<string, TrainingRecordRow>();
-        for (const record of allRecords) {
-          if (record.flight_log_id) {
-            recordByFlightId.set(record.flight_log_id, preferTrainingRecord(recordByFlightId.get(record.flight_log_id), record));
-          }
-          if (record.booking_id) {
-            recordByBookingId.set(record.booking_id, preferTrainingRecord(recordByBookingId.get(record.booking_id), record));
-          }
-        }
+        const allReviews = [...(directReviews.data ?? []), ...(bookingReviews.data ?? [])] as unknown as LogbookReviewRecord[];
+        const reviewIds = new Set(allReviews.map(review => review.id));
+        const mappedTrainingIds = new Set(allReviews.map(review => review.source_training_record_id));
+        // Older assessments can be linked only through the training record.
+        const missingReviewIds = allRecords.flatMap(record =>
+          record.flight_review_record_id && !reviewIds.has(record.flight_review_record_id) ? [record.flight_review_record_id] : []);
+        const legacyTrainingIds = allRecords.filter(record => record.is_flight_review && !record.flight_review_record_id && !mappedTrainingIds.has(record.id))
+          .map(record => record.id);
+        const [reviewsById, reviewsBySource] = await Promise.all([
+          loadBatchedQuery(missingReviewIds, (batchIds, from, to) => supabase.from('flight_review_records').select(reviewSelect)
+            .in('id', batchIds).is('flight_log_id', null).is('booking_id', null).order('id').range(from, to)),
+          loadBatchedQuery(legacyTrainingIds, (batchIds, from, to) => supabase.from('flight_review_records').select(reviewSelect)
+            .in('source_training_record_id', batchIds).is('flight_log_id', null).is('booking_id', null).order('id').range(from, to)),
+        ]);
+        const recordComments = buildLogbookRecordComments(flightLogs, allRecords,
+          [...allReviews, ...((reviewsById.data || []) as unknown as LogbookReviewRecord[]), ...((reviewsBySource.data || []) as unknown as LogbookReviewRecord[])],
+          [...(directCompliance.data ?? []), ...(bookingCompliance.data ?? [])] as unknown as LogbookComplianceRecord[]);
 
         const bookingById = new Map(
           ((bookingResult.data || []) as unknown as BookingRow[]).map(booking => [booking.id, booking]),
@@ -141,19 +140,13 @@ export const useLogbookDetails = (flightLogs: FlightLog[], logbookOwnerId: strin
         const nextContexts: Record<string, LogbookEntryContext> = {};
         for (const log of flightLogs) {
           const booking = log.booking_id ? bookingById.get(log.booking_id) : undefined;
-          const record = recordByFlightId.get(log.id)
-            || (log.booking_id ? recordByBookingId.get(log.booking_id) : undefined);
           const flightTypeName = String(booking?.flight_types?.name || '').trim();
           const bookingNotes = String(booking?.notes || '').trim();
           const flightTypeDescription = String(booking?.flight_types?.description || '').trim();
           nextContexts[log.id] = {
             bookingDescription: bookingNotes || flightTypeDescription || flightTypeName,
-            courseId: record?.course_id || null,
-            courseTitle: String(record?.training_courses?.title || '').trim(),
             flightTypeName,
-            lessonId: record?.lesson_id || null,
-            lessonName: String(record?.training_lessons?.name || '').trim(),
-            trainingRecordId: record?.id || null,
+            recordComments: recordComments[log.id],
           };
         }
 
@@ -162,10 +155,13 @@ export const useLogbookDetails = (flightLogs: FlightLog[], logbookOwnerId: strin
           setNotesByFlightId(Object.fromEntries(
             ((notesResult.data || []) as Array<{ flight_log_id: string; note: string }>).map(row => [row.flight_log_id, row.note || '']),
           ));
+          const firstError = [directResult, bookingRecordResult, bookingResult, notesResult, directReviews, bookingReviews,
+            directCompliance, bookingCompliance, reviewsById, reviewsBySource].find(result => result.error)?.error;
+          if (firstError) setError(firstError.message);
         }
       } catch (loadError) {
         if (!cancelled) {
-          const message = loadError instanceof Error ? loadError.message : 'Could not load booking and lesson details';
+          const message = loadError instanceof Error ? loadError.message : 'Could not load booking and linked record details';
           setError(message);
           console.error('Error loading logbook details:', loadError);
         }
