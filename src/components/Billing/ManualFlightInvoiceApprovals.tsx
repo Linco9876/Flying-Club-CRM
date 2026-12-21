@@ -296,7 +296,8 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
           refreshBalance(updatedKey, result.prepaidBalance);
         }
         else if (['apply-manual-flight-credit', 'apply-flight-overpayment', 'resume-flight-overpayment',
-          'confirm-manual-flight-credit-review', 'refresh-manual-flight-invoice'].includes(action)) refreshBalance(key);
+          'confirm-manual-flight-credit-review', 'refresh-manual-flight-invoice',
+          'submit-flight-invoice-edit', 'approve-flight-invoice-edit', 'resume-flight-invoice-edit'].includes(action)) refreshBalance(key);
         show({ state: 'complete', message: success });
         return true;
       } catch (error) {
@@ -304,7 +305,8 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
         await refreshFlight(id).catch(() => undefined);
         if (action === 'apply-manual-flight-credit' ||
             action === 'approve-manual-flight-invoice' && /verified Xero credit .*short/i.test(message(error)) ||
-            ['apply-flight-overpayment', 'resume-flight-overpayment'].includes(action)) refreshBalance(key);
+            ['apply-flight-overpayment', 'resume-flight-overpayment', 'submit-flight-invoice-edit',
+              'resume-flight-invoice-edit'].includes(action)) refreshBalance(key);
         show({ state: 'error', message: message(error) });
         return false;
       } finally {
@@ -410,11 +412,12 @@ function ChargeCorrectionTotals({ correction }: { correction: ChargeCorrection }
   </dl>;
 }
 
-function IssuedChargeEditor({ flightId, hours, onClose, onSaved }: {
+function IssuedChargeEditor({ flightId, hours, onClose, onSaved, onSubmitEdit }: {
   flightId: string;
   hours?: { solo: number; dual: number };
   onClose: () => void;
   onSaved: () => void;
+  onSubmitEdit: (payload: Record<string, unknown>, success: string) => Promise<void>;
 }) {
   const [useHourly, setUseHourly] = useState(false);
   const [hireAmount, setHireAmount] = useState('');
@@ -447,9 +450,13 @@ function IssuedChargeEditor({ flightId, hours, onClose, onSaved }: {
   });
   const save = () => void run(async () => {
     if (!proposal) return;
-    await request(editInPlace ? 'submit-flight-invoice-edit' : 'save-issued-flight-correction', { flightId, ...proposal.fields, confirm: true,
-      fingerprint: proposal.correction.fingerprint });
-    onSaved();
+    const payload = { ...proposal.fields, fingerprint: proposal.correction.fingerprint };
+    if (editInPlace) {
+      await onSubmitEdit(payload, proposal.correction.draft ? 'Saved the draft invoice.' : 'Submitted the edit for approval.');
+    } else {
+      await request('save-issued-flight-correction', { flightId, ...payload, confirm: true });
+      onSaved();
+    }
   });
   return <section aria-label="Correct flight charge" className="space-y-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900 sm:p-4">
     <h4 className="font-semibold">Edit invoice charge</h4>
@@ -579,6 +586,9 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const [error, setError] = useState('');
   const status = flight.review?.status;
   const invoiceEdit = flight.review?.invoiceEdit;
+  useEffect(() => {
+    if (invoiceEdit) setShowChargeEditor(false);
+  }, [invoiceEdit]);
   const savedChargeCorrection = flight.review?.chargeCorrection;
   const replacement = flight.review?.replacement;
   const replacing = Boolean(replacement);
@@ -915,7 +925,12 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
 
     </div>}
     {showChargeEditor && canEditCharge && <IssuedChargeEditor flightId={flight.id} hours={correctionHourlyHours}
-      onClose={() => setShowChargeEditor(false)} onSaved={() => {
+      onClose={() => setShowChargeEditor(false)} onSubmitEdit={async (payload, success) => {
+        if (await onAction('submit-flight-invoice-edit', payload, success)) {
+          setShowChargeEditor(false);
+          resetPreview();
+        }
+      }} onSaved={() => {
         setShowChargeEditor(false);
         resetPreview();
         setFeedback('Saved the invoice edit.');
