@@ -80,8 +80,18 @@ type Preview = {
 type PrepaidBalance = { availableCents: number; contactId: string; creditNoteCents?: number } | { availableCents: null; contactId: null; creditNoteCents?: never };
 
 type FlightPage = { flights: Flight[]; total: number; pageSize: number };
-type InvoiceFilters = { search: string; status: string; billing: string; from: string; to: string };
-const emptyFilters: InvoiceFilters = { search: '', status: '', billing: '', from: '', to: '' };
+const invoiceStatuses = [
+  ['awaiting', 'Awaiting approval'],
+  ['attention', 'Needs attention'],
+  ['outstanding', 'Outstanding in Xero'],
+  ['paid', 'Paid in Xero'],
+  ['excluded', 'No invoice'],
+] as const;
+type InvoiceStatus = typeof invoiceStatuses[number][0];
+type InvoiceFilters = { search: string; statuses: InvoiceStatus[]; billing: string; from: string; to: string };
+const emptyFilters: InvoiceFilters = { search: '', statuses: [], billing: '', from: '', to: '' };
+const hasInvoiceFilters = ({ search, statuses, billing, from, to }: InvoiceFilters) =>
+  Boolean(search || statuses.length || billing || from || to);
 type FlightTask = { state: 'queued' | 'working' | 'complete' | 'error'; message: string };
 type ActionResult = { review?: Review; prepaidBalance?: PrepaidBalance };
 type BalanceEntry = { balance?: PrepaidBalance; expiresAt: number };
@@ -119,7 +129,8 @@ const message = (error: unknown) => error instanceof Error ? error.message : 'Tr
 function InvoiceQueueFilters({ filters, onApply }: { filters: InvoiceFilters; onApply: (value: InvoiceFilters) => void }) {
   const [draft, setDraft] = useState(filters);
   const fieldId = useId();
-  const change = (name: keyof InvoiceFilters, value: string) => setDraft(current => ({ ...current, [name]: value }));
+  const change = (name: Exclude<keyof InvoiceFilters, 'statuses'>, value: string) =>
+    setDraft(current => ({ ...current, [name]: value }));
   const invalidDates = Boolean(draft.from && draft.to && draft.from > draft.to);
 
   return <form aria-label="Filter flight invoices" className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-3 sm:p-4 dark:border-slate-700 dark:bg-slate-800/50"
@@ -127,23 +138,12 @@ function InvoiceQueueFilters({ filters, onApply }: { filters: InvoiceFilters; on
       event.preventDefault();
       if (!invalidDates) onApply({ ...draft, search: draft.search.trim() });
     }}>
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[2fr_repeat(4,minmax(0,1fr))]">
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[2fr_repeat(3,minmax(0,1fr))]">
       <label className="block min-w-0 sm:col-span-2 xl:col-span-1">
         <span className="mb-1 block font-medium">Search</span>
         <input type="search" className={field} maxLength={100} placeholder="Pilot, aircraft or invoice number"
           value={draft.search} onChange={event => change('search', event.target.value)} />
       </label>
-      <div className="min-w-0">
-        <label htmlFor={`${fieldId}-status`} className="mb-1 block font-medium">Status</label>
-        <select id={`${fieldId}-status`} className={field} value={draft.status} onChange={event => change('status', event.target.value)}>
-          <option value="">All statuses</option>
-          <option value="awaiting">Awaiting approval</option>
-          <option value="attention">Needs attention</option>
-          <option value="outstanding">Outstanding in Xero</option>
-          <option value="paid">Paid in Xero</option>
-          <option value="excluded">No invoice</option>
-        </select>
-      </div>
       <div className="min-w-0">
         <label htmlFor={`${fieldId}-billing`} className="mb-1 block font-medium">Billing type</label>
         <select id={`${fieldId}-billing`} className={field} value={draft.billing} onChange={event => change('billing', event.target.value)}>
@@ -161,10 +161,31 @@ function InvoiceQueueFilters({ filters, onApply }: { filters: InvoiceFilters; on
         <input type="date" className={field} aria-invalid={invalidDates} value={draft.to} onChange={event => change('to', event.target.value)} />
       </label>
     </div>
+    <fieldset className="min-w-0" aria-describedby={`${fieldId}-status-help`}>
+      <legend className="mb-1 font-medium">Invoice status</legend>
+      <div className="flex flex-wrap gap-2">
+        {invoiceStatuses.map(([status, label]) => (
+          <label key={status} className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 has-[:checked]:border-blue-600 has-[:checked]:bg-blue-50 dark:border-slate-600 dark:bg-slate-900 dark:has-[:checked]:border-blue-400 dark:has-[:checked]:bg-blue-950">
+            <input type="checkbox" className="size-4 shrink-0 accent-blue-700" checked={draft.statuses.includes(status)}
+              onChange={event => {
+                const checked = event.target.checked;
+                setDraft(current => ({
+                  ...current,
+                  statuses: checked ? [...current.statuses, status] : current.statuses.filter(value => value !== status),
+                }));
+              }} />
+            {label}
+          </label>
+        ))}
+      </div>
+      <p id={`${fieldId}-status-help`} className="mt-1 text-xs text-gray-600 dark:text-slate-300">
+        Select any statuses, or leave them all unchecked to show every status.
+      </p>
+    </fieldset>
     {invalidDates && <p role="alert" className="text-red-700 dark:text-red-300">The end date must be on or after the start date.</p>}
     <div className="flex flex-wrap items-center gap-2">
       <button type="submit" className={primaryAction} disabled={invalidDates}>Apply filters</button>
-      {(Object.values(draft).some(Boolean) || Object.values(filters).some(Boolean)) &&
+      {(hasInvoiceFilters(draft) || hasInvoiceFilters(filters)) &&
         <button type="button" className={actionClass} onClick={() => { setDraft(emptyFilters); onApply(emptyFilters); }}>Clear filters</button>}
     </div>
   </form>;
@@ -210,7 +231,7 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
   const [data, setData] = useState<FlightPage>();
   const [page, setPage] = useState(0);
   const [filters, setFilters] = useState(emptyFilters);
-  const activeFilters = Object.values(filters).some(Boolean);
+  const activeFilters = hasInvoiceFilters(filters);
   const [revision, setRevision] = useState(0);
   const [actionRevision, setActionRevision] = useState(0);
   const filteredRevision = activeFilters ? actionRevision : 0;

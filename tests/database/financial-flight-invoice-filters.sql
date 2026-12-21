@@ -6,6 +6,7 @@ create table public.casual_contacts(id uuid primary key, xero_contact_id uuid);
 create table public.xero_invoice_portal_payments(visitor_flight_log_id uuid, status text);
 
 \ir ../../supabase/migrations/20261221020306_financial_flight_invoice_filters.sql
+\ir ../../supabase/migrations/20261221053653_allow_multiple_flight_invoice_statuses.sql
 
 do $$
 declare
@@ -16,6 +17,9 @@ declare
   visitor_flight uuid := gen_random_uuid();
   paid_flight uuid := gen_random_uuid();
   voided_flight uuid := gen_random_uuid();
+  draft_flight uuid := gen_random_uuid();
+  outstanding_flight uuid := gen_random_uuid();
+  excluded_flight uuid := gen_random_uuid();
   prepaid_rate uuid := gen_random_uuid();
   payload jsonb;
 begin
@@ -31,11 +35,17 @@ begin
     (visitor_flight, '2027-01-11 00:00+11', pilot_id, aircraft_id, visitor_booking, prepaid_rate, false),
     (paid_flight, '2027-01-11 00:01+11', pilot_id, aircraft_id, null, prepaid_rate, false),
     (voided_flight, '2027-01-11 00:02+11', pilot_id, aircraft_id, null, prepaid_rate, false),
+    (draft_flight, '2027-01-11 00:03+11', pilot_id, aircraft_id, null, prepaid_rate, false),
+    (outstanding_flight, '2027-01-11 00:04+11', pilot_id, aircraft_id, null, prepaid_rate, false),
+    (excluded_flight, '2027-01-11 00:05+11', pilot_id, aircraft_id, null, prepaid_rate, false),
     (gen_random_uuid(), '2027-01-10 12:00+11', pilot_id, aircraft_id, null, prepaid_rate, true);
   insert into public.manual_flight_invoice_reviews
     (flight_log_id, status, quote, xero_invoice_number, xero_invoice_status, xero_amount_due_cents) values
     (paid_flight, 'invoiced', '{"mode":"payg"}', 'INV-12345', 'PAID', 0),
-    (voided_flight, 'invoiced', '{"rateName":"PAYG"}', 'INV-54321', 'VOIDED', 0);
+    (voided_flight, 'invoiced', '{"rateName":"PAYG"}', 'INV-54321', 'VOIDED', 0),
+    (draft_flight, 'invoiced', '{"mode":"payg"}', 'INV-20001', 'DRAFT', 7500),
+    (outstanding_flight, 'invoiced', '{"mode":"payg"}', 'INV-20002', 'AUTHORISED', 7500),
+    (excluded_flight, 'excluded', null, null, null, null);
 
   payload := public.filter_manual_flight_invoices(null, null, null, '2027-01-10', '2027-01-10', 0);
   if (payload->>'total')::integer <> 53 or jsonb_array_length(payload->'ids') <> 50 then
@@ -57,6 +67,15 @@ begin
   if public.filter_manual_flight_invoices('inv-12345', 'paid', 'payg', null, null, 0)->'ids' is distinct from jsonb_build_array(paid_flight)
     or public.filter_manual_flight_invoices('vh-zzz', 'attention', 'payg', null, null, 0)->'ids' is distinct from jsonb_build_array(voided_flight) then
     raise exception 'Use the approved rate, and distinguish paid invoices from voided invoices.';
+  end if;
+  payload := public.filter_manual_flight_invoices('morgan example', 'awaiting,attention', 'payg', '2027-01-11', '2027-01-11', 0);
+  if (payload->>'total')::integer <> 2 or payload->'ids' is distinct from jsonb_build_array(voided_flight, draft_flight) then
+    raise exception 'Selected statuses must combine with OR, while search, billing and dates narrow the results.';
+  end if;
+  payload := public.filter_manual_flight_invoices(null, 'attention,awaiting,attention', null, '2027-01-10', '2027-01-11', 1);
+  if (payload->>'total')::integer <> 56 or jsonb_array_length(payload->'ids') <> 6
+    or payload->'ids'->>2 <> pilot_flight::text or payload->'ids'->>5 <> draft_flight::text then
+    raise exception 'Multiple statuses must count and page the union in chronological order without duplicate records.';
   end if;
   if has_function_privilege('authenticated', 'public.filter_manual_flight_invoices(text,text,text,date,date,integer)', 'execute')
     or not has_function_privilege('service_role', 'public.filter_manual_flight_invoices(text,text,text,date,date,integer)', 'execute') then

@@ -169,15 +169,17 @@ export async function listManualFlightInvoices(db: any, body: any) {
   const flightId = clean(body.flightId);
   if (flightId && !uuid(flightId)) throw new ManualFlightReviewError('Choose a valid flight log.');
   const search = clean(body.filters?.search).slice(0, 100);
-  const status = clean(body.filters?.status);
+  const statuses = body.filters?.statuses ?? [clean(body.filters?.status)].filter(Boolean);
   const billing = clean(body.filters?.billing);
   const from = clean(body.filters?.from);
   const to = clean(body.filters?.to);
   let selection: { ids: string[]; total: number } | undefined;
-  if (!flightId && (search || status || billing || from || to)) {
-    if (status && !['awaiting', 'attention', 'outstanding', 'paid', 'excluded'].includes(status)) {
-      throw new ManualFlightReviewError('Choose a valid invoice status.');
-    }
+  const allowedStatuses = ['awaiting', 'attention', 'outstanding', 'paid', 'excluded'];
+  if (!flightId && (!Array.isArray(statuses) || statuses.length > allowedStatuses.length ||
+      statuses.some(status => !allowedStatuses.includes(status)))) {
+    throw new ManualFlightReviewError('Choose valid invoice statuses.');
+  }
+  if (!flightId && (search || statuses.length || billing || from || to)) {
     if (billing && !['payg', 'prepaid'].includes(billing)) {
       throw new ManualFlightReviewError('Choose a valid billing type.');
     }
@@ -185,7 +187,7 @@ export async function listManualFlightInvoices(db: any, body: any) {
       throw new ManualFlightReviewError('Choose a valid flight date range.');
     }
     selection = dataOf(await db.rpc('filter_manual_flight_invoices', {
-      p_search: search || null, p_status: status || null, p_billing: billing || null,
+      p_search: search || null, p_status: statuses.join(',') || null, p_billing: billing || null,
       p_from: from || null, p_to: to || null, p_page: page,
     }));
     if (selection && !selection.ids.length) return { total: selection.total, pageSize, flights: [] };
