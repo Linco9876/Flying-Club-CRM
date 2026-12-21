@@ -261,6 +261,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       xeroInvoice.InvoiceNumber = payload.InvoiceNumber;
     },
     setCredit: (amount: number) => { availableCredit = amount; },
+    setInvoiceContact: (contactId: string) => { xeroInvoice.Contact.ContactID = contactId; },
     list: () => listManualFlightInvoices(db, {}), setInvoiceDue: (amount: number) => {
       xeroInvoice.AmountDue = amount;
       xeroInvoice.Status = amount === 0 ? 'PAID' : 'AUTHORISED';
@@ -583,7 +584,7 @@ Deno.test('a partial Xero failure keeps the confirmed source in the audit and bl
   assertEquals(sources[0].details.allocationId, id(91));
   assertEquals(sources[0].details.kind, 'credit_note');
   assertEquals(sources[0].details.amount, 172.5);
-  await assertRejects(apply, ManualFlightReviewError, 'Only an approved invoice');
+  await assertRejects(apply, ManualFlightReviewError, 'Only an eligible approved invoice');
   await assertRejects(() => f.run('deliver-manual-flight-invoice', { confirm: true }), ManualFlightReviewError, 'Reconcile the previous credit allocation');
   assertEquals(f.calls.filter(call => call === 'allocate credit note').length, 1);
   assertEquals((await f.run('refresh-manual-flight-invoice') as any).review.amountDueCents, 17250);
@@ -678,7 +679,7 @@ Deno.test('corrects an already settled flight charge without editing hours or wr
   assertEquals(f.calls.slice(-2), ['lock collection', 'release collection']);
   assertEquals(f.rows.flight_logs[0].flight_duration, 1);
   assertEquals(f.rows.flight_logs[0].solo_time, 1);
-  await assertRejects(() => f.run('apply-manual-flight-credit', { confirm: true }), Error, 'Only an approved invoice for the linked payer');
+  await assertRejects(() => f.run('apply-manual-flight-credit', { confirm: true }), Error, 'Only an eligible approved invoice');
 
   const finish = { confirm: true, adjustmentId: id(42) };
   f.creditNotes[id(42)] = {
@@ -1121,7 +1122,9 @@ Deno.test('one-off visitor uses one PAYG invoice with a distinct Xero reference 
   await assertRejects(() => f.approve(preview.fingerprint, { existingInvoiceId: id(61) }), Error, 'Choose an existing Xero invoice');
   const approved = await f.approve(preview.fingerprint) as any;
   assertEquals(approved.review.invoiceNumber, 'INV-11650');
-  await assertRejects(() => f.run('apply-manual-flight-credit', { confirm: true }), Error, 'Only an approved invoice for the linked payer');
+  await assertRejects(() => f.run('apply-manual-flight-credit', { confirm: true }), Error, 'Only an eligible approved invoice');
+  assertEquals(approved.review.prepaidAllocationCents, null);
+  assertEquals(await f.run('get-manual-flight-prepaid-balance'), { availableCents: null, contactId: null });
   await assertRejects(() => f.run('deliver-manual-flight-invoice', { confirm: true, mode: 'xero_email' }), Error, 'individual payment link');
   assertEquals(f.calls.some(call => call.startsWith('read credit') || call === 'deliver xero_email'), false);
   await f.run('deliver-manual-flight-invoice', { confirm: true, mode: 'stripe_link' });
@@ -1177,7 +1180,7 @@ Deno.test('an unlinked pilot can use an active Xero contact without creating a p
   assertEquals(f.rows.flight_logs[0].student_id, id(3));
   assertEquals(f.rows.flight_logs[0].student.xero_contact_id, null);
   await assertRejects(() => f.run('deliver-manual-flight-invoice', { confirm: true }), ManualFlightReviewError);
-  await assertRejects(() => f.run('preview-manual-flight-credit'), ManualFlightReviewError);
+  assertEquals((await f.run('preview-manual-flight-credit') as any).maxCents, 34500);
 });
 
 Deno.test('flight-log corrections retain the approved alternate contact and reference', async () => {
@@ -1230,9 +1233,61 @@ Deno.test('a named visitor invoice checks the chosen contact’s prepaid balance
   assertEquals(recovered.review.quote.alternatePayerReference, 'Visitor · Fixture Visitor · VH-BIU');
   assertEquals(recovered.review.quote.visitorReference, undefined);
   assertEquals(recovered.prepaidBalance, undefined);
+  assertEquals(recovered.review.prepaidAllocationCents, 34500);
+  await assertRejects(() => f.run('apply-manual-flight-credit', {
+    confirm: true, expectedDueCents: 34500, amountCents: 10000,
+  }), ManualFlightReviewError, 'Prepaid credit must cover the full approved prepaid amount');
+  const result = await f.run('apply-manual-flight-credit', {
+    confirm: true, expectedDueCents: 34500, amountCents: 34500,
+  }) as any;
+  assertEquals(result.review.amountDueCents, 0);
+  assertEquals(result.prepaidBalance.contactId, contactId);
   assertEquals(f.rows.flight_logs[0].booking.casual.xero_contact_id, null);
   assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
   assertEquals(f.calls.some(call => call.startsWith('GET Contacts?')), false);
+});
+
+Deno.test('a returning visitor can apply separate credit sources from the named invoice contact', async () => {
+  const f = fixture({ visitor: true, alternatePayer: true });
+  const contactId = id(77);
+  const preview = await f.run('preview-manual-flight-invoice', { contactId }) as any;
+  const issued = await f.approve(preview.fingerprint, { contactId }) as any;
+  assertEquals(issued.review.prepaidAllocationCents, 34500);
+  f.setCredit(140);
+  f.setCreditNotes(60);
+  // A later casual-contact link or a contact ID in the request cannot redirect the allocation.
+  f.rows.flight_logs[0].booking.casual.xero_contact_id = id(4);
+  assertEquals(await f.run('get-manual-flight-prepaid-balance', { contactId: id(4) }),
+    { contactId, availableCents: 20000, creditNoteCents: 6000 });
+  assertEquals((await f.run('preview-manual-flight-credit') as any).maxCents, 20000);
+  const payload = { confirm: true, amountCents: 14000, creditNoteCents: 4000, prepaidCents: 10000,
+    expectedDueCents: 34500, contactId: id(4) };
+  const settled = await f.run('apply-manual-flight-credit', payload) as any;
+  assertEquals(settled.review.amountDueCents, 20500);
+  assertEquals(settled.prepaidBalance, { contactId, availableCents: 6000, creditNoteCents: 2000 });
+  assertEquals(f.calls.filter(call => call.startsWith('read credit')).every(call => call === `read credit ${contactId}`), true);
+  assertEquals(f.rows.manual_flight_invoice_events.find(row => row.action === 'credit_allocation_approved').details.contactId, contactId);
+
+  f.setInvoiceDue(0); // Payment already made in Xero while the portal still showed an outstanding amount.
+  await assertRejects(() => f.run('apply-manual-flight-credit', { ...payload, expectedDueCents: 20500 }),
+    ManualFlightReviewError, 'invoice balance changed');
+  assertEquals((await f.list()).flights[0].review?.prepaidAllocationCents, null);
+  assertEquals(f.calls.filter(call => call.startsWith('allocate ')), ['allocate credit note', 'allocate prepaid']);
+});
+
+Deno.test('named-contact credit is blocked when the invoice contact changes or the named contact is archived', async () => {
+  const f = fixture({ visitor: true, alternatePayer: true });
+  const contactId = id(77);
+  const preview = await f.run('preview-manual-flight-invoice', { contactId }) as any;
+  await f.approve(preview.fingerprint, { contactId });
+  const apply = () => f.run('apply-manual-flight-credit', { confirm: true, amountCents: 10000, expectedDueCents: 34500 });
+  f.setInvoiceContact(id(4));
+  await assertRejects(apply, ManualFlightReviewError, 'Check the invoice contact');
+  f.setInvoiceContact(contactId);
+  f.archiveAlternate();
+  assertEquals(await f.run('get-manual-flight-prepaid-balance'), { availableCents: null, contactId: null });
+  await assertRejects(apply, ManualFlightReviewError, 'approved Xero contact is still active');
+  assertEquals(f.calls.some(call => call.startsWith('allocate ')), false);
 });
 
 Deno.test('a linked member cannot switch the Xero contact through initial invoice approval', async () => {

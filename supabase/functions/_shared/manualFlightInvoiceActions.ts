@@ -96,8 +96,8 @@ const overpaymentSummary = (plan: Pick<OverpaymentOperation, 'allocatedCents' | 
 });
 
 const canApplyFlightAccountCredit = (review: any) => review?.status === 'invoiced' &&
-  Boolean(review.xero_invoice_id) && ['prepaid', 'payg'].includes(review.quote?.mode) &&
-  !review.credit_review_required && !review.quote.visitorReference && !review.quote.alternatePayer &&
+  Boolean(review.xero_invoice_id) && ['prepaid', 'payg'].includes(review.quote?.mode) && uuid(review.quote.contactId) &&
+  !review.credit_review_required && !review.quote.visitorReference &&
   !review.quote.replacement && !review.quote.overpaymentOperation && !review.quote.adjustments?.length;
 
 const remainingApprovedCredit = (quote: any, dueCents: number) => quote.mode === 'payg' || quote.creditCapCents == null ? dueCents :
@@ -344,11 +344,27 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     : contactLinked ? await readActiveXeroContact(linkedContactId) : null;
 
   if (action === 'get-manual-flight-prepaid-balance') {
-    if (useVisitorContact || !contactLinked || !await getActivePayerContact()) {
+    const issuedQuote = review?.xero_invoice_id ? review.quote : null;
+    const creditContactId = issuedQuote?.alternatePayer === true ? issuedQuote.contactId
+      : !useVisitorContact && contactLinked ? linkedContactId : '';
+    if (issuedQuote?.visitorReference || (issuedQuote && (issuedQuote.tenantId !== tenantId || issuedQuote.contactId !== creditContactId)) ||
+        !await readActiveXeroContact(creditContactId)) {
       return { availableCents: null, contactId: null };
     }
-    return await creditBalance(linkedContactId);
+    return await creditBalance(creditContactId);
   }
+
+  const assertApprovedCreditPayer = async (quote: any) => {
+    if (quote.tenantId !== tenantId) throw new ManualFlightReviewError('This approval belongs to a different Xero organisation.');
+    if (quote.alternatePayer === true) {
+      // A named contact chosen for an invoice belongs to that approval only.
+      if (!await readActiveXeroContact(quote.contactId)) {
+        throw new ManualFlightReviewError('Verify that the approved Xero contact is still active before applying credit.');
+      }
+    } else if (!contactLinked || linkedContactId !== quote.contactId) {
+      throw new ManualFlightReviewError('The linked Xero payer changed. Review the invoice before applying credit.');
+    }
+  };
 
   const makeQuote = async (selectedContactId?: string, intent: 'initial' | 'replacement' | 'correction' = 'initial') => {
     const savedAlternate = intent === 'correction' && review?.xero_invoice_id && review.quote?.alternatePayer
@@ -647,9 +663,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     if (!canApplyFlightAccountCredit(review)) {
       throw new ManualFlightReviewError('Review the flight invoice before allocating credit.');
     }
-    if (!contactLinked || linkedContactId !== review.quote.contactId) {
-      throw new ManualFlightReviewError('The linked Xero payer changed. Review the invoice before applying credit.');
-    }
+    await assertApprovedCreditPayer(review.quote);
     const posted = await readQuotedInvoice(review.quote, review.xero_invoice_id, review.xero_invoice_number);
     if (posted.totalCents !== review.quote.totalCents) throw new ManualFlightReviewError('The Xero invoice total changed. Reconcile it first.');
     await deps.assertNoHold(flightId, posted.invoice.InvoiceID);
@@ -1008,7 +1022,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       if (!quote.existingId) verifyManualFlightInvoiceLines(invoice, quote);
       await record('invoice_confirmed', { invoiceId: invoice.InvoiceID, number: invoice.InvoiceNumber, totalCents: verified.totalCents });
       return { review: summary(await attachInvoice(locked, invoice, verified.dueCents)),
-        ...(verifiedPrepaidBalance && !quote.alternatePayer && { prepaidBalance: verifiedPrepaidBalance }) };
+        ...(verifiedPrepaidBalance && { prepaidBalance: verifiedPrepaidBalance }) };
     }
 
     if (action === 'discard-stale-issued-flight-correction') {
@@ -1117,7 +1131,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     }
     if (operation === 'credit') {
       if (!canApplyFlightAccountCredit(review)) {
-        throw new ManualFlightReviewError('Only an approved invoice for the linked payer can use account credit.');
+        throw new ManualFlightReviewError('Only an eligible approved invoice can use account credit.');
       }
       assertPosting(policy.creditEnabled, 'Flight invoice credit allocation');
     }
@@ -1127,9 +1141,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       if (!canApplyFlightAccountCredit(locked)) {
         throw new ManualFlightReviewError('Resolve the invoice review before applying credit.');
       }
-      if (!contactLinked || linkedContactId !== locked.quote.contactId) {
-        throw new ManualFlightReviewError('The linked Xero payer changed. Review the invoice before applying prepaid credit.');
-      }
+      await assertApprovedCreditPayer(locked.quote);
       if (!deps.lockInvoiceCollection) throw new ManualFlightReviewError('Invoice payment controls are unavailable.');
       releaseCreditCollection = await deps.lockInvoiceCollection(locked.xero_invoice_id);
     }

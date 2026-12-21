@@ -90,3 +90,41 @@ begin
     end;
   end loop;
 end $$;
+
+\ir ../../supabase/migrations/20261221021438_allow_named_contact_flight_invoice_credit.sql
+
+do $$
+declare
+  flight_id constant uuid := 'f1000000-0000-4000-8000-000000000003';
+  actor constant uuid := '00000000-0000-4000-8000-000000000021';
+  token uuid := gen_random_uuid();
+  named_quote constant jsonb := '{"mode":"payg","alternatePayer":true,"contactId":"f4000000-0000-4000-8000-000000000003"}';
+  blocked jsonb;
+begin
+  insert into public.flight_logs(id,start_time) values (flight_id, '2026-12-17 10:00 Australia/Sydney');
+  insert into public.manual_flight_invoice_reviews(flight_log_id,status,quote,xero_invoice_id,xero_amount_due_cents)
+  values (flight_id,'invoiced',named_quote,'xero-named-payer-invoice',34500);
+
+  for blocked in select value from jsonb_array_elements('[
+    {"contactId":null},
+    {"visitorReference":"Shared visitor"},
+    {"adjustments":[{"id":"another-document"}]},
+    {"overpaymentOperation":{"id":"pending-correction"}},
+    {"replacement":{"stage":"voiding"}},
+    {"mode":"other"}
+  ]'::jsonb) loop
+    update public.manual_flight_invoice_reviews set quote=named_quote || blocked where flight_log_id=flight_id;
+    begin
+      perform public.claim_manual_flight_invoice_review(flight_id,actor,gen_random_uuid(),'credit');
+      raise exception 'An ineligible named invoice accepted account credit.';
+    exception when raise_exception then
+      if sqlerrm not like 'Review the flight invoice in Xero%' then raise; end if;
+    end;
+  end loop;
+
+  update public.manual_flight_invoice_reviews set quote=named_quote where flight_log_id=flight_id;
+  if (select claimed.operation_token from public.claim_manual_flight_invoice_review(flight_id,actor,token,'credit') claimed)
+      is distinct from token then
+    raise exception 'The approved invoice for the named contact must support the same credit lock.';
+  end if;
+end $$;
