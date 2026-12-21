@@ -9,7 +9,7 @@ import { listManualFlightInvoices, manualFlightInvoiceAction } from '../_shared/
 import { FLIGHT_INVOICE_CUTOVER, MANUAL_FLIGHT_ACTIONS, ManualFlightReviewError, validFlightUuid } from '../_shared/manualFlightInvoiceQuote.ts';
 import { hasSharedFlightBillingScope, sharedFlightInvoiceLines } from "../_shared/sharedFlightBilling.ts";
 import { processSharedFlightCharge } from "../_shared/sharedFlightChargeActions.ts";
-import { loadAccountingReview, approvedAccountingReview, approvedRevenueAccount, assertAccountingReview, reviewState, selectAccountingDraftRows, stable } from '../_shared/accountingSettingsReview.ts';
+import { loadAccountingReview, approvedAccountingReview, approvedAccountingRow, approvedRevenueAccount, assertAccountingReview, reviewState, selectAccountingDraftRows, stable } from '../_shared/accountingSettingsReview.ts';
 import { runScopedFlightBilling } from "../_shared/scopedFlightBilling.ts";
 import { assertQueueRetryAllowed, claimPendingXeroQueueItem, XeroQueueControlError } from '../_shared/xeroQueueControls.ts';
 import { groundSessionInvoiceAmounts, groundInvoicePaymentStatus, groundSessionCreditBlocked, firstGroundRelation, verifyGroundSessionInvoice } from '../_shared/groundSessionInvoice.ts';
@@ -6643,6 +6643,24 @@ Deno.serve(async (req: Request) => {
         allocateCredit: (invoiceId, contactId, amount, creditNoteAmount, beforeAllocation, onAllocation) =>
           applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount, membershipLocalDate(), { creditNoteAmount, beforeAllocation, onAllocation }),
         checkAccounting: type => checkFlightInvoiceAccounting(adminClient, ctx, type.id, type.xero_item_code, true),
+        async scholarshipAccounting(preview) {
+          try {
+            const accounts = preview
+              ? await readFlightInvoicePreviewReference(ctx.connection.tenant_id, 'accounts', () => reviewXeroAccounts(ctx))
+              : await reviewXeroAccounts(ctx);
+            const { config } = await approvedAccountingRow(adminClient, ctx, accounts, 'scholarship');
+            const itemCode = clean(config.itemCode);
+            if (!itemCode || config.accountType === 'BANK') {
+              throw new ManualFlightReviewError('Check the approved scholarship account and item in Xero settings.');
+            }
+            return { accountCode: clean(config.accountCode), taxType: clean(config.taxType), itemCode };
+          } catch (error) {
+            if (error instanceof Error && 'queueStatus' in error && error.queueStatus === 'needs_review') {
+              throw new ManualFlightReviewError(error.message);
+            }
+            throw error;
+          }
+        },
         async confirmAccounting(flight, type) {
           const { accountCode, taxType } = await checkFlightInvoiceAccounting(adminClient, ctx, type.id, type.xero_item_code);
           const aircraft = Array.isArray(flight.aircraft) ? flight.aircraft[0] : flight.aircraft;

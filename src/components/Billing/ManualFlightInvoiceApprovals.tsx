@@ -51,7 +51,7 @@ type Review = {
   lastError?: string;
   deliveryStatus?: 'sending' | 'sent' | 'needs_review';
   deliveryMode?: 'xero_email' | 'stripe_link';
-  quote?: { mode: string; rateId: string; contactId?: string; contactName?: string; alternatePayer?: boolean; visitorReference?: string; hasAdjustments?: boolean; reviewedHireCents?: number | null; reviewedHourlyRates?: ReviewedHourlyRates; reason?: string };
+  quote?: { mode: string; rateId: string; contactId?: string; contactName?: string; alternatePayer?: boolean; visitorReference?: string; hasAdjustments?: boolean; reviewedHireCents?: number | null; reviewedHourlyRates?: ReviewedHourlyRates; reason?: string; scholarshipCents?: number };
 };
 type Flight = {
   id: string; startedAt: string; aircraft: string; payer: string; instructor?: string;
@@ -75,7 +75,7 @@ type Preview = {
   accounting?: { accountCode: string; taxType: string } | { issue: string } | null;
   candidates?: { id: string; number: string; totalCents: number; status: string }[];
   quote?: {
-    mode: string; rateName: string; visitorReference?: string; alternatePayer?: boolean; alternatePayerReference?: string; contactId: string; contactName: string; dueDate?: string; prepaidRequiredCents?: number | null; hireCents: number; levyCents: number; totalCents: number;
+    mode: string; rateName: string; visitorReference?: string; alternatePayer?: boolean; alternatePayerReference?: string; contactId: string; contactName: string; dueDate?: string; prepaidRequiredCents?: number | null; hireCents: number; levyCents: number; totalCents: number; scholarshipCents?: number;
     soloRate: number; dualRate: number; hourlyHireBasis?: 'solo' | 'dual'; reviewedHourlyRates?: ReviewedHourlyRates; clubFundedCents?: number | null; lines: { levies: { name: string; quantity: number; unitAmount: number }[] };
   };
 };
@@ -589,6 +589,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const visitorEmail = flight.visitor?.email;
   const sendStripe = stripeAvailable && (sharedVisitor ? Boolean(visitorEmail) : flight.deliveryPreference === 'stripe_link');
   const [preview, setPreview] = useState<Preview>();
+  const [scholarshipAmount, setScholarshipAmount] = useState('');
   const [selectedContact, setSelectedContact] = useState<XeroInvoiceContact>();
   const [choosingContact, setChoosingContact] = useState(false);
   const [rate, setRate] = useState(flight.review?.quote?.rateId ?? '');
@@ -754,7 +755,9 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       reviewedHourlyRates = { soloCents, dualCents };
     }
     if (requiresReason && reason.trim().length < 5) throw new Error('Enter the source or reason for the custom hire price.');
-    return { flightId: flight.id, contactId: initialContactId, rateId: rate, reviewedHireCents, reviewedHourlyRates, reason };
+    const scholarshipCents = !flight.review?.invoiceId && !preview?.approvedSplit
+      ? readCents(scholarshipAmount, 'scholarship contribution') : undefined;
+    return { flightId: flight.id, contactId: initialContactId, rateId: rate, reviewedHireCents, reviewedHourlyRates, reason, scholarshipCents };
   };
   const change = (action: string, payload: Record<string, unknown>, success: string) => void run(async () => {
     if (!await onAction(action, payload, success)) {
@@ -872,7 +875,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       {flight.review?.invoiceNumber && (flight.review.amountDueCents ?? 0) > 0 && !flight.visitor?.paymentNeedsReview && <p>
         {flight.review.deliveryStatus ? 'Check Stripe and Xero before accepting another payment.' : `For clubhouse EFTPOS, match the receipt in Xero to ${flight.review.invoiceNumber}.`}
       </p>}
-      {preview && !preview.options.length && !flight.review?.invoiceNumber && <p>No PAYG rate is configured for this aircraft.</p>}
+      {preview && !preview.options.length && !flight.review?.invoiceNumber && <p>No eligible rate is configured for this visitor flight.</p>}
     </div>}
     {editable && preview?.canSelectPayer && !showContactPicker && <button type="button" className={actionClass} disabled={busy}
       onClick={() => { resetPreview(); setChoosingContact(true); }}>Choose another Xero contact</button>}
@@ -918,6 +921,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
           href={`https://go.xero.com/AccountsReceivable/View.aspx?InvoiceID=${encodeURIComponent(id)}`}>{number}</a></span>
       ))}</p>
     ) : null}
+    {Boolean(flight.review?.quote?.scholarshipCents) && <p>Scholarship contribution {money(flight.review?.quote?.scholarshipCents)}</p>}
     {flight.review?.quote?.alternatePayer && <p className="text-sm">
       Xero contact <strong>{flight.review.quote.contactName || 'Selected payer'}</strong>
     </p>}
@@ -1058,9 +1062,16 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
           <select id={`${fieldId}-rate`} value={rate} className={field} disabled={busy || !preview}
             onChange={event => { setRate(event.target.value); resetPreview(); }}>
             <option value="">Select the rate agreed for the flight</option>
-            {preview?.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+            {preview?.options.map(option => <option key={option.id} value={option.id}>
+              {option.label}{flight.privateInstruction && option.dualRate ? ` · ${currency.format(option.dualRate)}/h` : ''}
+            </option>)}
           </select>
         </div>
+        {preview && !preview.approvedSplit && !flight.review?.invoiceId && <label className="space-y-1">
+          <span>Scholarship contribution (optional)</span>
+          <input value={scholarshipAmount} inputMode="decimal" placeholder="0.00" disabled={busy} className={field}
+            onChange={event => { setScholarshipAmount(event.target.value); resetPreview(); }} />
+        </label>}
         {preview && !preview.approvedSplit && <div>
           <label htmlFor={`${fieldId}-hire-pricing`}>{flight.privateInstruction ? 'Instruction pricing' : 'Hire pricing'}</label>
           <select id={`${fieldId}-hire-pricing`} className={field} value={pricing} disabled={busy}
@@ -1122,7 +1133,8 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
           ...(hourlyHours && hourlyHours.dual > 0 ? [`Dual ${currency.format(preview.quote.dualRate)}/h`] : []),
         ].join(' · ')}</p>}
       <p>{flight.privateInstruction ? 'Instruction charge' : 'Aircraft hire'} {money(preview.quote.hireCents)}{preview.quote.lines.levies.map(levy =>
-        ` · ${levy.name} ${currency.format(levy.quantity * levy.unitAmount)}`)} · <strong>{money(preview.quote.totalCents)} incl. GST</strong></p>
+        ` · ${levy.name} ${currency.format(levy.quantity * levy.unitAmount)}`)}{preview.quote.scholarshipCents
+        ? ` · Scholarship contribution ${money(preview.quote.scholarshipCents)}` : ''} · <strong>{money(preview.quote.totalCents)} incl. GST</strong></p>
       {status === 'correction_required' && flight.review?.invoiceNumber ? <>
         <p>Difference to the approved invoice <strong>{money(preview.quote.totalCents - (flight.review.approvedTotalCents ?? 0))}</strong></p>
         <label>Bookkeeper’s Xero adjustment ID, if issued separately<input value={correctionDocument} className={field}

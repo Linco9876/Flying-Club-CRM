@@ -32,7 +32,7 @@ const flight = {
   student: { name: 'Fixture Pilot', xero_contact_id: id(4), xero_tenant_id: id(9) },
 };
 
-function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; hideIssuedInvoice?: boolean; rejectOnce?: 400 | 'local-unavailable' | 'remote-unavailable'; existing?: boolean; expectedHire?: number; visitor?: boolean; namedVisitor?: boolean; alternatePayer?: boolean; unlinked?: boolean;
+function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; hideIssuedInvoice?: boolean; rejectOnce?: 400 | 'local-unavailable' | 'remote-unavailable'; existing?: boolean; expectedHire?: number; visitor?: boolean; namedVisitor?: boolean; alternatePayer?: boolean; unlinked?: boolean; scholarshipCents?: number;
   privateInstruction?: { name: string; hourly: number; hours: number };
 } = {}) {
   const log = structuredClone(flight);
@@ -213,20 +213,24 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
         assertEquals(payload.InvoiceNumber, undefined);
         const sharedVisitor = options.visitor && !options.namedVisitor;
         assertEquals(payload.Reference, options.visitor && (sharedVisitor || options.alternatePayer)
-          ? 'Visitor · Fixture Visitor · VH-BIU' : options.alternatePayer ? 'Flight · Fixture Pilot · VH-BIU' : 'Flight');
+          ? `Visitor · Fixture Visitor · ${instruction ? 'VH-TST' : 'VH-BIU'}` : options.alternatePayer ? 'Flight · Fixture Pilot · VH-BIU' : 'Flight');
         assertEquals(payload.Contact.ContactID, options.alternatePayer ? id(77) : sharedVisitor ? id(14) : id(4));
         assertEquals(new URL(payload.Url).searchParams.get('flight'), id(1));
+        const flightLines = options.scholarshipCents ? payload.LineItems.slice(0, -1) : payload.LineItems;
+        if (options.scholarshipCents) assertEquals(payload.LineItems.at(-1), { AccountCode: '815', TaxType: 'BASEXCLUDED',
+          Description: 'BFC Scholarship Contribution', Quantity: 1, UnitAmount: options.scholarshipCents / 100, ItemCode: 'BFC-SCHOLARSHIP' });
         if (instruction) {
-          assertEquals(payload.LineItems, [{ AccountCode: '280', TaxType: 'OUTPUT', Tracking: [],
+          assertEquals(flightLines, [{ AccountCode: '280', TaxType: 'OUTPUT', Tracking: [],
             Description: instruction.name, Quantity: instruction.hours, UnitAmount: instruction.hourly,
             ItemCode: 'AIRCRAFT TRAINING OWN PLANE' }]);
-        } else assertEquals(payload.LineItems.map((line: any) => [line.Description, line.UnitAmount]), [
+        } else assertEquals(flightLines.map((line: any) => [line.Description, line.UnitAmount]), [
           [options.prepaid ? 'Aircraft Hire Prepaid' : 'Aircraft Hire PAYG', options.expectedHire ?? (options.split ? 165 : 330)],
           ['Fuel levy - VH-BIU', options.split ? 7.5 : 15],
         ]);
         assertEquals(payload.LineAmountTypes, 'Inclusive');
-        const total = instruction ? Math.round(instruction.hours * instruction.hourly * 100) / 100
+        const flightTotal = instruction ? Math.round(instruction.hours * instruction.hourly * 100) / 100
           : options.expectedHire === undefined ? (options.split ? 172.5 : 345) : options.expectedHire + 15;
+        const total = flightTotal + (options.scholarshipCents ?? 0) / 100;
         xeroInvoice = { ...payload, InvoiceID: id(7), InvoiceNumber: 'INV-11650', Total: total, AmountDue: total, AmountPaid: 0 };
         if (options.lostResponse) throw new Error('Xero timed out');
         return { Invoices: [xeroInvoice] };
@@ -243,6 +247,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     },
     confirmAccounting: async (_flight: any, type: any) =>
       ({ accountCode: type?.id === id(79) ? '280.1' : '280', taxType: 'OUTPUT', tracking: [] }),
+    scholarshipAccounting: async () => ({ accountCode: '815', taxType: 'BASEXCLUDED', itemCode: 'BFC-SCHOLARSHIP' }),
     assertNoHold: async () => {
       if (pendingCollection) throw new ManualFlightReviewError('A payment is already in progress.');
     },
@@ -883,6 +888,28 @@ Deno.test('a pre-levy historical flight needs a reviewed hire amount', async () 
   assertEquals(f.calls.some(call => call.startsWith('POST')), false);
 });
 
+Deno.test('a private-aircraft visitor can bill $234 for GA and $6 to scholarship on the shared contact', async () => {
+  const f = fixture({ visitor: true, privateInstruction: { name: 'GA Instruction', hourly: 195, hours: 1.2 }, scholarshipCents: 600, lostResponse: true });
+  // Imported visitors may have the guest placeholder as the portal pilot.
+  f.rows.flight_logs[0].invoice_rate_type_id = id(5);
+  f.rows.aircraft_rates.push({ flight_type_id: id(55), charge_type: 'tach', solo_rate: 0, dual_rate: 155,
+    flight_types: { name: 'RAAus Instruction', active: true } });
+  assertEquals((await f.list()).flights[0].suggestedRate?.name, 'GA Instruction');
+  const options = await f.run('preview-manual-flight-invoice', { rateId: undefined }) as any;
+  assertEquals(options.options.map((rate: any) => [rate.label, rate.dualRate]), [['GA Instruction', 195], ['RAAus Instruction', 155]]);
+  await assertRejects(() => f.run('preview-manual-flight-invoice', { scholarshipCents: -100 }), Error, 'valid optional scholarship contribution');
+  const approved = await f.run('preview-manual-flight-invoice', { scholarshipCents: 600 }) as any;
+  assertEquals([approved.quote.hireCents, approved.quote.scholarshipCents, approved.quote.totalCents], [23400, 600, 24000]);
+  assertEquals([approved.quote.mode, approved.quote.contactId], ['payg', id(14)]);
+  await assertRejects(() => f.approve(approved.fingerprint, { scholarshipCents: 500 }), Error, 'billing details changed');
+  await assertRejects(() => f.approve(approved.fingerprint, { scholarshipCents: 600 }), Error, 'timed out');
+  const recovered = await f.run('retry-manual-flight-invoice', { confirm: true }) as any;
+  assertEquals([recovered.review.amountDueCents, recovered.review.quote.scholarshipCents], [24000, 600]);
+  assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+  const correction = await f.run('preview-issued-flight-correction', { reviewedHireCents: 23000, reason: 'Correct the flying charge' }) as any;
+  assertEquals(correction.correctedTotalCents, 23600);
+});
+
 for (const [name, hourly, hours, totalCents] of [
   ['GA Instruction', 195, 1.1, 21450],
   ['RAAus Instruction', 155, 1.1, 17050],
@@ -1287,7 +1314,7 @@ Deno.test('one-off visitor uses one PAYG invoice with a distinct Xero reference 
 Deno.test('one-off visitors cannot use prepaid or a shared contact with invoice email recipients', async () => {
   const prepaid = fixture({ visitor: true, prepaid: true });
   assertEquals((await prepaid.run('preview-manual-flight-invoice', { rateId: null }) as any).options, []);
-  await assertRejects(prepaid.preview, Error, 'One-off visitor invoices use the PAYG rate');
+  await assertRejects(prepaid.preview, Error, 'Use PAYG or an eligible private-aircraft instruction rate');
   const f = fixture({ visitor: true });
   f.contact.EmailAddress = 'someone@example.org';
   await assertRejects(f.preview, Error, 'without a billing email or invoice recipients');

@@ -43,7 +43,7 @@ export function priceIssuedFlightCorrection(flight: any, approved: any, body: an
     reviewedHourlyRates = { soloCents, dualCents };
   }
 
-  const totalCents = hireCents + original.levyCents;
+  const totalCents = hireCents + original.levyCents + (original.scholarshipCents ?? 0);
   const quantity = original.lines?.hire?.quantity;
   if (!Number.isSafeInteger(hireCents) || hireCents <= 0 || !Number.isSafeInteger(totalCents) ||
       !Number.isSafeInteger(original.levyCents) || original.levyCents < 0 || !Number.isFinite(quantity) || quantity <= 0) {

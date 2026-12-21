@@ -18,6 +18,7 @@ type ReplacementPreview = {
     rateName: string;
     hireCents: number;
     levyCents: number;
+    scholarshipCents?: number;
     totalCents: number;
   };
 };
@@ -174,7 +175,8 @@ export function FlightInvoiceReplacement({ flightId, invoiceId, replacement, bus
         })}>Preview replacement</button>
       {preview && <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-950/40">
         <p><strong>{preview.quote.contactName}</strong> · {preview.quote.rateName} · {preview.quote.flightDate}</p>
-        <p>Hire {money.format(preview.quote.hireCents / 100)} · Levies {money.format(preview.quote.levyCents / 100)} · <strong>{money.format(preview.quote.totalCents / 100)} incl. GST</strong></p>
+        <p>Hire {money.format(preview.quote.hireCents / 100)} · Levies {money.format(preview.quote.levyCents / 100)}{preview.quote.scholarshipCents
+          ? ` · Scholarship contribution ${money.format(preview.quote.scholarshipCents / 100)}` : ''} · <strong>{money.format(preview.quote.totalCents / 100)} incl. GST</strong></p>
         {preview.accounting && <p>Xero account {preview.accounting.accountCode} · GST {preview.accounting.taxType}</p>}
         <button type="button" className={primary} disabled={busy || loading || postingPaused}
           onClick={() => change('issue-flight-replacement', { ...fields, fingerprint: preview.fingerprint }, 'Created and verified the replacement invoice in Xero.')}>
