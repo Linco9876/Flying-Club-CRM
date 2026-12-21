@@ -1108,6 +1108,26 @@ Deno.test('an unverified top-up preserves the requested rate without issuing an 
   assertEquals(f.status(), 'invoiced');
 });
 
+Deno.test('a saved Pre-Paid rate awaits approval until the deferred balance can be verified', async () => {
+  const f = fixture({ prepaid: true });
+  Object.assign(f.rows.flight_logs[0], { invoice_rate_type_id: id(5) });
+  const listed = (await f.list()).flights[0];
+  assertEquals(listed.suggestedRate, { id: id(5), name: 'Pre-Paid' });
+  assertEquals(listed.review, null);
+  const quote = await f.preview() as any;
+  assertEquals(quote.topup, null);
+  const readCredit = f.deps.creditItems;
+  f.deps.creditItems = async () => { throw Object.assign(new Error('Xero is rate limiting credit checks.'), { status: 429 }); };
+  await assertRejects(() => f.approve(quote.fingerprint), Error, 'Xero is rate limiting credit checks.');
+  assertEquals(f.status(), undefined);
+  assertEquals(f.calls.some(call => call.startsWith('POST')), false);
+
+  f.deps.creditItems = readCredit;
+  f.setCredit(345);
+  await f.approve(quote.fingerprint);
+  assertEquals(f.status(), 'invoiced');
+});
+
 Deno.test('PAYG delivery requires a verified approved invoice and happens once', async () => {
   const f = fixture();
   const send = () => f.run('deliver-manual-flight-invoice', { confirm: true, mode: 'stripe_link' });

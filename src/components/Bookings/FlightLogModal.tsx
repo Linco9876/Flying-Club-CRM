@@ -834,26 +834,33 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
       return;
     }
 
-    toast.success(sharedCharge ? 'Flight logged. Both payer shares are ready for manual invoicing.' : chargeSplit ? 'Flight logged. Split charges are awaiting admin approval; nothing has been charged.' : mode === 'edit' ? 'Flight log updated successfully' : suggestInvoiceRate ? 'Flight logged for invoice review.' : financialProviders.flightInvoicingEnabled && !isVoucherBooking ? 'Flight logged. Xero invoicing is queued; payment remains pending until confirmed.' : 'Flight logged successfully');
+    if (suggestInvoiceRate && logData.invoice_rate_type_id && isPrepaidFlightType(selectedFlightType?.name)) {
+      toast.success('Flight logged. Pre-Paid rate sent for admin review.');
+    } else {
+      toast.success(sharedCharge ? 'Flight logged. Both payer shares are ready for manual invoicing.' : chargeSplit ? 'Flight logged. Split charges are awaiting admin approval; nothing has been charged.' : mode === 'edit' ? 'Flight log updated successfully' : suggestInvoiceRate ? 'Flight logged for invoice review.' : financialProviders.flightInvoicingEnabled && !isVoucherBooking ? 'Flight logged. Xero invoicing is queued; payment remains pending until confirmed.' : 'Flight logged successfully');
+    }
     onSuccess();
     onClose();
   };
 
-  const ensurePrepaidCanCoverFlight = async (logData: any) => {
+  const canSaveWithSelectedBillingRate = async (logData: Pick<CreateFlightLogData, 'student_id' | 'flight_type_id' | 'invoice_rate_type_id' | 'payment_type'>) => {
     if ((!financialCaptureEnabled && !suggestInvoiceRate) || isVoucherBooking) return true;
     const selectedType = flightTypes.find(type => type.id === (logData.invoice_rate_type_id ?? logData.flight_type_id));
     const usesPrepaid = isPrepaidFlightType(selectedType?.name) || (selectedType?.name?.toLowerCase() !== 'payg' && isPrepaidPaymentMethod(logData.payment_type));
     if (!usesPrepaid || !logData.student_id) return true;
 
     setSubmissionMessage('Checking Xero credit before prepaid is used...');
-    const balance = suggestInvoiceRate
+    const credit = suggestInvoiceRate
       ? await supabase.functions.invoke('member-xero-balance', { body: {
         action: 'flight-prepaid-credit', userId: logData.student_id, forceRefresh: true,
-      } }).then(({ data, error }) => ({
-        xeroConnected: !error && data?.connected === true && data?.linked === true && Number.isFinite(data?.availableCredit),
-        verifiedBalance: data?.availableCredit ?? 0,
-      })).catch(() => ({ xeroConnected: false, verifiedBalance: 0 }))
-      : await fetchUserPrepaidLedgerBalance(logData.student_id);
+      } }).catch(() => null)
+      : null;
+    if (credit && !credit.error && credit.data?.creditCheck === 'rate_limited') return true;
+
+    const balance = suggestInvoiceRate ? {
+      xeroConnected: credit?.error === null && credit.data?.connected === true && credit.data?.linked === true && Number.isFinite(credit.data?.availableCredit),
+      verifiedBalance: credit?.data?.availableCredit ?? 0,
+    } : await fetchUserPrepaidLedgerBalance(logData.student_id);
     const availableCredit = balance.xeroConnected ? Number(balance.verifiedBalance ?? 0) : 0;
     const topUpIncrement = 1000;
     const chargeAmount = Number(finalCharge || estimatedCost || 0);
@@ -1063,7 +1070,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
         ...(isFieldEnabled('passengers') && { passengers: formData.passengers }),
       };
 
-      const prepaidReady = chargeSplit || sharedCharge || savedSharedCharge ? true : await ensurePrepaidCanCoverFlight(logData);
+      const prepaidReady = chargeSplit || sharedCharge || savedSharedCharge ? true : await canSaveWithSelectedBillingRate(logData);
       if (!prepaidReady) {
         setIsSubmitting(false);
         return;
