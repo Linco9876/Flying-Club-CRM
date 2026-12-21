@@ -65,6 +65,10 @@ const reviewTitles: Record<string, string> = {
   raaus_rpc_flight_test: 'RAAus RPC Flight Test',
   raaus_cross_country_flight_test: 'RAAus Cross-Country Flight Test',
   raaus_pax_endorsement: 'RAAus Passenger Endorsement',
+  raaus_course_flight_test: 'RAAus Course Flight Test',
+  casa_class_review: 'CASA Class Review',
+  casa_course_flight_test: 'CASA Course Flight Test',
+  club_check: 'Club Check',
   custom_review: 'Flight Review',
 };
 
@@ -128,10 +132,11 @@ export function buildLogbookRecordComments(
     const mirroredTrainingIds = new Set([...attachedReviews.values()].map(review => review.source_training_record_id));
     const comments: LogbookRecordComment[] = [];
     for (const record of trainingRecords) {
-      if (mirroredTrainingIds.has(record.id) || (record.flight_review_record_id && attachedReviews.has(record.flight_review_record_id))) continue;
       const course = record.training_courses?.title?.trim();
       const lesson = record.training_lessons?.name?.trim();
       const isAssessment = record.is_flight_review || record.training_lessons?.is_flight_test;
+      if ((isAssessment && mirroredTrainingIds.has(record.id)) ||
+        (record.flight_review_record_id && attachedReviews.has(record.flight_review_record_id))) continue;
       const title = (isAssessment ? record.flight_review_type?.trim() : '') || lesson || course || (isAssessment ? 'Flight Review or Test' : 'Training record');
       const result = isAssessment && record.flight_review_result ? outcomeLabels[record.flight_review_result] : undefined;
       comments.push({
@@ -150,7 +155,8 @@ export function buildLogbookRecordComments(
       const title = review.template_title?.trim() || reviewTitles[review.review_type]
         || (type ? type[0].toUpperCase() + type.slice(1) : 'Flight Review');
       const courses = new Set(trainingRecords.filter(record =>
-        record.id === review.source_training_record_id || record.flight_review_record_id === review.id)
+        ((record.is_flight_review || record.training_lessons?.is_flight_test) && record.id === review.source_training_record_id) ||
+        record.flight_review_record_id === review.id)
         .map(record => record.training_courses?.title?.trim()).filter(course => course && course !== title));
       comments.push({
         id: `review:${review.id}`,

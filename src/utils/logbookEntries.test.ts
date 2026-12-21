@@ -129,6 +129,12 @@ test('a legacy review linked through training appears once and preserves its cou
   assert.match(legacyOnly[0].detail || '', /Passed/);
 });
 
+test('a review linked to an ordinary lesson keeps both comments', () => {
+  const review = { ...testReview, source_training_record_id: testLesson.id };
+  const records = buildLogbookRecordComments([testFlight], [testLesson], [review], []).flight;
+  assert.deepEqual(records.map(record => record.title), ['Navigation', 'Cross-Country Flight Test']);
+});
+
 test('profile activity counts instructor PIC, personal dual/solo and external entries without lesson records', () => {
   const summary = summariseLoggedFlying([
     { student_id: 'student', instructor_id: 'me', flight_duration: 1.4, dual_time: 0.9, solo_time: 0.5, start_time: '2026-11-01' },
