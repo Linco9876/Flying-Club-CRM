@@ -37,6 +37,18 @@ export function manualFlightRateMode(name: unknown) {
 export class ManualFlightReviewError extends Error {}
 export class FlightHireReviewError extends ManualFlightReviewError {}
 
+export const flightScholarshipDescription = 'BFC Scholarship Contribution';
+
+export function invoiceHasFlightScholarship(invoice: any, quote: any) {
+  if (!quote.scholarshipCents) return true;
+  const expected = quote.scholarshipLine;
+  return Boolean(expected && Array.isArray(invoice?.LineItems) && invoice.LineItems.some((line: any) =>
+    cleanFlightText(line.Description) === flightScholarshipDescription &&
+    cleanFlightText(line.ItemCode).toUpperCase() === cleanFlightText(expected.ItemCode).toUpperCase() &&
+    cleanFlightText(line.AccountCode) === expected.AccountCode && cleanFlightText(line.TaxType) === expected.TaxType &&
+    flightMoneyCents(Number(line.Quantity) * Number(line.UnitAmount)) === quote.scholarshipCents));
+}
+
 export type ReviewedHourlyRates = { soloCents?: number; dualCents?: number };
 
 export function flightHireHours(flight: { solo_time: unknown; dual_time: unknown; external_instructor_name?: unknown }) {
@@ -191,6 +203,11 @@ export function verifyManualFlightInvoiceLines(invoice: any, quote: any) {
     name: line.name, cents: flightMoneyCents(line.quantity * line.unitAmount),
   }));
   const lines: any[] = [...invoice.LineItems];
+  if (quote.scholarshipCents) {
+    const index = lines.findIndex(line => invoiceHasFlightScholarship({ LineItems: [line] }, quote));
+    if (index === -1) throw new ManualFlightReviewError('Verify the approved scholarship contribution line in Xero.');
+    lines.splice(index, 1);
+  }
   for (const expected of expectations) {
     const index = lines.findIndex(item => cleanFlightText(item.Description).toLowerCase().includes(expected.name.toLowerCase()) &&
       flightMoneyCents(Number(item.Quantity) * Number(item.UnitAmount)) === expected.cents);

@@ -92,12 +92,16 @@ export async function assertAccountingReview(db:any,ctx:any,accounts:any[],keys:
  return approved.id;
 }
 
-export async function approvedRevenueAccount(db: any, ctx: any, accounts: any[], key: string, itemCode: string) {
+export async function approvedAccountingRow(db: any, ctx: any, accounts: any[], key: string) {
  const [rows, approved] = await Promise.all([
   loadAccountingReview(db, ctx, accounts), approvedAccountingReview(db, ctx.connection.tenant_id),
  ]);
  assertReviewRows(rows, approved?.xero_mapping_entries || [], [key]);
- const row = rows.find(row => row.key === key)!;
+ return rows.find(row => row.key === key)!;
+}
+
+export async function approvedRevenueAccount(db: any, ctx: any, accounts: any[], key: string, itemCode: string) {
+ const row = await approvedAccountingRow(db, ctx, accounts, key);
  if (row.config.itemCode !== itemCode) {
   throw Object.assign(new Error(`Accounting review required: ${row.label}. The item code changed while this invoice was being prepared. Preview the charge again.`), { queueStatus: 'needs_review' });
  }
