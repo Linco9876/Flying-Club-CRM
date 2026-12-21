@@ -4,7 +4,7 @@ import { createInvoicePaymentCheckout } from '../_shared/xeroInvoiceStripeChecko
 import { refreshApplicationInvoiceStatus } from '../_shared/applicationInvoiceStatus.ts';
 import { remainingCustomerCredit, outstandingSalesInvoiceTotal } from '../_shared/memberBalanceAmounts.ts';
 import { readXeroPages } from '../_shared/xeroPagedRead.ts';
-import { waitForXeroSlot } from '../_shared/xeroApiSlot.ts';
+import { waitForXeroSlot, xeroWorkload } from '../_shared/xeroApiSlot.ts';
 import { assertBillingActionsEnabled, billingActionsEnabled } from '../_shared/billingActions.ts';
 import { resolveRawReceiptAccount } from '../_shared/paymentAccountMapping.ts';
 import { assertNoPaymentReconciliationHold } from '../_shared/paymentReconciliation.ts';
@@ -95,11 +95,6 @@ const xeroMaxCallsPerDay = Math.max(1, Number(Deno.env.get("XERO_RATE_LIMIT_PER_
 const xeroSpacingMs = Math.max(0, Number(Deno.env.get("XERO_RATE_LIMIT_SPACING_MS") || 1300));
 const xeroMaxWaitMs = Math.max(1000, Number(Deno.env.get("XERO_RATE_LIMIT_MAX_WAIT_MS") || 30_000));
 
-const waitForXeroApiSlot = async (_options: { bypassLocalPause?: boolean } = {}) => {
-  // Priority refresh may bypass a read cache, never the provider rate limit.
-  await waitForXeroSlot(xeroRateLimitAdminClient, {minute:xeroMaxCallsPerMinute,day:xeroMaxCallsPerDay,spacing:xeroSpacingMs,maxWait:xeroMaxWaitMs}, sleep);
-};
-
 const noteXeroRateLimit = async (retryAfterSeconds: number | null) => {
   if (!xeroRateLimitAdminClient) return;
   const { error } = await xeroRateLimitAdminClient.rpc("note_xero_rate_limit", {
@@ -114,7 +109,8 @@ const xeroRequest = async ({
   tenantId,
   accessToken,
   body,
-  bypassLocalPause = false,
+  workflow = 'member-balance',
+  background = false,
 }: {
   method?: string;
   path: string;
@@ -122,10 +118,14 @@ const xeroRequest = async ({
   accessToken: string;
   body?: Record<string, unknown>;
   bypassLocalPause?: boolean;
+  workflow?: string;
+  background?: boolean;
 }) => {
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    await waitForXeroApiSlot({ bypassLocalPause });
+    await waitForXeroSlot(xeroRateLimitAdminClient, {
+      minute: xeroMaxCallsPerMinute, day: xeroMaxCallsPerDay, spacing: xeroSpacingMs, maxWait: xeroMaxWaitMs,
+    }, sleep, { workload: xeroWorkload(workflow, method, path), background });
 
     const response = await fetch(`https://api.xero.com/api.xro/2.0/${path}`, {
       method,
@@ -175,7 +175,9 @@ const xeroPdfRequest = async ({
 }) => {
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    await waitForXeroApiSlot();
+    await waitForXeroSlot(xeroRateLimitAdminClient, {
+      minute: xeroMaxCallsPerMinute, day: xeroMaxCallsPerDay, spacing: xeroSpacingMs, maxWait: xeroMaxWaitMs,
+    }, sleep, { workload: xeroWorkload('member-invoice-pdf', 'GET', path) });
 
     const response = await fetch(`https://api.xero.com/api.xro/2.0/${path}`, {
       method: "GET",
@@ -886,7 +888,8 @@ Deno.serve(async (req: Request) => {
 
       // Read each credit collection once, rather than two requests per member.
       const readCollection = (collection: 'Overpayments' | 'Prepayments') => readXeroPages<any>(async page => {
-        const result=await xeroRequest({path:`${collection}?page=${page}&pageSize=100`,tenantId:ctx.connection.tenant_id,accessToken:ctx.connection.access_token});
+        const result=await xeroRequest({path:`${collection}?page=${page}&pageSize=100`,tenantId:ctx.connection.tenant_id,accessToken:ctx.connection.access_token,
+          workflow:'staff-bulk-balances',background:true});
         if(!Array.isArray(result?.[collection]))throw new Error('Xero returned an incomplete credit list.');
         return result[collection];
       });

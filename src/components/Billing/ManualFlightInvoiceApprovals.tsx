@@ -600,6 +600,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const [overpaymentPreview, setOverpaymentPreview] = useState<OverpaymentPreview>();
   const [balance, setBalance] = useState<PrepaidBalance>();
   const [balanceUnavailable, setBalanceUnavailable] = useState(false);
+  const [creditRequested, setCreditRequested] = useState(false);
   const [checkingDetails, setCheckingDetails] = useState(false);
   const busy = processing || checkingDetails;
   const [feedback, setFeedback] = useState('');
@@ -630,7 +631,13 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const allocationCents = flight.review?.prepaidAllocationCents ?? 0;
   const allocationDue = flight.review?.amountDueCents;
   const canAllocateCredit = allocationCents > 0 && allocationDue != null && !overpaymentOperation;
-  const showBalance = !replacing && ((editable && !flight.hold && !flight.review?.invoiceNumber && !sharedVisitor && !initialContactId && !preview?.needsXeroContact) || canAllocateCredit);
+  const quote = preview?.quote;
+  const canCheckCredit = editable && !flight.hold && !flight.review?.invoiceNumber && !sharedVisitor &&
+    !initialContactId && !preview?.needsXeroContact;
+  const showBalance = !replacing && (
+    (canAllocateCredit && (creditRequested || flight.review?.quote?.mode === 'prepaid')) ||
+    (canCheckCredit && (creditRequested || quote?.mode === 'prepaid'))
+  );
   const key = balanceKey(flight);
   const allocationContact = flight.review?.quote?.contactId;
   const allocationBalance = balance?.contactId && balance.contactId === allocationContact ? balance : null;
@@ -638,7 +645,6 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const availablePrepaid = allocationBalance ? allocationBalance.availableCents - availableNotes : null;
   const checkingBalance = !balance && !balanceUnavailable;
   const ready = Boolean(preview?.quote && preview.fingerprint);
-  const quote = preview?.quote;
   const accountingIssue = preview?.accounting && 'issue' in preview.accounting ? preview.accounting.issue : '';
   const prepaidRequired = quote?.mode === 'prepaid' ? quote.prepaidRequiredCents ?? quote.totalCents : null;
   const allowsPartialCredit = flight.review?.allowsPartialCredit ?? (flight.review?.quote?.mode === 'payg');
@@ -862,6 +868,10 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       {!preview?.needsXeroContact && <button type="button" className={actionClass} disabled={busy}
         onClick={() => { selectContact(); setChoosingContact(false); }}>Use default Xero contact</button>}
     </section>}
+    {(canAllocateCredit || (canCheckCredit && preview)) && !showBalance && !replacing &&
+      <button type="button" className={actionClass} disabled={busy} onClick={() => setCreditRequested(true)}>
+        {canAllocateCredit ? 'Review account credit' : 'Check Xero credit'}
+      </button>}
     {showBalance && (!canAllocateCredit || !allocationBalance) && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900">
       <div role="status">
         <p className="font-semibold">Available Xero credit</p>

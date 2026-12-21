@@ -7,6 +7,49 @@ type Request = (args: {
   idempotencyKey?: string;
 }) => Promise<any>;
 
+export function reuseFlightApprovalReads(request: Request): Request {
+  // Duplicate detection and recovery can inspect the same payer/day invoice
+  // listing. Reuse it only within this approval and before any Xero mutation.
+  const reads = new Map<string, Promise<any>>();
+  return args => {
+    if (args.method && args.method !== 'GET') {
+      reads.clear();
+      return request(args);
+    }
+    if (!/^Contacts(?:\?|\/)|^Invoices\?where=/.test(args.path)) return request(args);
+    const previous = reads.get(args.path);
+    if (previous) return previous;
+    const current = request(args).catch(error => {
+      reads.delete(args.path);
+      throw error;
+    });
+    reads.set(args.path, current);
+    return current;
+  };
+}
+
+const previewReads = new Map<string, { expiresAt: number; promise: Promise<unknown> }>();
+
+/** Reference data for previews only. Approval must verify current Xero data. */
+export function readFlightInvoicePreviewReference<T>(tenantId: string, resource: string, read: () => Promise<T>): Promise<T> {
+  const key = `${tenantId}:${resource}`;
+  const now = Date.now();
+  const existing = previewReads.get(key);
+  if (existing && existing.expiresAt > now) return existing.promise as Promise<T>;
+  if (previewReads.size >= 200) {
+    for (const [entryKey, entry] of previewReads) {
+      if (entry.expiresAt <= now) previewReads.delete(entryKey);
+    }
+    if (previewReads.size >= 200) previewReads.clear();
+  }
+  const promise = read().catch(error => {
+    if (previewReads.get(key)?.promise === promise) previewReads.delete(key);
+    throw error;
+  });
+  previewReads.set(key, { expiresAt: now + 90_000, promise });
+  return promise;
+}
+
 export function flightInvoiceFields(flightId: string, shareId?: string) {
   const url = new URL('https://portal.bendigoflyingclub.com.au/financial-dashboard');
   url.searchParams.set('view', shareId ? 'shared-flights' : 'flight-invoices');

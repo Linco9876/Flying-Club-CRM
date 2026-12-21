@@ -1,6 +1,6 @@
 import { withXeroCreditContact, XeroCreditCorrectionError } from '../_shared/xeroCreditCorrectionLock.ts';
-import { flightHireDescription, flightInvoiceFields } from '../_shared/xeroFlightInvoiceFormat.ts';
-import { syncManualFlightInvoiceStatuses } from "../_shared/manualFlightStatusSync.ts";
+import { flightHireDescription, flightInvoiceFields, readFlightInvoicePreviewReference, reuseFlightApprovalReads } from '../_shared/xeroFlightInvoiceFormat.ts';
+import { indexXeroInvoiceBatch, syncManualFlightInvoiceStatuses } from "../_shared/manualFlightStatusSync.ts";
 import { flightInvoiceDueDate, readFlightInvoicePolicy } from "../_shared/manualFlightInvoicePolicy.ts";
 import { createInvoicePaymentCheckout, prepareStripeInvoiceCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
 import { sendFlightInvoicePaymentLink } from '../_shared/manualFlightInvoiceDelivery.ts';
@@ -22,7 +22,7 @@ import { ManualMembershipInvoiceError, validateManualMembershipInvoice, membersh
 import { readXeroPages } from '../_shared/xeroPagedRead.ts';
 import { readXeroFlightCreditNotes } from '../_shared/xeroFlightCreditNotes.ts';
 import { assertContactManagementConnection, contactDetailsPayload } from '../_shared/xeroContactManagement.ts';
-import { waitForXeroSlot } from '../_shared/xeroApiSlot.ts';
+import { isXeroRateError, waitForXeroSlot, xeroRateLimitMessage, xeroWorkload } from '../_shared/xeroApiSlot.ts';
 import { BILLING_DISABLED_MESSAGE, assertBillingActionsEnabled, readOnlyXeroActions } from '../_shared/billingActions.ts';
 import { voucherSaleFundingIssue } from '../_shared/voucherSaleAccounting.ts';
 import { creditCents, invoiceCreditBalance, reviewedCreditAmount } from '../_shared/invoiceCreditReview.ts';
@@ -156,11 +156,6 @@ const xeroMaxWaitMs = Math.max(
   Number(Deno.env.get("XERO_RATE_LIMIT_MAX_WAIT_MS") || 30_000),
 );
 
-const waitForXeroApiSlot = async (_options: { bypassLocalPause?: boolean } = {}) => {
-  // Priority refresh may bypass a read cache, never the provider rate limit.
-  await waitForXeroSlot(xeroRateLimitAdminClient, {minute:xeroMaxCallsPerMinute,day:xeroMaxCallsPerDay,spacing:xeroSpacingMs,maxWait:xeroMaxWaitMs}, sleep);
-};
-
 const noteXeroRateLimit = async (retryAfterSeconds: number | null) => {
   if (!xeroRateLimitAdminClient) return;
   const { error } = await xeroRateLimitAdminClient.rpc("note_xero_rate_limit", {
@@ -178,8 +173,9 @@ const xeroRequest = async ({
   accessToken,
   body,
   idempotencyKey,
-  bypassLocalPause = false,
   requestHeaders = {},
+  workflow = 'xero-sync',
+  background = false,
 }: {
   method?: string;
   path: string;
@@ -189,6 +185,8 @@ const xeroRequest = async ({
   idempotencyKey?: string;
   bypassLocalPause?: boolean;
   requestHeaders?: Record<string, string>;
+  workflow?: string;
+  background?: boolean;
 }) => {
   const persistentOperationId = clean(idempotencyKey);
   if (
@@ -214,7 +212,9 @@ const xeroRequest = async ({
   const maxAttempts = 5;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      await waitForXeroApiSlot({ bypassLocalPause });
+      await waitForXeroSlot(xeroRateLimitAdminClient, {
+        minute: xeroMaxCallsPerMinute, day: xeroMaxCallsPerDay, spacing: xeroSpacingMs, maxWait: xeroMaxWaitMs,
+      }, sleep, { workload: xeroWorkload(workflow, method, path), background });
     } catch (error) {
       // A slot failure happens before fetch. The only reason to enter
       // another iteration is an explicit 429 rejection from Xero.
@@ -2635,6 +2635,15 @@ const getXeroInvoice = async (ctx: any, invoiceId: string, precision?: 4) => {
   return result?.Invoices?.[0] || null;
 };
 
+const getBackgroundXeroInvoices = async (ctx: any, ids: string[], workflow: string) => {
+  const result = await xeroRequest({
+    path: `Invoices?IDs=${encodeURIComponent(ids.join(','))}&page=1`,
+    tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token,
+    workflow, background: true,
+  });
+  return result?.Invoices;
+};
+
 const updateXeroInvoiceStatus = async (
   ctx: any,
   invoiceId: string,
@@ -4912,6 +4921,7 @@ const updateMembershipPeriodFromInvoice = async (
   adminClient: SupabaseAdminClient,
   periodId: string,
   invoice: any,
+  snapshot?: { invoiceId: string; updatedAt: string },
 ) => {
   const invoiceId = clean(invoice?.InvoiceID);
   const status = clean(invoice?.Status).toUpperCase();
@@ -4922,7 +4932,7 @@ const updateMembershipPeriodFromInvoice = async (
   const donation = money(feePeriod.scholarship_contribution_amount);
   const isPaid = !isVoided && (status === "PAID" || amountDue <= 0.005 || membershipFeeIsCovered(invoice, money(feePeriod.membership_fee_amount ?? (money(feePeriod.amount_due)-donation)), donation));
   const now = new Date().toISOString();
-  const { error } = await adminClient.from("membership_financial_periods")
+  const patch = adminClient.from("membership_financial_periods")
     .update({
       xero_invoice_id: invoiceId || null,
       xero_invoice_number: clean(invoice?.InvoiceNumber) || null,
@@ -4934,7 +4944,16 @@ const updateMembershipPeriodFromInvoice = async (
       financially_cleared_at: isPaid ? now : null,
       updated_at: now,
     }).eq("id", periodId);
-  if (error) throw error;
+  let skipped = false;
+  if (snapshot) {
+    const { data, error } = await patch.eq('xero_invoice_id', snapshot.invoiceId)
+      .eq('updated_at', snapshot.updatedAt).select('id').maybeSingle();
+    if (error) throw error;
+    skipped = !data;
+  } else {
+    const { error } = await patch;
+    if (error) throw error;
+  }
   return {
     periodId,
     invoiceId: invoiceId || null,
@@ -4944,6 +4963,7 @@ const updateMembershipPeriodFromInvoice = async (
     paid: isPaid,
     voided: isVoided,
     syncedAt: now,
+    ...(skipped && { skipped: 'changed_during_refresh' }),
   };
 };
 
@@ -5793,10 +5813,11 @@ const refreshMembershipInvoices = async (
   adminClient: SupabaseAdminClient,
   ctx: any,
   requestedPeriodIds: string[] = [],
+  background = false,
 ) => {
   let query = adminClient
     .from("membership_financial_periods")
-    .select("id,xero_invoice_id")
+    .select("id,xero_invoice_id,updated_at")
     .not("xero_invoice_id", "is", null)
     .order("updated_at", { ascending: true })
     .limit(100);
@@ -5805,26 +5826,43 @@ const refreshMembershipInvoices = async (
   if (error) throw error;
 
   const results: any[] = [];
+  const batches = new Map<string, any>();
+  if (background && periods?.length) {
+    const ids = [...new Set<string>(periods.map((period: { xero_invoice_id: string }) => clean(period.xero_invoice_id)))];
+    try {
+      for (let start = 0; start < ids.length; start += 25) {
+        const batch = ids.slice(start, start + 25);
+        const invoices = await getBackgroundXeroInvoices(ctx, batch, 'membership-status-worker');
+        for (const [id, invoice] of indexXeroInvoiceBatch(batch, invoices)) batches.set(id, invoice);
+      }
+    } catch (error) {
+      if (isXeroRateError(error)) return { refreshed: 0, results, deferred: true, retryAfterSeconds: error.retryAfterSeconds };
+      throw error;
+    }
+  }
   for (const period of periods || []) {
     try {
-      const invoice = await getXeroInvoice(ctx, clean(period.xero_invoice_id));
+      const invoiceId = clean(period.xero_invoice_id);
+      const invoice = background ? batches.get(invoiceId) : await getXeroInvoice(ctx, invoiceId);
       if (!invoice) throw new Error("Linked invoice not found in Xero.");
       results.push(
         await updateMembershipPeriodFromInvoice(
           adminClient,
           period.id,
           invoice,
+          background ? { invoiceId, updatedAt: period.updated_at } : undefined,
         ),
       );
     } catch (error) {
       const errorReference = logXeroError(error, "refresh-membership-invoices");
       const message = "The linked membership invoice could not be refreshed.";
       const syncedAt = new Date().toISOString();
-      await adminClient.from("membership_financial_periods").update({
+      const patch = adminClient.from("membership_financial_periods").update({
         xero_sync_error: `${message} Reference: ${errorReference}`,
         xero_last_synced_at: syncedAt,
         updated_at: syncedAt,
       }).eq("id", period.id);
+      await (background ? patch.eq('xero_invoice_id', period.xero_invoice_id).eq('updated_at', period.updated_at) : patch);
       results.push({ periodId: period.id, error: message, errorReference });
     }
   }
@@ -6359,9 +6397,12 @@ const processScopedFlightBilling = (db: any, ctx: any, actor: string | null) => 
   getFlightLog,splitPaymentLimit,fetchContactCreditItems,createOrUpdateFlightInvoice,getXeroInvoice,applyFlightPayments,
 });
 
-async function checkFlightInvoiceAccounting(adminClient: SupabaseAdminClient, ctx: any, rateId: string, itemCode: unknown) {
+async function checkFlightInvoiceAccounting(adminClient: SupabaseAdminClient, ctx: any, rateId: string, itemCode: unknown, preview = false) {
   try {
-    return await approvedRevenueAccount(adminClient, ctx, await reviewXeroAccounts(ctx),
+    const accounts = preview
+      ? await readFlightInvoicePreviewReference(ctx.connection.tenant_id, 'accounts', () => reviewXeroAccounts(ctx))
+      : await reviewXeroAccounts(ctx);
+    return await approvedRevenueAccount(adminClient, ctx, accounts,
       `flight:${rateId}`, clean(itemCode));
   } catch (error) {
     if (error instanceof Error && 'queueStatus' in error && error.queueStatus === 'needs_review') {
@@ -6467,16 +6508,29 @@ Deno.serve(async (req: Request) => {
       }
       const ctx = { connection: await getFreshXeroConnection(adminClient, { allowInventory: true }) };
       if (ctx.connection.tenant_id !== connection.data.tenant_id) return json({ processed: 0, disabled: true });
-      return json(await syncManualFlightInvoiceStatuses(adminClient, ctx.connection.tenant_id, id => getXeroInvoice(ctx, id)));
+      try {
+        return json(await syncManualFlightInvoiceStatuses(adminClient, ctx.connection.tenant_id,
+          ids => getBackgroundXeroInvoices(ctx, ids, 'flight-status-worker')));
+      } catch (error) {
+        if (isXeroRateError(error)) return json({ processed: 0, deferred: true, retryAfterSeconds: error.retryAfterSeconds });
+        throw error;
+      }
     }
     if (MANUAL_FLIGHT_ACTIONS.has(action)) {
       if (auth.actorType === 'worker' || !auth.userId) return json({ error: 'Administrator login required.' }, 403);
       if (action === 'list-manual-flight-invoices') return json(await listManualFlightInvoices(adminClient, body));
       const ctx: any = action === 'exclude-manual-flight-invoice' ? null
         : await getConnectionAndSettings(adminClient, { allowInventory: true });
+      const requestFlight = (args: Pick<Parameters<typeof xeroRequest>[0], 'path' | 'method' | 'body' | 'idempotencyKey'>) =>
+        xeroRequest({ ...args, tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token, workflow: action });
+      const requestPreview = (args: Parameters<typeof requestFlight>[0]) =>
+        (!args.method || args.method === 'GET') && /^Contacts(?:\?|\/)/.test(args.path)
+          ? readFlightInvoicePreviewReference(ctx.connection.tenant_id, args.path, () => requestFlight(args))
+          : requestFlight(args);
       return json(await manualFlightInvoiceAction(adminClient, ctx, action, body, auth.userId, {
         day: membershipLocalDate,
-        request: args => xeroRequest({ ...args, tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token }),
+        request: action === 'approve-manual-flight-invoice' ? reuseFlightApprovalReads(requestFlight)
+          : action === 'preview-manual-flight-invoice' ? requestPreview : requestFlight,
         invoice: id => getXeroInvoice(ctx, id, action.endsWith('-flight-invoice-edit') ? 4 : undefined),
         async lockInvoiceCollection(invoiceId) {
           const token = crypto.randomUUID();
@@ -6588,7 +6642,7 @@ Deno.serve(async (req: Request) => {
         creditItems: contactId => fetchFlightAccountCreditItems(ctx, contactId),
         allocateCredit: (invoiceId, contactId, amount, creditNoteAmount, beforeAllocation, onAllocation) =>
           applyAvailableCreditToInvoice(ctx, invoiceId, contactId, amount, membershipLocalDate(), { creditNoteAmount, beforeAllocation, onAllocation }),
-        checkAccounting: type => checkFlightInvoiceAccounting(adminClient, ctx, type.id, type.xero_item_code),
+        checkAccounting: type => checkFlightInvoiceAccounting(adminClient, ctx, type.id, type.xero_item_code, true),
         async confirmAccounting(flight, type) {
           const { accountCode, taxType } = await checkFlightInvoiceAccounting(adminClient, ctx, type.id, type.xero_item_code);
           const aircraft = Array.isArray(flight.aircraft) ? flight.aircraft[0] : flight.aircraft;
@@ -7295,7 +7349,7 @@ Deno.serve(async (req: Request) => {
       const periodIds = Array.isArray(body.periodIds)
         ? body.periodIds.map(clean).filter(Boolean)
         : [];
-      return json(await refreshMembershipInvoices(adminClient, ctx, periodIds));
+      return json(await refreshMembershipInvoices(adminClient, ctx, periodIds, auth.actorType === 'worker'));
     }
 
     if (action === "sync-transaction") {
@@ -7548,6 +7602,11 @@ Deno.serve(async (req: Request) => {
 
     return json({ error: "Unknown action" }, 400);
   } catch (error) {
+    if (isXeroRateError(error)) {
+      const errorReference = logXeroError(error, 'rate limit');
+      return json({ error: xeroRateLimitMessage(error), errorReference,
+        retryAfterSeconds: error.retryAfterSeconds, retryAt: error.retryAt }, 429);
+    }
     if (error instanceof XeroQueueControlError) return json({error:error.message},409);
     if (error instanceof ManualFlightReviewError || error instanceof XeroCreditCorrectionError) return json({ error: error.message }, 409);
     if (error instanceof AircraftTrackingValidationError) return json({error:error.message},400);

@@ -1,6 +1,6 @@
 import { assertEquals, assertThrows } from 'jsr:@std/assert';
 import { flightInvoiceDueDate, parseFlightInvoiceSettings, readFlightInvoicePolicy } from './manualFlightInvoicePolicy.ts';
-import { compareFlightInvoiceStatus, syncManualFlightInvoiceStatuses } from './manualFlightStatusSync.ts';
+import { compareFlightInvoiceStatus, indexXeroInvoiceBatch, syncManualFlightInvoiceStatuses } from './manualFlightStatusSync.ts';
 
 const invoiceId = '00000000-0000-4000-8000-000000000001';
 const contactId = '00000000-0000-4000-8000-000000000002';
@@ -71,9 +71,9 @@ Deno.test('the worker projects only unchanged reviews and does not repeat a conc
         return { error: null };
       },
     };
-    const result = await syncManualFlightInvoiceStatuses(db, 'tenant-1', id => {
-      assertEquals(id, invoiceId);
-      return Promise.resolve(invoice);
+    const result = await syncManualFlightInvoiceStatuses(db, 'tenant-1', ids => {
+      assertEquals(ids, [invoiceId]);
+      return Promise.resolve([invoice]);
     });
     assertEquals(result, { processed: 1, refreshed: concurrentlyChanged ? 0 : 1, needsReview: 0 });
     assertEquals(projections.length, concurrentlyChanged ? 0 : 1);
@@ -84,4 +84,14 @@ Deno.test('the worker projects only unchanged reviews and does not repeat a conc
       assertEquals(updates.at(-1).operation_token, null);
     }
   }
+});
+
+Deno.test('invoice status batches associate by ID and reject unrelated or duplicate rows', () => {
+  const secondId = '00000000-0000-4000-8000-000000000003';
+  const second = { ...invoice, InvoiceID: secondId, InvoiceNumber: 'BFC-FL-2' };
+  assertEquals(indexXeroInvoiceBatch([invoiceId, secondId], [second, invoice]).get(invoiceId), invoice);
+  assertEquals(indexXeroInvoiceBatch([invoiceId, secondId], [invoice]).has(secondId), false);
+  assertThrows(() => indexXeroInvoiceBatch([invoiceId], [second]), Error, 'unexpected');
+  assertThrows(() => indexXeroInvoiceBatch([invoiceId], [invoice, invoice]), Error, 'unexpected');
+  assertThrows(() => indexXeroInvoiceBatch([invoiceId], null), Error, 'did not confirm');
 });
