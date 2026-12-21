@@ -4,7 +4,7 @@ import { createInvoicePaymentCheckout } from '../_shared/xeroInvoiceStripeChecko
 import { refreshApplicationInvoiceStatus } from '../_shared/applicationInvoiceStatus.ts';
 import { remainingCustomerCredit, outstandingSalesInvoiceTotal } from '../_shared/memberBalanceAmounts.ts';
 import { readXeroPages } from '../_shared/xeroPagedRead.ts';
-import { waitForXeroSlot, xeroWorkload } from '../_shared/xeroApiSlot.ts';
+import { isXeroRateError, waitForXeroSlot, xeroWorkload } from '../_shared/xeroApiSlot.ts';
 import { assertBillingActionsEnabled, billingActionsEnabled } from '../_shared/billingActions.ts';
 import { resolveRawReceiptAccount } from '../_shared/paymentAccountMapping.ts';
 import { assertNoPaymentReconciliationHold } from '../_shared/paymentReconciliation.ts';
@@ -925,8 +925,14 @@ Deno.serve(async (req: Request) => {
     const contactId = clean(member.xero_contact_id);
     if (action === 'flight-prepaid-credit') {
       assertTenantBoundConnection(ctx.connection);
-      const credit = contactId ? await fetchContactCredit(ctx, contactId) : null;
-      return json({ connected: true, linked: Boolean(contactId), availableCredit: credit?.availableCredit ?? 0 });
+      try {
+        const credit = contactId ? await fetchContactCredit(ctx, contactId) : null;
+        return json({ connected: true, linked: Boolean(contactId), availableCredit: credit?.availableCredit ?? 0 });
+      } catch (error) {
+        if (!isXeroRateError(error)) throw error;
+        // The log can record the requested rate while invoice approval still requires verified credit.
+        return json({ creditCheck: 'rate_limited' });
+      }
     }
     const emptyCredit = {
       overpaymentCredit: 0,
