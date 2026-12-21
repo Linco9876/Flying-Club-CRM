@@ -3,6 +3,25 @@ import { FlightHireReviewError, listManualFlightInvoices, manualFlightInvoiceAct
 import { ManualFlightReviewError, priceApprovedFlightSplit, priceManualFlight, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
 import { PRIVATE_AIRCRAFT_ID } from './privateAircraftIdentity.ts';
 
+Deno.test('flight invoice filters accept several statuses and preserve single-status requests', async () => {
+  const statusesSeen: (string | null)[] = [];
+  const db = {
+    rpc(name: string, args: { p_status: string | null }) {
+      assertEquals(name, 'filter_manual_flight_invoices');
+      statusesSeen.push(args.p_status);
+      return { data: { ids: [], total: 0 }, error: null };
+    },
+  };
+  await listManualFlightInvoices(db, { filters: { statuses: ['awaiting', 'attention'] } });
+  await listManualFlightInvoices(db, { filters: { status: 'paid' } });
+  await listManualFlightInvoices(db, { filters: { statuses: [], search: 'Example Pilot' } });
+  await assertRejects(() => listManualFlightInvoices(db, { filters: { statuses: ['awaiting', 'unknown'] } }),
+    ManualFlightReviewError, 'Choose valid invoice statuses.');
+  await assertRejects(() => listManualFlightInvoices(db, { filters: { statuses: 'awaiting' } }),
+    ManualFlightReviewError, 'Choose valid invoice statuses.');
+  assertEquals(statusesSeen, ['awaiting,attention', 'paid', null]);
+});
+
 const id = (end: number) => `00000000-0000-4000-8000-${String(end).padStart(12, '0')}`;
 const rate = { charge_type: 'tach', solo_rate: 330, dual_rate: 485 };
 const levy = { id: id(8), name: 'Fuel levy', basis: 'hour', amount: 15 };
