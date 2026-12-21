@@ -215,6 +215,12 @@ export async function listManualFlightInvoices(db: any, body: any) {
       .select('visitor_flight_log_id,xero_invoice_number').in('visitor_flight_log_id', visitorIds).eq('status', 'needs_review')) ?? []
     : [];
   const visitorPaymentHolds = new Map(visitorPayments.map(payment => [payment.visitor_flight_log_id, payment.xero_invoice_number]));
+  const sharedIds = flights.filter(flight => flight.has_shared_charge).map(flight => flight.id);
+  const sharedStatuses = sharedIds.length
+    ? dataOf<{ flight_log_id: string; status: 'attention' | 'awaiting' | 'outstanding' | 'paid' }[]>(await db
+      .from('shared_flight_invoice_statuses').select('flight_log_id,status').in('flight_log_id', sharedIds)) ?? []
+    : [];
+  const sharedStatusByFlight = new Map(sharedStatuses.map(row => [row.flight_log_id, row.status]));
   return {
     total: selection?.total ?? result.count ?? 0, pageSize,
     flights: flights.map(flight => {
@@ -228,6 +234,7 @@ export async function listManualFlightInvoices(db: any, body: any) {
         dualHours: flight.dual_time, soloHours: flight.solo_time, observations: clean(flight.observations),
         canRecordNoInvoice: canRecordNoInvoice(flight, review),
         sharedCharge: Boolean(flight.has_shared_charge),
+        ...(flight.has_shared_charge && { sharedInvoiceStatus: sharedStatusByFlight.get(flight.id) ?? 'attention' }),
         aircraft: flight.private_aircraft_registration || one(flight.aircraft)?.registration || 'Aircraft pending',
         privateInstruction: isPrivateAircraft(flight.aircraft_id),
         payer: (booking?.is_guest_booking ? booking.guest_name : one(flight.student)?.name) || 'Payer pending',

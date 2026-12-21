@@ -57,6 +57,7 @@ type Flight = {
   id: string; startedAt: string; aircraft: string; payer: string; instructor?: string;
   hours: number; dualHours: number; soloHours: number; hold?: string; review?: Review;
   observations?: string; canRecordNoInvoice?: boolean; privateInstruction?: boolean; sharedCharge?: boolean;
+  sharedInvoiceStatus?: Exclude<InvoiceStatus, 'excluded'>;
   suggestedRate?: { id: string; name: string } | null;
   deliveryPreference?: 'xero_email' | 'stripe_link';
   prepaidContactId?: string | null;
@@ -193,6 +194,10 @@ function InvoiceQueueFilters({ filters, onApply }: { filters: InvoiceFilters; on
 }
 
 function displayStatus(flight: Flight) {
+  if (flight.sharedCharge) {
+    const status = invoiceStatuses.find(([key]) => key === flight.sharedInvoiceStatus)?.[1];
+    return status ? `Shared charge · ${status}` : 'Shared charge';
+  }
   const r = flight.review;
   if (flight.visitor?.paymentNeedsReview) return 'Stripe payment needs review';
   if (r?.invoiceEdit) return r.invoiceEdit.phase === 'awaiting_approval' ? 'Invoice edit awaiting approval' : 'Invoice edit in progress';
@@ -213,6 +218,11 @@ function displayStatus(flight: Flight) {
 }
 
 function statusTone(flight: Flight) {
+  if (flight.sharedCharge) {
+    if (flight.sharedInvoiceStatus === 'paid') return 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200';
+    if (flight.sharedInvoiceStatus === 'attention') return 'bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-200';
+    return 'bg-blue-50 text-blue-900 dark:bg-blue-950 dark:text-blue-200';
+  }
   const review = flight.review;
   if (flight.visitor?.paymentNeedsReview || (flight.hold && review?.status !== 'excluded') || review?.status === 'correction_required' || review?.status === 'issuing' || review?.creditReviewRequired) {
     return 'bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-200';
@@ -406,7 +416,11 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
               className={`px-3 pb-2 text-xs ${task.state === 'error' ? 'text-red-700 dark:text-red-300' : 'text-emerald-800 dark:text-emerald-200'}`}>
               {task.message}
             </p>}
-            {open && <FlightApproval flight={flight} processing={processing}
+            {open && flight.sharedCharge && <div className="space-y-3 border-t border-gray-200 p-3 dark:border-slate-700 sm:p-4">
+              <FlightObservations observations={flight.observations} />
+              <Link className={actionClass} to={`/financial-dashboard?view=shared-flights&flight=${encodeURIComponent(flight.id)}`}>View payer shares</Link>
+            </div>}
+            {open && !flight.sharedCharge && <FlightApproval flight={flight} processing={processing}
               balanceVersion={balanceVersions[balanceKey(flight)] ?? 0} readBalance={readBalance}
               onRefreshBalance={() => refreshBalance(balanceKey(flight))}
               onAction={(action, payload, success) => runAction(flight, action, payload, success)}
@@ -889,7 +903,6 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       </button>
     </div>}
     {flight.review?.lastError && <p className="text-amber-800 dark:text-amber-200">{flight.review.lastError}</p>}
-    {flight.sharedCharge && <Link className={actionClass} to={`/financial-dashboard?view=shared-flights&flight=${encodeURIComponent(flight.id)}`}>View payer shares</Link>}
     {editable && postingPaused && <p className="text-sm text-amber-800 dark:text-amber-200">
       New flight invoices are paused. <Link to="/settings?tab=integrations" className="font-semibold underline">View Xero controls</Link>
     </p>}

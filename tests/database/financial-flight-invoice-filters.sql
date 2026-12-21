@@ -4,9 +4,14 @@ alter table public.bookings add column is_guest_booking boolean, add column gues
 create table public.aircraft(id uuid primary key, registration text);
 create table public.casual_contacts(id uuid primary key, xero_contact_id uuid);
 create table public.xero_invoice_portal_payments(visitor_flight_log_id uuid, status text);
+create table public.flight_charge_shares(
+  flight_log_id uuid, xero_invoice_id uuid, xero_invoice_status text,
+  amount_due_cents integer, credit_review_required boolean not null default false
+);
 
 \ir ../../supabase/migrations/20261221020306_financial_flight_invoice_filters.sql
 \ir ../../supabase/migrations/20261221053653_allow_multiple_flight_invoice_statuses.sql
+\ir ../../supabase/migrations/20261221073419_classify_shared_flight_invoice_status.sql
 
 do $$
 declare
@@ -80,5 +85,49 @@ begin
   if has_function_privilege('authenticated', 'public.filter_manual_flight_invoices(text,text,text,date,date,integer)', 'execute')
     or not has_function_privilege('service_role', 'public.filter_manual_flight_invoices(text,text,text,date,date,integer)', 'execute') then
     raise exception 'Flight invoice filters must remain service-only.';
+  end if;
+end $$;
+
+do $$
+declare
+  shared_flight uuid := gen_random_uuid();
+  payer_invoice uuid := gen_random_uuid();
+begin
+  insert into public.flight_logs(id, start_time, has_shared_charge, payment_status, financial_capture_suppressed)
+    values (shared_flight, '2027-01-12 11:00+11', true, 'paid', false);
+  if public.filter_manual_flight_invoices(null, 'attention', null, '2027-01-12', '2027-01-12', 0)->'ids'
+    is distinct from jsonb_build_array(shared_flight) then
+    raise exception 'A shared flight with missing shares requires attention.';
+  end if;
+
+  insert into public.flight_charge_shares(flight_log_id,xero_invoice_id,xero_invoice_status,amount_due_cents) values
+    (shared_flight, payer_invoice, 'PAID', 0), (shared_flight, null, null, null);
+  if public.filter_manual_flight_invoices(null, 'awaiting', null, '2027-01-12', '2027-01-12', 0)->'ids'
+    is distinct from jsonb_build_array(shared_flight) then
+    raise exception 'A shared flight with one payer still to invoice awaits approval.';
+  end if;
+
+  update public.flight_charge_shares set xero_invoice_id=gen_random_uuid(), xero_invoice_status='AUTHORISED', amount_due_cents=27675
+    where flight_log_id=shared_flight and xero_invoice_id is null;
+  if public.filter_manual_flight_invoices(null, 'outstanding', null, '2027-01-12', '2027-01-12', 0)->'ids'
+    is distinct from jsonb_build_array(shared_flight) then
+    raise exception 'One outstanding payer keeps a shared balance open.';
+  end if;
+
+  update public.flight_charge_shares set xero_invoice_status='PAID', amount_due_cents=0 where flight_log_id=shared_flight;
+  if public.filter_manual_flight_invoices(null, 'paid', null, '2027-01-12', '2027-01-12', 0)->'ids'
+    is distinct from jsonb_build_array(shared_flight)
+    or public.filter_manual_flight_invoices(null, 'attention', null, '2027-01-12', '2027-01-12', 0)->>'total' <> '0' then
+    raise exception 'Two paid invoices must leave Needs attention and appear under Paid.';
+  end if;
+
+  update public.flight_charge_shares set credit_review_required=true where xero_invoice_id=payer_invoice;
+  if public.filter_manual_flight_invoices(null, 'attention', null, '2027-01-12', '2027-01-12', 0)->'ids'
+    is distinct from jsonb_build_array(shared_flight) then
+    raise exception 'A genuine credit hold on either share still requires attention.';
+  end if;
+  if has_table_privilege('authenticated', 'public.shared_flight_invoice_statuses', 'select')
+    or not has_table_privilege('service_role', 'public.shared_flight_invoice_statuses', 'select') then
+    raise exception 'Shared invoice status must stay behind the service-only queue.';
   end if;
 end $$;
