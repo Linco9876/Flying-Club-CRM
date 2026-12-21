@@ -54,11 +54,15 @@ const liveRows = (value: unknown): any[] => {
 const dateOf = (date: unknown) => xeroFlightInvoiceDay({ Date: date });
 const isDraft = (status: string) => status === 'DRAFT' || status === 'SUBMITTED';
 const rounded = (n: unknown) => Math.round(Number(n) * 10000);
+const tracking = (line: any) => (line.Tracking ?? []).map((item: any) => ({
+  ...(uuid(item.TrackingCategoryID) ? { TrackingCategoryID: item.TrackingCategoryID } : { Name: item.Name }),
+  ...(uuid(item.TrackingOptionID) ? { TrackingOptionID: item.TrackingOptionID } : { Option: item.Option }),
+}));
 const lineSignature = (line: any) => JSON.stringify([
   clean(line.LineItemID), clean(line.Description), clean(line.AccountCode), clean(line.TaxType),
   clean(line.ItemCode).toUpperCase(), rounded(line.Quantity), rounded(line.UnitAmount),
   rounded(line.DiscountRate ?? 0), rounded(line.DiscountAmount ?? 0),
-  (line.Tracking ?? []).map((item: any) => [clean(item.Name), clean(item.Option)]).sort(),
+  tracking(line).map((item: Record<string, unknown>) => JSON.stringify(item)).sort(),
 ]);
 const linesSignature = (lines: any[]) => JSON.stringify(lines.map(lineSignature).sort());
 
@@ -114,11 +118,11 @@ export async function planFlightInvoiceEdit(
   const allocations = await invoiceAllocations(request, invoice, original.contactId);
   checkPeriod(await lockDateFor(request), original.flightDate, ...allocations.map(item => item.date));
   const lineItems = originalLines.map((line: any) => {
-    const { LineItemID, Description, ItemCode, AccountCode, TaxType, Tracking } = line;
+    const { LineItemID, Description, ItemCode, AccountCode, TaxType } = line;
     const edited = Description === description;
     return {
       LineItemID, Description, ItemCode, AccountCode, TaxType,
-      Tracking: (Tracking ?? []).map((item: any) => ({ Name: item.Name, Option: item.Option })),
+      Tracking: tracking(line),
       Quantity: edited ? revised.lines.hire.quantity : Number(line.Quantity),
       UnitAmount: edited ? revised.lines.hire.unitAmount : Number(line.UnitAmount),
     };

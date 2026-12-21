@@ -1657,11 +1657,14 @@ Deno.test('an unapproved Xero draft is edited and stays unapproved', async () =>
 
 Deno.test('an approved invoice with no credit waits for admin re-approval and retains the invoice ID', async () => {
   const f = await editableXeroInvoice('AUTHORISED');
+  f.settings.manual_flight_posting_enabled = false;
   const staged = await f.submitEdit();
   assertEquals(staged.review.invoiceEdit.phase, 'awaiting_approval');
   assertEquals(f.writes, []);
   await assertRejects(() => f.run('resume-flight-invoice-edit', { confirm: true }), ManualFlightReviewError, 'administrator must approve');
   await assertRejects(() => f.run('apply-manual-flight-credit', { confirm: true }), ManualFlightReviewError, 'Continue the saved invoice edit');
+  await assertRejects(() => f.run('approve-flight-invoice-edit', { confirm: true }), ManualFlightReviewError, 'is paused');
+  f.settings.manual_flight_posting_enabled = true;
   const applied = await f.run('approve-flight-invoice-edit', { confirm: true }) as any;
   assertEquals(applied.review.invoiceId, id(7));
   assertEquals(applied.review.invoiceStatus, 'AUTHORISED');

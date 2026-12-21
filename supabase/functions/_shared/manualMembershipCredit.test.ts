@@ -72,12 +72,14 @@ Deno.test('pending payments and reconciliation cases block credit application',a
  }
 });
 
-Deno.test('a pending flight correction reserves the contact credit during membership approval',async()=>{
+Deno.test('pending flight corrections and invoice edits reserve contact credit during membership approval',async()=>{
+ for (const field of ['quote->overpaymentOperation->>contactId', 'quote->invoiceEdit->>heldContactId']) {
  const f=fixture();
- f.rows.manual_flight_invoice_reviews.push({flight_log_id:'flight',status:'correction_required','quote->overpaymentOperation->>contactId':'contact'});
+ f.rows.manual_flight_invoice_reviews.push({flight_log_id:'flight',status:'correction_required',[field]:'contact'});
  await fails(()=>manualMembershipCreditAction(f.args));
  ok(f.counts().writes===0&&f.rows.manual_membership_credit_requests.length===0&&f.rows.membership_invoice_locks.length===0);
  f.rows.manual_flight_invoice_reviews.length=0;
  const result=await manualMembershipCreditAction(f.args);
  ok(result.applied===60&&f.rows.membership_invoice_locks.length===0);
+ }
 });

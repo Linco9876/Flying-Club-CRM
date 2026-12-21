@@ -802,12 +802,21 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       if (body.confirm !== true || !deps.lockInvoiceCollection || !review?.xero_invoice_id) {
         throw new ManualFlightReviewError('Confirm the reviewed invoice edit first.');
       }
-      if (action !== 'cancel-flight-invoice-edit') assertPosting(policy.postingEnabled, 'Flight invoice editing');
       locked = await claim('edit-in-place', { basis: currentBasis });
       if (!canEditOriginal(locked) || locked.quote.overpaymentOperation) {
         throw new ManualFlightReviewError('The invoice review changed. Check its charge before continuing the edit.');
       }
       const original = locked.quote;
+      let edit: FlightInvoiceEdit | undefined = original.invoiceEdit;
+      let revised = original.chargeCorrection?.quote;
+      if (action === 'cancel-flight-invoice-edit') {
+        if (edit?.phase !== 'awaiting_approval' || edit.allocations.length) {
+          throw new ManualFlightReviewError('Only an edit still awaiting approval with no credit reversal can be cancelled.');
+        }
+        const { invoiceEdit: _edit, chargeCorrection: _pending, ...quote } = original;
+        await record('invoice_edit_cancelled', { editId: edit.id, invoiceId: edit.invoiceId });
+        return { review: summary(await update({ status: 'invoiced', quote, last_error: null })) };
+      }
       await assertApprovedCreditPayer(original);
       const releaseInvoice = await deps.lockInvoiceCollection(locked.xero_invoice_id);
       try {
@@ -816,16 +825,6 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
           await assertNoRecordedFlightReceipts('Reconcile the recorded payment before editing this invoice.');
         };
         await assertClear();
-        let edit: FlightInvoiceEdit | undefined = original.invoiceEdit;
-        let revised = original.chargeCorrection?.quote;
-        if (action === 'cancel-flight-invoice-edit') {
-          if (edit?.phase !== 'awaiting_approval' || edit.allocations.length) {
-            throw new ManualFlightReviewError('Only an edit still awaiting approval with no credit reversal can be cancelled.');
-          }
-          const { invoiceEdit: _edit, chargeCorrection: _pending, ...quote } = original;
-          await record('invoice_edit_cancelled', { editId: edit.id, invoiceId: edit.invoiceId });
-          return { review: summary(await update({ status: 'invoiced', quote, last_error: null })) };
-        }
         const checkpoint = async (state: FlightInvoiceEdit, event: string, allocation?: unknown) => {
           await record(event, { invoiceId: state.invoiceId, editId: state.id, phase: state.phase,
             originalCents: original.totalCents, revisedCents: revised.totalCents, reason: revised.reason,
@@ -843,6 +842,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
           if (plan.allocations.length) assertPosting(policy.creditEnabled, 'Flight invoice credit reversal');
           revised = proposed;
           const draft = ['DRAFT', 'SUBMITTED'].includes(plan.originalStatus);
+          if (draft) assertPosting(policy.postingEnabled, 'Flight invoice editing');
           edit = { ...plan, id: crypto.randomUUID(), phase: draft ? 'applying'
             : plan.allocations.length ? 'releasing' : 'awaiting_approval',
             submittedBy: actor, submittedAt: new Date().toISOString(), released: [] };
@@ -853,11 +853,13 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
             staleChargeCorrection(locked)) throw new ManualFlightReviewError('The saved edit or payer changed. Review it before continuing.');
         if (action === 'approve-flight-invoice-edit') {
           if (edit.phase !== 'awaiting_approval') throw new ManualFlightReviewError('Finish verifying the reversed credit before approving this edit.');
+          assertPosting(policy.postingEnabled, 'Flight invoice editing');
           edit = { ...edit, phase: 'applying', approvedBy: actor, approvedAt: new Date().toISOString() };
           await checkpoint(edit, 'invoice_edit_approved');
         }
         if (edit.phase === 'awaiting_approval') throw new ManualFlightReviewError('An administrator must approve this saved invoice edit.');
         if (edit.phase === 'releasing') assertPosting(policy.creditEnabled, 'Flight invoice credit reversal');
+        if (edit.phase === 'applying') assertPosting(policy.postingEnabled, 'Flight invoice editing');
         if (edit.phase === 'applying' && !['DRAFT', 'SUBMITTED'].includes(edit.originalStatus) && !edit.approvedBy) {
           throw new ManualFlightReviewError('An administrator must approve this saved invoice edit.');
         }

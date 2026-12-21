@@ -797,7 +797,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
         {invoiceEdit.creditCents === 0 && <button type="button" className={actionClass} disabled={busy}
           onClick={() => change('cancel-flight-invoice-edit', {}, 'Cancelled the unapplied edit.')}>Cancel edit</button>}
       </div>
-      : <button type="button" className={primaryAction} disabled={busy || postingPaused || (invoiceEdit.phase === 'releasing' && creditPaused)}
+      : <button type="button" className={primaryAction} disabled={busy || (invoiceEdit.phase === 'releasing' ? creditPaused : postingPaused)}
         onClick={() => change('resume-flight-invoice-edit', {}, 'Verified the saved invoice edit.')}>Resume invoice edit</button>}
     {flight.review?.lastError && <p role="status">{flight.review.lastError}</p>}
     {error && <p role="alert">{error}</p>}
