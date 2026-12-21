@@ -877,6 +877,28 @@ for (const [name, hourly, hours, totalCents] of [
     assertEquals(approved.review.approvedTotalCents, totalCents);
     assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
   });
+
+  Deno.test(`issued private ${name} invoices can read and apply partial account credit`, async () => {
+    const f = fixture({ privateInstruction: { name, hourly, hours } });
+    await f.approve((await f.preview() as any).fingerprint);
+    const issued = (await f.list()).flights[0].review;
+    assertEquals([issued?.quote?.mode, issued?.allowsPartialCredit, issued?.prepaidAllocationCents], ['other', true, totalCents]);
+
+    f.setCredit(55);
+    f.setCreditNotes(25);
+    assertEquals(await f.run('get-manual-flight-prepaid-balance'),
+      { contactId: id(4), availableCents: 8000, creditNoteCents: 2500 });
+    assertEquals((await f.run('preview-manual-flight-credit') as any).maxCents, 8000);
+    const inputs = { confirm: true, expectedDueCents: totalCents };
+    await assertRejects(() => f.run('apply-manual-flight-credit', { ...inputs, amountCents: totalCents + 1 }),
+      ManualFlightReviewError, 'current amount due');
+    const result = await f.run('apply-manual-flight-credit', { ...inputs, amountCents: 7500, creditNoteCents: 2000, prepaidCents: 5500 }) as any;
+    assertEquals(result.review.amountDueCents, totalCents - 7500);
+    assertEquals(result.review.approvedTotalCents, totalCents);
+    assertEquals(result.review.quote.mode, 'other');
+    assertEquals(result.prepaidBalance, { contactId: id(4), availableCents: 500, creditNoteCents: 500 });
+    assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+  });
 }
 
 Deno.test('custom hourly hire prices the logged solo and dual time and keeps the levy separate', async () => {
