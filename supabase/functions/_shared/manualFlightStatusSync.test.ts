@@ -35,8 +35,19 @@ Deno.test('the status check accepts verified part and full payments and holds ch
   }
 });
 
+Deno.test('a linked draft is recognised and still checked after approval in Xero', () => {
+  const savedDraft = { ...review, xero_invoice_status: 'DRAFT' };
+  assertEquals(compareFlightInvoiceStatus(savedDraft, { ...invoice, Status: 'DRAFT', AmountDue: 345 }),
+    { status: 'DRAFT', dueCents: 34500 });
+  assertEquals(compareFlightInvoiceStatus(savedDraft, invoice), { status: 'PAID', dueCents: 0 });
+  assertEquals('issue' in compareFlightInvoiceStatus(savedDraft, {
+    ...invoice, Status: 'DRAFT', AmountPaid: 1, AmountDue: 344,
+  }), true);
+});
+
 Deno.test('the worker projects only unchanged reviews and does not repeat a concurrent action', async () => {
   for (const concurrentlyChanged of [false, true]) {
+    const draftReview = { ...review, xero_invoice_status: 'DRAFT' };
     const projections: any[] = [];
     const updates: any[] = [];
     const db = {
@@ -44,10 +55,13 @@ Deno.test('the worker projects only unchanged reviews and does not repeat a conc
         let update: Record<string, unknown> | undefined;
         let one = false;
         const chain: any = {
-          select: () => chain, eq: () => chain, or: () => chain, not: () => chain, order: () => chain, limit: () => chain,
+          select: () => chain, eq: () => chain, or: (filter: string) => {
+            assertEquals(filter.includes('not.in.(DRAFT,SUBMITTED)'), false);
+            return chain;
+          }, not: () => chain, order: () => chain, limit: () => chain,
           update: (values: Record<string, unknown>) => { update = values; updates.push(values); return chain; },
           maybeSingle: () => { one = true; return chain; },
-          then: (resolve: (value: unknown) => void) => resolve({ data: !update ? [review]
+          then: (resolve: (value: unknown) => void) => resolve({ data: !update ? [draftReview]
             : one && !concurrentlyChanged ? { flight_log_id: review.flight_log_id } : null, error: null }),
         };
         return chain;

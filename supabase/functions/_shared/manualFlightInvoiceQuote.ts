@@ -9,6 +9,8 @@ export const MANUAL_FLIGHT_ACTIONS = new Set([
   'resolve-manual-flight-invoice-correction', 'deliver-manual-flight-invoice',
   'preview-flight-overpayment', 'apply-flight-overpayment', 'resume-flight-overpayment', 'cancel-flight-overpayment',
   'preview-issued-flight-correction', 'save-issued-flight-correction', 'discard-stale-issued-flight-correction',
+  'preview-flight-invoice-edit', 'submit-flight-invoice-edit', 'approve-flight-invoice-edit', 'resume-flight-invoice-edit',
+  'cancel-flight-invoice-edit',
   'void-manual-flight-invoice', 'preview-flight-replacement', 'issue-flight-replacement', 'recover-flight-replacement',
 ]);
 
@@ -133,13 +135,20 @@ export function priceApprovedFlightSplit(flight: any, approval: any, rate: any) 
   };
 }
 
-export function verifyManualFlightInvoice(invoice: any, contactId: string, invoiceId?: string, invoiceNumber?: string) {
+export const isUnapprovedFlightInvoice = (status: unknown) => status === 'DRAFT' || status === 'SUBMITTED';
+
+export function verifyManualFlightInvoice(
+  invoice: any, contactId: string, invoiceId?: string, invoiceNumber?: string, allowUnapproved = false,
+) {
   const totalCents = flightMoneyCents(invoice?.Total);
   const dueCents = flightMoneyCents(invoice?.AmountDue);
+  const unapproved = allowUnapproved && isUnapprovedFlightInvoice(invoice?.Status) &&
+    dueCents === totalCents && flightMoneyCents(invoice?.AmountPaid ?? 0) === 0 &&
+    flightMoneyCents(invoice?.AmountCredited ?? 0) === 0;
   if (!validFlightUuid(invoice?.InvoiceID) || !cleanFlightText(invoice.InvoiceNumber) || (invoiceId && invoiceId !== invoice.InvoiceID) ||
       (invoiceNumber && invoiceNumber !== invoice.InvoiceNumber) || invoice.Contact?.ContactID !== contactId ||
       invoice.HasValidationErrors || invoice.Type !== 'ACCREC' || invoice.CurrencyCode !== 'AUD' ||
-      !['AUTHORISED','PAID'].includes(invoice.Status) || !Number.isSafeInteger(totalCents) || totalCents <= 0 ||
+      (!unapproved && !['AUTHORISED','PAID'].includes(invoice.Status)) || !Number.isSafeInteger(totalCents) || totalCents <= 0 ||
       !Number.isSafeInteger(dueCents) || dueCents < 0 || dueCents > totalCents ||
       (invoice.Status === 'PAID' && dueCents !== 0)) {
     throw new ManualFlightReviewError('Check the invoice contact, currency, status and balance in Xero.');

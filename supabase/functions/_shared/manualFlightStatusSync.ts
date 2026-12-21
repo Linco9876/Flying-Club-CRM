@@ -12,7 +12,7 @@ export function compareFlightInvoiceStatus(review: any, invoice: any) {
   }
   try {
     verifyVisitorInvoiceReference(invoice, quote);
-    const verified = verifyManualFlightInvoice(invoice, quote.contactId, review.xero_invoice_id, review.xero_invoice_number);
+    const verified = verifyManualFlightInvoice(invoice, quote.contactId, review.xero_invoice_id, review.xero_invoice_number, true);
     if (verified.totalCents !== (quote.rootInvoiceTotalCents ?? quote.totalCents) ||
         xeroFlightInvoiceDay(invoice) !== quote.flightDate) {
       return { issue: 'The linked invoice date or total changed in Xero. Review the correction.' };

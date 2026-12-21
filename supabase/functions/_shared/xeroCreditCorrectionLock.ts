@@ -19,12 +19,16 @@ export async function claimXeroCreditContact(db: any, contactId: string) {
 }
 
 export async function assertNoXeroCreditCorrection(db: any, contactId: string, flightId?: string) {
-  const query = db.from('manual_flight_invoice_reviews').select('flight_log_id')
-    .eq('status', 'correction_required').eq('quote->overpaymentOperation->>contactId', contactId);
-  if (flightId) query.neq('flight_log_id', flightId);
-  const { data, error } = await query.limit(1);
-  if (error) throw error;
-  if (data?.length) throw new XeroCreditCorrectionError('This Xero prepaid balance has an approved correction in progress. Try again after the club completes it.');
+  const pending = await Promise.all(['quote->overpaymentOperation->>contactId', 'quote->invoiceEdit->>heldContactId'].map(field => {
+    const query = db.from('manual_flight_invoice_reviews').select('flight_log_id')
+      .eq('status', 'correction_required').eq(field, contactId);
+    if (flightId) query.neq('flight_log_id', flightId);
+    return query.limit(1);
+  }));
+  for (const { data, error } of pending) {
+    if (error) throw error;
+    if (data?.length) throw new XeroCreditCorrectionError('This Xero prepaid balance has an invoice correction in progress. Try again after the club completes it.');
+  }
 }
 
 export async function withXeroCreditContact<T>(db: any, contactId: string, allocate: () => Promise<T>) {

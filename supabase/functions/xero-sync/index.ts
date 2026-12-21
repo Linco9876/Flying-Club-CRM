@@ -2617,9 +2617,9 @@ const buildAircraftTrackingPayload = (aircraft: any) => {
   }];
 };
 
-const getXeroInvoice = async (ctx: any, invoiceId: string) => {
+const getXeroInvoice = async (ctx: any, invoiceId: string, precision?: 4) => {
   const result = await xeroRequest({
-    path: `Invoices/${encodeURIComponent(invoiceId)}`,
+    path: `Invoices/${encodeURIComponent(invoiceId)}${precision ? `?unitdp=${precision}` : ''}`,
     tenantId: ctx.connection.tenant_id,
     accessToken: ctx.connection.access_token,
   });
@@ -6504,7 +6504,7 @@ Deno.serve(async (req: Request) => {
       return json(await manualFlightInvoiceAction(adminClient, ctx, action, body, auth.userId, {
         day: membershipLocalDate,
         request: args => xeroRequest({ ...args, tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token }),
-        invoice: id => getXeroInvoice(ctx, id),
+        invoice: id => getXeroInvoice(ctx, id, action.endsWith('-flight-invoice-edit') ? 4 : undefined),
         async lockInvoiceCollection(invoiceId) {
           const token = crypto.randomUUID();
           const lock = await adminClient.rpc('claim_membership_invoice', { p_invoice_id: invoiceId, p_token: token });
