@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowRight, ArrowUpRight, ClipboardCheck, CreditCard, FileText, GitBranch, Landmark,
+  ArrowRight, ArrowUpRight, ClipboardCheck, CreditCard, FileText, Gift, GitBranch, Landmark,
   LayoutGrid, RefreshCw, ShieldCheck, Split, Users, Wallet,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -158,9 +158,11 @@ function FinanceOverview({ capabilities, refresh }: { capabilities: FinancialPro
           <ArrowRight className="h-5 w-5 shrink-0 text-blue-700 dark:text-blue-300" aria-hidden="true" />
         </Link>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <OverviewLink id="ground-invoices" title="Ground invoice approvals" description="Review ground sessions and match their payments in Xero." icon={FileText} />
-          <OverviewLink id="shared-flights" title="Shared payer invoices" description="Review each payer’s invoice and prepaid credit on a shared flight." icon={Users} />
-          {sectionAvailable('split-approvals', capabilities) && <OverviewLink id="split-approvals" title="Split charge approvals" description="Approve the member and club portions, including complimentary or maintenance time." icon={Split} />}
+          <OverviewLink href={sectionUrl('ground-invoices')} title="Ground invoice approvals" description="Review ground sessions and match their payments in Xero." icon={FileText} />
+          <OverviewLink href={sectionUrl('shared-flights')} title="Shared payer invoices" description="Review each payer’s invoice and account credit on a shared flight." icon={Users} />
+          {sectionAvailable('split-approvals', capabilities) && <OverviewLink href={sectionUrl('split-approvals')} title="Split charge approvals" description="Approve the member and club portions, including complimentary or maintenance time." icon={Split} />}
+          <OverviewLink href="/membership" title="Membership invoices" description="Review membership fees, create invoices and apply prepaid funds." icon={Users} />
+          {capabilities.stripe.paymentsAvailable && <OverviewLink href="/gift-vouchers?tab=recent" title="Gift voucher payments" description="Review voucher purchases and redemptions. Voucher value is tracked in Xero until redeemed." icon={Gift} />}
         </div>
       </section>
 
@@ -195,10 +197,10 @@ function FinanceOverview({ capabilities, refresh }: { capabilities: FinancialPro
       <section aria-labelledby="finance-records-heading" className={`${cardClass} min-w-0 p-4 sm:p-6 lg:col-span-2`}>
           <h2 id="finance-records-heading" className="text-lg font-semibold tracking-tight text-gray-900 dark:text-slate-100">Accounts and payment records</h2>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            {sectionAvailable('transactions', capabilities) && <OverviewLink id="transactions" title="Transactions" description="Find receipts, top-ups and outstanding flight charges." icon={FileText} />}
-            {sectionAvailable('accounts', capabilities) && <OverviewLink id="accounts" title="Pilot accounts" description="Find a member and check prepaid credit and account activity." icon={Wallet} />}
-            {sectionAvailable('reconciliation', capabilities) && <OverviewLink id="reconciliation" title="Reconciliation" description="Review refunds, disputes and payments that need checking." icon={ShieldCheck} />}
-            {sectionAvailable('xero-sync', capabilities) && <OverviewLink id="xero-sync" title="Xero queue" description="Check what has synced and which jobs need attention." icon={GitBranch} />}
+            {sectionAvailable('transactions', capabilities) && <OverviewLink href={sectionUrl('transactions')} title="Transactions" description="Find receipts, top-ups and outstanding flight charges." icon={FileText} />}
+            {sectionAvailable('accounts', capabilities) && <OverviewLink href={sectionUrl('accounts')} title="Pilot accounts" description="Find a member and check prepaid credit and account activity." icon={Wallet} />}
+            {sectionAvailable('reconciliation', capabilities) && <OverviewLink href={sectionUrl('reconciliation')} title="Reconciliation" description="Review refunds, disputes and payments that need checking." icon={ShieldCheck} />}
+            {sectionAvailable('xero-sync', capabilities) && <OverviewLink href={sectionUrl('xero-sync')} title="Xero queue" description="Check what has synced and which jobs need attention." icon={GitBranch} />}
           </div>
       </section>
     </div>
@@ -221,9 +223,9 @@ function ConnectionStatus({ label, value, icon: Icon, tone }: {
   );
 }
 
-function OverviewLink({ id, title, description, icon: Icon }: { id: Section; title: string; description: string; icon: typeof Users }) {
+function OverviewLink({ href, title, description, icon: Icon }: { href: string; title: string; description: string; icon: typeof Users }) {
   return (
-    <Link to={sectionUrl(id)}
+    <Link to={href}
       className={`${focusClass} flex min-w-0 items-start gap-3 rounded-xl border border-gray-200 p-3 hover:border-blue-200 hover:bg-gray-50 dark:border-slate-700 dark:hover:border-blue-800 dark:hover:bg-slate-800/60 sm:p-4`}>
       <Icon className="mt-0.5 h-5 w-5 shrink-0 text-blue-700 dark:text-blue-300" aria-hidden="true" />
       <span className="min-w-0 flex-1">

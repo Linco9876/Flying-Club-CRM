@@ -1,3 +1,4 @@
+import { creditCents, reviewedCreditAmount } from './invoiceCreditReview.ts';
 import { ManualFlightReviewError } from './manualFlightInvoiceQuote.ts';
 import { flightInvoiceFields, readFlightInvoiceSubmission, recoverIssuedFlightInvoice, submitNumberedFlightInvoice } from './xeroFlightInvoiceFormat.ts';
 import { membershipLocalDate } from './membershipRenewal.ts';
@@ -9,8 +10,12 @@ interface SharedFlightBillingDependencies {
   getInvoice: (id: string) => Promise<any>;
   request: (args: { path: string; method?: string; body?: Record<string, unknown>; idempotencyKey?: string }) => Promise<any>;
   assertNoHold: (flightId: string) => Promise<void>;
-  allocateCredit: (invoiceId: string, contactId: string, amount: number) =>
-    Promise<{ applied: number; allocations: Array<Record<string, unknown>> }>;
+  withInvoiceLock: <T>(invoiceId: string, run: () => Promise<T>) => Promise<T>;
+  assertInvoiceClear: (invoiceId: string) => Promise<void>;
+  creditBalance: (contactId: string) => Promise<{ prepaidCents: number; noteCents: number }>;
+  allocateCredit: (invoiceId: string, contactId: string, amount: number, options: {
+    creditNoteAmount: number; beforeAllocation: () => Promise<void>; onAllocation: (allocation: Record<string, unknown>) => Promise<void>;
+  }) => Promise<{ applied: number; allocations: Array<Record<string, unknown>> }>;
   makeInvoice: (flight: any, share: any, amounts: {
     contactId: string; totalCents: number; shareCents: number; legacyNumber?: string;
   }) => Promise<Record<string, unknown>>;
@@ -30,6 +35,7 @@ export async function processSharedFlightCharge(
   const tenantId = clean(ctx.connection.tenant_id);
   const creating = action === 'create-shared-flight-invoice';
   const allocating = action === 'apply-shared-flight-credit';
+  const previewing = action === 'preview-shared-flight-credit';
   const policy = readFlightInvoicePolicy(ctx.settings);
   if (allocating && !policy.creditEnabled) throw new ManualFlightReviewError('Flight invoice credit allocation is paused in Xero settings.');
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(shareId)) {
@@ -38,8 +44,8 @@ export async function processSharedFlightCharge(
   if (!tenantId || tenantId !== ctx.connection.expected_tenant_id || ctx.connection.disconnected_at) {
     throw new ManualFlightReviewError('Connect the verified Bendigo Flying Club Xero organisation.');
   }
-  if (creating || allocating) {
-    if (body.confirm !== true) throw new ManualFlightReviewError('Confirm this action for the selected payer.');
+  if (creating || allocating || previewing) {
+    if (!previewing && body.confirm !== true) throw new ManualFlightReviewError('Confirm this action for the selected payer.');
     // Like manual membership billing, these explicit actions are scoped to their own invoices.
     // They do not grant permission to the general posting or automatic flight billing paths.
     if (!['inventory_only', 'draft_only', 'posting'].includes(ctx.connection.connection_mode)
@@ -135,38 +141,61 @@ export async function processSharedFlightCharge(
       number: share.xero_invoice_number ?? (share.xero_invoice_id ? legacyNumber : undefined),
       contactId, totalCents: shareCents, invoiceId: share.xero_invoice_id,
     };
-    let dueCents = verifySharedFlightInvoice(invoice, expected);
-    const invoiceNumber = invoice.InvoiceNumber;
-    let creditApplied = 0;
-    if (allocating && dueCents > 0) {
-      if (!share.xero_invoice_id) throw new ManualFlightReviewError('Create the invoice before applying credit.');
-      if (share.credit_review_required) {
-        throw new ManualFlightReviewError('The previous credit attempt needs reconciliation in Xero. Refresh this invoice after reviewing it.');
-      }
-      if (!Number.isSafeInteger(body.expectedCents) || dueCents > body.expectedCents) {
-        throw new ManualFlightReviewError('The outstanding balance changed. Refresh the invoice and confirm the amount again.');
-      }
-      // Persist the hold before Xero writes so a timeout cannot silently repeat an allocation.
-      await saveShare({ credit_review_required: true });
-      const result = await allocateCredit(invoice.InvoiceID, contactId, dueCents / 100);
-      creditApplied = result.applied;
-      await saveShare({
-        credit_allocations: [...share.credit_allocations, ...result.allocations.map(allocation => ({
-          ...allocation, appliedBy: actorId, appliedAt: new Date().toISOString(),
-        }))],
-        credit_review_required: false,
-      });
-      invoice = await getInvoice(invoice.InvoiceID);
-      dueCents = verifySharedFlightInvoice(invoice, { ...expected, number: invoiceNumber });
+    const dueCents = verifySharedFlightInvoice(invoice, expected);
+    const sync = (current: any, due: number, creditApplied = 0, additional: Record<string, unknown> = {}) =>
+      saveShare({
+        xero_invoice_id: current.InvoiceID, xero_invoice_number: current.InvoiceNumber,
+        xero_invoice_status: current.Status, amount_due_cents: due,
+        xero_contact_id: contactId, xero_tenant_id: tenantId,
+        ...(creating ? { invoiced_by: share.invoiced_by ?? actorId } : {}),
+        ...additional,
+      }).then(() => ({ invoiceNumber: current.InvoiceNumber, amountDueCents: due, creditApplied }));
+    if (!previewing && !allocating) return await sync(invoice, dueCents);
+    if (share.credit_review_required) {
+      throw new ManualFlightReviewError('The previous credit attempt needs reconciliation in Xero. Refresh this invoice after reviewing it.');
     }
 
-    await saveShare({
-      xero_invoice_id: invoice.InvoiceID, xero_invoice_number: invoice.InvoiceNumber,
-      xero_invoice_status: invoice.Status, amount_due_cents: dueCents,
-      xero_contact_id: contactId, xero_tenant_id: tenantId,
-      ...(creating ? { invoiced_by: share.invoiced_by ?? actorId } : {}),
+    const invoiceId = invoice.InvoiceID;
+    if (previewing) {
+      if (invoice.Status !== 'AUTHORISED' || dueCents <= 0) {
+        await sync(invoice, dueCents);
+        throw new ManualFlightReviewError('This invoice has no outstanding balance.');
+      }
+      await deps.assertInvoiceClear(invoiceId);
+      const balance = await deps.creditBalance(contactId);
+      await sync(invoice, dueCents);
+      return { invoiceNumber: invoice.InvoiceNumber, credit: { dueCents, ...balance } };
+    }
+
+    return await deps.withInvoiceLock(invoiceId, async () => {
+      await deps.assertInvoiceClear(invoiceId);
+      const fresh = await getInvoice(invoiceId);
+      const freshDue = verifySharedFlightInvoice(fresh, expected);
+      const review = body.amountCents === undefined
+        ? { ...body, amountCents: Math.min(freshDue, (await deps.creditBalance(contactId)).prepaidCents) } : body;
+      const { amountCents, creditNoteCents } = reviewedCreditAmount(review, freshDue);
+      const tracked = [...(share.credit_allocations ?? [])];
+      const result = await allocateCredit(invoiceId, contactId, amountCents / 100, {
+        creditNoteAmount: creditNoteCents / 100,
+        async beforeAllocation() {
+          await deps.assertInvoiceClear(invoiceId);
+          if (verifySharedFlightInvoice(await getInvoice(invoiceId), expected) !== freshDue) {
+            throw new ManualFlightReviewError('The invoice balance changed. Refresh the Xero balance and review the amount again.');
+          }
+          await saveShare({ credit_review_required: true });
+        },
+        async onAllocation(allocation) {
+          tracked.push({ ...allocation, appliedBy: actorId, appliedAt: new Date().toISOString() });
+          await saveShare({ credit_allocations: tracked });
+        },
+      });
+      const verified = await getInvoice(invoiceId);
+      const remaining = verifySharedFlightInvoice(verified, expected);
+      if (creditCents(result.applied) !== amountCents || remaining !== freshDue - amountCents) {
+        throw new ManualFlightReviewError('The resulting invoice balance needs reconciliation in Xero.');
+      }
+      return await sync(verified, remaining, result.applied, { credit_review_required: false });
     });
-    return { invoiceNumber: invoice.InvoiceNumber, amountDueCents: dueCents, creditApplied };
   } finally {
     const { error } = await adminClient.from('flight_charge_shares')
       .update({ operation_token: null, operation_started_at: null }).eq('id', shareId).eq('operation_token', token);

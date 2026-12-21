@@ -2,16 +2,19 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
+import { InvoiceAmounts, InvoiceCreditReview, InvoiceReviewDialog, invoiceAction, invoiceMoney, invoicePrimary,
+  type InvoiceCreditAmounts, type InvoiceCreditBalance } from './InvoiceReviewControls';
 import { FlightObservations } from './FlightObservations';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 
-type ChargeAction = 'create-shared-flight-invoice' | 'apply-shared-flight-credit' | 'refresh-shared-flight-invoice';
+type ChargeAction = 'create-shared-flight-invoice' | 'preview-shared-flight-credit' | 'apply-shared-flight-credit' | 'refresh-shared-flight-invoice';
 
 interface Share {
   id: string;
   flight_log_id: string;
   amount_cents: number;
   amount_due_cents: number | null;
+  xero_invoice_id: string | null;
   xero_invoice_number: string | null;
   xero_invoice_status: string | null;
   credit_review_required: boolean;
@@ -20,7 +23,6 @@ interface Share {
 }
 
 const pageSize = 24;
-const aud = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
 const flightDate = new Intl.DateTimeFormat('en-AU', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Australia/Sydney' });
 
 export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, postingPaused, creditPaused }: {
@@ -33,6 +35,8 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [review, setReview] = useState<{ share: Share; kind: 'invoice' | 'credit' }>();
+  const [credit, setCredit] = useState<InvoiceCreditBalance>();
   const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ shareId: string; error?: string; message?: string }>();
 
@@ -42,7 +46,7 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
     setLoadError('');
     const load = async () => {
       const query = supabase.from('flight_charge_shares')
-        .select('id,flight_log_id,amount_cents,amount_due_cents,xero_invoice_number,xero_invoice_status,credit_review_required,payer:users!flight_charge_shares_payer_id_fkey(name),flight:flight_logs(start_time,observations,private_aircraft_registration,aircraft:aircraft_id(registration))')
+        .select('id,flight_log_id,amount_cents,amount_due_cents,xero_invoice_id,xero_invoice_number,xero_invoice_status,credit_review_required,payer:users!flight_charge_shares_payer_id_fkey(name),flight:flight_logs(start_time,observations,private_aircraft_registration,aircraft:aircraft_id(registration))')
         .order('created_at', { ascending: false }).order('flight_log_id').order('payer_order');
       const { data, error } = await (flightId ? query.eq('flight_log_id', flightId) : query.range(page * pageSize, (page + 1) * pageSize - 1));
       if (!active) return;
@@ -54,31 +58,38 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
     return () => { active = false; };
   }, [page, revision, flightId]);
 
-  async function runAction(share: Share, action: ChargeAction) {
-    const applyingCredit = action === 'apply-shared-flight-credit';
-    const createInvoice = action === 'create-shared-flight-invoice';
-    const payer = share.payer?.name || 'this payer';
-    if (createInvoice && !window.confirm(postingPaused ? `Check Xero for an existing invoice for ${payer}?`
-      : `Create a Xero invoice for ${payer} for ${aud.format(share.amount_cents / 100)}?`)) return;
-    if (applyingCredit && !window.confirm(`Apply available prepaid credit from ${payer} to their invoice, up to ${aud.format((share.amount_due_cents ?? 0) / 100)}?`)) return;
+  function closeReview() {
+    setReview(undefined);
+    setCredit(undefined);
+    setFeedback(undefined);
+  }
 
+  async function runAction(share: Share, action: ChargeAction, amounts?: InvoiceCreditAmounts) {
+    const previewing = action === 'preview-shared-flight-credit';
     setBusy(share.id);
     setFeedback(undefined);
+    if (previewing) setCredit(undefined);
     try {
       const { data, error } = await supabase.functions.invoke('xero-sync', { body: {
-        action, shareId: share.id, confirm: true,
-        expectedCents: applyingCredit ? share.amount_due_cents : share.amount_cents,
+        action, shareId: share.id, confirm: !previewing,
+        expectedCents: share.amount_cents, ...amounts,
       } });
       if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'The Xero action could not be completed.'));
       if (data?.error) throw new Error(data.error);
-      setFeedback({ shareId: share.id, message: applyingCredit
-        ? data.creditApplied > 0 ? `Applied ${aud.format(data.creditApplied)} in prepaid credit.` : 'No prepaid credit was applied.'
-        : createInvoice ? `Invoice ${data.invoiceNumber} is linked in Xero.` : 'Invoice status refreshed.' });
+      if (previewing) {
+        setCredit(data.credit);
+      } else {
+        closeReview();
+        setFeedback({ shareId: share.id, message: action === 'apply-shared-flight-credit'
+          ? `Applied ${invoiceMoney(Math.round(data.creditApplied * 100))} in Xero. ${invoiceMoney(data.amountDueCents)} remains due.`
+          : action === 'create-shared-flight-invoice' ? `Invoice ${data.invoiceNumber} is linked in Xero.` : 'Invoice status refreshed.' });
+      }
     } catch (error) {
+      if (amounts) setCredit(undefined);
       setFeedback({ shareId: share.id, error: error instanceof Error ? error.message : 'The Xero action failed.' });
     } finally {
       setBusy(null);
-      setRevision(value => value + 1);
+      if (!previewing) setRevision(value => value + 1);
     }
   }
 
@@ -91,13 +102,13 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
   for (const share of shares) {
     groups.set(share.flight_log_id, [...(groups.get(share.flight_log_id) ?? []), share]);
   }
-  const actionClass = 'min-h-10 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-slate-600';
+  const actionClass = invoiceAction;
   return (
     <div className="space-y-4">
       {flightId && <Link className="text-sm font-semibold text-blue-700 underline dark:text-blue-300"
         to="/financial-dashboard?view=shared-flights" onClick={() => setPage(0)}>Show all shared flight charges</Link>}
       <p className="text-sm text-slate-600 dark:text-slate-300">
-        Create each invoice and apply prepaid credit in separate steps. The two payers share one flight log.
+        Review and approve each payer’s invoice, then review the credit to apply. The two payers share one flight log.
       </p>
       {postingPaused && <p className="text-sm text-amber-800 dark:text-amber-200">New shared flight invoices are paused in Xero settings.</p>}
       {creditPaused && <p className="text-sm text-amber-800 dark:text-amber-200">Prepaid credit allocation is paused in Xero settings.</p>}
@@ -122,21 +133,28 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
                   <p className="font-semibold">{share.payer?.name || 'Member'}</p>
                   <p className="text-sm text-slate-600 dark:text-slate-300">
                     {share.xero_invoice_number
-                      ? `${share.xero_invoice_number} · ${share.amount_due_cents === 0 ? 'Paid' : aud.format((share.amount_due_cents ?? share.amount_cents) / 100) + ' outstanding'}`
-                      : 'Awaiting invoice'}
+                      ? `${share.xero_invoice_number} · ${share.amount_due_cents === 0 ? 'Paid in Xero' : share.amount_due_cents == null ? 'Balance unconfirmed' : invoiceMoney(share.amount_due_cents) + ' due'}`
+                      : 'Awaiting approval'}
                   </p>
                 </div>
-                <p className="font-semibold tabular-nums">{aud.format(share.amount_cents / 100)}</p>
+                <p className="font-semibold tabular-nums">{invoiceMoney(share.amount_cents)}</p>
               </div>
               <div className="flex flex-wrap gap-2">
                 {!share.xero_invoice_number ? <button type="button" className={actionClass}
                   disabled={loading || busy !== null || !manualBillingAvailable}
-                  onClick={() => void runAction(share, 'create-shared-flight-invoice')}>{postingPaused ? 'Recover existing Xero invoice' : 'Create Xero invoice'}</button> : <>
+                  onClick={() => { setFeedback(undefined); setReview({ share, kind: 'invoice' }); }}>{postingPaused ? 'Recover approved invoice' : 'Review charge'}</button> : <>
                   <button type="button" className={actionClass}
                     disabled={loading || busy !== null || !manualBillingAvailable || creditPaused || share.credit_review_required || !share.amount_due_cents}
-                    onClick={() => void runAction(share, 'apply-shared-flight-credit')}>Apply prepaid credit</button>
+                    onClick={() => {
+                      setReview({ share, kind: 'credit' });
+                      void runAction(share, 'preview-shared-flight-credit');
+                    }}>Review account credit</button>
+                  {share.xero_invoice_id && <a className={actionClass} target="_blank" rel="noreferrer"
+                    href={`https://go.xero.com/AccountsReceivable/View.aspx?InvoiceID=${encodeURIComponent(share.xero_invoice_id)}`}>
+                    Open in Xero
+                  </a>}
                   <button type="button" className={actionClass} disabled={loading || busy !== null || !xeroConnected}
-                    onClick={() => void runAction(share, 'refresh-shared-flight-invoice')}>Refresh invoice</button>
+                    onClick={() => void runAction(share, 'refresh-shared-flight-invoice')}>Refresh Xero status</button>
                 </>}
               </div>
               {busy === share.id && <p role="status" className="text-sm">Contacting Xero…</p>}
@@ -150,6 +168,25 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
           ))}
         </section>;
       })}
+      {review && <InvoiceReviewDialog title={review.kind === 'invoice' ? 'Review flight invoice' : 'Review account credit'}
+        subtitle={[review.share.payer?.name || 'Member', review.share.xero_invoice_number].filter(Boolean).join(' · ')}
+        busy={busy !== null} onClose={closeReview}>
+        {review.kind === 'invoice'
+          ? <InvoiceAmounts rows={[{ label: 'Payer share incl. GST', cents: review.share.amount_cents }]} />
+          : credit && <InvoiceCreditReview balance={credit} allowNotes busy={busy !== null || Boolean(creditPaused)}
+            onApply={amounts => void runAction(review.share, 'apply-shared-flight-credit', amounts)} />}
+        {busy && <p role="status">Checking Xero…</p>}
+        {feedback?.error && <p role="alert" className="text-amber-800 dark:text-amber-200">{feedback.error}</p>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className={invoiceAction} disabled={Boolean(busy)} onClick={closeReview}>Close</button>
+          {review.kind === 'invoice' && <button type="button" className={invoicePrimary} disabled={Boolean(busy)}
+            onClick={() => void runAction(review.share, 'create-shared-flight-invoice')}>
+            {postingPaused ? 'Recover approved invoice' : 'Approve and create Xero invoice'}
+          </button>}
+          {review.kind === 'credit' && !credit && !busy && <button type="button" className={invoiceAction}
+            onClick={() => void runAction(review.share, 'preview-shared-flight-credit')}>Refresh credit</button>}
+        </div>
+      </InvoiceReviewDialog>}
       {!flightId && (page > 0 || shares.length === pageSize) && <div className="flex gap-2">
         <button type="button" className={actionClass} disabled={page === 0 || loading || busy !== null}
           onClick={() => setPage(value => value - 1)}>Previous</button>

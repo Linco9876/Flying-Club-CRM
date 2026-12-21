@@ -18,6 +18,15 @@ export const groundInvoicePaymentStatus = (invoice: { Status?: string; AmountDue
   return status === 'PAID' || (due !== null && due !== undefined && String(due).trim() !== "" && Number.isFinite(Number(due)) && Number(due) <= 0.005) ? 'paid' : 'pending';
 };
 
+export function groundSessionCreditBlocked(session: {
+  credit_requested_by?: string | null;
+  xero_sync_status?: string | null;
+  xero_payment_id?: string | null;
+}) {
+  if (session.credit_requested_by && (!session.xero_payment_id || session.xero_sync_status !== 'synced')) return true;
+  return Boolean(session.xero_payment_id && !session.xero_payment_id.startsWith('credit-allocation:'));
+}
+
 export const firstGroundRelation = <T>(value: T | T[] | null | undefined): T | undefined =>
   (Array.isArray(value) ? value[0] : value) ?? undefined;
 

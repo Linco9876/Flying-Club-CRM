@@ -21,6 +21,7 @@ function fixture() {
   const calls: string[] = [];
   let loseNextInvoiceResponse = false;
   let loseNextCreditResponse = false;
+  let paymentInProgress = false;
   const db = {
     from(table: string) {
       let rows: any[] = table === 'flight_charge_shares' ? shares : table === 'xero_operation_log' ? operations : members;
@@ -53,6 +54,9 @@ function fixture() {
     getFlight: () => Promise.resolve({ id: 'flight', has_shared_charge: true, calculated_cost: 345.01, start_time: '2026-12-18T02:00:00Z' }),
     getInvoice: (id: string) => Promise.resolve(invoices.find(invoice => invoice.InvoiceID === id)),
     assertNoHold: () => Promise.resolve(),
+    withInvoiceLock: <T,>(_id: string, run: () => Promise<T>) => run(),
+    assertInvoiceClear: () => paymentInProgress ? Promise.reject(new Error('A payment is already in progress')) : Promise.resolve(),
+    creditBalance: () => Promise.resolve({ prepaidCents: 10000, noteCents: 5000 }),
     async request({ path, body, method }: { path: string; body?: Record<string, unknown>; method?: string }) {
       if (path.startsWith('Contacts/')) {
         return { Contacts: [{ ContactID: path.split('/')[1], ContactStatus: 'ACTIVE' }] };
@@ -78,25 +82,31 @@ function fixture() {
       Contact: { ContactID: contactId }, Total: shareCents / 100,
       Type: 'ACCREC', Status: 'AUTHORISED', CurrencyCode: 'AUD',
     }),
-    allocateCredit: async (invoiceId: string, contact: string, amount: number) => {
-      payments.push([invoiceId, contact, amount]);
+    allocateCredit: async (invoiceId: string, contact: string, amount: number, options: {
+      creditNoteAmount: number; beforeAllocation: () => Promise<void>; onAllocation: (source: any) => Promise<void>;
+    }) => {
+      await options.beforeAllocation();
+      payments.push([invoiceId, contact, amount, options.creditNoteAmount]);
       const invoice = invoices.find(row => row.InvoiceID === invoiceId);
       if (invoice.Contact.ContactID !== contact) throw new Error('Wrong payer contacted');
-      const applied = Math.min(amount, 100);
+      const applied = amount;
       invoice.AmountDue = Math.round((invoice.AmountDue - applied) * 100) / 100;
       if (loseNextCreditResponse) {
         loseNextCreditResponse = false;
         throw new Error('Simulated lost credit response');
       }
-      return { applied, allocations: [{ allocationId: 'credit-1', amount: applied }] };
+      const allocation = { allocationId: 'credit-1', amount: applied };
+      await options.onAllocation(allocation);
+      return { applied, allocations: [allocation] };
     },
   };
   return {
     shares, invoices, payments, calls, ctx,
     loseNextInvoice() { loseNextInvoiceResponse = true; },
     loseNextCredit() { loseNextCreditResponse = true; },
-    run: (action: string, shareId: string, expectedCents: number, confirm = true) =>
-      processSharedFlightCharge(db, ctx, action, { confirm, shareId, expectedCents }, 'admin', deps),
+    placePaymentHold() { paymentInProgress = true; },
+    run: (action: string, shareId: string, expectedCents: number, confirm = true, credit?: { amountCents: number; creditNoteCents: number }) =>
+      processSharedFlightCharge(db, ctx, action, { confirm, shareId, expectedCents, ...credit }, 'admin', deps),
   };
 }
 
@@ -114,9 +124,26 @@ Deno.test('explicit invoice creation is separate for each payer and each credit 
   const credited = await f.run('apply-shared-flight-credit', payerTwo, 17250);
   assertEquals(f.invoices.map(invoice => invoice.InvoiceNumber), ['INV-11651', 'INV-11652']);
   assertEquals(f.calls.map(url => new URL(url).searchParams.get('share')), [payerOne, payerTwo]);
-  assertEquals(f.payments, [[invoiceId(2), 'contact-1', 172.5]]);
-  assertEquals(credited.amountDueCents, 7250);
+  assertEquals(f.payments, [[invoiceId(2), 'contact-1', 100, 0]]);
+  assertEquals('amountDueCents' in credited && credited.amountDueCents, 7250);
   assertEquals(f.shares[0].amount_due_cents, 17251);
+});
+
+Deno.test('shared credit preview identifies the payer, requires the reviewed balance and respects payment holds', async () => {
+  const f = fixture();
+  await f.run('create-shared-flight-invoice', payerTwo, 17250);
+  const result = await f.run('preview-shared-flight-credit', payerTwo, 0, false);
+  assertEquals('credit' in result && result.credit, { dueCents: 17250, prepaidCents: 10000, noteCents: 5000 });
+  assertEquals(f.payments, []);
+  const credit = { amountCents: 5500, creditNoteCents: 2000 };
+  await assertRejects(() => f.run('apply-shared-flight-credit', payerTwo, 17000, true, credit), Error, 'balance changed');
+  assertEquals(f.shares[1].credit_review_required, false);
+  const applied = await f.run('apply-shared-flight-credit', payerTwo, 17250, true, credit);
+  assertEquals('amountDueCents' in applied && applied.amountDueCents, 11750);
+  assertEquals(f.payments, [[invoiceId(1), 'contact-1', 55, 20]]);
+  f.placePaymentHold();
+  await assertRejects(() => f.run('apply-shared-flight-credit', payerTwo, 11750, true, credit), Error, 'payment is already in progress');
+  assertEquals(f.payments.length, 1);
 });
 
 Deno.test('recover a lost invoice response without a second invoice; ambiguous credit pauses retries', async () => {
@@ -124,14 +151,14 @@ Deno.test('recover a lost invoice response without a second invoice; ambiguous c
   f.loseNextInvoice();
   await assertRejects(() => f.run('create-shared-flight-invoice', payerOne, 17251), Error, 'lost invoice response');
   const recovered = await f.run('create-shared-flight-invoice', payerOne, 17251);
-  assertEquals(recovered.amountDueCents, 17251);
+  assertEquals('amountDueCents' in recovered && recovered.amountDueCents, 17251);
   assertEquals(f.calls.length, 1);
   f.loseNextCredit();
   await assertRejects(() => f.run('apply-shared-flight-credit', payerOne, 17251), Error, 'lost credit response');
   await assertRejects(() => f.run('apply-shared-flight-credit', payerOne, 17251), Error, 'needs reconciliation');
   assertEquals(f.payments.length, 1);
   const refreshed = await f.run('refresh-shared-flight-invoice', payerOne, 17251);
-  assertEquals(refreshed.amountDueCents, 7251);
+  assertEquals('amountDueCents' in refreshed && refreshed.amountDueCents, 7251);
 });
 
 Deno.test('split levies and hire add to the original line amounts at an odd cent boundary', () => {

@@ -1,57 +1,87 @@
-import React, { useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
 import { clearXeroReadCache } from '../../lib/xeroReadCache';
-import { MembershipFinancialPeriod } from '../../types';
+import type { MembershipFinancialPeriod } from '../../types';
+import { InvoiceCreditReview, InvoiceReviewDialog, invoiceAction, invoiceMoney, type InvoiceCreditAmounts } from '../Billing/InvoiceReviewControls';
 
-type Preview = { requestId:string; invoiceId:string; invoiceNumber:string; amountDue:number; availableCredit:number; maximumAmount:number };
-const currency=(value:number)=>new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'}).format(value);
-export function ApplyMembershipCreditButton({period,memberName,onApplied}:{period:MembershipFinancialPeriod;memberName:string;onApplied:()=>Promise<unknown>}) {
-  const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState('');
-  const [preview,setPreview]=useState<Preview|null>(null),[amount,setAmount]=useState('');
-  const submitting=useRef(false);
-  async function invoke(body:Record<string,unknown>) {
-    const {data,error:failure}=await supabase.functions.invoke('xero-sync',{body:{...body,periodId:period.id}});
-    if(failure)throw new Error(await getSupabaseFunctionErrorMessage(failure,'Could not check or apply prepaid credit.'));
-    if(data?.error)throw new Error(data.error);
+type Preview = { requestId: string; invoiceId: string; invoiceNumber: string; amountDue: number; availableCredit: number; maximumAmount: number };
+
+export function ApplyMembershipCreditButton({ period, memberName, onApplied }: {
+  period: MembershipFinancialPeriod; memberName: string; onApplied: () => Promise<unknown>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState('');
+  const [preview, setPreview] = useState<Preview>();
+  const submitting = useRef(false);
+
+  async function invoke<T>(body: Record<string, unknown>): Promise<T> {
+    const { data, error: failure } = await supabase.functions.invoke('xero-sync', { body: { ...body, periodId: period.id } });
+    if (failure) throw new Error(await getSupabaseFunctionErrorMessage(failure, 'Could not check or apply prepaid credit.'));
+    if (data?.error) throw new Error(data.error);
     return data;
   }
+
   async function show() {
-    if(submitting.current)return;
-    submitting.current=true;setOpen(true);setBusy(true);setError('');setResult('');setPreview(null);
-    try{const data=await invoke({action:'preview-membership-credit'});setPreview(data);setAmount(Number(data.maximumAmount).toFixed(2));}
-    catch(e){setError(e instanceof Error?e.message:'Could not load prepaid credit.');}
-    finally{submitting.current=false;setBusy(false);}
+    if (submitting.current) return;
+    submitting.current = true;
+    setOpen(true);
+    setBusy(true);
+    setError('');
+    setResult('');
+    setPreview(undefined);
+    try {
+      setPreview(await invoke<Preview>({ action: 'preview-membership-credit' }));
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not load prepaid credit.');
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
   }
-  async function apply() {
-    if(submitting.current || !preview)return;
-    submitting.current=true;setBusy(true);setError('');
-    try{
-      const data=await invoke({action:'apply-membership-credit',requestId:preview.requestId,invoiceId:preview.invoiceId,expectedDue:preview.amountDue,amount:Number(amount),confirm:true});
-      setResult(`${currency(data.applied)} prepaid credit applied. ${data.remaining>0?`${currency(data.remaining)} remains unpaid.`:'The invoice is fully paid.'}`);
-      clearXeroReadCache();await onApplied();
-    }catch(e){setError(e instanceof Error?e.message:'Could not apply prepaid credit.');setPreview(null);}
-    finally{submitting.current=false;setBusy(false);}
+
+  async function apply({ amountCents }: InvoiceCreditAmounts) {
+    if (submitting.current || !preview) return;
+    submitting.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const data = await invoke<{ applied: number; remaining: number }>({
+        action: 'apply-membership-credit', requestId: preview.requestId, invoiceId: preview.invoiceId,
+        expectedDue: preview.amountDue, amount: amountCents / 100, confirm: true,
+      });
+      setResult(`Applied ${invoiceMoney(Math.round(data.applied * 100))} in Xero. ${invoiceMoney(Math.round(data.remaining * 100))} remains due.`);
+      clearXeroReadCache();
+      await onApplied().catch(() => setError('Xero confirmed the credit. Refresh the membership details to see its updated balance.'));
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not apply prepaid credit.');
+      setPreview(undefined);
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
   }
-  const valid=!!preview && Number(amount)>0 && Number(amount)<=preview.maximumAmount && /^\d+(\.\d{1,2})?$/.test(amount);
+
   return <>
-    <button type="button" onClick={()=>void show()} className="rounded-lg border border-blue-300 px-2.5 py-1.5 text-xs font-bold text-blue-800 hover:bg-blue-50">Apply prepaid credit</button>
-    {open && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Apply prepaid credit">
-      <div className="w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 text-left shadow-xl">
-        <h2 className="text-lg font-bold text-slate-950">Apply prepaid credit</h2>
-        <p className="text-sm text-slate-700">{memberName} · Membership {period.financialYearStart.slice(0,4)}/{period.financialYearEnd.slice(2,4)}</p>
-        {busy&&!preview&&!result&&<p role="status" className="text-sm text-slate-600">Checking the latest invoice and prepaid credit in Xero…</p>}
-        {preview&&!result&&<>
-          <dl className="space-y-2 rounded-xl bg-slate-50 p-4 text-sm"><div className="flex justify-between gap-4"><dt>Invoice {preview.invoiceNumber}</dt><dd className="font-semibold">{currency(preview.amountDue)} unpaid</dd></div><div className="flex justify-between gap-4"><dt>Available prepaid credit</dt><dd className="font-semibold">{currency(preview.availableCredit)}</dd></div></dl>
-          <label className="block text-sm font-semibold">Credit to apply ($)<input type="number" inputMode="decimal" min="0.01" max={preview.maximumAmount} step="0.01" value={amount} disabled={busy} onChange={e=>setAmount(e.target.value)} className="mt-1 w-full rounded-lg border p-2" /></label>
-          {valid&&<p className="text-sm text-slate-700">Remaining invoice balance: <strong>{currency(preview.amountDue-Number(amount))}</strong></p>}
-          {preview.maximumAmount<=0&&<p className="text-sm text-amber-800">{preview.amountDue<=0?'This invoice is already paid.':'There is no available prepaid credit to apply.'}</p>}
-          <p className="text-sm text-slate-600">Confirming uses this member’s existing Xero overpayments or prepayments. Any shortfall stays unpaid. No card is charged and automatic billing stays off.</p>
-        </>}
-        {error&&<p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-        {result&&<p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">{result}</p>}
-        <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={()=>setOpen(false)} className="rounded-lg border px-4 py-2 text-sm">{result||error?'Close':'Cancel'}</button>{preview&&!result&&<button type="button" disabled={busy||!valid} onClick={()=>void apply()} className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy?'Applying…':'Confirm and apply credit'}</button>}</div>
+    <button type="button" onClick={() => void show()} className={invoiceAction}>Review prepaid credit</button>
+    {open && <InvoiceReviewDialog title="Review account credit"
+      subtitle={[memberName, `Membership ${period.financialYearStart.slice(0, 4)}/${period.financialYearEnd.slice(2, 4)}`, preview?.invoiceNumber].filter(Boolean).join(' · ')}
+      busy={busy} onClose={() => setOpen(false)}>
+      {busy && !preview && <p role="status">Checking the invoice and prepaid funds in Xero…</p>}
+      {preview && !result && <>
+        <InvoiceCreditReview key={preview.requestId} busy={busy} maxCents={Math.round(preview.maximumAmount * 100)}
+          balance={{ dueCents: Math.round(preview.amountDue * 100), prepaidCents: Math.round(preview.availableCredit * 100), noteCents: 0 }}
+          onApply={amounts => void apply(amounts)} />
+        <p className="text-slate-600 dark:text-slate-300">Membership invoices use existing overpayments or prepayments.</p>
+      </>}
+      {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800 dark:bg-red-950 dark:text-red-200">{error}</p>}
+      {result && <p role="status" className="rounded-lg bg-green-50 p-3 text-green-800 dark:bg-green-950 dark:text-green-200">{result}</p>}
+      <div className="flex flex-wrap justify-end gap-2">
+        {!busy && !result && !preview && <button type="button" className={invoiceAction} onClick={() => void show()}>Refresh credit</button>}
+        <button type="button" className={invoiceAction} disabled={busy} onClick={() => setOpen(false)}>Close</button>
       </div>
-    </div>}
+    </InvoiceReviewDialog>}
   </>;
 }

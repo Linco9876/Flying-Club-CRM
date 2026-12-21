@@ -4,6 +4,7 @@ import { ExternalLink, RefreshCw } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
 import { xeroAccountingReviewLink } from '../../utils/settingsDeepLink';
+import { InvoiceAmounts, InvoiceCreditReview, invoiceAction, invoicePrimary, type InvoiceCreditAmounts } from './InvoiceReviewControls';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 
 type Session = {
@@ -22,20 +23,19 @@ type Session = {
   xero_invoice_number: string | null;
   xero_invoice_status: string | null;
   xero_sync_error: string | null;
-  credit_requested_by: string | null;
   approved: string | null;
   student: { name: string } | null;
   instructor: { name: string } | null;
   flight_types: { name: string } | null;
 };
 
-type InvoiceBalance = { status: string; amountDue: number | null; available: number | null };
+type InvoiceBalance = { status: string; amountDue: number | null; credit?: { prepaidCents: number; noteCents: number }; appliedCents?: number };
 type Queue = { sessions: Session[]; hasMore: boolean };
 
 const amount = (value: number) => new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' }).format(value);
 const sessionDate = new Intl.DateTimeFormat('en-AU', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Australia/Melbourne' });
-const button = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 dark:border-slate-600 dark:text-slate-100 dark:hover:bg-slate-800';
-const primary = 'inline-flex min-h-10 items-center rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50';
+const button = invoiceAction;
+const primary = invoicePrimary;
 
 async function request<T>(action: string, body: Record<string, unknown>) {
   const { data, error } = await supabase.functions.invoke('xero-sync', { body: { action, ...body } });
@@ -84,7 +84,7 @@ export function GroundSessionInvoiceApprovals() {
     setActionError('');
   }
 
-  async function act(action: 'approve' | 'refresh' | 'apply', session: Session) {
+  async function act(action: 'approve' | 'refresh' | 'apply', session: Session, amounts?: InvoiceCreditAmounts) {
     setBusy(true);
     setActionError('');
     setFeedback('');
@@ -101,9 +101,9 @@ export function GroundSessionInvoiceApprovals() {
       } else {
         const result = action === 'refresh'
           ? await request<InvoiceBalance>('refresh-ground-session-invoice', { groundSessionLogId })
-          : await request<InvoiceBalance>('apply-ground-session-credit', { groundSessionLogId, confirm: true, amount: balance?.amountDue });
+          : await request<InvoiceBalance>('apply-ground-session-credit', { groundSessionLogId, confirm: true, ...amounts });
         setBalance(result);
-        if (action === 'apply') setFeedback('Xero confirmed the prepaid payment.');
+        if (action === 'apply') setFeedback(`Applied ${amount((result.appliedCents ?? 0) / 100)} in Xero. ${amount(result.amountDue ?? 0)} remains due.`);
         setRevision(current => current + 1);
       }
     } catch (error) {
@@ -118,7 +118,7 @@ export function GroundSessionInvoiceApprovals() {
 
   return (
     <div className="space-y-4 text-slate-900 dark:text-slate-100">
-      <p className="text-sm text-slate-600 dark:text-slate-300">Review the saved rate and charge before approving a Xero invoice. Apply verified prepaid credit or match the payment in Xero after approval.</p>
+      <p className="text-sm text-slate-600 dark:text-slate-300">Review the saved rate and charge before approving a Xero invoice. Apply verified account credit or match the payment in Xero after approval.</p>
       <div className="flex flex-wrap gap-2" aria-label="Ground invoice status">
         <button type="button" className={button} aria-pressed={view === 'review'} disabled={busy || view === 'review'} onClick={() => selectView('review')}>Awaiting approval</button>
         <button type="button" className={button} aria-pressed={view === 'issued'} disabled={busy || view === 'issued'} onClick={() => selectView('issued')}>Issued invoices</button>
@@ -141,8 +141,6 @@ export function GroundSessionInvoiceApprovals() {
         const active = session.id === expanded;
         const charge = Number(session.calculated_cost);
         const invoiceStatus = balance && active ? balance.status : session.xero_invoice_status;
-        const canApply = balance?.status === 'AUTHORISED' && balance.amountDue != null && balance.amountDue > 0 &&
-          balance.available != null && balance.available >= balance.amountDue && !session.credit_requested_by;
         const invoiceError = actionError || session.xero_sync_error;
         return (
           <article key={session.id} className="rounded-xl border border-slate-200 dark:border-slate-700">
@@ -164,7 +162,7 @@ export function GroundSessionInvoiceApprovals() {
               <div id={`ground-invoice-${session.id}`} className="space-y-3 border-t border-slate-200 p-4 text-sm dark:border-slate-700">
                 <p className="font-semibold">
                   {session.flight_types?.name || 'Saved rate'} · {session.billing_pricing_mode === 'fixed'
-                    ? 'Fixed charge' : `${amount(Number(session.billing_unit_amount))}/h`} · {amount(charge)} incl. GST
+                    ? 'Fixed charge' : `${amount(Number(session.billing_unit_amount))}/h`}
                 </p>
                 {invoiceError && (
                   <div role="alert" className="rounded-lg bg-amber-50 p-3 text-amber-950 dark:bg-amber-950 dark:text-amber-100">
@@ -180,14 +178,15 @@ export function GroundSessionInvoiceApprovals() {
                 {session.xero_invoice_id ? (
                   <>
                     <p>
-                      {session.xero_invoice_number} · {invoiceStatus === 'PAID' || session.payment_status === 'paid' ? 'Paid' : invoiceStatus === 'AUTHORISED' ? 'Awaiting payment' : invoiceStatus}
+                      {session.xero_invoice_number} · {invoiceStatus === 'PAID' || (invoiceStatus === 'AUTHORISED' && (balance ? balance.amountDue === 0 : session.payment_status === 'paid'))
+                        ? 'Paid in Xero' : invoiceStatus === 'AUTHORISED' ? 'Awaiting payment' : invoiceStatus}
                       {balance?.amountDue != null && ` · ${amount(balance.amountDue)} due`}
                     </p>
-                    {balance?.available != null && (
-                      <p>{amount(balance.available)} verified prepaid credit
-                        {balance.amountDue != null && balance.available < balance.amountDue ? ' · Insufficient to cover this invoice' : ''}
-                      </p>
-                    )}
+                    {balance?.credit && balance.amountDue != null && balance.amountDue > 0 &&
+                      <InvoiceCreditReview key={`${session.id}-${balance.amountDue}`}
+                        balance={{ dueCents: Math.round(balance.amountDue * 100), ...balance.credit }}
+                        allowNotes requireFull={session.billing_prepaid} busy={busy}
+                        onApply={credit => void act('apply', session, credit)} />}
                     {invoiceStatus === 'AUTHORISED' && session.payment_status !== 'paid' &&
                       <p>For bank transfer or EFTPOS, match the actual payment to this invoice in Xero.</p>}
                     <div className="flex flex-wrap gap-2">
@@ -195,15 +194,13 @@ export function GroundSessionInvoiceApprovals() {
                         Open in Xero <ExternalLink size={14} aria-hidden="true" />
                       </a>
                       <button type="button" className={button} disabled={busy} onClick={() => void act('refresh', session)}>
-                        <RefreshCw size={14} aria-hidden="true" /> {busy ? 'Checking Xero…' : 'Refresh Xero status'}
+                        <RefreshCw size={14} aria-hidden="true" /> {busy ? 'Checking Xero…' : invoiceStatus === 'AUTHORISED' && !balance?.credit ? 'Review account credit' : 'Refresh Xero status'}
                       </button>
-                      {canApply && <button type="button" className={primary} disabled={busy} onClick={() => void act('apply', session)}>
-                        Apply {amount(balance.amountDue!)} prepaid credit
-                      </button>}
                     </div>
                   </>
                 ) : (
                   <>
+                    <InvoiceAmounts rows={[{ label: 'Charge incl. GST', cents: Math.round(charge * 100) }]} />
                     <label className="flex items-start gap-2">
                       <input type="checkbox" className="mt-0.5 h-4 w-4" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />
                       <span>I checked the member, rate and amount.</span>
