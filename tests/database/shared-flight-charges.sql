@@ -204,5 +204,97 @@ begin
     raise exception 'External instruction did not use the solo hire rate';
   end if;
 end $$;
+create function auth.role() returns text language sql stable as $$select auth.jwt()->>'role'$$;
+alter table public.flight_logs
+  add column invoice_rate_type_id uuid,
+  add column aircraft_levy_snapshot jsonb default '[]',
+  add column charge_split_status text,
+  add column stripe_payment_intent_id text;
+alter table public.account_transactions add column verified_status text;
+create table public.user_roles(user_id uuid, role text);
+create table public.manual_flight_invoice_reviews(flight_log_id uuid);
+create table public.flight_charge_split_approvals(flight_log_id uuid);
+create table public.admin_audit_log(actor_id uuid, action text, area text, table_name text, record_id text,
+  old_data jsonb, new_data jsonb, changed_fields text[], metadata jsonb);
+create table private.function_permission_manifest(
+ signature text, function_name text, classification text, allowed_roles text[],
+ security_definer boolean, fixed_search_path boolean, rationale text, reviewed_at date
+);
+create function private.manual_flight_invoice_basis(f public.flight_logs) returns jsonb
+language sql immutable as $$select jsonb_build_array(f.id, f.student_id, f.flight_duration, f.calculated_cost)$$;
+create function private.snapshot_aircraft_levies() returns trigger
+language plpgsql set search_path=public,pg_temp as $$
+begin
+ if tg_op='UPDATE' then
+   new.aircraft_levy_snapshot := old.aircraft_levy_snapshot;
+   new.aircraft_levy_amount := old.aircraft_levy_amount;
+ end if;
+ return new;
+end $$;
+create trigger a0_snapshot_aircraft_levies before update on public.flight_logs
+  for each row execute function private.snapshot_aircraft_levies();
+alter table public.trial_flight_voucher_products drop column flight_type_id;
+
+\ir ../../supabase/migrations/20261221023736_split_existing_flight_charge.sql
+
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","aal":"aal2"}', true);
+select pg_temp.insert_shared_flight(17250, 34501);
+
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare
+  flight flight_logs;
+  admin_id constant uuid := '00000000-0000-0000-0000-000000000004';
+  second_payer constant uuid := '00000000-0000-0000-0000-000000000003';
+  quote jsonb;
+begin
+  insert into flight_logs(student_id, aircraft_id, booking_id, start_time,
+    flight_duration, dual_time, solo_time, financial_capture_suppressed)
+  values ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000010',
+    '00000000-0000-0000-0000-000000000015', '2026-12-05 21:00Z', 1, 0, 1, true)
+  returning * into flight;
+  quote := jsonb_build_object('basis', private.manual_flight_invoice_basis(flight), 'totalCents', 34501, 'levyCents', 1500,
+    'rateId', '00000000-0000-0000-0000-000000000011',
+    'lines', '{"levies":[{"name":"Fuel levy","quantity":1,"unitAmount":15}]}'::jsonb);
+
+  begin
+    perform public.share_existing_flight_charge(flight.id, second_payer, admin_id, 17000, quote);
+    raise exception 'Allowed conversion by a pilot';
+  exception when others then
+    if sqlerrm not like 'An active administrator%' then raise; end if;
+  end;
+  begin
+    insert into account_transactions(flight_log_id, amount, verified_status) values (flight.id, 1, 'verified');
+    perform public.share_existing_flight_charge(flight.id, admin_id, second_payer, 17000, quote);
+    raise exception 'Allowed conversion with a receipt already recorded';
+  exception when others then
+    if sqlerrm not like 'This flight has billing activity%' then raise; end if;
+  end;
+  begin
+    perform public.share_existing_flight_charge(flight.id, admin_id, second_payer, 17000, quote || '{"basis":[]}'::jsonb);
+    raise exception 'Allowed a stale flight quote';
+  exception when others then
+    if sqlerrm not like 'The flight changed%' then raise; end if;
+  end;
+
+  truncate queue_activity;
+  perform public.share_existing_flight_charge(flight.id, admin_id, second_payer, 17000, quote);
+  if (select array_agg(amount_cents order by payer_order) from flight_charge_shares where flight_log_id = flight.id)
+      is distinct from array[17501, 17000]::bigint[] then
+    raise exception 'The saved shares do not match the split';
+  end if;
+  if not exists (select 1 from flight_logs where id = flight.id and has_shared_charge
+    and start_time = flight.start_time and dual_time = flight.dual_time and solo_time = flight.solo_time
+    and booking_id = flight.booking_id and aircraft_levy_amount = 15 and calculated_cost = 345.01) then
+    raise exception 'The original flight or reviewed levy was lost';
+  end if;
+  if exists (select 1 from queue_activity) or not exists (
+    select 1 from admin_audit_log where record_id = flight.id::text and actor_id = admin_id
+  ) then raise exception 'The conversion must record the admin without queuing Xero billing'; end if;
+  if has_function_privilege('authenticated','public.share_existing_flight_charge(uuid,uuid,uuid,bigint,jsonb)','execute') then
+    raise exception 'Authenticated clients must use the administrator workflow';
+  end if;
+end $$;
+
 set constraints all immediate;
 rollback;

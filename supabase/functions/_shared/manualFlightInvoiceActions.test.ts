@@ -104,6 +104,16 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     },
     rpc(_name: string, params: any) {
       let [review] = rows.manual_flight_invoice_reviews;
+      if (_name === 'share_existing_flight_charge') {
+        assertEquals(params.p_actor, id(6));
+        assertEquals(params.p_flight_id, log.id);
+        rows.flight_charge_shares.push(
+          { flight_log_id: log.id, payer_id: log.student_id, amount_cents: params.p_quote.totalCents - params.p_second_cents },
+          { flight_log_id: log.id, payer_id: params.p_second_payer, amount_cents: params.p_second_cents },
+        );
+        Object.assign(log, { has_shared_charge: true });
+        return { data: null, error: null };
+      }
       if (_name === 'project_manual_flight_invoice') {
         Object.assign(review, { status: params.p_status, quote: params.p_quote, xero_invoice_id: params.p_invoice_id,
           xero_invoice_status: params.p_invoice_status, xero_invoice_number: params.p_number,
@@ -292,6 +302,33 @@ Deno.test('the finance queue displays the saved multiline flight observations', 
   Object.assign(f.rows.flight_logs[0], { observations });
   assertEquals((await f.list()).flights[0].observations, observations);
   assertEquals(f.calls, []);
+});
+
+Deno.test('an administrator can save a reviewed split on one existing flight without posting to Xero', async () => {
+  const f = fixture({ prepaid: true });
+  Object.assign(f.rows.flight_logs[0], { start_time: '2026-12-05T08:00:00+11:00' });
+  f.rows.aircraft_levies[0].starts_on = '2026-12-01';
+  f.setCredit(0);
+  const preview = await f.preview() as any;
+  assertEquals(preview.sharePilotId, id(3));
+  const inputs = { fingerprint: preview.fingerprint, secondPayerId: id(82), secondCents: 14000, confirm: true, checkedExisting: true };
+  await assertRejects(() => f.run('share-manual-flight-charge', { ...inputs, fingerprint: 'stale' }), ManualFlightReviewError, 'Preview');
+  f.rows.account_transactions.push({ flight_log_id: id(1), verified_status: 'verified' });
+  await assertRejects(() => f.run('share-manual-flight-charge', inputs), ManualFlightReviewError, 'existing receipt');
+  f.rows.account_transactions.length = 0;
+  f.otherInvoices.push({ InvoiceID: id(83), InvoiceNumber: 'Existing', Status: 'PAID', Total: 345 });
+  await assertRejects(() => f.run('share-manual-flight-charge', inputs), ManualFlightReviewError, 'matching invoice');
+  f.otherInvoices.length = 0;
+  assertEquals(f.rows.flight_charge_shares, []);
+  assertEquals(await f.run('share-manual-flight-charge', inputs), { sharedCharge: true });
+  assertEquals(f.rows.flight_charge_shares, [
+    { flight_log_id: id(1), payer_id: id(3), amount_cents: 20500 },
+    { flight_log_id: id(1), payer_id: id(82), amount_cents: 14000 },
+  ]);
+  assertEquals((await f.list()).flights[0].sharedCharge, true);
+  assertEquals(f.rows.flight_logs.length, 1);
+  assertEquals(f.calls.some(call => call.startsWith('POST') || call.startsWith('read credit')), false);
+  await assertRejects(() => f.run('share-manual-flight-charge', inputs), ManualFlightReviewError, 'outside the standard approval queue');
 });
 
 Deno.test('records and updates each no-invoice category without changing the flight or calling Xero', async () => {

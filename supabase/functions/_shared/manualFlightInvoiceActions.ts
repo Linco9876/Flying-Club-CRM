@@ -210,6 +210,7 @@ export async function listManualFlightInvoices(db: any, body: any) {
         id: flight.id, startedAt: flight.start_time, hours: flight.flight_duration,
         dualHours: flight.dual_time, soloHours: flight.solo_time, observations: clean(flight.observations),
         canRecordNoInvoice: canRecordNoInvoice(flight, review),
+        sharedCharge: Boolean(flight.has_shared_charge),
         aircraft: flight.private_aircraft_registration || one(flight.aircraft)?.registration || 'Aircraft pending',
         privateInstruction: isPrivateAircraft(flight.aircraft_id),
         payer: (booking?.is_guest_booking ? booking.guest_name : one(flight.student)?.name) || 'Payer pending',
@@ -254,6 +255,9 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   const canSelectPayer = !review?.xero_invoice_id && !flight.xero_invoice_id &&
     (!review || review.status === 'excluded') && !flight.charge_split_status &&
     (booking?.is_guest_booking === true || !contactLinked) && !postingBlocked(flight);
+  const canShareCharge = !review && uuid(flight.student_id) && !booking?.is_guest_booking &&
+    !flight.xero_invoice_id && !flight.charge_split_status && !flight.flight_billing_choice &&
+    !flight.declared_topup && !postingBlocked(flight);
   const needsXeroContact = canSelectPayer && !contactLinked && !useVisitorContact;
   const selectedInitialContact = () => {
     const id = clean(body.contactId);
@@ -472,7 +476,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     ]);
   };
 
-  const candidatesForDay = async (quote: { contactId: string; visitorReference?: string; alternatePayerReference?: string }) => {
+  const candidatesForDay = async (quote: { contactId: string; visitorReference?: string; alternatePayerReference?: string }):
+    Promise<{ id: string; number: string; totalCents: number; status: string }[]> => {
     const parts = flightDate.split('-').map(Number).join(',');
     const where = `Contact.ContactID==Guid("${quote.contactId}")&&Date==DateTime(${parts})&&Type=="ACCREC"`;
     const result = await deps.request({ path: `Invoices?where=${encodeURIComponent(where)}&page=1` });
@@ -615,11 +620,40 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       amount: flight.declared_topup.amount, method: flight.declared_topup.method,
       reference: flight.declared_topup.reference, paidOn: flight.declared_topup.paidOn,
     } : null;
-    return { options, hold, review: summary(review), flightDate, candidates, accounting, approvedSplit, requiresReviewedHire, hourlyHireHours, topup, canSelectPayer, needsXeroContact, payerBalance, fingerprint: await stringHash(quote),
+    return { options, hold, review: summary(review), flightDate, candidates, accounting, approvedSplit, requiresReviewedHire, hourlyHireHours, topup, canSelectPayer, needsXeroContact, payerBalance,
+      sharePilotId: canShareCharge && !quote.alternatePayer ? flight.student_id : undefined, fingerprint: await stringHash(quote),
       quote: { ...quotePublic(quote), dueDate: quote.dueDate, prepaidRequiredCents: quote.mode === 'prepaid' ? quote.creditCapCents ?? quote.totalCents : null,
         rateName: quote.rateName, lines: quote.lines, clubFundedCents: quote.clubFundedCents, configuredHireCents: quote.configuredHireCents,
         soloRate: quote.soloRate, dualRate: quote.dualRate,
         ...('hourlyHireBasis' in quote && { hourlyHireBasis: quote.hourlyHireBasis }) } };
+  }
+
+  if (action === 'share-manual-flight-charge') {
+    const { secondPayerId, secondCents } = body;
+    if (!canShareCharge || body.contactId) {
+      throw new ManualFlightReviewError('Only an unbilled member flight can be shared. Reconcile any existing invoice or payment first.');
+    }
+    if (body.confirm !== true || body.checkedExisting !== true) {
+      throw new ManualFlightReviewError('Confirm the shares and check for any existing invoice or receipt.');
+    }
+    if (!uuid(secondPayerId) || secondPayerId === flight.student_id || !Number.isSafeInteger(secondCents) || secondCents <= 0) {
+      throw new ManualFlightReviewError('Choose a different active portal member and enter both shares.');
+    }
+    const quote = await makeQuote();
+    if (await stringHash(quote) !== body.fingerprint || secondCents >= quote.totalCents) {
+      throw new ManualFlightReviewError('The charge or shares changed. Preview the flight charge again.');
+    }
+    await deps.assertNoHold(flightId);
+    await assertNoRecordedFlightReceipts('Reconcile the existing receipt before sharing this flight.');
+    if ((await candidatesForDay(quote)).some(invoice => invoice.totalCents === quote.totalCents)) {
+      throw new ManualFlightReviewError('A matching invoice already exists in Xero. Review it before sharing the charge.');
+    }
+    const result = await db.rpc('share_existing_flight_charge', {
+      p_flight_id: flightId, p_actor: actor, p_second_payer: secondPayerId, p_second_cents: secondCents, p_quote: quote,
+    });
+    if (result.error?.code === 'P0001') throw new ManualFlightReviewError(result.error.message);
+    dataOf(result);
+    return { sharedCharge: true };
   }
 
   const overpaymentAction = ['preview-flight-overpayment', 'apply-flight-overpayment', 'resume-flight-overpayment', 'cancel-flight-overpayment'].includes(action);

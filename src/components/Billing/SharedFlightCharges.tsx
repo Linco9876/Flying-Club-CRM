@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
 import { FlightObservations } from './FlightObservations';
@@ -25,6 +26,8 @@ const flightDate = new Intl.DateTimeFormat('en-AU', { dateStyle: 'medium', timeS
 export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, postingPaused, creditPaused }: {
   xeroConnected: boolean; manualBillingAvailable: boolean; postingPaused?: boolean; creditPaused?: boolean;
 }) {
+  const [params] = useSearchParams();
+  const flightId = params.get('flight') ?? '';
   const [page, setPage] = useState(0);
   const [shares, setShares] = useState<Share[]>([]);
   const [revision, setRevision] = useState(0);
@@ -38,10 +41,10 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
     setLoading(true);
     setLoadError('');
     const load = async () => {
-      const { data, error } = await supabase.from('flight_charge_shares')
+      const query = supabase.from('flight_charge_shares')
         .select('id,flight_log_id,amount_cents,amount_due_cents,xero_invoice_number,xero_invoice_status,credit_review_required,payer:users!flight_charge_shares_payer_id_fkey(name),flight:flight_logs(start_time,observations,private_aircraft_registration,aircraft:aircraft_id(registration))')
-        .order('created_at', { ascending: false }).order('flight_log_id').order('payer_order')
-        .range(page * pageSize, (page + 1) * pageSize - 1);
+        .order('created_at', { ascending: false }).order('flight_log_id').order('payer_order');
+      const { data, error } = await (flightId ? query.eq('flight_log_id', flightId) : query.range(page * pageSize, (page + 1) * pageSize - 1));
       if (!active) return;
       if (error) setLoadError('Shared flight charges could not be loaded.');
       else setShares((data ?? []) as unknown as Share[]);
@@ -49,7 +52,7 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
     };
     void load();
     return () => { active = false; };
-  }, [page, revision]);
+  }, [page, revision, flightId]);
 
   async function runAction(share: Share, action: ChargeAction) {
     const applyingCredit = action === 'apply-shared-flight-credit';
@@ -91,6 +94,8 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
   const actionClass = 'min-h-10 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-slate-600';
   return (
     <div className="space-y-4">
+      {flightId && <Link className="text-sm font-semibold text-blue-700 underline dark:text-blue-300"
+        to="/financial-dashboard?view=shared-flights" onClick={() => setPage(0)}>Show all shared flight charges</Link>}
       <p className="text-sm text-slate-600 dark:text-slate-300">
         Create each invoice and apply prepaid credit in separate steps. The two payers share one flight log.
       </p>
@@ -145,7 +150,7 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
           ))}
         </section>;
       })}
-      {(page > 0 || shares.length === pageSize) && <div className="flex gap-2">
+      {!flightId && (page > 0 || shares.length === pageSize) && <div className="flex gap-2">
         <button type="button" className={actionClass} disabled={page === 0 || loading || busy !== null}
           onClick={() => setPage(value => value - 1)}>Previous</button>
         <button type="button" className={actionClass} disabled={shares.length < pageSize || loading || busy !== null}
