@@ -1572,8 +1572,8 @@ Deno.test('a replacement cannot be issued to an archived contact or against an u
   assertEquals(f.calls.filter(call => call === 'POST Invoices?unitdp=4').length, 1);
 });
 
-async function editableXeroInvoice(status: 'DRAFT' | 'AUTHORISED' | 'PAID', funded = false) {
-  const f = fixture({ prepaid: true });
+async function editableXeroInvoice(status: 'DRAFT' | 'AUTHORISED' | 'PAID', funded = false, visitor = false) {
+  const f = fixture({ prepaid: !visitor, visitor });
   await f.approve((await f.preview() as any).fingerprint);
   const local = f.rows.manual_flight_invoice_reviews[0];
   const invoice = await f.deps.invoice(local.xero_invoice_id);
@@ -1653,6 +1653,21 @@ Deno.test('an unapproved Xero draft is edited and stays unapproved', async () =>
   assertEquals(saved.review.approvedTotalCents, 33000);
   assertEquals(saved.review.invoiceEdit, undefined);
   assertEquals(saved.review.prepaidAllocationCents, null);
+  assertEquals((await f.run('refresh-manual-flight-invoice') as any).review.invoiceStatus, 'DRAFT');
+});
+
+Deno.test('an unpaid shared visitor invoice can be edited with its verified Xero reference', async () => {
+  const f = await editableXeroInvoice('AUTHORISED', false, true);
+  const originalReference = f.invoice.Reference;
+  f.invoice.Reference = 'Another visitor';
+  await assertRejects(() => f.previewEdit(), ManualFlightReviewError, 'reference must identify');
+  assertEquals(f.writes, []);
+  f.invoice.Reference = originalReference;
+  assertEquals((await f.submitEdit()).review.invoiceEdit.phase, 'awaiting_approval');
+  const approved = await f.run('approve-flight-invoice-edit', { confirm: true }) as any;
+  assertEquals(approved.review.quote.visitorReference, originalReference);
+  assertEquals(approved.review.prepaidAllocationCents, null);
+  assertEquals(f.writes, ['edit invoice']);
 });
 
 Deno.test('an approved invoice with no credit waits for admin re-approval and retains the invoice ID', async () => {

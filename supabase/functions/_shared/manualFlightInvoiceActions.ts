@@ -519,11 +519,11 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       soloRate: Number(row.solo_rate), dualRate: Number(row.dual_rate),
     }));
   };
-  const readQuotedInvoice = async (quote: any, id: string, expectedNumber?: string, isAdjustment = false) => {
+  const readQuotedInvoice = async (quote: any, id: string, expectedNumber?: string, isAdjustment = false, allowUnapproved = false) => {
     if (!quote || quote.tenantId !== tenantId) throw new ManualFlightReviewError('This approval belongs to a different Xero organisation.');
     const invoice = await deps.invoice(id);
     if (!isAdjustment) verifyVisitorInvoiceReference(invoice, quote);
-    const totals = verifyManualFlightInvoice(invoice, quote.contactId, id, expectedNumber);
+    const totals = verifyManualFlightInvoice(invoice, quote.contactId, id, expectedNumber, allowUnapproved);
     return { invoice, ...totals };
   };
   const readAdjustment = async (adjustment: any, quote: any, root: any) => {
@@ -693,12 +693,20 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     !current.quote.adjustments?.length && !current.quote.replacement && !flight.charge_split_status &&
     !booking?.trial_flight_voucher_id &&
     JSON.stringify(current.quote.basis) === JSON.stringify(currentBasis));
+  const assertInvoiceEditPayer = async (quote: any) => {
+    if (!quote.visitorReference) return await assertApprovedCreditPayer(quote);
+    if (quote.tenantId !== tenantId || booking?.is_guest_booking !== true ||
+        visitorFlightReference(booking.guest_name, aircraftName) !== quote.visitorReference ||
+        (await getActivePayerContact())?.ContactID !== quote.contactId) {
+      throw new ManualFlightReviewError('Verify the shared Xero contact and the visitor named on the invoice before editing.');
+    }
+  };
   const previewInPlaceEdit = async (current: any) => {
     if (!canEditOriginal(current)) {
       throw new ManualFlightReviewError('Check the original invoice and flight details before editing it. Existing adjustments require reconciliation in Xero.');
     }
     const quote = current.quote;
-    await assertApprovedCreditPayer(quote);
+    await assertInvoiceEditPayer(quote);
     const hourlyAllowed = quote.reviewedHireCents == null &&
       (await optionRows()).some(option => option.id === quote.rateId && option.chargeType === 'tach');
     const proposed = priceIssuedFlightCorrection(flight, quote, body, hourlyAllowed);
@@ -706,6 +714,9 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     await deps.assertNoHold(flightId, current.xero_invoice_id);
     const invoice = await deps.invoice(current.xero_invoice_id);
     const plan = await planFlightInvoiceEdit(deps.request, invoice, current.xero_invoice_id, current.xero_invoice_number, quote, proposed);
+    if (quote.visitorReference && plan.allocations.length) {
+      throw new ManualFlightReviewError('The bookkeeper must reconcile credit on the shared visitor contact before editing the invoice.');
+    }
     return { proposed, plan, fingerprint: await stringHash([quote, proposed, plan]) };
   };
   if (previewInvoiceEdit) {
@@ -817,7 +828,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         await record('invoice_edit_cancelled', { editId: edit.id, invoiceId: edit.invoiceId });
         return { review: summary(await update({ status: 'invoiced', quote, last_error: null })) };
       }
-      await assertApprovedCreditPayer(original);
+      if (action !== 'submit-flight-invoice-edit') await assertInvoiceEditPayer(original);
       const releaseInvoice = await deps.lockInvoiceCollection(locked.xero_invoice_id);
       try {
         const assertClear = async () => {
@@ -1382,7 +1393,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       await record('invoice_correction_verified', { original: locked.quote, revised: resolvedQuote, invoiceId: invoice.InvoiceID });
       return { review: summary(await attachInvoice(locked, invoice, dueCents, 'invoiced', resolvedQuote)) };
     }
-    const current = await readQuotedInvoice(locked.quote, locked.xero_invoice_id, locked.xero_invoice_number);
+    const current = await readQuotedInvoice(locked.quote, locked.xero_invoice_id, locked.xero_invoice_number,
+      false, operation === 'refresh' && !locked.quote.adjustments?.length);
     if (current.totalCents !== (locked.quote.rootInvoiceTotalCents ?? locked.quote.totalCents)) {
       return { review: summary(await update({
         status: 'correction_required', xero_invoice_status: current.invoice.Status, xero_amount_due_cents: current.dueCents,

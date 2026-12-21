@@ -1,5 +1,5 @@
 import {
-  cleanFlightText as clean, flightMoneyCents as cents, ManualFlightReviewError,
+  cleanFlightText as clean, flightMoneyCents as cents, isUnapprovedFlightInvoice as isDraft, ManualFlightReviewError,
   validFlightUuid as uuid, verifyManualFlightInvoice, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay,
 } from './manualFlightInvoiceQuote.ts';
 import { verifyVisitorInvoiceReference } from './visitorFlightInvoice.ts';
@@ -52,7 +52,6 @@ const liveRows = (value: unknown): any[] => {
   return value.filter(row => row?.IsDeleted !== true);
 };
 const dateOf = (date: unknown) => xeroFlightInvoiceDay({ Date: date });
-const isDraft = (status: string) => status === 'DRAFT' || status === 'SUBMITTED';
 const rounded = (n: unknown) => Math.round(Number(n) * 10000);
 const tracking = (line: any) => (line.Tracking ?? []).map((item: any) => ({
   ...(uuid(item.TrackingCategoryID) ? { TrackingCategoryID: item.TrackingCategoryID } : { Name: item.Name }),
@@ -71,8 +70,7 @@ function verifyInvoice(invoice: any, quote: any, id: string, number: string) {
     throw new ManualFlightReviewError('A cash or bank payment must be reconciled by the bookkeeper before editing this invoice.');
   }
   verifyVisitorInvoiceReference(invoice, quote);
-  const totals = verifyManualFlightInvoice(isDraft(invoice.Status) ? { ...invoice, Status: 'AUTHORISED' } : invoice,
-    quote.contactId, id, number);
+  const totals = verifyManualFlightInvoice(invoice, quote.contactId, id, number, true);
   verifyManualFlightInvoiceLines(invoice, quote);
   if (totals.totalCents !== quote.totalCents) return fail();
   return totals;
