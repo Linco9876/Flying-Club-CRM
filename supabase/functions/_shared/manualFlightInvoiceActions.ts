@@ -11,6 +11,7 @@ import { assertNoXeroCreditCorrection, isXeroFlightOverpaymentAdjustment } from 
 import { hasSharedFlightBillingScope } from './sharedFlightBilling.ts';
 import { getVisitorFlightContact, isVisitorFlightContact, verifyVisitorInvoiceReference, visitorFlightReference, visitorInvoiceEmail } from './visitorFlightInvoice.ts';
 import { isPrivateAircraft } from './privateAircraftIdentity.ts';
+import { planFlightInvoiceEdit, runFlightInvoiceEdit, type FlightInvoiceEdit } from './stagedFlightInvoiceEdit.ts';
 
 export { FlightHireReviewError };
 
@@ -144,6 +145,12 @@ const summary = (review: any) => review ? {
   ...(review.quote?.chargeCorrection && { chargeCorrection: correctionSummary(
     review.quote, review.quote.chargeCorrection.quote, review.xero_amount_due_cents,
   ) }),
+  ...(review.quote?.invoiceEdit && { invoiceEdit: {
+    phase: review.quote.invoiceEdit.phase,
+    creditCents: review.quote.invoiceEdit.allocations.reduce((sum: number, row: any) => sum + row.amountCents, 0),
+    releasedCents: review.quote.invoiceEdit.allocations.reduce((sum: number, row: any) =>
+      sum + (review.quote.invoiceEdit.released.includes(row.allocationId) ? row.amountCents : 0), 0),
+  } }),
 } : null;
 const stringHash = async (value: unknown) => Array.from(new Uint8Array(await crypto.subtle.digest(
   'SHA-256', new TextEncoder().encode(JSON.stringify(value)),
@@ -664,6 +671,12 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     return { sharedCharge: true };
   }
 
+  const invoiceEditAction = ['submit-flight-invoice-edit', 'approve-flight-invoice-edit', 'resume-flight-invoice-edit',
+    'cancel-flight-invoice-edit'].includes(action);
+  const previewInvoiceEdit = action === 'preview-flight-invoice-edit';
+  if (review?.quote?.invoiceEdit && !invoiceEditAction) {
+    throw new ManualFlightReviewError('Continue the saved invoice edit in Flight invoices.');
+  }
   const overpaymentAction = ['preview-flight-overpayment', 'apply-flight-overpayment', 'resume-flight-overpayment', 'cancel-flight-overpayment'].includes(action);
   const assertNoOverpaymentOperation = (current: any) => {
     if (current?.quote?.overpaymentOperation) {
@@ -675,6 +688,33 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     (current.status === 'invoiced' || (current.status === 'correction_required' && current.quote.chargeCorrection)) &&
     !approvedSplit && !current.credit_review_required &&
     JSON.stringify(current.quote.basis) === JSON.stringify(currentBasis));
+  const canEditOriginal = (current: any) => Boolean(current?.xero_invoice_id && current.quote &&
+    ['invoiced', 'correction_required'].includes(current.status) && !current.credit_review_required &&
+    !current.quote.adjustments?.length && !current.quote.replacement && !flight.charge_split_status &&
+    !booking?.trial_flight_voucher_id &&
+    JSON.stringify(current.quote.basis) === JSON.stringify(currentBasis));
+  const previewInPlaceEdit = async (current: any) => {
+    if (!canEditOriginal(current)) {
+      throw new ManualFlightReviewError('Check the original invoice and flight details before editing it. Existing adjustments require reconciliation in Xero.');
+    }
+    const quote = current.quote;
+    await assertApprovedCreditPayer(quote);
+    const hourlyAllowed = quote.reviewedHireCents == null &&
+      (await optionRows()).some(option => option.id === quote.rateId && option.chargeType === 'tach');
+    const proposed = priceIssuedFlightCorrection(flight, quote, body, hourlyAllowed);
+    if (proposed.totalCents > 2_147_483_647) throw new ManualFlightReviewError('The corrected amount exceeds the invoice limit.');
+    await deps.assertNoHold(flightId, current.xero_invoice_id);
+    const invoice = await deps.invoice(current.xero_invoice_id);
+    const plan = await planFlightInvoiceEdit(deps.request, invoice, current.xero_invoice_id, current.xero_invoice_number, quote, proposed);
+    return { proposed, plan, fingerprint: await stringHash([quote, proposed, plan]) };
+  };
+  if (previewInvoiceEdit) {
+    const { plan, proposed, fingerprint } = await previewInPlaceEdit(review);
+    return { ...correctionSummary(review.quote, proposed, review.xero_amount_due_cents), fingerprint,
+      draft: ['DRAFT', 'SUBMITTED'].includes(plan.originalStatus),
+      creditCents: plan.allocations.reduce((sum, row) => sum + row.amountCents, 0) };
+  }
+
   const correctingIssuedCharge = ['preview-issued-flight-correction', 'save-issued-flight-correction'].includes(action);
   let issuedCorrection: ReturnType<typeof priceIssuedFlightCorrection> | undefined;
   if (correctingIssuedCharge) {
@@ -758,6 +798,93 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   let verifiedPrepaidBalance: Awaited<ReturnType<typeof creditBalance>> | undefined;
   let releaseCreditCollection: (() => Promise<void>) | undefined;
   try {
+    if (invoiceEditAction) {
+      if (body.confirm !== true || !deps.lockInvoiceCollection || !review?.xero_invoice_id) {
+        throw new ManualFlightReviewError('Confirm the reviewed invoice edit first.');
+      }
+      if (action !== 'cancel-flight-invoice-edit') assertPosting(policy.postingEnabled, 'Flight invoice editing');
+      locked = await claim('edit-in-place', { basis: currentBasis });
+      if (!canEditOriginal(locked) || locked.quote.overpaymentOperation) {
+        throw new ManualFlightReviewError('The invoice review changed. Check its charge before continuing the edit.');
+      }
+      const original = locked.quote;
+      await assertApprovedCreditPayer(original);
+      const releaseInvoice = await deps.lockInvoiceCollection(locked.xero_invoice_id);
+      try {
+        const assertClear = async () => {
+          await deps.assertNoHold(flightId, locked.xero_invoice_id);
+          await assertNoRecordedFlightReceipts('Reconcile the recorded payment before editing this invoice.');
+        };
+        await assertClear();
+        let edit: FlightInvoiceEdit | undefined = original.invoiceEdit;
+        let revised = original.chargeCorrection?.quote;
+        if (action === 'cancel-flight-invoice-edit') {
+          if (edit?.phase !== 'awaiting_approval' || edit.allocations.length) {
+            throw new ManualFlightReviewError('Only an edit still awaiting approval with no credit reversal can be cancelled.');
+          }
+          const { invoiceEdit: _edit, chargeCorrection: _pending, ...quote } = original;
+          await record('invoice_edit_cancelled', { editId: edit.id, invoiceId: edit.invoiceId });
+          return { review: summary(await update({ status: 'invoiced', quote, last_error: null })) };
+        }
+        const checkpoint = async (state: FlightInvoiceEdit, event: string, allocation?: unknown) => {
+          await record(event, { invoiceId: state.invoiceId, editId: state.id, phase: state.phase,
+            originalCents: original.totalCents, revisedCents: revised.totalCents, reason: revised.reason,
+            ...(allocation ? { allocation } : {}), ...(event === 'invoice_edit_submitted' ? { allocations: state.allocations } : {}) });
+          return await update({ status: 'correction_required', last_error: null,
+            quote: { ...original, invoiceEdit: state, chargeCorrection: {
+              quote: revised, requestedBy: state.submittedBy, requestedAt: state.submittedAt,
+            } } });
+        };
+
+        if (action === 'submit-flight-invoice-edit') {
+          if (edit) throw new ManualFlightReviewError('This invoice already has an edit in progress.');
+          const { plan, proposed, fingerprint } = await previewInPlaceEdit(locked);
+          if (body.fingerprint !== fingerprint) throw new ManualFlightReviewError('The invoice or credit changed. Preview the edit again.');
+          if (plan.allocations.length) assertPosting(policy.creditEnabled, 'Flight invoice credit reversal');
+          revised = proposed;
+          const draft = ['DRAFT', 'SUBMITTED'].includes(plan.originalStatus);
+          edit = { ...plan, id: crypto.randomUUID(), phase: draft ? 'applying'
+            : plan.allocations.length ? 'releasing' : 'awaiting_approval',
+            submittedBy: actor, submittedAt: new Date().toISOString(), released: [] };
+          const saved = await checkpoint(edit, 'invoice_edit_submitted');
+          if (edit.phase === 'awaiting_approval') return { review: summary(saved) };
+        }
+        if (!edit || !revised || edit.contactId !== original.contactId || edit.invoiceId !== locked.xero_invoice_id ||
+            staleChargeCorrection(locked)) throw new ManualFlightReviewError('The saved edit or payer changed. Review it before continuing.');
+        if (action === 'approve-flight-invoice-edit') {
+          if (edit.phase !== 'awaiting_approval') throw new ManualFlightReviewError('Finish verifying the reversed credit before approving this edit.');
+          edit = { ...edit, phase: 'applying', approvedBy: actor, approvedAt: new Date().toISOString() };
+          await checkpoint(edit, 'invoice_edit_approved');
+        }
+        if (edit.phase === 'awaiting_approval') throw new ManualFlightReviewError('An administrator must approve this saved invoice edit.');
+        if (edit.phase === 'releasing') assertPosting(policy.creditEnabled, 'Flight invoice credit reversal');
+        if (edit.phase === 'applying' && !['DRAFT', 'SUBMITTED'].includes(edit.originalStatus) && !edit.approvedBy) {
+          throw new ManualFlightReviewError('An administrator must approve this saved invoice edit.');
+        }
+        const releaseCredit = edit.allocations.length ? await deps.lockInvoiceCollection(edit.contactId) : undefined;
+        try {
+          if (releaseCredit) await assertNoXeroCreditCorrection(db, edit.contactId, flightId);
+          const result = await runFlightInvoiceEdit(edit, original, revised, deps.request, deps.invoice, checkpoint, assertClear);
+          if (!result.completed) {
+            return { review: summary(await attachInvoice(locked, result.invoice, cents(result.invoice.AmountDue), 'correction_required', {
+              ...original, invoiceEdit: result.state, chargeCorrection: {
+                quote: revised, requestedBy: edit.submittedBy, requestedAt: edit.submittedAt,
+              },
+            })) };
+          }
+          const { invoiceEdit: _edit, chargeCorrection: _correction, verifiedOverpaymentId: _source,
+            verifiedOverpaymentAllocationId: _allocation, rootInvoiceTotalCents: _root, ...finalQuote } = revised;
+          await record('invoice_edit_verified', { editId: edit.id, invoiceId: edit.invoiceId, reason: revised.reason,
+            originalCents: original.totalCents, revisedCents: revised.totalCents, amountDueCents: cents(result.invoice.AmountDue),
+            released: edit.allocations, approvedBy: edit.approvedBy });
+          return { review: summary(await attachInvoice(locked, result.invoice, cents(result.invoice.AmountDue), 'invoiced', finalQuote)) };
+        } finally {
+          await releaseCredit?.().catch(console.error);
+        }
+      } finally {
+        await releaseInvoice().catch(console.error);
+      }
+    }
     if (overpaymentAction) {
       if (body.confirm !== true || !deps.lockInvoiceCollection || !review?.xero_invoice_id) {
         throw new ManualFlightReviewError('Confirm the reviewed overpayment change before applying it.');

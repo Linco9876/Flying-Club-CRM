@@ -33,6 +33,7 @@ export async function syncManualFlightInvoiceStatuses(db: any, tenantId: string,
   const { data: reviews, error } = await db.from('manual_flight_invoice_reviews')
     .select('flight_log_id,quote,xero_invoice_id,xero_invoice_number,xero_invoice_status,xero_amount_due_cents,updated_at')
     .eq('status', 'invoiced').eq('credit_review_required', false).or(availableReview)
+    .or('xero_invoice_status.is.null,xero_invoice_status.not.in.(DRAFT,SUBMITTED)')
     .eq('quote->>tenantId', tenantId).not('xero_invoice_id', 'is', null)
     .or('quote->>adjustments.is.null,quote->>adjustments.eq.[]')
     .or(`xero_status_checked_at.is.null,and(xero_amount_due_cents.gt.0,xero_status_checked_at.lt.${dueBefore}),xero_status_checked_at.lt.${settledBefore}`)

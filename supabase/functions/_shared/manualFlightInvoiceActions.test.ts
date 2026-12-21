@@ -1571,3 +1571,131 @@ Deno.test('a replacement cannot be issued to an archived contact or against an u
   await assertRejects(() => f.run('preview-flight-replacement', replacementInputs), ManualFlightReviewError, 'Verify the payer');
   assertEquals(f.calls.filter(call => call === 'POST Invoices?unitdp=4').length, 1);
 });
+
+async function editableXeroInvoice(status: 'DRAFT' | 'AUTHORISED' | 'PAID', funded = false) {
+  const f = fixture({ prepaid: true });
+  await f.approve((await f.preview() as any).fingerprint);
+  const local = f.rows.manual_flight_invoice_reviews[0];
+  const invoice = await f.deps.invoice(local.xero_invoice_id);
+  invoice.Status = local.xero_invoice_status = status;
+  invoice.AmountPaid = 0;
+  invoice.LineItems = invoice.LineItems.map((line: any, index: number) => ({ ...line, LineItemID: id(210 + index) }));
+  const credit = [
+    { collection: 'Overpayments', key: 'OverpaymentID', sourceId: id(220), allocationId: id(221), amount: 200, deleted: false },
+    { collection: 'CreditNotes', key: 'CreditNoteID', sourceId: id(222), allocationId: id(223), amount: 95, deleted: false },
+    { collection: 'Prepayments', key: 'PrepaymentID', sourceId: id(224), allocationId: id(225), amount: 50, deleted: false },
+  ];
+  const project = () => {
+    for (const source of credit) {
+      invoice[source.collection] = funded && !source.deleted ? [{ [source.key]: source.sourceId }] : [];
+    }
+    invoice.AmountCredited = funded ? credit.filter(source => !source.deleted).reduce((sum, source) => sum + source.amount, 0) : 0;
+    invoice.AmountDue = invoice.Total - invoice.AmountCredited - invoice.AmountPaid;
+  };
+  project();
+  local.xero_amount_due_cents = Math.round(invoice.AmountDue * 100);
+  let lostRelease = false;
+  let lostEdit = false;
+  let locked = false;
+  const writes: string[] = [];
+  const previous = f.deps.request;
+  f.deps.invoice = async () => structuredClone(invoice);
+  f.deps.request = async args => {
+    if (args.path === 'Organisation') return { Organisations: [locked ? { PeriodLockDate: '2026-12-15' } : {}] };
+    for (const source of credit) {
+      if (args.path === `${source.collection}/${source.sourceId}`) return { [source.collection]: [{
+        [source.key]: source.sourceId, Contact: invoice.Contact, Status: 'AUTHORISED', CurrencyCode: 'AUD',
+        Allocations: source.deleted ? [] : [{ AllocationID: source.allocationId, Amount: source.amount,
+          Invoice: { InvoiceID: invoice.InvoiceID }, Date: '2026-12-11' }],
+      }] };
+      if (args.path === `${source.collection}/${source.sourceId}/Allocations/${source.allocationId}` && args.method === 'DELETE') {
+        assertEquals(source.deleted, false);
+        writes.push('release ' + source.collection);
+        source.deleted = true;
+        invoice.Status = 'AUTHORISED';
+        project();
+        if (lostRelease) { lostRelease = false; throw new Error('Response lost after credit release'); }
+        return { IsDeleted: true };
+      }
+    }
+    if (args.path === `Invoices/${invoice.InvoiceID}?unitdp=4` && args.method === 'POST') {
+      assertEquals(invoice.AmountCredited, 0);
+      const payload = args.body.Invoices[0];
+      assertEquals(payload.InvoiceID, invoice.InvoiceID);
+      assertEquals(payload.Status, status === 'DRAFT' ? 'DRAFT' : 'AUTHORISED');
+      assertEquals(payload.LineItems[1].UnitAmount, 15);
+      assertEquals(payload.LineItems[0].LineItemID, invoice.LineItems[0].LineItemID);
+      writes.push('edit invoice');
+      invoice.LineItems = payload.LineItems;
+      invoice.Total = payload.LineItems.reduce((sum: number, line: any) => sum + line.Quantity * line.UnitAmount, 0);
+      project();
+      if (lostEdit) { lostEdit = false; throw new Error('Response lost after invoice edit'); }
+      return { Invoices: [invoice] };
+    }
+    return previous(args);
+  };
+  const fields = { reviewedHourlyRates: { soloCents: 31500 }, reason: 'Correct the agreed hire rate' };
+  const preview = () => f.run('preview-flight-invoice-edit', fields) as Promise<any>;
+  const submit = async () => f.run('submit-flight-invoice-edit', { ...fields, confirm: true, fingerprint: (await preview()).fingerprint }) as Promise<any>;
+  return { ...f, local, invoice, writes, previewEdit: preview, submitEdit: submit,
+    lockPeriod: () => { locked = true; },
+    loseRelease: () => { lostRelease = true; },
+    loseEdit: () => { lostEdit = true; } };
+}
+
+Deno.test('an unapproved Xero draft is edited and stays unapproved', async () => {
+  const f = await editableXeroInvoice('DRAFT');
+  assertEquals((await f.previewEdit()).draft, true);
+  assertEquals(f.writes, []);
+  const saved = await f.submitEdit();
+  assertEquals(f.writes, ['edit invoice']);
+  assertEquals(saved.review.invoiceStatus, 'DRAFT');
+  assertEquals(saved.review.approvedTotalCents, 33000);
+  assertEquals(saved.review.invoiceEdit, undefined);
+  assertEquals(saved.review.prepaidAllocationCents, null);
+});
+
+Deno.test('an approved invoice with no credit waits for admin re-approval and retains the invoice ID', async () => {
+  const f = await editableXeroInvoice('AUTHORISED');
+  const staged = await f.submitEdit();
+  assertEquals(staged.review.invoiceEdit.phase, 'awaiting_approval');
+  assertEquals(f.writes, []);
+  await assertRejects(() => f.run('resume-flight-invoice-edit', { confirm: true }), ManualFlightReviewError, 'administrator must approve');
+  await assertRejects(() => f.run('apply-manual-flight-credit', { confirm: true }), ManualFlightReviewError, 'Continue the saved invoice edit');
+  const applied = await f.run('approve-flight-invoice-edit', { confirm: true }) as any;
+  assertEquals(applied.review.invoiceId, id(7));
+  assertEquals(applied.review.invoiceStatus, 'AUTHORISED');
+  assertEquals(applied.review.amountDueCents, 33000);
+  assertEquals(f.writes, ['edit invoice']);
+});
+
+Deno.test('a funded invoice releases the original credit sources, waits for approval and recovers both lost responses', async () => {
+  const f = await editableXeroInvoice('PAID', true);
+  assertEquals((await f.previewEdit()).creditCents, 34500);
+  f.loseRelease();
+  await assertRejects(f.submitEdit, Error, 'Response lost after credit release');
+  const staged = await f.run('resume-flight-invoice-edit', { confirm: true }) as any;
+  assertEquals(staged.review.invoiceEdit, { phase: 'awaiting_approval', creditCents: 34500, releasedCents: 34500 });
+  assertEquals(f.writes, ['release Overpayments','release CreditNotes','release Prepayments']);
+  assertEquals(f.invoice.Total, 345);
+  f.loseEdit();
+  await assertRejects(() => f.run('approve-flight-invoice-edit', { confirm: true }), Error, 'Response lost after invoice edit');
+  const completed = await f.run('resume-flight-invoice-edit', { confirm: true }) as any;
+  assertEquals(completed.review.invoiceEdit, undefined);
+  assertEquals(completed.review.amountDueCents, 33000);
+  assertEquals(completed.review.prepaidAllocationCents, 33000);
+  assertEquals(f.writes, ['release Overpayments','release CreditNotes','release Prepayments','edit invoice']);
+  assertEquals(f.rows.manual_flight_invoice_events.filter(row => row.action === 'invoice_edit_credit_released').length, 3);
+  assertEquals(f.rows.manual_flight_invoice_events.filter(row => row.action === 'invoice_edit_approved').length, 1);
+  assertEquals(f.rows.manual_flight_invoice_events.filter(row => row.action === 'invoice_edit_verified').length, 1);
+  assertEquals(f.calls.includes('allocate prepaid'), false);
+});
+
+Deno.test('in-place edits stop for locked periods and cash payments before any Xero changes', async () => {
+  const f = await editableXeroInvoice('AUTHORISED');
+  f.lockPeriod();
+  await assertRejects(f.previewEdit, ManualFlightReviewError, 'locked Xero period');
+  f.invoice.AmountPaid = 12;
+  await assertRejects(f.previewEdit, ManualFlightReviewError, 'cash or bank payment');
+  assertEquals(f.writes, []);
+});

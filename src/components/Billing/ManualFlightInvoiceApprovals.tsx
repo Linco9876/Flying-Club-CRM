@@ -41,6 +41,7 @@ type Review = {
   replacement?: ReplacementStage | null;
   replacedInvoices?: { id: string; number: string }[];
   chargeCorrection?: ChargeCorrection;
+  invoiceEdit?: { phase: 'releasing' | 'awaiting_approval' | 'applying'; creditCents: number; releasedCents: number };
   canPreviewOverpayment?: boolean;
   overpaymentOperation?: OverpaymentChange & { canCancel?: boolean };
   creditReviewRequired?: boolean;
@@ -172,6 +173,7 @@ function InvoiceQueueFilters({ filters, onApply }: { filters: InvoiceFilters; on
 function displayStatus(flight: Flight) {
   const r = flight.review;
   if (flight.visitor?.paymentNeedsReview) return 'Stripe payment needs review';
+  if (r?.invoiceEdit) return r.invoiceEdit.phase === 'awaiting_approval' ? 'Invoice edit awaiting approval' : 'Invoice edit in progress';
   if (r?.status === 'correction_required') return r.invoiceId ? 'Invoice correction required' : 'Flight changed · review required';
   if (r?.replacement?.stage === 'voiding') return 'Void awaiting verification';
   if (r?.replacement?.stage === 'voided') return 'Voided · replacement needed';
@@ -180,6 +182,7 @@ function displayStatus(flight: Flight) {
   if (r?.status === 'excluded') return r.noInvoiceCategory ? `${r.noInvoiceCategory} · No invoice` : 'No invoice';
   if (r?.creditReviewRequired) return 'Credit allocation needs review';
   if (r?.status === 'invoiced') {
+    if (r.invoiceStatus === 'DRAFT' || r.invoiceStatus === 'SUBMITTED') return 'Unapproved in Xero';
     if (r.invoiceStatus === 'VOIDED' || r.invoiceStatus === 'DELETED') return 'Voided or deleted in Xero';
     if (r.amountDueCents == null) return 'Invoice created · balance unconfirmed';
     return r.amountDueCents === 0 ? 'Paid in Xero' : 'Outstanding in Xero';
@@ -418,7 +421,11 @@ function IssuedChargeEditor({ flightId, hours, onClose, onSaved }: {
   const [soloRate, setSoloRate] = useState('');
   const [dualRate, setDualRate] = useState('');
   const [reason, setReason] = useState('');
-  const [proposal, setProposal] = useState<{ correction: ChargeCorrection & { fingerprint: string }; fields: Record<string, unknown> }>();
+  const [editInPlace, setEditInPlace] = useState(true);
+  const [proposal, setProposal] = useState<{
+    correction: ChargeCorrection & { fingerprint: string; draft?: boolean; creditCents?: number };
+    fields: Record<string, unknown>;
+  }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const reset = () => { setProposal(undefined); setError(''); };
@@ -433,21 +440,28 @@ function IssuedChargeEditor({ flightId, hours, onClose, onSaved }: {
       soloCents: hours.solo > 0 ? readCents(soloRate, 'solo rate') : undefined,
       dualCents: hours.dual > 0 ? readCents(dualRate, 'dual rate') : undefined,
     } } : { reason, reviewedHireCents: readCents(hireAmount, 'hire amount') };
-    const correction = await request<ChargeCorrection & { fingerprint: string }>(
-      'preview-issued-flight-correction', { flightId, ...fields },
+    const correction = await request<ChargeCorrection & { fingerprint: string; draft?: boolean; creditCents?: number }>(
+      editInPlace ? 'preview-flight-invoice-edit' : 'preview-issued-flight-correction', { flightId, ...fields },
     );
     setProposal({ correction, fields });
   });
   const save = () => void run(async () => {
     if (!proposal) return;
-    await request('save-issued-flight-correction', { flightId, ...proposal.fields, confirm: true,
+    await request(editInPlace ? 'submit-flight-invoice-edit' : 'save-issued-flight-correction', { flightId, ...proposal.fields, confirm: true,
       fingerprint: proposal.correction.fingerprint });
     onSaved();
   });
   return <section aria-label="Correct flight charge" className="space-y-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900 sm:p-4">
-    <h4 className="font-semibold">Correct charge</h4>
+    <h4 className="font-semibold">Edit invoice charge</h4>
     <p>Use the logged hours and the original levy. Enter the updated hire amount including GST.</p>
     <div className="grid gap-3 sm:grid-cols-2">
+      <label>How to record the change
+        <select value={editInPlace ? 'edit' : 'adjustment'} disabled={busy} className={field}
+          onChange={e => { setEditInPlace(e.target.value === 'edit'); reset(); }}>
+          <option value="edit">Edit the original invoice</option>
+          <option value="adjustment">Record a separate accounting adjustment</option>
+        </select>
+      </label>
       {hours && <label>Correction method
         <select value={useHourly ? 'hourly' : 'total'} disabled={busy} className={field}
           onChange={e => { setUseHourly(e.target.value === 'hourly'); reset(); }}>
@@ -474,16 +488,23 @@ function IssuedChargeEditor({ flightId, hours, onClose, onSaved }: {
       </label>
     </div>
     {proposal && <>
-      <ChargeCorrectionTotals correction={proposal.correction} />
+      {editInPlace ? <p>Original total <strong>{money(proposal.correction.originalTotalCents)}</strong>
+        {' · '}Edited total <strong>{money(proposal.correction.correctedTotalCents)}</strong></p>
+        : <ChargeCorrectionTotals correction={proposal.correction} />}
       <p>Fuel and other levies included {money(proposal.correction.levyCents)}.</p>
-      <p>Saving pauses portal payments while the bookkeeper adjusts the invoice in Xero.</p>
+      <p>{!editInPlace ? 'Saving pauses portal payments while the bookkeeper adjusts the invoice in Xero.'
+        : proposal.correction.draft ? 'Saving updates the unapproved invoice in Xero.'
+          : proposal.correction.creditCents ? `Submitting returns ${money(proposal.correction.creditCents)} to the original Xero credit sources. An admin approves the edit and can then reapply credit separately.`
+            : 'Submitting saves the edit for admin re-approval.'}</p>
     </>}
     {error && <p role="alert" className="text-red-700 dark:text-red-300">{error}</p>}
     <div className="flex flex-wrap gap-2">
       <button type="button" className={actionClass} disabled={busy} onClick={onClose}>Cancel</button>
       <button type="button" className={proposal ? actionClass : primaryAction} disabled={busy || reason.trim().length < 5}
         onClick={preview}>Preview correction</button>
-      {proposal && <button type="button" className={primaryAction} disabled={busy} onClick={save}>Save correction</button>}
+      {proposal && <button type="button" className={primaryAction} disabled={busy} onClick={save}>
+        {editInPlace ? proposal.correction.draft ? 'Save draft invoice' : 'Submit for approval' : 'Save correction'}
+      </button>}
     </div>
   </section>;
 }
@@ -557,6 +578,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
   const status = flight.review?.status;
+  const invoiceEdit = flight.review?.invoiceEdit;
   const savedChargeCorrection = flight.review?.chargeCorrection;
   const replacement = flight.review?.replacement;
   const replacing = Boolean(replacement);
@@ -569,7 +591,9 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const initialContactId = !status || status === 'excluded' ? selectedContact?.contactId : undefined;
   const showContactPicker = editable && preview?.canSelectPayer && (choosingContact || preview.needsXeroContact);
   const canEditCharge = Boolean(flight.review?.invoiceId && !flight.review.creditReviewRequired && preview &&
-    !preview.approvedSplit && !preview.staleChargeCorrection && !overpaymentOperation && (status === 'invoiced' || savedChargeCorrection));
+    !preview.approvedSplit && !preview.staleChargeCorrection && !overpaymentOperation &&
+    (status === 'invoiced' || savedChargeCorrection || (status === 'correction_required' &&
+      ['DRAFT', 'SUBMITTED'].includes(flight.review.invoiceStatus ?? ''))));
   const correctionHourlyHours = flight.review?.quote?.reviewedHireCents == null &&
     preview?.options.some(option => option.id === flight.review?.quote?.rateId && option.chargeType === 'tach')
     ? preview.hourlyHireHours : undefined;
@@ -760,6 +784,25 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     flight.review.invoiceStatus === 'AUTHORISED' && (flight.review.amountDueCents ?? 0) > 0 &&
     flight.review.amountDueCents === flight.review.approvedTotalCents);
 
+  if (invoiceEdit && savedChargeCorrection) return <section aria-label="Pending invoice edit"
+    className="space-y-3 rounded-b-xl border-t border-blue-100 bg-gray-50/80 p-3 dark:border-blue-900/70 dark:bg-slate-800/40 sm:p-4">
+    <h3 className="font-semibold">{invoiceEdit.phase === 'awaiting_approval' ? 'Invoice edit awaiting approval' : 'Invoice edit in progress'}</h3>
+    <p>{flight.review?.invoiceNumber} · Original total {money(savedChargeCorrection.originalTotalCents)} · Edited total {money(savedChargeCorrection.correctedTotalCents)}</p>
+    <p>{savedChargeCorrection.reason}</p>
+    {invoiceEdit.creditCents > 0 && <p>{money(invoiceEdit.releasedCents)} of {money(invoiceEdit.creditCents)} returned to the original Xero credit sources.</p>}
+    {invoiceEdit.phase === 'awaiting_approval'
+      ? <div className="flex flex-wrap gap-2">
+        <button type="button" className={primaryAction} disabled={busy || postingPaused}
+          onClick={() => change('approve-flight-invoice-edit', {}, 'Approved the edited invoice in Xero.')}>Approve edited invoice</button>
+        {invoiceEdit.creditCents === 0 && <button type="button" className={actionClass} disabled={busy}
+          onClick={() => change('cancel-flight-invoice-edit', {}, 'Cancelled the unapplied edit.')}>Cancel edit</button>}
+      </div>
+      : <button type="button" className={primaryAction} disabled={busy || postingPaused || (invoiceEdit.phase === 'releasing' && creditPaused)}
+        onClick={() => change('resume-flight-invoice-edit', {}, 'Verified the saved invoice edit.')}>Resume invoice edit</button>}
+    {flight.review?.lastError && <p role="status">{flight.review.lastError}</p>}
+    {error && <p role="alert">{error}</p>}
+  </section>;
+
   return <div className="space-y-4 rounded-b-xl border-t border-blue-100 bg-gray-50/80 p-3 dark:border-blue-900/70 dark:bg-slate-800/40 sm:p-4">
     <h3 className="font-semibold">Invoice review</h3>
     <p>{flight.hours} h total · {flight.dualHours ?? 0} dual · {flight.soloHours ?? 0} solo{flight.instructor && ` · ${flight.instructor}`}</p>
@@ -861,7 +904,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     {flight.review?.invoiceNumber && !overpaymentOperation && <div className="flex flex-wrap gap-2">
       <button className={actionClass} disabled={busy} onClick={() => change('refresh-manual-flight-invoice', {}, 'Xero status refreshed.')}>Refresh from Xero</button>
       {canEditCharge && !showChargeEditor && <button type="button" className={actionClass} disabled={busy}
-        onClick={() => { setOverpaymentPreview(undefined); setShowAllocation(false); setShowChargeEditor(true); }}>{savedChargeCorrection ? 'Edit proposed charge' : 'Correct charge'}</button>}
+        onClick={() => { setOverpaymentPreview(undefined); setShowAllocation(false); setShowChargeEditor(true); }}>{savedChargeCorrection ? 'Edit proposed charge' : 'Edit invoice'}</button>}
 
       {status === 'invoiced' && canPreviewOverpayment && !showAllocation && !showChargeEditor &&
         <button type="button" className={actionClass} disabled={busy} onClick={() => {
@@ -875,7 +918,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       onClose={() => setShowChargeEditor(false)} onSaved={() => {
         setShowChargeEditor(false);
         resetPreview();
-        setFeedback('Correction saved for Xero review.');
+        setFeedback('Saved the invoice edit.');
         onChanged();
       }} />}
     {overpaymentOperation && <section className="space-y-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900 sm:p-4">

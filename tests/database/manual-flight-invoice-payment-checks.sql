@@ -170,3 +170,35 @@ begin
     raise exception 'The private instruction invoice must support the same credit lock.';
   end if;
 end $$;
+
+\ir ../../supabase/migrations/20261218012100_guard_flight_overpayment_corrections.sql
+\ir ../../supabase/migrations/20261221035637_guard_staged_flight_invoice_edits.sql
+
+do $$
+declare
+  flight_id constant uuid := 'f1000000-0000-4000-8000-000000000005';
+  actor constant uuid := '00000000-0000-4000-8000-000000000021';
+  flight public.flight_logs;
+  token uuid := gen_random_uuid();
+begin
+  insert into public.flight_logs(id,start_time,flight_duration) values (flight_id, '2026-12-18 11:00 Australia/Sydney', 1) returning * into flight;
+  insert into public.manual_flight_invoice_reviews(flight_log_id,status,quote,xero_invoice_id,xero_amount_due_cents)
+  values (flight_id,'correction_required','{"mode":"payg","invoiceEdit":{"phase":"awaiting_approval"}}','xero-in-place-edit-invoice',19500);
+
+  begin
+    update public.flight_logs set flight_duration = 2 where id=flight_id;
+    raise exception 'An in-progress invoice edit allowed a flight price change.';
+  exception when raise_exception then
+    if sqlerrm not like 'An invoice action is in progress%' then raise; end if;
+  end;
+  begin
+    perform public.claim_manual_flight_invoice_review(flight_id,actor,gen_random_uuid(),'refresh');
+    raise exception 'An in-progress invoice edit allowed another invoice action.';
+  exception when raise_exception then
+    if sqlerrm not like 'Complete the existing invoice edit%' then raise; end if;
+  end;
+  if (select claimed.operation_token from public.claim_manual_flight_invoice_review(flight_id,actor,token,
+    'edit-in-place',jsonb_build_object('basis',private.manual_flight_invoice_basis(flight))) claimed) is distinct from token then
+    raise exception 'A matching staged invoice edit did not acquire the invoice lock.';
+  end if;
+end $$;

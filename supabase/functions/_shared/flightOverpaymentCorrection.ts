@@ -38,14 +38,14 @@ const allocationId = (row: any): string => clean(row?.AllocationID ?? row?.Alloc
 const liveRows = (value: any) => rows(value).filter(row => row.IsDeleted !== true);
 const creditAmount = (rows: any[]) => rows.reduce((sum, row) => sum + cents(row.Amount ?? row.AppliedAmount), 0);
 const allocationDate = (value: any) => xeroFlightInvoiceDay({ Date: value });
-const lockDateFor = async (request: Request) => {
+export const lockDateFor = async (request: Request) => {
   const organisations = (await request({ path: 'Organisation' }))?.Organisations;
   if (!Array.isArray(organisations) || organisations.length !== 1) reject('The Xero accounting period could not be verified.');
   const dates = [organisations[0].PeriodLockDate, organisations[0].EndOfYearLockDate].filter(Boolean).map(allocationDate);
   if (dates.some(date => !date)) reject('The Xero accounting period could not be verified.');
   return dates.sort().at(-1) ?? '';
 };
-const checkPeriod = (lockedThrough: string | undefined, ...dates: (string | undefined)[]) => {
+export const checkPeriod = (lockedThrough: string | undefined, ...dates: (string | undefined)[]) => {
   if (dates.some(date => !date || (lockedThrough && date <= lockedThrough))) {
     reject('A relevant invoice or allocation date is in a locked Xero period or could not be verified. Refer this correction to the bookkeeper.');
   }
