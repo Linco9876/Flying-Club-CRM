@@ -76,6 +76,8 @@ type Preview = {
 type PrepaidBalance = { availableCents: number; contactId: string; creditNoteCents?: number } | { availableCents: null; contactId: null; creditNoteCents?: never };
 
 type FlightPage = { flights: Flight[]; total: number; pageSize: number };
+type InvoiceFilters = { search: string; status: string; billing: string; from: string; to: string };
+const emptyFilters: InvoiceFilters = { search: '', status: '', billing: '', from: '', to: '' };
 type FlightTask = { state: 'queued' | 'working' | 'complete' | 'error'; message: string };
 type ActionResult = { review?: Review; prepaidBalance?: PrepaidBalance };
 type BalanceEntry = { balance?: PrepaidBalance; expiresAt: number };
@@ -107,6 +109,60 @@ const actionClass = 'inline-flex min-h-9 items-center justify-center gap-2 round
 const primaryAction = 'inline-flex min-h-10 items-center rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50';
 const message = (error: unknown) => error instanceof Error ? error.message : 'Try the invoice action again.';
 
+function InvoiceQueueFilters({ filters, onApply }: { filters: InvoiceFilters; onApply: (value: InvoiceFilters) => void }) {
+  const [draft, setDraft] = useState(filters);
+  const fieldId = useId();
+  const change = (name: keyof InvoiceFilters, value: string) => setDraft(current => ({ ...current, [name]: value }));
+  const invalidDates = Boolean(draft.from && draft.to && draft.from > draft.to);
+
+  return <form aria-label="Filter flight invoices" className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-3 sm:p-4 dark:border-slate-700 dark:bg-slate-800/50"
+    onSubmit={event => {
+      event.preventDefault();
+      if (!invalidDates) onApply({ ...draft, search: draft.search.trim() });
+    }}>
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[2fr_repeat(4,minmax(0,1fr))]">
+      <label className="block min-w-0 sm:col-span-2 xl:col-span-1">
+        <span className="mb-1 block font-medium">Search</span>
+        <input type="search" className={field} maxLength={100} placeholder="Pilot, aircraft or invoice number"
+          value={draft.search} onChange={event => change('search', event.target.value)} />
+      </label>
+      <div className="min-w-0">
+        <label htmlFor={`${fieldId}-status`} className="mb-1 block font-medium">Status</label>
+        <select id={`${fieldId}-status`} className={field} value={draft.status} onChange={event => change('status', event.target.value)}>
+          <option value="">All statuses</option>
+          <option value="awaiting">Awaiting approval</option>
+          <option value="attention">Needs attention</option>
+          <option value="outstanding">Outstanding in Xero</option>
+          <option value="paid">Paid in Xero</option>
+          <option value="excluded">No invoice</option>
+        </select>
+      </div>
+      <div className="min-w-0">
+        <label htmlFor={`${fieldId}-billing`} className="mb-1 block font-medium">Billing type</label>
+        <select id={`${fieldId}-billing`} className={field} value={draft.billing} onChange={event => change('billing', event.target.value)}>
+          <option value="">All billing types</option>
+          <option value="payg">PAYG</option>
+          <option value="prepaid">Pre-Paid</option>
+        </select>
+      </div>
+      <label className="block min-w-0">
+        <span className="mb-1 block font-medium">Flight date from</span>
+        <input type="date" className={field} aria-invalid={invalidDates} value={draft.from} onChange={event => change('from', event.target.value)} />
+      </label>
+      <label className="block min-w-0">
+        <span className="mb-1 block font-medium">Flight date to</span>
+        <input type="date" className={field} aria-invalid={invalidDates} value={draft.to} onChange={event => change('to', event.target.value)} />
+      </label>
+    </div>
+    {invalidDates && <p role="alert" className="text-red-700 dark:text-red-300">The end date must be on or after the start date.</p>}
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="submit" className={primaryAction} disabled={invalidDates}>Apply filters</button>
+      {(Object.values(draft).some(Boolean) || Object.values(filters).some(Boolean)) &&
+        <button type="button" className={actionClass} onClick={() => { setDraft(emptyFilters); onApply(emptyFilters); }}>Clear filters</button>}
+    </div>
+  </form>;
+}
+
 function displayStatus(flight: Flight) {
   const r = flight.review;
   if (flight.visitor?.paymentNeedsReview) return 'Stripe payment needs review';
@@ -117,7 +173,11 @@ function displayStatus(flight: Flight) {
   if (r?.status === 'issuing') return 'Approved · check Xero posting';
   if (r?.status === 'excluded') return r.noInvoiceCategory ? `${r.noInvoiceCategory} · No invoice` : 'No invoice';
   if (r?.creditReviewRequired) return 'Credit allocation needs review';
-  if (r?.status === 'invoiced') return r.amountDueCents == null ? 'Invoice created' : r.amountDueCents === 0 ? 'Paid in Xero' : 'Outstanding in Xero';
+  if (r?.status === 'invoiced') {
+    if (r.invoiceStatus === 'VOIDED' || r.invoiceStatus === 'DELETED') return 'Voided or deleted in Xero';
+    if (r.amountDueCents == null) return 'Invoice created · balance unconfirmed';
+    return r.amountDueCents === 0 ? 'Paid in Xero' : 'Outstanding in Xero';
+  }
   return flight.hold ? 'Needs review' : 'Awaiting invoice approval';
 }
 
@@ -126,7 +186,7 @@ function statusTone(flight: Flight) {
   if (flight.visitor?.paymentNeedsReview || (flight.hold && review?.status !== 'excluded') || review?.status === 'correction_required' || review?.status === 'issuing' || review?.creditReviewRequired) {
     return 'bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-200';
   }
-  if (review?.status === 'invoiced' && review.amountDueCents === 0) return 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200';
+  if (review?.status === 'invoiced' && displayStatus(flight) === 'Paid in Xero') return 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200';
   if (review?.status === 'excluded') return 'bg-gray-100 text-gray-700 dark:bg-slate-800 dark:text-slate-200';
   return 'bg-blue-50 text-blue-900 dark:bg-blue-950 dark:text-blue-200';
 }
@@ -140,7 +200,11 @@ export function ManualFlightInvoiceApprovals() {
 function FlightInvoiceQueue({ flightId }: { flightId: string }) {
   const [data, setData] = useState<FlightPage>();
   const [page, setPage] = useState(0);
+  const [filters, setFilters] = useState(emptyFilters);
+  const activeFilters = Object.values(filters).some(Boolean);
   const [revision, setRevision] = useState(0);
+  const [actionRevision, setActionRevision] = useState(0);
+  const filteredRevision = activeFilters ? actionRevision : 0;
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState(flightId);
@@ -169,9 +233,11 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
     const versionAtRequest = rowVersion.current;
     setLoading(true);
     setError('');
-    request<FlightPage>('list-manual-flight-invoices', { page, ...(flightId && { flightId }) })
+    request<FlightPage>('list-manual-flight-invoices', { page, ...(flightId && { flightId }), ...(activeFilters && { filters }) })
       .then(result => {
         if (!active) return;
+        const lastPage = Math.max(0, Math.ceil(result.total / result.pageSize) - 1);
+        if (page > lastPage) { setPage(lastPage); return; }
         setData({ ...result, flights: result.flights.map(flight => {
           const updated = rowUpdates.current.get(flight.id);
           return updated && updated.version > versionAtRequest ? { ...flight, ...updated.patch } : flight;
@@ -180,7 +246,7 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
       .catch(error => { if (active) setError(message(error)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [page, revision, flightId]);
+  }, [page, revision, filteredRevision, flightId, activeFilters, filters]);
 
   const refreshBalance = useCallback((key: string, balance?: PrepaidBalance) => {
     balances.current.set(key, { balance, expiresAt: balance ? Date.now() + balanceLifetimeMs : 0 });
@@ -231,6 +297,7 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
         return false;
       } finally {
         pendingFlights.current.delete(id);
+        setActionRevision(value => value + 1);
       }
     });
     writeTail.current = work.then(() => undefined, () => undefined);
@@ -258,15 +325,22 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
           <RefreshCw className="h-4 w-4" aria-hidden="true" /> {loading && data ? 'Refreshing…' : 'Refresh queue'}
         </button>
       </div>
+      {!flightId && <InvoiceQueueFilters filters={filters} onApply={value => {
+        setFilters(value);
+        setData(undefined);
+        setSelectedId('');
+        setPage(0);
+        setRevision(current => current + 1);
+      }} />}
       {pendingCount > 0 && <p role="status" className="text-sm text-blue-800 dark:text-blue-200">
         {pendingCount} {pendingCount === 1 ? 'action' : 'actions'} in the queue. You can keep reviewing flights while they run.
       </p>}
       {loading && !data && <PortalSectionLoader compact message="Loading flight invoices" />}
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800 dark:bg-red-950/50 dark:text-red-200">{error}</p>}
-      {data && data.total > 0 && <p className="text-xs text-gray-600 dark:text-slate-300">{data.total} flight logs · Page {page + 1} of {totalPages}</p>}
+      {data && data.total > 0 && <p className="text-xs text-gray-600 dark:text-slate-300">{data.total} {data.total === 1 ? 'flight log' : 'flight logs'} · Page {page + 1} of {totalPages}</p>}
       {data && data.total === 0 && <div className="rounded-xl border border-dashed border-gray-300 p-5 text-center dark:border-slate-700">
         <ClipboardCheck className="mx-auto mb-2 h-5 w-5 text-gray-500" aria-hidden="true" />
-        <p>{flightId ? 'This flight is outside the invoice review queue.' : 'No flight logs in the rollout period.'}</p>
+        <p>{flightId ? 'This flight is outside the invoice review queue.' : activeFilters ? 'No flight invoices match these filters.' : 'No flight logs in the rollout period.'}</p>
       </div>}
       {data && !data.flights.length && totalPages > 0 && <p>No flights on this page. Go back to the previous page to continue reviewing.</p>}
       {Boolean(data?.flights.length) && <ul className="space-y-2">
@@ -300,7 +374,9 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
               balanceVersion={balanceVersions[balanceKey(flight)] ?? 0} readBalance={readBalance}
               onRefreshBalance={() => refreshBalance(balanceKey(flight))}
               onAction={(action, payload, success) => runAction(flight, action, payload, success)}
-              onChanged={() => { void refreshFlight(flight.id).catch(error => setError(message(error))); }} />}
+              onChanged={() => {
+                void refreshFlight(flight.id).then(() => setActionRevision(value => value + 1)).catch(error => setError(message(error)));
+              }} />}
           </li>;
         })}
       </ul>}

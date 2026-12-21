@@ -140,19 +140,49 @@ const stringHash = async (value: unknown) => Array.from(new Uint8Array(await cry
   'SHA-256', new TextEncoder().encode(JSON.stringify(value)),
 ))).map(byte => byte.toString(16).padStart(2, '0')).join('');
 
+const validFilterDate = (value: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value;
+};
+
 export async function listManualFlightInvoices(db: any, body: any) {
   const page = Number(body.page ?? 0);
   if (!Number.isSafeInteger(page) || page < 0 || page > 1000) throw new ManualFlightReviewError('Invalid page.');
   const pageSize = 50;
   const flightId = clean(body.flightId);
   if (flightId && !uuid(flightId)) throw new ManualFlightReviewError('Choose a valid flight log.');
+  const search = clean(body.filters?.search).slice(0, 100);
+  const status = clean(body.filters?.status);
+  const billing = clean(body.filters?.billing);
+  const from = clean(body.filters?.from);
+  const to = clean(body.filters?.to);
+  let selection: { ids: string[]; total: number } | undefined;
+  if (!flightId && (search || status || billing || from || to)) {
+    if (status && !['awaiting', 'attention', 'outstanding', 'paid', 'excluded'].includes(status)) {
+      throw new ManualFlightReviewError('Choose a valid invoice status.');
+    }
+    if (billing && !['payg', 'prepaid'].includes(billing)) {
+      throw new ManualFlightReviewError('Choose a valid billing type.');
+    }
+    if ((from && !validFilterDate(from)) || (to && !validFilterDate(to)) || (from && to && to < from)) {
+      throw new ManualFlightReviewError('Choose a valid flight date range.');
+    }
+    selection = dataOf(await db.rpc('filter_manual_flight_invoices', {
+      p_search: search || null, p_status: status || null, p_billing: billing || null,
+      p_from: from || null, p_to: to || null, p_page: page,
+    }));
+    if (selection && !selection.ids.length) return { total: selection.total, pageSize, flights: [] };
+  }
   const query = db.from('flight_logs').select(
     `id,start_time,flight_duration,dual_time,solo_time,observations,private_aircraft_registration,has_shared_charge,charge_split_status,payment_status,xero_invoice_id,xero_payment_id,stripe_checkout_session_id,stripe_payment_intent_id,invoice_rate_type_id,flight_type_id,invoice_delivery_preference,${flightJoins},review:manual_flight_invoice_reviews(${inlineFields})`,
     { count: 'exact' },
   ).or(`start_time.gte.${new Date(FLIGHT_INVOICE_CUTOVER).toISOString()},review.not.is.null`).not('is_test_mode', 'is', true)
     .or('stripe_mode.is.null,stripe_mode.neq.test');
   if (flightId) query.eq('id', flightId);
-  const result = await query.order('start_time').order('id').range(page * pageSize, (page + 1) * pageSize - 1);
+  if (selection) query.in('id', selection.ids);
+  const queryPage = selection ? 0 : page;
+  const result = await query.order('start_time').order('id').range(queryPage * pageSize, (queryPage + 1) * pageSize - 1);
   const flights = dataOf<any[]>(result) ?? [];
   const suggestedRateId = (flight: any) => flight.charge_split_status === 'approved'
     ? flight.flight_type_id : flight.invoice_rate_type_id ?? flight.flight_type_id;
@@ -168,7 +198,7 @@ export async function listManualFlightInvoices(db: any, body: any) {
     : [];
   const visitorPaymentHolds = new Map(visitorPayments.map(payment => [payment.visitor_flight_log_id, payment.xero_invoice_number]));
   return {
-    total: result.count ?? 0, pageSize,
+    total: selection?.total ?? result.count ?? 0, pageSize,
     flights: flights.map(flight => {
       const booking = one(flight.booking);
       const review = one(flight.review);
