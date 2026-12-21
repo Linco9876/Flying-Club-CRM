@@ -185,9 +185,14 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
         assertEquals(payload.LineAmountTypes, 'Inclusive');
         assertEquals(payload.Reference, `Fixture ${options.visitor ? 'Visitor' : 'Pilot'} · 2026-12-10 · VH-BIU · replaces INV-11650`);
         assertEquals(new URL(payload.Url).searchParams.get('replaces'), id(7));
-        assertEquals(payload.LineItems.map((item: any) => [item.Description, item.AccountCode, item.TaxType, item.ItemCode, item.Quantity, item.UnitAmount]),
-          [['60 min Gift voucher', '280.1', 'OUTPUT', 'AIRCRAFT TRAINING TIF 60', 1, 250]]);
-        const issued = { ...payload, InvoiceID: id(78), InvoiceNumber: 'INV-11651', Total: 250, AmountDue: 250, AmountPaid: 0, AmountCredited: 0 };
+        if (payload.LineItems[0].Description === '60 min Gift voucher') {
+          assertEquals(payload.LineItems.map((item: any) => [item.Description, item.AccountCode, item.TaxType, item.ItemCode, item.Quantity, item.UnitAmount]),
+            [['60 min Gift voucher', '280.1', 'OUTPUT', 'AIRCRAFT TRAINING TIF 60', 1, 250]]);
+        } else {
+          assertEquals(payload.LineItems, xeroInvoice.LineItems);
+        }
+        const total = payload.LineItems.reduce((sum: number, line: any) => sum + line.Quantity * line.UnitAmount, 0);
+        const issued = { ...payload, InvoiceID: id(78), InvoiceNumber: 'INV-11651', Total: total, AmountDue: total, AmountPaid: 0, AmountCredited: 0 };
         otherInvoices.push(issued);
         if (interruptReplacement) throw new Error('Response lost after replacement');
         return { Invoices: [issued] };
@@ -1327,6 +1332,25 @@ Deno.test('an unlinked pilot can use an active Xero contact without creating a p
   assertEquals((await f.run('preview-manual-flight-credit') as any).maxCents, 34500);
 });
 
+Deno.test('a linked pilot can choose a different invoice contact while guarding against an original invoice', async () => {
+  const f = fixture({ alternatePayer: true });
+  const contactId = id(77);
+  const options = await f.run('preview-manual-flight-invoice', { rateId: undefined }) as any;
+  assertEquals([options.canSelectPayer, options.needsXeroContact], [true, false]);
+  const preview = await f.run('preview-manual-flight-invoice', { contactId }) as any;
+  f.otherInvoices.push({
+    InvoiceID: id(98), InvoiceNumber: 'INV-10005', Contact: { ContactID: id(4) }, Status: 'AUTHORISED', Total: 330,
+    Url: `https://portal.bendigoflyingclub.com.au/financial-dashboard?view=flight-invoices&flight=${id(1)}`,
+  });
+  await assertRejects(() => f.approve(preview.fingerprint, { contactId }), ManualFlightReviewError, 'original Xero contact');
+  assertEquals(f.calls.some(call => call.startsWith('POST')), false);
+  f.otherInvoices.length = 0;
+  const issued = await f.approve(preview.fingerprint, { contactId }) as any;
+  assertEquals(issued.review.quote.contactId, contactId);
+  assertEquals(f.rows.flight_logs[0].student_id, id(3));
+  assertEquals(f.rows.flight_logs[0].student.xero_contact_id, id(4));
+});
+
 Deno.test('flight-log corrections retain the approved alternate contact and reference', async () => {
   const f = fixture({ unlinked: true, alternatePayer: true });
   const contactId = id(77);
@@ -1343,7 +1367,7 @@ Deno.test('flight-log corrections retain the approved alternate contact and refe
   assertEquals(correction.quote.contactId, contactId);
   assertEquals(correction.quote.alternatePayerReference, original.quote.alternatePayerReference);
   await assertRejects(() => f.run('preview-manual-flight-invoice', { reason, contactId: id(4) }),
-    ManualFlightReviewError, 'eligible visitor or unlinked flight');
+    ManualFlightReviewError, 'eligible unbilled flight');
   const adjustmentId = id(42);
   f.creditNotes[adjustmentId] = {
     CreditNoteID: adjustmentId, Contact: { ContactID: id(4) }, CurrencyCode: 'AUD', Type: 'ACCRECCREDIT',
@@ -1434,11 +1458,20 @@ Deno.test('named-contact credit is blocked when the invoice contact changes or t
   assertEquals(f.calls.some(call => call.startsWith('allocate ')), false);
 });
 
-Deno.test('a linked member cannot switch the Xero contact through initial invoice approval', async () => {
+Deno.test('invoice approval rejects a contact that differs from the reviewed quote', async () => {
   const f = fixture();
   const preview = await f.preview() as any;
-  assertEquals(preview.canSelectPayer, false);
-  await assertRejects(() => f.approve(preview.fingerprint, { contactId: id(77) }), ManualFlightReviewError, 'eligible visitor or unlinked flight');
+  assertEquals(preview.canSelectPayer, true);
+  await assertRejects(() => f.approve(preview.fingerprint, { contactId: id(77) }), ManualFlightReviewError, 'billing details changed');
+  assertEquals(f.calls.some(call => call.startsWith('POST')), false);
+});
+
+Deno.test('explicitly selecting the linked contact still verifies its Pre-Paid balance', async () => {
+  const f = fixture({ prepaid: true });
+  const preview = await f.run('preview-manual-flight-invoice', { contactId: id(4) }) as any;
+  assertEquals(preview.quote.alternatePayer, undefined);
+  assertEquals(preview.payerBalance.contactId, id(4));
+  assertEquals(preview.payerBalance.availableCents, 50000);
 });
 
 Deno.test('visitor vouchers and recorded payments remain outside invoice creation', async () => {
@@ -1557,6 +1590,25 @@ Deno.test('voids the unpaid invoice and posts the reviewed $250 trial invoice to
   assertEquals(f.rows.flight_logs[0].student.xero_contact_id, id(4));
   assertEquals(f.calls.includes('allocate prepaid'), false);
   assertEquals(f.calls.filter(call => call.startsWith('POST Invoices')).length, 3);
+});
+
+Deno.test('an unpaid invoice can change contact and retain its approved hire and levy', async () => {
+  const f = await issuedReplacementFixture();
+  await f.run('void-manual-flight-invoice', voidInput);
+  assertEquals((await f.run('preview-flight-replacement', { rateId: undefined }) as any).originalTotalCents, 34500);
+  f.rows.aircraft_rates[0].solo_rate = 350;
+  f.rows.aircraft_levies[0].amount = 20;
+  const fields = { contactId: id(77), keepApprovedCharge: true };
+  const preview = await f.run('preview-flight-replacement', fields) as any;
+  assertEquals([preview.quote.hireCents, preview.quote.levyCents, preview.quote.totalCents], [33000, 1500, 34500]);
+  const approve = () => f.run('issue-flight-replacement', { ...fields, fingerprint: preview.fingerprint, confirm: true });
+  f.setCredit(344.99);
+  await assertRejects(approve, ManualFlightReviewError, 'Verified Xero credit is still short');
+  f.setCredit(345);
+  const issued = await approve() as any;
+  assertEquals([issued.review.quote.contactId, issued.review.quote.mode, issued.review.amountDueCents], [id(77), 'prepaid', 34500]);
+  assertEquals(f.rows.flight_logs[0].student_id, id(3));
+  assertEquals(f.rows.flight_logs[0].student.xero_contact_id, id(4));
 });
 
 Deno.test('an unpaid shared visitor invoice can be replaced under a named contact', async () => {

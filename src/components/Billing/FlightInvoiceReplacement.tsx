@@ -44,7 +44,7 @@ export function VoidFlightInvoice({ invoiceId, invoiceNumber, busy, change }: {
 }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
-  if (!open) return <button type="button" className={danger} disabled={busy} onClick={() => setOpen(true)}>Void invoice</button>;
+  if (!open) return <button type="button" className={button} disabled={busy} onClick={() => setOpen(true)}>Change Xero contact or void invoice</button>;
   return (
     <section aria-label="Confirm void invoice" className="space-y-3 rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40">
       <p className="font-semibold">Void {invoiceNumber} in Xero?</p>
@@ -74,6 +74,8 @@ export function FlightInvoiceReplacement({ flightId, invoiceId, replacement, bus
   change: Change;
 }) {
   const [rates, setRates] = useState<{ id: string; label: string }[]>([]);
+  const [originalTotalCents, setOriginalTotalCents] = useState<number | null>(null);
+  const [keepApprovedCharge, setKeepApprovedCharge] = useState(true);
   const [rateId, setRateId] = useState('');
   const [hire, setHire] = useState('');
   const [reason, setReason] = useState(replacement.reason);
@@ -86,8 +88,13 @@ export function FlightInvoiceReplacement({ flightId, invoiceId, replacement, bus
   useEffect(() => {
     if (!ready) return;
     let active = true;
-    request<{ options: typeof rates }>('preview-flight-replacement', { flightId })
-      .then(result => { if (active) setRates(result.options); })
+    request<{ options: typeof rates; originalTotalCents: number | null }>('preview-flight-replacement', { flightId })
+      .then(result => {
+        if (!active) return;
+        setRates(result.options);
+        setOriginalTotalCents(result.originalTotalCents ?? null);
+        setKeepApprovedCharge(result.originalTotalCents != null);
+      })
       .catch(error => { if (active) setError(error.message); });
     return () => { active = false; };
   }, [flightId, ready, request]);
@@ -104,7 +111,11 @@ export function FlightInvoiceReplacement({ flightId, invoiceId, replacement, bus
     }
   };
 
-  const fields = { rateId, contactId: contact?.contactId, reviewedHireCents: amountInCents(hire), reason };
+  const keepCharge = originalTotalCents !== null && keepApprovedCharge;
+  const reviewedHireCents = amountInCents(hire);
+  const fields = keepCharge
+    ? { contactId: contact?.contactId, keepApprovedCharge: true }
+    : { contactId: contact?.contactId, rateId, reviewedHireCents, reason };
   if (replacement.stage === 'voiding') return (
     <section aria-label="Check invoice void" className="space-y-3">
       <p>Confirm the status of {replacement.invoiceNumber} in Xero before preparing the replacement.</p>
@@ -130,7 +141,12 @@ export function FlightInvoiceReplacement({ flightId, invoiceId, replacement, bus
       <p><strong>{replacement.invoiceNumber} is voided in Xero.</strong> Choose the contact and review the replacement charge.</p>
       <XeroInvoiceContactPicker request={request} contact={contact} disabled={busy || loading}
         onSelect={next => { setContact(next); setPreview(undefined); }} />
-      <div className="grid gap-3 sm:grid-cols-2">
+      {originalTotalCents !== null && <label className="flex items-center gap-2">
+        <input type="checkbox" checked={keepApprovedCharge} disabled={busy || loading}
+          onChange={event => { setKeepApprovedCharge(event.target.checked); setPreview(undefined); }} />
+        Keep the approved charge of {money.format(originalTotalCents / 100)}
+      </label>}
+      {!keepCharge && <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1">
           <span className="font-medium">Flight rate</span>
           <select className={field} value={rateId} disabled={busy || loading}
@@ -149,9 +165,9 @@ export function FlightInvoiceReplacement({ flightId, invoiceId, replacement, bus
           <input className={field} value={reason} maxLength={500} disabled={busy || loading}
             onChange={event => { setReason(event.target.value); setPreview(undefined); }} />
         </label>
-      </div>
-      <button type="button" className={button} disabled={busy || loading || !contact || !rateId ||
-        fields.reviewedHireCents == null || reason.trim().length < 5}
+      </div>}
+      <button type="button" className={button} disabled={busy || loading || !contact ||
+        (!keepCharge && (!rateId || reviewedHireCents == null || reason.trim().length < 5))}
         onClick={() => void run(async () => {
           setPreview(undefined);
           setPreview(await request<ReplacementPreview>('preview-flight-replacement', { flightId, ...fields }));

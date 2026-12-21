@@ -662,7 +662,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const accountingIssue = preview?.accounting && 'issue' in preview.accounting ? preview.accounting.issue : '';
   const prepaidRequired = quote?.mode === 'prepaid' ? quote.prepaidRequiredCents ?? quote.totalCents : null;
   const allowsPartialCredit = flight.review?.allowsPartialCredit ?? (flight.review?.quote?.mode === 'payg');
-  const payerBalance = quote?.alternatePayer ? preview?.payerBalance : balance;
+  const payerBalance = initialContactId ? preview?.payerBalance : balance;
   const quotedBalance = payerBalance && payerBalance.contactId === quote?.contactId ? payerBalance.availableCents : null;
   const prepaidShortfall = prepaidRequired === null || quotedBalance === null ? null : Math.max(prepaidRequired - quotedBalance, 0);
   const prepaidApprovalBlocked = prepaidRequired !== null && !existingInvoice && (prepaidShortfall === null || prepaidShortfall > 0);
