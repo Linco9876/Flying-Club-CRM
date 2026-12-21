@@ -1,6 +1,6 @@
-// Stable system option: uses the existing rate/logging foreign keys, never a fleet resource.
-export const PRIVATE_AIRCRAFT_ID = '00000000-0000-4000-8000-000000000001';
-export const isPrivateAircraft = (id?: string | null) => id === PRIVATE_AIRCRAFT_ID;
+import { isPrivateAircraft } from '../../supabase/functions/_shared/privateAircraftIdentity.ts';
+
+export { isPrivateAircraft, PRIVATE_AIRCRAFT_ID } from '../../supabase/functions/_shared/privateAircraftIdentity.ts';
 export const normaliseAircraftRegistration = (value?: string | null) =>
   (value || '').trim().toUpperCase().replace(/\s+/g, '');
 export const aircraftResourcesConflict = (left?: string | null, right?: string | null) =>

@@ -10,6 +10,7 @@ import { priceIssuedFlightCorrection } from './issuedFlightChargeCorrection.ts';
 import { assertNoXeroCreditCorrection, isXeroFlightOverpaymentAdjustment } from './xeroCreditCorrectionLock.ts';
 import { hasSharedFlightBillingScope } from './sharedFlightBilling.ts';
 import { getVisitorFlightContact, isVisitorFlightContact, verifyVisitorInvoiceReference, visitorFlightReference, visitorInvoiceEmail } from './visitorFlightInvoice.ts';
+import { isPrivateAircraft } from './privateAircraftIdentity.ts';
 
 export { FlightHireReviewError };
 
@@ -175,7 +176,7 @@ export async function listManualFlightInvoices(db: any, body: any) {
     if (selection && !selection.ids.length) return { total: selection.total, pageSize, flights: [] };
   }
   const query = db.from('flight_logs').select(
-    `id,start_time,flight_duration,dual_time,solo_time,observations,private_aircraft_registration,has_shared_charge,charge_split_status,payment_status,xero_invoice_id,xero_payment_id,stripe_checkout_session_id,stripe_payment_intent_id,invoice_rate_type_id,flight_type_id,invoice_delivery_preference,${flightJoins},review:manual_flight_invoice_reviews(${inlineFields})`,
+    `id,aircraft_id,start_time,flight_duration,dual_time,solo_time,observations,private_aircraft_registration,has_shared_charge,charge_split_status,payment_status,xero_invoice_id,xero_payment_id,stripe_checkout_session_id,stripe_payment_intent_id,invoice_rate_type_id,flight_type_id,invoice_delivery_preference,${flightJoins},review:manual_flight_invoice_reviews(${inlineFields})`,
     { count: 'exact' },
   ).or(`start_time.gte.${new Date(FLIGHT_INVOICE_CUTOVER).toISOString()},review.not.is.null`).not('is_test_mode', 'is', true)
     .or('stripe_mode.is.null,stripe_mode.neq.test');
@@ -210,6 +211,7 @@ export async function listManualFlightInvoices(db: any, body: any) {
         dualHours: flight.dual_time, soloHours: flight.solo_time, observations: clean(flight.observations),
         canRecordNoInvoice: canRecordNoInvoice(flight, review),
         aircraft: flight.private_aircraft_registration || one(flight.aircraft)?.registration || 'Aircraft pending',
+        privateInstruction: isPrivateAircraft(flight.aircraft_id),
         payer: (booking?.is_guest_booking ? booking.guest_name : one(flight.student)?.name) || 'Payer pending',
         instructor: one(flight.instructor)?.name || '', purpose: booking?.booking_purpose,
         prepaidContactId: useVisitorContact ? null :
@@ -266,9 +268,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     ? visitorFlightReference(booking.guest_name, aircraftName)
     : `Flight · ${clean(payerName).replace(/\s+/g, ' ').slice(0, 110)} · ${aircraftName}`.slice(0, 255);
   const flightDate = deps.day(new Date(flight.start_time));
-  // Flights without captured pricing before the original levy itemisation need
-  // a reviewed price unless the selected rate is covered by the fuel schedule.
-  const beforeOriginalLevyRollout = !flight.flight_type_id && flightDate < '2026-12-07';
+  // Only club-aircraft hire was affected by the original fuel levy change.
+  const beforeOriginalLevyRollout = !isPrivateAircraft(flight.aircraft_id) && !flight.flight_type_id && flightDate < '2026-12-07';
   let levyRequest: Promise<ApplicableLevy[]> | undefined;
   const activeLevies = () => levyRequest ??= Promise.resolve(
     db.from('aircraft_levies').select('id,name,amount,basis,flight_type_ids').eq('aircraft_id', flight.aircraft_id)
