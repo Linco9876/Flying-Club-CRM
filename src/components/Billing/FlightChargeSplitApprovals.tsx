@@ -8,6 +8,8 @@ import { InvoiceAmounts, InvoiceReviewDialog, invoiceAction, invoiceField, invoi
 import { FlightObservations } from './FlightObservations';
 import { FlightChargeSplitEditor } from '../Bookings/FlightChargeSplitEditor';
 
+const isReceiptMethod = (key: string | undefined) => key !== 'stripe_card' && key !== 'pilot_account';
+
 interface Request { id: string; student_id: string; start_time: string; flight_duration: number; observations?: string | null; charge_split: FlightChargeSplit; charge_split_gross: number; charge_split_status: string; student: {name: string} | null; }
 export function FlightChargeSplitApprovals({ billing, allowCollection = true }: { billing: ReturnType<typeof useBillingAccounts>; allowCollection?: boolean }) {
   const [rows, setRows] = useState<Request[]>([]);
@@ -56,7 +58,7 @@ export function FlightChargeSplitApprovals({ billing, allowCollection = true }: 
   };
   const collect = async (row: Request, methodId: string, amount: number) => {
     const key=methodKeys[methodId];
-    if (key === 'manual' && !reference.trim()) return;
+    if (isReceiptMethod(key) && !reference.trim()) return;
     setBusy(row.id);
     try {
       if(key==='pilot_account')await billing.applyPilotAccountPayment(row.id,amount);
@@ -123,14 +125,14 @@ export function FlightChargeSplitApprovals({ billing, allowCollection = true }: 
     {payment && <InvoiceReviewDialog title="Review split payment" subtitle={payment.row.student?.name || 'Member'}
       busy={Boolean(busy)} onClose={() => setPayment(undefined)}>
       <InvoiceAmounts rows={[{ label: methods[payment.methodId] || 'Payment allocation', cents: Math.round(payment.amount * 100) }]} />
-      {methodKeys[payment.methodId] === 'manual' && <label className="block font-medium">
+      {isReceiptMethod(methodKeys[payment.methodId]) && <label className="block font-medium">
         Receipt or bank reference for the payment received
         <input value={reference} className={invoiceField} disabled={Boolean(busy)} onChange={event => setReference(event.target.value)} />
       </label>}
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" className={invoiceAction} disabled={Boolean(busy)} onClick={() => setPayment(undefined)}>Cancel</button>
         <button type="button" className={invoicePrimary}
-          disabled={Boolean(busy) || (methodKeys[payment.methodId] === 'manual' && !reference.trim())}
+          disabled={Boolean(busy) || (isReceiptMethod(methodKeys[payment.methodId]) && !reference.trim())}
           onClick={() => void collect(payment.row, payment.methodId, payment.amount)}>
           {methodKeys[payment.methodId] === 'pilot_account' ? `Apply ${invoiceMoney(Math.round(payment.amount * 100))} prepaid credit`
             : methodKeys[payment.methodId] === 'stripe_card' ? 'Create payment link' : 'Record received payment'}
