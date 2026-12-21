@@ -102,7 +102,7 @@ export function FlightLogPaymentDetails({ flightLogId, startTime, studentId, vou
       {details && <>
         {details.rateName && <p>{details.proposed ? 'Proposed billing rate' : 'Billing rate'} <strong>{details.rateName}</strong></p>}
         {details.sharedCharge ? <p>Shared flight charge. {viewAll
-          ? <Link to="/financial-dashboard?view=shared-flights" className="font-medium underline">View payer invoices</Link>
+          ? <Link to={`/financial-dashboard?view=shared-flights&flight=${encodeURIComponent(flightLogId)}`} className="font-medium underline">View payer invoices</Link>
           : <Link to="/billing" className="font-medium underline">View your invoice</Link>}</p> :
           <AircraftFlightLogPayment payment={details.payment} receipts={details.receipts}
             emptyText={voucherBooking ? 'Covered by linked voucher' : 'No payment recorded.'} />}

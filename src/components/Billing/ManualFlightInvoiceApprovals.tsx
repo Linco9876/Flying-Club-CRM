@@ -8,6 +8,7 @@ import { xeroAccountingReviewLink } from '../../utils/settingsDeepLink';
 import { useFinancialProviders } from '../../context/financialProviderState';
 import { FlightInvoiceReplacement, VoidFlightInvoice, type ReplacementStage } from './FlightInvoiceReplacement';
 import { FlightObservations } from './FlightObservations';
+import { ExistingFlightShareEditor } from './ExistingFlightShareEditor';
 import { XeroInvoiceContactPicker, type XeroInvoiceContact } from './XeroInvoiceContactPicker';
 
 type HirePricing = 'aircraft' | 'hourly' | 'total';
@@ -52,7 +53,7 @@ type Review = {
 type Flight = {
   id: string; startedAt: string; aircraft: string; payer: string; instructor?: string;
   hours: number; dualHours: number; soloHours: number; hold?: string; review?: Review;
-  observations?: string; canRecordNoInvoice?: boolean; privateInstruction?: boolean;
+  observations?: string; canRecordNoInvoice?: boolean; privateInstruction?: boolean; sharedCharge?: boolean;
   suggestedRate?: { id: string; name: string } | null;
   deliveryPreference?: 'xero_email' | 'stripe_link';
   prepaidContactId?: string | null;
@@ -62,6 +63,7 @@ type Preview = {
   options: { id: string; label: string; chargeType?: string; soloRate?: number; dualRate?: number; requiresReviewedHire?: boolean }[];
   canSelectPayer?: boolean;
   needsXeroContact?: boolean;
+  sharePilotId?: string;
   payerBalance?: PrepaidBalance;
   hourlyHireHours?: { solo: number; dual: number };
   topup?: { amount: number; method: string; reference: string; paidOn: string } | null;
@@ -276,7 +278,7 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
     if (pendingFlights.current.size >= maxQueuedActions) throw new Error('The Xero queue is full. Wait for a queued action to finish.');
     pendingFlights.current.add(id);
     const show = (task: FlightTask) => setTasks(current => ({ ...current, [id]: task }));
-    const localReview = action === 'exclude-manual-flight-invoice';
+    const localReview = ['exclude-manual-flight-invoice', 'share-manual-flight-charge'].includes(action);
     show({ state: 'queued', message: localReview ? 'Review queued' : 'Queued for Xero' });
     const work = writeTail.current.then(async () => {
       show({ state: 'working', message: localReview ? 'Saving review…' : 'Processing in Xero…' });
@@ -544,6 +546,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const [allocationAmount, setAllocationAmount] = useState('');
   const [paygCreditAmount, setPaygCreditAmount] = useState<string | null>(null);
   const [creditSplit, setCreditSplit] = useState<{ notes: string; prepaid: string } | null>(null);
+  const [sharingCharge, setSharingCharge] = useState(false);
   const [allocationReason, setAllocationReason] = useState('');
   const [overpaymentPreview, setOverpaymentPreview] = useState<OverpaymentPreview>();
   const [balance, setBalance] = useState<PrepaidBalance>();
@@ -627,6 +630,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     ? defaultPricing : hirePricing ?? defaultPricing;
   const requiresReason = !preview?.approvedSplit && pricing !== 'aircraft' && !(preview?.hold || flight.hold);
   const resetPreview = (reloadRates = false) => {
+    setSharingCharge(false);
     setPreview(value => value && {
       options: reloadRates ? [] : value.options,
       canSelectPayer: value.canSelectPayer, needsXeroContact: value.needsXeroContact, flightDate: value.flightDate, hold: value.hold,
@@ -829,6 +833,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       </button>
     </div>}
     {flight.review?.lastError && <p className="text-amber-800 dark:text-amber-200">{flight.review.lastError}</p>}
+    {flight.sharedCharge && <Link className={actionClass} to={`/financial-dashboard?view=shared-flights&flight=${encodeURIComponent(flight.id)}`}>View payer shares</Link>}
     {editable && postingPaused && <p className="text-sm text-amber-800 dark:text-amber-200">
       New flight invoices are paused. <Link to="/settings?tab=integrations" className="font-semibold underline">View Xero controls</Link>
     </p>}
@@ -1101,7 +1106,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
         </label>}
         {preview.quote.alternatePayer && quotedBalance !== null && !existingInvoice &&
           <p>Available Xero credit for {preview.quote.contactName} <strong>{money(quotedBalance)}</strong></p>}
-        {prepaidRequired !== null && !existingInvoice && <p role="status" className={prepaidShortfall === 0
+        {!sharingCharge && prepaidRequired !== null && !existingInvoice && <p role="status" className={prepaidShortfall === 0
           ? 'text-emerald-800 dark:text-emerald-200' : 'text-amber-800 dark:text-amber-200'}>
           {prepaidShortfall === 0 ? `Verified credit covers the ${money(prepaidRequired)} Pre-Paid charge.`
             : prepaidShortfall !== null ? `Pre-Paid is short by ${money(prepaidShortfall)}. Wait for the top-up or review the PAYG rate.`
@@ -1112,11 +1117,27 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
         </p>}
         <label className="flex items-start gap-2"><input className="mt-1" type="checkbox" checked={checkedExisting}
           onChange={e => setCheckedExisting(e.target.checked)} />I checked the rate, payer and any existing Xero invoice or receipt for this flight.</label>
-        <button className={primaryAction} disabled={busy || !checkedExisting || prepaidApprovalBlocked || Boolean(accountingIssue) || (!existingInvoice && postingPaused)}
-          onClick={() => change('approve-manual-flight-invoice',
-          { ...amountFields(), fingerprint: preview.fingerprint, checkedExisting, existingInvoiceId: existingInvoice }, 'Approved and verified the invoice in Xero.')}>
-          {existingInvoice ? 'Approve and link existing invoice' : 'Approve and create Xero invoice'}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {!sharingCharge && <button className={primaryAction} disabled={busy || !checkedExisting || prepaidApprovalBlocked || Boolean(accountingIssue) || (!existingInvoice && postingPaused)}
+            onClick={() => change('approve-manual-flight-invoice',
+            { ...amountFields(), fingerprint: preview.fingerprint, checkedExisting, existingInvoiceId: existingInvoice }, 'Approved and verified the invoice in Xero.')}>
+            {existingInvoice ? 'Approve and link existing invoice' : 'Approve and create Xero invoice'}
+          </button>}
+          {preview.sharePilotId && !existingInvoice &&
+            <button type="button" className={actionClass} disabled={busy} aria-expanded={sharingCharge}
+              onClick={() => setSharingCharge(value => !value)}>{sharingCharge ? 'Cancel split' : 'Split payment with another member'}</button>}
+        </div>
+        {sharingCharge && preview.sharePilotId && !existingInvoice && (
+          <ExistingFlightShareEditor pilotId={preview.sharePilotId} pilotName={flight.payer} total={preview.quote.totalCents / 100}
+            disabled={busy} onSave={(secondPayerId, secondCents) => {
+              if (!checkedExisting) {
+                setError('Check for any existing Xero invoice or receipt before saving the split.');
+                return;
+              }
+              change('share-manual-flight-charge', { ...amountFields(), fingerprint: preview.fingerprint, checkedExisting, secondPayerId, secondCents },
+                'Saved both payer shares for separate invoice approval.');
+            }} />
+        )}
       </>}
     </div>}
     {checkingDetails && !processing && <p role="status">Checking invoice details…</p>}

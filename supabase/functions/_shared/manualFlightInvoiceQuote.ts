@@ -3,6 +3,7 @@ import { flightInvoiceAmounts } from './xeroFlightInvoiceAmounts.ts';
 export const FLIGHT_INVOICE_CUTOVER = '2026-12-01T00:00:00+11:00';
 export const MANUAL_FLIGHT_ACTIONS = new Set([
   'list-manual-flight-invoices', 'preview-manual-flight-invoice', 'approve-manual-flight-invoice',
+  'share-manual-flight-charge',
   'exclude-manual-flight-invoice', 'retry-manual-flight-invoice', 'refresh-manual-flight-invoice',
   'get-manual-flight-prepaid-balance', 'preview-manual-flight-credit', 'apply-manual-flight-credit', 'confirm-manual-flight-credit-review',
   'resolve-manual-flight-invoice-correction', 'deliver-manual-flight-invoice',
