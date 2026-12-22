@@ -88,6 +88,7 @@ const quotePublic = (quote: any) => quote ? {
   ...(quote.alternatePayer && { alternatePayer: true }),
   ...(quote.alternatePayerReference && { alternatePayerReference: quote.alternatePayerReference }),
   ...(quote.scholarshipCents && { scholarshipCents: quote.scholarshipCents }),
+  ...(quote.prepaidOverride && { prepaidOverride: quote.prepaidOverride }),
   ...(quote.reviewedHireCents != null && { reviewedHireCents: quote.reviewedHireCents }),
   ...(quote.reviewedHourlyRates && { reviewedHourlyRates: quote.reviewedHourlyRates, reason: quote.reason }),
 } : null;
@@ -167,6 +168,10 @@ const validFilterDate = (value: string) => {
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value;
 };
 
+const reportedTopup = (value: any) => value && typeof value === 'object' ? {
+  amount: value.amount, method: value.method, reference: value.reference, paidOn: value.paidOn,
+} : null;
+
 export async function listManualFlightInvoices(db: any, body: any) {
   const page = Number(body.page ?? 0);
   if (!Number.isSafeInteger(page) || page < 0 || page > 1000) throw new ManualFlightReviewError('Invalid page.');
@@ -198,7 +203,7 @@ export async function listManualFlightInvoices(db: any, body: any) {
     if (selection && !selection.ids.length) return { total: selection.total, pageSize, flights: [] };
   }
   const query = db.from('flight_logs').select(
-    `id,aircraft_id,start_time,flight_duration,dual_time,solo_time,observations,private_aircraft_registration,has_shared_charge,charge_split_status,payment_status,xero_invoice_id,xero_payment_id,stripe_checkout_session_id,stripe_payment_intent_id,invoice_rate_type_id,flight_type_id,invoice_delivery_preference,${flightJoins},review:manual_flight_invoice_reviews(${inlineFields})`,
+    `id,aircraft_id,start_time,flight_duration,dual_time,solo_time,observations,declared_topup,private_aircraft_registration,has_shared_charge,charge_split_status,payment_status,xero_invoice_id,xero_payment_id,stripe_checkout_session_id,stripe_payment_intent_id,invoice_rate_type_id,flight_type_id,invoice_delivery_preference,${flightJoins},review:manual_flight_invoice_reviews(${inlineFields})`,
     { count: 'exact' },
   ).or(`start_time.gte.${new Date(FLIGHT_INVOICE_CUTOVER).toISOString()},review.not.is.null`).not('is_test_mode', 'is', true)
     .or('stripe_mode.is.null,stripe_mode.neq.test');
@@ -237,6 +242,7 @@ export async function listManualFlightInvoices(db: any, body: any) {
       return {
         id: flight.id, startedAt: flight.start_time, hours: flight.flight_duration,
         dualHours: flight.dual_time, soloHours: flight.solo_time, observations: clean(flight.observations),
+        topup: reportedTopup(flight.declared_topup),
         canRecordNoInvoice: canRecordNoInvoice(flight, review),
         sharedCharge: Boolean(flight.has_shared_charge),
         ...(flight.has_shared_charge && { sharedInvoiceStatus: sharedStatusByFlight.get(flight.id) ?? 'attention' }),
@@ -700,10 +706,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       }),
       !review?.xero_invoice_id && selectedContact && quote.mode === 'prepaid' ? creditBalance(quote.contactId) : undefined,
     ]);
-    const topup = !quote.alternatePayer && quote.mode === 'prepaid' && flight.declared_topup ? {
-      amount: flight.declared_topup.amount, method: flight.declared_topup.method,
-      reference: flight.declared_topup.reference, paidOn: flight.declared_topup.paidOn,
-    } : null;
+    const topup = !quote.alternatePayer && quote.mode === 'prepaid' ? reportedTopup(flight.declared_topup) : null;
     return { options, hold, review: summary(review), flightDate, candidates, accounting, approvedSplit, requiresReviewedHire, hourlyHireHours, topup, canSelectPayer, needsXeroContact, payerBalance,
       sharePilotId: canShareCharge && !quote.alternatePayer && !quote.scholarshipCents ? flight.student_id : undefined, fingerprint: await stringHash(quote),
       quote: { ...quotePublic(quote), dueDate: quote.dueDate, prepaidRequiredCents: quote.mode === 'prepaid' ? quote.creditCapCents ?? quote.totalCents : null,
@@ -813,13 +816,18 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     }
   }
 
-  const assertPrepaidCoverage = async (quote: any) => {
+  const assertPrepaidCoverage = async (quote: any, overrideReason?: string) => {
     if (quote.mode !== 'prepaid') return;
     const balance = await creditBalance(quote.contactId);
-    if (balance.availableCents < (quote.creditCapCents ?? quote.totalCents)) {
+    if (!Number.isSafeInteger(balance.availableCents) || balance.availableCents < 0) {
+      throw new ManualFlightReviewError('The available Xero credit could not be verified.');
+    }
+    const requiredCents = quote.creditCapCents ?? quote.totalCents;
+    if (balance.availableCents >= requiredCents) return { balance };
+    if (!overrideReason) {
       throw new ManualFlightReviewError('Verified Xero credit is still short. Wait for the top-up or review the PAYG rate.');
     }
-    return balance;
+    return { balance, prepaidOverride: { reason: overrideReason, availableCents: balance.availableCents, requiredCents } };
   };
 
   if (action === 'preview-manual-flight-credit') {
@@ -1222,7 +1230,17 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         }
       }
       if (!existingId && matching.length) throw new ManualFlightReviewError('A Xero invoice already matches the payer, date and amount. Review and link it before creating another.');
-      if (!existingId) verifiedPrepaidBalance = await assertPrepaidCoverage(quote);
+      const overrideReason = clean(body.prepaidOverrideReason);
+      if (body.prepaidOverrideReason != null) {
+        if (existingId || quote.mode !== 'prepaid') {
+          throw new ManualFlightReviewError('The Pre-Paid rate override is only available when creating a new Pre-Paid invoice.');
+        }
+        if (overrideReason.length < 5 || overrideReason.length > 500) {
+          throw new ManualFlightReviewError('Enter a reason of 5 to 500 characters for keeping the Pre-Paid rate.');
+        }
+      }
+      const prepaid = existingId ? undefined : await assertPrepaidCoverage(quote, overrideReason);
+      verifiedPrepaidBalance = prepaid?.balance;
       const { accountCode, taxType, tracking } = await deps.confirmAccounting(flight, quote.type);
       const accounting = { AccountCode: accountCode, TaxType: taxType, Tracking: tracking };
       const invoiceReference = quote.visitorReference ?? quote.alternatePayerReference;
@@ -1236,7 +1254,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         ...quote.lines.levies.map(levy => ({ ...accounting, Description: `${levy.name} - ${aircraftName}`,
           Quantity: levy.quantity, UnitAmount: levy.unitAmount })), ...(quote.scholarshipLine ? [quote.scholarshipLine] : [])],
       };
-      const snapshot = { ...quote, payload, existingId: existingId || null };
+      const snapshot = { ...quote, payload, existingId: existingId || null,
+        ...(prepaid?.prepaidOverride && { prepaidOverride: prepaid.prepaidOverride }) };
       locked = await claim('approve', snapshot);
     } else if (action === 'retry-manual-flight-invoice') {
       if (body.confirm !== true) throw new ManualFlightReviewError('Confirm recovery of the approved invoice.');
@@ -1271,7 +1290,9 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
           if (action === 'retry-manual-flight-invoice' && (await candidatesForDay(quote)).some((item: any) => item.totalCents === quote.totalCents)) {
             throw new ManualFlightReviewError('Another Xero invoice now matches the approved charge. Reconcile the existing invoice before retrying.');
           }
-          if (action === 'retry-manual-flight-invoice') verifiedPrepaidBalance = await assertPrepaidCoverage(quote);
+          if (action === 'retry-manual-flight-invoice' && !quote.prepaidOverride) {
+            verifiedPrepaidBalance = (await assertPrepaidCoverage(quote))?.balance;
+          }
           if (action === 'retry-manual-flight-invoice') await assertScholarshipMapping(quote);
           if (quote.scholarshipLine) await deps.ensureScholarshipItem?.(quote.scholarshipLine);
           await record('invoice_submission_started', legacyNumber ? { invoiceNumber: legacyNumber } : { sourceUrl: quote.payload.Url });
