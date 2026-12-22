@@ -15,7 +15,6 @@ type Session = {
   calculated_cost: number;
   billing_unit_amount: number;
   billing_pricing_mode: 'fixed' | 'flight_type_hourly';
-  billing_prepaid: boolean;
   updated_at: string;
   description_text: string | null;
   payment_status: 'pending' | 'paid';
@@ -141,6 +140,8 @@ export function GroundSessionInvoiceApprovals() {
         const active = session.id === expanded;
         const charge = Number(session.calculated_cost);
         const invoiceStatus = balance && active ? balance.status : session.xero_invoice_status;
+        const paid = invoiceStatus === 'PAID' ||
+          (invoiceStatus === 'AUTHORISED' && (active && balance ? balance.amountDue === 0 : session.payment_status === 'paid'));
         const invoiceError = actionError || session.xero_sync_error;
         return (
           <article key={session.id} className="rounded-xl border border-slate-200 dark:border-slate-700">
@@ -178,23 +179,23 @@ export function GroundSessionInvoiceApprovals() {
                 {session.xero_invoice_id ? (
                   <>
                     <p>
-                      {session.xero_invoice_number} · {invoiceStatus === 'PAID' || (invoiceStatus === 'AUTHORISED' && (balance ? balance.amountDue === 0 : session.payment_status === 'paid'))
+                      {session.xero_invoice_number} · {paid
                         ? 'Paid in Xero' : invoiceStatus === 'AUTHORISED' ? 'Awaiting payment' : invoiceStatus}
                       {balance?.amountDue != null && ` · ${amount(balance.amountDue)} due`}
                     </p>
                     {balance?.credit && balance.amountDue != null && balance.amountDue > 0 &&
                       <InvoiceCreditReview key={`${session.id}-${balance.amountDue}`}
                         balance={{ dueCents: Math.round(balance.amountDue * 100), ...balance.credit }}
-                        allowNotes requireFull={session.billing_prepaid} busy={busy}
+                        allowNotes busy={busy}
                         onApply={credit => void act('apply', session, credit)} />}
-                    {invoiceStatus === 'AUTHORISED' && session.payment_status !== 'paid' &&
+                    {invoiceStatus === 'AUTHORISED' && !paid &&
                       <p>For bank transfer or EFTPOS, match the actual payment to this invoice in Xero.</p>}
                     <div className="flex flex-wrap gap-2">
                       <a className={button} target="_blank" rel="noreferrer" href={`https://go.xero.com/AccountsReceivable/View.aspx?InvoiceID=${encodeURIComponent(session.xero_invoice_id)}`}>
                         Open in Xero <ExternalLink size={14} aria-hidden="true" />
                       </a>
                       <button type="button" className={button} disabled={busy} onClick={() => void act('refresh', session)}>
-                        <RefreshCw size={14} aria-hidden="true" /> {busy ? 'Checking Xero…' : invoiceStatus === 'AUTHORISED' && !balance?.credit ? 'Review account credit' : 'Refresh Xero status'}
+                        <RefreshCw size={14} aria-hidden="true" /> {busy ? 'Checking Xero…' : invoiceStatus === 'AUTHORISED' && !paid && !balance?.credit ? 'Review account credit' : 'Refresh Xero status'}
                       </button>
                     </div>
                   </>

@@ -1550,17 +1550,24 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     }
     const current = await readQuotedInvoice(locked.quote, locked.xero_invoice_id, locked.xero_invoice_number,
       false, operation === 'refresh' && !locked.quote.adjustments?.length);
-    if (current.totalCents !== (locked.quote.rootInvoiceTotalCents ?? locked.quote.totalCents)) {
-      return { review: summary(await update({
-        status: 'correction_required', xero_invoice_status: current.invoice.Status, xero_amount_due_cents: current.dueCents,
-        last_error: 'The invoice amount in Xero differs from the approved amount.',
-      })) };
+    const approvedTotal = locked.quote.rootInvoiceTotalCents ?? locked.quote.totalCents;
+    const markAmountChanged = (posted: typeof current) => update({
+      status: 'correction_required', xero_invoice_status: posted.invoice.Status, xero_amount_due_cents: posted.dueCents,
+      last_error: 'The invoice amount in Xero differs from the approved amount.',
+    });
+    if (current.totalCents !== approvedTotal) {
+      const changed = await markAmountChanged(current);
+      if (operation === 'credit') throw new ManualFlightReviewError(changed.last_error);
+      return { review: summary(changed) };
     }
     if (operation === 'credit') {
-      if (current.dueCents !== body.expectedDueCents) {
-        await attachInvoice(locked, current.invoice, current.dueCents);
-        throw new ManualFlightReviewError('The Xero invoice balance changed. Check the updated amount before applying credit.');
-      }
+      const assertCurrentBalance = async (posted: typeof current) => {
+        if (posted.dueCents !== body.expectedDueCents || posted.invoice.Status !== 'AUTHORISED') {
+          await attachInvoice(locked, posted.invoice, posted.dueCents);
+          throw new ManualFlightReviewError('The Xero invoice balance changed. Check the updated amount before applying credit.');
+        }
+      };
+      await assertCurrentBalance(current);
       const creditLimit = remainingApprovedCredit(locked.quote, current.dueCents);
       const allowsPartialCredit = allowsPartialFlightCredit(locked.quote);
       if (!Number.isSafeInteger(body.amountCents) || body.amountCents <= 0 ||
@@ -1580,6 +1587,13 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       }
       await deps.assertNoHold(flightId, current.invoice.InvoiceID);
       const applied = await deps.allocateCredit(current.invoice.InvoiceID, locked.quote.contactId, body.amountCents / 100, creditNoteCents / 100, async () => {
+        const latest = await readQuotedInvoice(locked.quote, current.invoice.InvoiceID, locked.xero_invoice_number);
+        if (latest.totalCents !== approvedTotal) {
+          const changed = await markAmountChanged(latest);
+          throw new ManualFlightReviewError(changed.last_error);
+        }
+        await assertCurrentBalance(latest);
+        await deps.assertNoHold(flightId, latest.invoice.InvoiceID);
         await update({ credit_review_required: true });
         await record('credit_allocation_approved', {
           amountCents: body.amountCents, invoiceId: current.invoice.InvoiceID,
@@ -1595,7 +1609,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
           : source.kind === 'overpayment' || source.kind === 'prepayment';
         return matches ? sum + cents(source.amount) : sum;
       }, 0);
-      if (cents(applied.applied) !== body.amountCents || refreshed.dueCents !== current.dueCents - body.amountCents ||
+      if (cents(applied.applied) !== body.amountCents || refreshed.totalCents !== approvedTotal ||
+          refreshed.dueCents !== current.dueCents - body.amountCents ||
           readSourceCents('credit_note') !== creditNoteCents || readSourceCents('prepaid') !== prepaidCents) {
         throw new ManualFlightReviewError('The credit allocation needs reconciliation in Xero before trying again.');
       }
