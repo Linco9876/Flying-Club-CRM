@@ -1,7 +1,7 @@
 import { flightInvoiceDueDate, readFlightInvoicePolicy } from './manualFlightInvoicePolicy.ts';
 import {
   cleanFlightText as clean, FlightHireReviewError, ManualFlightReviewError, flightInvoiceBasis, flightMoneyCents as cents, FLIGHT_INVOICE_CUTOVER,
-  flightHireHours, manualFlightRateMode, onlyFlightInvoiceEndTimeChanged, priceApprovedFlightSplit, priceManualFlight, type ReviewedHourlyRates, validFlightUuid as uuid,
+  flightHireHours, manualFlightBookingBasis, manualFlightRateMode, onlyFlightInvoiceEndTimeChanged, priceApprovedFlightSplit, priceManualFlight, type ReviewedHourlyRates, validFlightUuid as uuid,
   flightScholarshipDescription, invoiceHasFlightScholarship, verifyManualFlightInvoice, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay,
 } from './manualFlightInvoiceQuote.ts';
 import { flightHireDescription, flightInvoiceFields, recoverIssuedFlightInvoice, submitNumberedFlightInvoice } from './xeroFlightInvoiceFormat.ts';
@@ -46,7 +46,7 @@ const usesSharedVisitorContact = (booking: any, review: any) => Boolean(review?.
 const allowsSharedVisitorRate = (name: unknown, aircraftId: string) => manualFlightRateMode(name) === 'payg' ||
   (isPrivateAircraft(aircraftId) && ['ga instruction', 'raaus instruction'].includes(clean(name).toLowerCase()));
 const inlineFields = 'status,xero_invoice_id,xero_invoice_number,xero_invoice_status,xero_amount_due_cents,credit_review_required,review_reason,last_error,approved_at,quote,delivery';
-const flightJoins = 'aircraft:aircraft_id(registration,make,model,xero_tracking_category_id,xero_tracking_category_name,xero_tracking_option_id,xero_tracking_option_name),student:student_id(name,xero_contact_id,xero_tenant_id),instructor:instructor_id(name),booking:booking_id(id,instructor_id,supervising_instructor_id,booking_purpose,is_guest_booking,guest_name,guest_email,casual_contact_id,trial_flight_voucher_id,casual:casual_contacts(xero_contact_id))';
+const flightJoins = 'aircraft:aircraft_id(registration,make,model,xero_tracking_category_id,xero_tracking_category_name,xero_tracking_option_id,xero_tracking_option_name),student:student_id(name,xero_contact_id,xero_tenant_id),instructor:instructor_id(name),booking:booking_id(id,aircraft_id,instructor_id,external_instructor_name,supervising_instructor_id,start_time,end_time,student_id,booking_purpose,is_guest_booking,guest_name,guest_email,casual_contact_id,trial_flight_voucher_id,flight_type_id,payment_type,private_aircraft_registration,private_aircraft_type,casual:casual_contacts(xero_contact_id))';
 const postingBlocked = (flight: any, allowFree = false) => {
   if (flight.has_shared_charge) return 'Approve each payer in Shared flight charges.';
   if (flight.charge_split_status && flight.charge_split_status !== 'approved') return 'Approve the allocation in Split charge approvals first.';
@@ -88,6 +88,7 @@ const quotePublic = (quote: any) => quote ? {
   ...(quote.alternatePayer && { alternatePayer: true }),
   ...(quote.alternatePayerReference && { alternatePayerReference: quote.alternatePayerReference }),
   ...(quote.scholarshipCents && { scholarshipCents: quote.scholarshipCents }),
+  ...(quote.bookingChangeRequiresReview && { bookingChangeRequiresReview: true }),
   ...(quote.prepaidOverride && { prepaidOverride: quote.prepaidOverride }),
   ...(quote.reviewedHireCents != null && { reviewedHireCents: quote.reviewedHireCents }),
   ...(quote.reviewedHourlyRates && { reviewedHourlyRates: quote.reviewedHourlyRates, reason: quote.reason }),
@@ -318,11 +319,14 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   const hourlyHireHours = flightHireHours(flight);
   const operationId = `manual-flight-invoice-${flightId}`;
   const token = crypto.randomUUID();
-  const claim = async (operation: string, quote?: any, reason?: string) =>
-    dataOf(await db.rpc('claim_manual_flight_invoice_review', {
+  const claim = async (operation: string, quote?: any, reason?: string) => {
+    const result = await db.rpc('claim_manual_flight_invoice_review', {
       p_flight_id: flightId, p_actor: actor, p_token: token, p_action: operation,
       p_quote: quote ?? null, p_reason: reason ?? null,
-    })) as any;
+    });
+    if (result.error?.code === 'P0001') throw new ManualFlightReviewError(result.error.message);
+    return dataOf(result) as any;
+  };
   const record = async (event: string, details: Record<string, unknown>) => dataOf(await db
     .from('manual_flight_invoice_events').insert({ flight_log_id: flightId, actor_id: actor, action: event, details }));
   const update = async (values: Record<string, unknown>) => {
@@ -514,7 +518,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     } : {};
     return { ...pricing, ...scholarship, totalCents: pricing.totalCents + scholarshipCents,
       flightDate, dueDate: flightInvoiceDueDate(deps.day(), policy.dueDays), mode, creditCapCents, rateId: type.id, rateName: type.name, reviewedHireCents: reviewedHireCents ?? null,
-      ...(reviewedHourlyRates && { reviewedHourlyRates }), reason, payerName, contactId: contact.ContactID, contactName: clean(contact.Name), tenantId, basis: flightInvoiceBasis(flight), type,
+      ...(reviewedHourlyRates && { reviewedHourlyRates }), reason, payerName, contactId: contact.ContactID, contactName: clean(contact.Name), tenantId,
+      basis: flightInvoiceBasis(flight), bookingBasis: manualFlightBookingBasis(booking), type,
       ...(alternatePayer && { alternatePayer: true }),
       ...(alternateReference && { alternatePayerReference: alternateReference }),
       ...(sharedVisitorPayer && { visitorReference: visitorFlightReference(booking?.guest_name, aircraftName) }) };
@@ -629,10 +634,11 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
 
   const currentBasis = flightInvoiceBasis(flight);
   const staleChargeCorrection = (current: any) => Boolean(current?.quote?.chargeCorrection &&
-    JSON.stringify(current.quote.chargeCorrection.quote?.basis) !== JSON.stringify(currentBasis));
+    (current.quote.bookingChangeRequiresReview ||
+      JSON.stringify(current.quote.chargeCorrection.quote?.basis) !== JSON.stringify(currentBasis)));
   const canEditOriginal = (current: any) => Boolean(current?.xero_invoice_id && current.quote &&
     ['invoiced', 'correction_required'].includes(current.status) && !current.credit_review_required &&
-    !current.quote.adjustments?.length && !current.quote.replacement && !flight.charge_split_status &&
+    !current.quote.adjustments?.length && !current.quote.replacement && !current.quote.bookingChangeRequiresReview && !flight.charge_split_status &&
     !booking?.trial_flight_voucher_id &&
     (JSON.stringify(current.quote.basis) === JSON.stringify(currentBasis) ||
       onlyFlightInvoiceEndTimeChanged(current.quote.basis, currentBasis)));
@@ -644,7 +650,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   }
 
   const originalCharge = review?.quote;
-  const canKeepApprovedCharge = Boolean(originalCharge?.lines?.hire && Array.isArray(originalCharge.lines.levies) &&
+  const canKeepApprovedCharge = Boolean(!originalCharge?.bookingChangeRequiresReview &&
+    originalCharge?.lines?.hire && Array.isArray(originalCharge.lines.levies) &&
     Number.isSafeInteger(originalCharge.totalCents) && originalCharge.totalCents > 0 &&
     JSON.stringify(originalCharge.basis) === JSON.stringify(currentBasis));
 
@@ -768,7 +775,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   if (!overpaymentAction) assertNoOverpaymentOperation(review);
   const canCorrectIssuedCharge = (current: any) => Boolean(current?.xero_invoice_id && current?.quote &&
     (current.status === 'invoiced' || (current.status === 'correction_required' && current.quote.chargeCorrection)) &&
-    !approvedSplit && !current.credit_review_required &&
+    !approvedSplit && !current.credit_review_required && !current.quote.bookingChangeRequiresReview &&
     JSON.stringify(current.quote.basis) === JSON.stringify(currentBasis));
   const assertInvoiceEditPayer = async (quote: any) => {
     if (!quote.visitorReference) return await assertApprovedCreditPayer(quote);

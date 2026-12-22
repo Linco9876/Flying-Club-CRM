@@ -53,7 +53,7 @@ type Review = {
   lastError?: string;
   deliveryStatus?: 'sending' | 'sent' | 'needs_review';
   deliveryMode?: 'xero_email' | 'stripe_link';
-  quote?: { mode: string; rateId: string; contactId?: string; contactName?: string; alternatePayer?: boolean; visitorReference?: string; hasAdjustments?: boolean; reviewedHireCents?: number | null; reviewedHourlyRates?: ReviewedHourlyRates; reason?: string; scholarshipCents?: number; prepaidOverride?: PrepaidOverride };
+  quote?: { mode: string; rateId: string; contactId?: string; contactName?: string; alternatePayer?: boolean; visitorReference?: string; hasAdjustments?: boolean; reviewedHireCents?: number | null; reviewedHourlyRates?: ReviewedHourlyRates; reason?: string; scholarshipCents?: number; prepaidOverride?: PrepaidOverride; bookingChangeRequiresReview?: boolean };
 };
 type Flight = {
   id: string; startedAt: string; aircraft: string; payer: string; instructor?: string;
@@ -645,7 +645,8 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     (!status || excluded || (status === 'correction_required' && !flight.review?.invoiceId));
   const initialContactId = !status || status === 'excluded' ? selectedContact?.contactId : undefined;
   const showContactPicker = editable && preview?.canSelectPayer && (choosingContact || preview.needsXeroContact);
-  const canEditCharge = Boolean(flight.review?.invoiceId && !flight.review.creditReviewRequired && preview &&
+  const canEditCharge = Boolean(flight.review?.invoiceId && !flight.review.creditReviewRequired &&
+    !flight.review.quote?.bookingChangeRequiresReview && preview &&
     !preview.approvedSplit && !preview.staleChargeCorrection && !overpaymentOperation &&
     (status === 'invoiced' || savedChargeCorrection || preview.canEditAfterEndTimeChange || (status === 'correction_required' &&
       ['DRAFT', 'SUBMITTED'].includes(flight.review.invoiceStatus ?? ''))));
@@ -853,6 +854,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     <h3 className="font-semibold">Invoice review</h3>
     <p>{flight.hours} h total · {flight.dualHours ?? 0} dual · {flight.soloHours ?? 0} solo{flight.instructor && ` · ${flight.instructor}`}</p>
     <FlightObservations observations={flight.observations} />
+    {flight.review?.quote?.bookingChangeRequiresReview && <p>The linked booking changed. Check the logged flight and charge before confirming the invoice.</p>}
     {topup && <TopupReport topup={topup} />}
     {flight.review?.quote?.prepaidOverride && <div className="rounded-lg border border-blue-200 p-3 dark:border-blue-900">
       <p className="font-semibold">Pre-Paid rate kept by admin</p>
