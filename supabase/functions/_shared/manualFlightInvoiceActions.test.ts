@@ -1916,6 +1916,20 @@ Deno.test('a paid invoice can return credit and be edited after only the logged 
   assertEquals(f.calls.includes('allocate prepaid'), false);
 });
 
+Deno.test('a linked booking change requires a new charge review before editing the existing invoice', async () => {
+  const f = await editableXeroInvoice('PAID', true);
+  const log = f.rows.flight_logs[0];
+  log.end_time = new Date(new Date(log.end_time).getTime() - 15 * 60 * 1000).toISOString();
+  f.local.status = 'correction_required';
+  f.local.quote.bookingChangeRequiresReview = true;
+
+  const preview = await f.run('preview-manual-flight-invoice', { rateId: null }) as any;
+  assertEquals(preview.review.quote.bookingChangeRequiresReview, true);
+  assertEquals(preview.canEditAfterEndTimeChange, false);
+  await assertRejects(f.previewEdit, ManualFlightReviewError, 'Check the original invoice and flight details');
+  assertEquals(f.writes, []);
+});
+
 Deno.test('confirming a zero-difference end-time correction keeps the issued lines available for editing', async () => {
   const f = await editableXeroInvoice('PAID', true);
   const log = f.rows.flight_logs[0];
