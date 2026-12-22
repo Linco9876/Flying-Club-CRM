@@ -80,18 +80,18 @@ test('offline records store null financial fields and bypass the ground-session 
   assert.match(migration, /select private\.assert_function_permission_manifest\(\)/);
 });
 
-test('booking and logging forms hide payment controls when financial capture is unavailable', () => {
+test('forms gate payment capture and load pricing for the supported invoice and split workflows', () => {
   const bookingForm = readFileSync(new URL('../components/Bookings/BookingForm.tsx', import.meta.url), 'utf8');
   const flightLogModal = readFileSync(new URL('../components/Bookings/FlightLogModal.tsx', import.meta.url), 'utf8');
   const groundLogModal = readFileSync(new URL('../components/Bookings/GroundSessionLogModal.tsx', import.meta.url), 'utf8');
 
   assert.match(bookingForm, /financialCaptureEnabled && isFieldVisible\('paymentType'/);
-  assert.match(flightLogModal, /const priceFlight = financialCaptureEnabled \|\| Boolean\(sharedCharge\)/);
-  assert.match(flightLogModal, /const loadPricing = priceFlight && !isVoucherBooking && !savedSharedCharge/);
-  assert.match(flightLogModal, /useBillingSettings\(\{ enabled: loadPricing \}\)/);
+  assert.match(flightLogModal, /const priceFlight = financialCaptureEnabled \|\| Boolean\(sharedCharge \|\| chargeSplit\) \|\| suggestInvoiceRate/);
+  assert.match(flightLogModal, /const loadPricing = priceFlight && !isVoucherBooking && !savedSharedCharge && editRecordReady/);
+  assert.match(flightLogModal, /useBillingSettings\(\{ enabled: loadPricing, flightTypesOnly: suggestInvoiceRate && !canRecordSplit \}\)/);
   assert.match(flightLogModal, /useAircraftRates\(booking.aircraftId, loadPricing\)/);
   assert.match(flightLogModal, /loadPricing && \(\s*<div className="grid/);
-  assert.match(groundLogModal, /financialCaptureEnabled && \(\s*<div className="grid grid-cols-1 gap-4 md:grid-cols-2">\s*<label[\s\S]+Payment Type/);
+  assert.match(groundLogModal, /financialCaptureEnabled && requiresPaymentType && \(\s*<label[^>]*>\s*<span[^>]*>Payment type<\/span>/);
   assert.match(flightLogModal, /!financialProvidersLoading && !financialProvidersError && !priceFlight/);
   assert.match(groundLogModal, /!financialCaptureEnabled/);
 });
