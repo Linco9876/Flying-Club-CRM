@@ -163,6 +163,9 @@ begin
     ) then
       raise exception 'The linked booking changed after the preview. Review the flight charge again.';
     end if;
+    if p_action='edit-in-place' and review.quote->>'bookingChangeRequiresReview'='true' then
+      raise exception 'Review the charge against the updated booking before editing the invoice.';
+    end if;
   $check$);
 end $$;
 

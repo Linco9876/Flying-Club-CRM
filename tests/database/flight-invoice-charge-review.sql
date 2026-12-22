@@ -113,6 +113,12 @@ begin
       select jsonb_build_object('basis',private.manual_flight_invoice_basis(f),
         'bookingBasis',private.manual_flight_invoice_booking_basis(b),'mode','prepaid','totalCents',31600)
       into proposed from flight_logs f join bookings b on b.id=f.booking_id where f.id=flight_id;
+      begin
+        perform claim_manual_flight_invoice_review(flight_id,admin_id,token,'edit-in-place',proposed);
+        raise exception 'An in-place edit bypassed the booking review';
+      exception when raise_exception then
+        if sqlerrm not like 'Review the charge against the updated booking%' then raise; end if;
+      end;
       perform claim_manual_flight_invoice_review(flight_id,admin_id,token,'resolve',proposed);
       begin
         update bookings set instructor_id=gen_random_uuid() where id=booking_id;
