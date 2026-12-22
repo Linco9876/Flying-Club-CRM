@@ -167,6 +167,10 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     request: async (args: any): Promise<any> => {
       calls.push(`${args.method || 'GET'} ${args.path}`);
       if (args.path.startsWith('CreditNotes/')) return { CreditNotes: [creditNotes[args.path.split('/').at(-1)]] };
+      if (args.path.startsWith('CreditNotes?')) {
+        const number = decodeURIComponent(args.path).match(/CreditNoteNumber=="([^"]+)"/)?.[1];
+        return { CreditNotes: Object.values(creditNotes).filter((note: any) => note.CreditNoteNumber === number) };
+      }
       if (args.path.startsWith('Contacts?')) return { Contacts: [contact] };
       if (args.path.startsWith('Contacts/')) return { Contacts: [args.path.endsWith(id(77)) ?
         { ContactID: id(77), ContactStatus: alternateActive ? 'ACTIVE' : 'ARCHIVED', Name: 'TIF' } :
@@ -732,9 +736,9 @@ Deno.test('a lowered paid charge is closed only after its matching Xero credit n
   f.rows.manual_flight_invoice_reviews[0].status = 'correction_required';
   const reason = 'Checked the signed journey log';
   const correction = await f.run('preview-manual-flight-invoice', { reason }) as any;
-  const confirm = { confirm: true, fingerprint: correction.fingerprint, reason, adjustmentId: id(42) };
+  const confirm = { confirm: true, fingerprint: correction.fingerprint, reason, adjustmentReference: ' CN-345 ' };
   f.creditNotes[id(42)] = {
-    CreditNoteID: id(42), Contact: { ContactID: id(4) }, CurrencyCode: 'AUD', Type: 'ACCRECCREDIT',
+    CreditNoteID: id(42), CreditNoteNumber: 'CN-345', Contact: { ContactID: id(4) }, CurrencyCode: 'AUD', Type: 'ACCRECCREDIT',
     Status: 'AUTHORISED', Total: 25, Reference: 'BFC-FL-' + id(1),
   };
   await assertRejects(() => f.run('resolve-manual-flight-invoice-correction', confirm), Error, 'credit note must match');
@@ -743,7 +747,39 @@ Deno.test('a lowered paid charge is closed only after its matching Xero credit n
   assertEquals(result.review.amountDueCents, 0);
   assertEquals(result.review.approvedTotalCents, 31050);
   assertEquals(f.rows.manual_flight_invoice_adjustments[0].signed_amount_cents, -3450);
+  assertEquals(f.rows.manual_flight_invoice_adjustments[0].xero_document_id, id(42));
+  const lookups = f.calls.filter(call => call.startsWith('GET CreditNotes?')).map(decodeURIComponent);
+  assertEquals(lookups.length, 2);
+  assertEquals(lookups.every(call => call.includes(`CreditNoteNumber=="CN-345"&&Contact.ContactID==Guid("${id(4)}")&&Type=="ACCRECCREDIT"`)), true);
   assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+});
+
+Deno.test('an additional Xero invoice number must match the payer, approved increase and original flight', async () => {
+  const f = fixture({ prepaid: true });
+  await f.approve((await f.preview() as any).fingerprint);
+  f.setInvoiceDue(0);
+  const fields = { reviewedHireCents: 40000, reason: 'Approved one-off hire rate' };
+  const proposed = await f.run('preview-issued-flight-correction', fields) as any;
+  await f.run('save-issued-flight-correction', { ...fields, confirm: true, fingerprint: proposed.fingerprint });
+
+  const confirm = { confirm: true, adjustmentReference: 'INV-12001' };
+  const adjustment = { InvoiceID: id(42), InvoiceNumber: 'INV-12001', Contact: { ContactID: id(77) },
+    Status: 'AUTHORISED', CurrencyCode: 'AUD', Type: 'ACCREC', Total: 70, AmountDue: 70, Reference: 'Adjustment on INV-11650' };
+  f.otherInvoices.push(adjustment);
+  await assertRejects(() => f.run('resolve-manual-flight-invoice-correction', confirm), ManualFlightReviewError,
+    'No Xero invoice matches that number for this payer.');
+  assertEquals(f.rows.manual_flight_invoice_adjustments, []);
+  adjustment.Contact.ContactID = id(4);
+  adjustment.Reference = 'Unrelated charge';
+  await assertRejects(() => f.run('resolve-manual-flight-invoice-correction', confirm), ManualFlightReviewError, 'reference the original');
+  assertEquals(f.rows.manual_flight_invoice_adjustments, []);
+  adjustment.Reference = 'Adjustment on INV-11650';
+  const result = await f.run('resolve-manual-flight-invoice-correction', confirm) as any;
+  assertEquals(result.review.invoiceNumber, 'INV-11650');
+  assertEquals(result.review.approvedTotalCents, 41500);
+  assertEquals(result.review.amountDueCents, 7000);
+  assertEquals(f.rows.manual_flight_invoice_adjustments[0].xero_document_id, id(42));
+  assertEquals(f.calls.filter(call => call.startsWith('POST')), ['POST Invoices?unitdp=4']);
 });
 
 Deno.test('corrects an already settled flight charge without editing hours or writing to Xero', async () => {
