@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from 'jsr:@std/assert';
-import { processSharedFlightCharge } from './sharedFlightChargeActions.ts';
+import { listSharedFlightCharges, processSharedFlightCharge } from './sharedFlightChargeActions.ts';
 import { hasSharedFlightBillingScope, sharedFlightInvoiceLines } from './sharedFlightBilling.ts';
 
 const payerOne = '00000000-0000-0000-0000-000000000001';
@@ -179,4 +179,39 @@ Deno.test('a shared payer submission begun before Xero numbering keeps its reser
   const result = await f.run('create-shared-flight-invoice', payerOne, 17251);
   assertEquals(result.invoiceNumber, `BFC-FS-${payerOne}`);
   assertEquals(f.calls.length, 1);
+});
+
+Deno.test('staff shared flight listing preserves payer rows and uses an extra record for pagination', async () => {
+  const flightId = invoiceId(123);
+  const shares = Array.from({ length: 26 }, (_, index) => ({
+    id: invoiceId(index), flight_log_id: index < 24 ? invoiceId(456) : flightId,
+    xero_invoice_id: invoiceId(index + 200), amount_due_cents: 0,
+  }));
+  const db = {
+    from(table: string) {
+      assertEquals(table, 'flight_charge_shares');
+      const query = {
+        select(columns: string) {
+          assertEquals(columns.includes('xero_invoice_id'), true);
+          assertEquals(columns.includes('credit_allocations'), false);
+          return query;
+        },
+        order() { return query; },
+        range(start: number, end: number) {
+          return Promise.resolve({ data: shares.slice(start, end + 1), error: null });
+        },
+        eq(column: string, value: string) {
+          assertEquals(column, 'flight_log_id');
+          return Promise.resolve({ data: shares.filter(share => share.flight_log_id === value), error: null });
+        },
+      };
+      return query;
+    },
+  };
+
+  assertEquals(await listSharedFlightCharges(db, {}), { shares: shares.slice(0, 24), hasMore: true });
+  assertEquals(await listSharedFlightCharges(db, { page: 1 }), { shares: shares.slice(24), hasMore: false });
+  assertEquals(await listSharedFlightCharges(db, { page: 1, flightId }), { shares: shares.slice(24), hasMore: false });
+  assertEquals(await listSharedFlightCharges(db, { flightId: invoiceId(999) }), { shares: [], hasMore: false });
+  await assertRejects(() => listSharedFlightCharges(db, { flightId: 'invalid' }), Error, 'Choose a valid flight');
 });

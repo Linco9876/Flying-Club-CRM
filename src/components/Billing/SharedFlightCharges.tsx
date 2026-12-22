@@ -22,7 +22,6 @@ interface Share {
   flight: { start_time: string; observations?: string | null; private_aircraft_registration?: string; aircraft: { registration: string } | null } | null;
 }
 
-const pageSize = 24;
 const flightDate = new Intl.DateTimeFormat('en-AU', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Australia/Sydney' });
 
 export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, postingPaused, creditPaused }: {
@@ -32,6 +31,7 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
   const flightId = params.get('flight') ?? '';
   const [page, setPage] = useState(0);
   const [shares, setShares] = useState<Share[]>([]);
+  const [hasMore, setHasMore] = useState(false);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -45,14 +45,19 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
     setLoading(true);
     setLoadError('');
     const load = async () => {
-      const query = supabase.from('flight_charge_shares')
-        .select('id,flight_log_id,amount_cents,amount_due_cents,xero_invoice_id,xero_invoice_number,xero_invoice_status,credit_review_required,payer:users!flight_charge_shares_payer_id_fkey(name),flight:flight_logs(start_time,observations,private_aircraft_registration,aircraft:aircraft_id(registration))')
-        .order('created_at', { ascending: false }).order('flight_log_id').order('payer_order');
-      const { data, error } = await (flightId ? query.eq('flight_log_id', flightId) : query.range(page * pageSize, (page + 1) * pageSize - 1));
-      if (!active) return;
-      if (error) setLoadError('Shared flight charges could not be loaded.');
-      else setShares((data ?? []) as unknown as Share[]);
-      setLoading(false);
+      try {
+        const { data, error } = await supabase.functions.invoke<{ shares: Share[]; hasMore: boolean }>('xero-sync', {
+          body: { action: 'list-shared-flight-charges', flightId, page },
+        });
+        if (error || !data || !Array.isArray(data.shares)) throw new Error('Shared flight charges could not be loaded.');
+        if (!active) return;
+        setShares(data.shares);
+        setHasMore(data.hasMore);
+      } catch {
+        if (active) setLoadError('Shared flight charges could not be loaded.');
+      } finally {
+        if (active) setLoading(false);
+      }
     };
     void load();
     return () => { active = false; };
@@ -126,14 +131,17 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
           {flight.observations?.trim() && <div className="p-4">
             <FlightObservations observations={flight.observations} />
           </div>}
-          {flightShares.map(share => (
-            <div key={share.id} className="space-y-2 p-4">
+          {flightShares.map(share => {
+            const statusNeedsReview = ['NEEDS_REVIEW', 'VOIDED', 'DELETED'].includes(share.xero_invoice_status ?? '');
+            const invoiceStatus = statusNeedsReview ? 'Needs review in Xero' : share.amount_due_cents === 0
+              ? 'Paid in Xero' : share.amount_due_cents == null ? 'Balance unconfirmed' : invoiceMoney(share.amount_due_cents) + ' due';
+            return <div key={share.id} className="space-y-2 p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <p className="font-semibold">{share.payer?.name || 'Member'}</p>
                   <p className="text-sm text-slate-600 dark:text-slate-300">
                     {share.xero_invoice_number
-                      ? `${share.xero_invoice_number} · ${share.amount_due_cents === 0 ? 'Paid in Xero' : share.amount_due_cents == null ? 'Balance unconfirmed' : invoiceMoney(share.amount_due_cents) + ' due'}`
+                      ? `${share.xero_invoice_number} · ${invoiceStatus}`
                       : 'Awaiting approval'}
                   </p>
                 </div>
@@ -144,7 +152,7 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
                   disabled={loading || busy !== null || !manualBillingAvailable}
                   onClick={() => { setFeedback(undefined); setReview({ share, kind: 'invoice' }); }}>{postingPaused ? 'Recover approved invoice' : 'Review charge'}</button> : <>
                   <button type="button" className={actionClass}
-                    disabled={loading || busy !== null || !manualBillingAvailable || creditPaused || share.credit_review_required || !share.amount_due_cents}
+                    disabled={loading || busy !== null || !manualBillingAvailable || creditPaused || statusNeedsReview || share.credit_review_required || !share.amount_due_cents}
                     onClick={() => {
                       setReview({ share, kind: 'credit' });
                       void runAction(share, 'preview-shared-flight-credit');
@@ -164,8 +172,8 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
               {feedback?.shareId === share.id && <p role={feedback.error ? 'alert' : 'status'} className="text-sm">
                 {feedback.error || feedback.message}
               </p>}
-            </div>
-          ))}
+            </div>;
+          })}
         </section>;
       })}
       {review && <InvoiceReviewDialog title={review.kind === 'invoice' ? 'Review flight invoice' : 'Review account credit'}
@@ -187,10 +195,10 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
             onClick={() => void runAction(review.share, 'preview-shared-flight-credit')}>Refresh credit</button>}
         </div>
       </InvoiceReviewDialog>}
-      {!flightId && (page > 0 || shares.length === pageSize) && <div className="flex gap-2">
+      {!flightId && (page > 0 || hasMore) && <div className="flex gap-2">
         <button type="button" className={actionClass} disabled={page === 0 || loading || busy !== null}
           onClick={() => setPage(value => value - 1)}>Previous</button>
-        <button type="button" className={actionClass} disabled={shares.length < pageSize || loading || busy !== null}
+        <button type="button" className={actionClass} disabled={!hasMore || loading || busy !== null}
           onClick={() => setPage(value => value + 1)}>Next</button>
       </div>}
     </div>

@@ -9,7 +9,7 @@ import { getVisitorFlightContact, isVisitorFlightContact, verifyVisitorInvoiceRe
 import { listManualFlightInvoices, manualFlightInvoiceAction } from '../_shared/manualFlightInvoiceActions.ts';
 import { FLIGHT_INVOICE_CUTOVER, MANUAL_FLIGHT_ACTIONS, ManualFlightReviewError, validFlightUuid } from '../_shared/manualFlightInvoiceQuote.ts';
 import { hasSharedFlightBillingScope, sharedFlightInvoiceLines } from "../_shared/sharedFlightBilling.ts";
-import { processSharedFlightCharge } from "../_shared/sharedFlightChargeActions.ts";
+import { listSharedFlightCharges, processSharedFlightCharge } from "../_shared/sharedFlightChargeActions.ts";
 import { loadAccountingReview, approvedAccountingReview, approvedAccountingRow, approvedRevenueAccount, assertAccountingReview, reviewState, selectAccountingDraftRows, stable } from '../_shared/accountingSettingsReview.ts';
 import { runScopedFlightBilling } from "../_shared/scopedFlightBilling.ts";
 import { assertQueueRetryAllowed, claimPendingXeroQueueItem, XeroQueueControlError } from '../_shared/xeroQueueControls.ts';
@@ -6530,6 +6530,10 @@ Deno.serve(async (req: Request) => {
         if (isXeroRateError(error)) return json({ processed: 0, deferred: true, retryAfterSeconds: error.retryAfterSeconds });
         throw error;
       }
+    }
+    if (action === 'list-shared-flight-charges') {
+      if (auth.actorType !== 'user') return json({ error: 'Administrator login required.' }, 403);
+      return json(await listSharedFlightCharges(adminClient, body));
     }
     if (MANUAL_FLIGHT_ACTIONS.has(action)) {
       if (auth.actorType === 'worker' || !auth.userId) return json({ error: 'Administrator login required.' }, 403);

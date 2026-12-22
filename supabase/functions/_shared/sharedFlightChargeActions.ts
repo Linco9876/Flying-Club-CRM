@@ -1,5 +1,5 @@
 import { creditCents, reviewedCreditAmount } from './invoiceCreditReview.ts';
-import { ManualFlightReviewError } from './manualFlightInvoiceQuote.ts';
+import { ManualFlightReviewError, validFlightUuid } from './manualFlightInvoiceQuote.ts';
 import { flightInvoiceFields, readFlightInvoiceSubmission, recoverIssuedFlightInvoice, submitNumberedFlightInvoice } from './xeroFlightInvoiceFormat.ts';
 import { membershipLocalDate } from './membershipRenewal.ts';
 import { readFlightInvoicePolicy } from './manualFlightInvoicePolicy.ts';
@@ -22,6 +22,21 @@ interface SharedFlightBillingDependencies {
 }
 
 const clean = (value: unknown) => String(value ?? '').trim();
+
+export async function listSharedFlightCharges(db: any, body: { flightId?: unknown; page?: unknown }) {
+  const flightId = clean(body.flightId);
+  if (flightId && !validFlightUuid(flightId)) throw new ManualFlightReviewError('Choose a valid flight to review.');
+  const page = Math.max(0, Math.min(10_000, Math.trunc(Number(body.page) || 0)));
+  const pageSize = 24;
+  const query = db.from('flight_charge_shares')
+    .select(`id,flight_log_id,amount_cents,amount_due_cents,xero_invoice_id,xero_invoice_number,xero_invoice_status,credit_review_required,
+      payer:users!flight_charge_shares_payer_id_fkey(name),
+      flight:flight_logs(start_time,observations,private_aircraft_registration,aircraft:aircraft_id(registration))`)
+    .order('created_at', { ascending: false }).order('flight_log_id').order('payer_order');
+  const { data, error } = await (flightId ? query.eq('flight_log_id', flightId) : query.range(page * pageSize, (page + 1) * pageSize));
+  if (error) throw error;
+  return { shares: data.slice(0, pageSize), hasMore: !flightId && data.length > pageSize };
+}
 
 export async function processSharedFlightCharge(
   adminClient: any,
