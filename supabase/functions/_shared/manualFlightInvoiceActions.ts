@@ -583,7 +583,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   };
   const findAdjustmentId = async (reference: string, contactId: string, creditNote: boolean) => {
     if (uuid(reference)) return reference;
-    if (reference.length > 255 || /[\u0000-\u001f\u007f]/.test(reference) || !uuid(contactId)) {
+    if (reference.length > 255 || /\p{Cc}/u.test(reference) || !uuid(contactId)) {
       throw new ManualFlightReviewError('Enter the document number exactly as shown in Xero.');
     }
     const collection = creditNote ? 'CreditNotes' : 'Invoices';
