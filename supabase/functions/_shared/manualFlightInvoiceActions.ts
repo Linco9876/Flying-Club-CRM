@@ -104,7 +104,8 @@ const overpaymentSummary = (plan: Pick<OverpaymentOperation, 'allocatedCents' | 
   dueCents: plan.dueCents, reason: plan.reason,
 });
 
-const allowsPartialFlightCredit = (quote: any) => quote?.mode === 'payg' || (
+const allowsPartialFlightCredit = (quote: any) => quote?.mode === 'payg' ||
+  (quote?.mode === 'prepaid' && Boolean(quote.prepaidOverride)) || (
   quote?.mode === 'other' && isPrivateAircraft(quote.basis?.[2]) &&
   ['ga instruction', 'raaus instruction'].includes(clean(quote.rateName).toLowerCase()) &&
   quote.creditCapCents == null && !quote.replacedInvoices?.length
@@ -116,7 +117,7 @@ const canApplyFlightAccountCredit = (review: any) => review?.status === 'invoice
   !review.credit_review_required && !review.quote.visitorReference &&
   !review.quote.replacement && !review.quote.overpaymentOperation && !review.quote.adjustments?.length;
 
-const remainingApprovedCredit = (quote: any, dueCents: number) => allowsPartialFlightCredit(quote) || quote.creditCapCents == null ? dueCents :
+const remainingApprovedCredit = (quote: any, dueCents: number) => quote.creditCapCents == null ? dueCents :
   Math.min(dueCents, Math.max(0, quote.creditCapCents - (quote.totalCents - dueCents)));
 
 const summary = (review: any) => review ? {
@@ -1561,11 +1562,12 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         throw new ManualFlightReviewError('The Xero invoice balance changed. Check the updated amount before applying credit.');
       }
       const creditLimit = remainingApprovedCredit(locked.quote, current.dueCents);
+      const allowsPartialCredit = allowsPartialFlightCredit(locked.quote);
       if (!Number.isSafeInteger(body.amountCents) || body.amountCents <= 0 ||
-          (allowsPartialFlightCredit(locked.quote) && body.amountCents > creditLimit)) {
-        throw new ManualFlightReviewError('Enter a credit amount up to the current amount due.');
+          (allowsPartialCredit && body.amountCents > creditLimit)) {
+        throw new ManualFlightReviewError('Enter a credit amount up to the current amount due and within the approved limit.');
       }
-      if (locked.quote.mode === 'prepaid' && body.amountCents !== creditLimit) {
+      if (locked.quote.mode === 'prepaid' && !allowsPartialCredit && body.amountCents !== creditLimit) {
         throw new ManualFlightReviewError('Prepaid credit must cover the full approved prepaid amount.');
       }
       const creditNoteCents = body.creditNoteCents ?? 0;

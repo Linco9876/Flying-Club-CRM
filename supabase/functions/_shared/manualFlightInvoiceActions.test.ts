@@ -1232,6 +1232,49 @@ Deno.test('an admin can keep the Pre-Paid rate with verified insufficient credit
   assertEquals(credit.maxCents, 0);
 });
 
+Deno.test('an approved Pre-Paid shortfall accepts verified partial credit and leaves the invoice outstanding', async () => {
+  const f = fixture({ prepaid: true });
+  f.setCredit(73);
+  const quote = await f.preview() as any;
+  const { review } = await f.approve(quote.fingerprint, { prepaidOverrideReason: 'Bank transfer expected tomorrow.' }) as any;
+  assertEquals(review.allowsPartialCredit, true);
+  assertEquals(review.amountDueCents, 34500);
+  assertEquals(f.calls.includes('allocate prepaid'), false);
+
+  const credit = await f.run('preview-manual-flight-credit') as any;
+  assertEquals(credit.maxCents, 7300);
+  const apply = () => f.run('apply-manual-flight-credit', { confirm: true, expectedDueCents: 34500, amountCents: 7300 });
+  f.setCredit(72);
+  await assertRejects(apply, ManualFlightReviewError, 'Available Xero credit changed.');
+  f.setCredit(73);
+  const result = await apply() as any;
+  assertEquals(result.review.invoiceId, review.invoiceId);
+  assertEquals(result.review.status, 'invoiced');
+  assertEquals(result.review.invoiceStatus, 'AUTHORISED');
+  assertEquals(result.review.amountDueCents, 27200);
+  assertEquals(result.review.approvedTotalCents, 34500);
+  assertEquals(result.review.quote.mode, 'prepaid');
+  assertEquals(result.review.creditReviewRequired, false);
+  assertEquals(result.prepaidBalance.availableCents, 0);
+  assertEquals(f.rows.manual_flight_invoice_events.find(row => row.action === 'credit_allocation_result').details.amountDueCents, 27200);
+});
+
+Deno.test('partial credit for an approved Pre-Paid shortfall respects a split invoice cap across allocations', async () => {
+  const f = fixture({ split: true });
+  f.setCredit(20);
+  await f.approve((await f.preview() as any).fingerprint, { prepaidOverrideReason: 'Bank transfer expected tomorrow.' });
+  const apply = (expectedDueCents: number, amountCents: number) =>
+    f.run('apply-manual-flight-credit', { confirm: true, expectedDueCents, amountCents });
+  await apply(17250, 2000);
+  f.setCredit(100);
+  const credit = await f.run('preview-manual-flight-credit') as any;
+  assertEquals(credit.maxCents, 3000);
+  await assertRejects(() => apply(15250, 3001), ManualFlightReviewError, 'approved limit');
+  const result = await apply(15250, 3000) as any;
+  assertEquals(result.review.amountDueCents, 12250);
+  assertEquals(result.review.prepaidAllocationCents, 0);
+});
+
 Deno.test('a Pre-Paid rate override is saved with approval and survives a definitive Xero rejection', async () => {
   const f = fixture({ prepaid: true, rejectOnce: 400 });
   f.setCredit(45);
