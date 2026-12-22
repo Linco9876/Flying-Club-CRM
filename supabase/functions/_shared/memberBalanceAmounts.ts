@@ -1,9 +1,22 @@
 const text = (value: unknown) => String(value ?? '').trim().toUpperCase();
 const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+export type CustomerCreditKind = 'overpayment' | 'prepayment' | 'credit_note';
+
+export function issuedCustomerCreditKind(item: any, contactId: string): CustomerCreditKind | null {
+ if (!contactId || (item?.Contact?.ContactID || item?.ContactID) !== contactId) return null;
+ if (!['AUTHORISED','PAID'].includes(text(item.Status))) return null;
+ switch (text(item.Type)) {
+  case 'RECEIVE-OVERPAYMENT':
+  case 'AROVERPAYMENT': return 'overpayment';
+  case 'RECEIVE-PREPAYMENT':
+  case 'ARPREPAYMENT': return 'prepayment';
+  case 'ACCRECCREDIT': return 'credit_note';
+  default: return null;
+ }
+}
+
 export function remainingCustomerCredit(item: any, contactId: string): number {
- if ((item?.Contact?.ContactID || item?.ContactID) !== contactId) return 0;
- if (!['RECEIVE-OVERPAYMENT','RECEIVE-PREPAYMENT','AROVERPAYMENT','ARPREPAYMENT','ACCRECCREDIT'].includes(text(item.Type))) return 0;
- if (!['AUTHORISED','PAID'].includes(text(item.Status))) return 0;
+ if (!issuedCustomerCreditKind(item, contactId)) return 0;
  const raw=item.RemainingCredit ?? item.RemainingCreditAmount ?? item.RemainingAmount;
  if(raw===null || raw===undefined || raw==='' || !Number.isFinite(Number(raw))) throw new Error('Xero returned an incomplete remaining credit amount.');
  const amount=Math.max(0,Number(raw));

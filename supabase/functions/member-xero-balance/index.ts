@@ -3,6 +3,7 @@ import { isXeroFlightOverpaymentAdjustment, withXeroCreditContact } from '../_sh
 import { createInvoicePaymentCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
 import { refreshApplicationInvoiceStatus } from '../_shared/applicationInvoiceStatus.ts';
 import { remainingCustomerCredit, outstandingSalesInvoiceTotal } from '../_shared/memberBalanceAmounts.ts';
+import { memberCreditHistory } from '../_shared/memberCreditHistory.ts';
 import { readXeroPages } from '../_shared/xeroPagedRead.ts';
 import { isXeroRateError, waitForXeroSlot, xeroWorkload } from '../_shared/xeroApiSlot.ts';
 import { assertBillingActionsEnabled, billingActionsEnabled } from '../_shared/billingActions.ts';
@@ -330,35 +331,27 @@ const fetchContactCreditItems = async (ctx: any, contactId: string) => {
  return [...normaliseCreditItems(overpayments,contactId,'overpayment'),...normaliseCreditItems(prepayments,contactId,'prepayment')];
 };
 
-const fetchContactCredit = async (ctx: any, contactId: string) => {
-  if (!ctx.connected) {
-    return {
-      overpaymentCredit: 0,
-      prepaymentCredit: 0,
-      availableCredit: 0,
-      creditNoteCredit: 0,
-      totalCredit: 0,
-      eligibleForPrepaid: false,
-    };
-  }
+const readContactCredits = (ctx: any, contactId: string) =>
+  cachedXeroRead(`credit-v2:${contactId}:${ctx.connection.tenant_id}`, () => Promise.all([
+    readContactCollection(ctx, contactId, 'Overpayments'),
+    readContactCollection(ctx, contactId, 'Prepayments'),
+    readContactCollection(ctx, contactId, 'CreditNotes'),
+  ]), XERO_READ_CACHE_MS, Boolean(ctx.priorityRefresh));
 
-  const [overpayments,prepayments,creditNotes] = await cachedXeroRead(`credit-v2:${contactId}:${ctx.connection.tenant_id}`, () => Promise.all([
-    readContactCollection(ctx,contactId,'Overpayments'),readContactCollection(ctx,contactId,'Prepayments'),readContactCollection(ctx,contactId,'CreditNotes')
-  ]),XERO_READ_CACHE_MS,Boolean(ctx.priorityRefresh));
-  const overpaymentCredit=money(normaliseCredits(overpayments,contactId));
-  const prepaymentCredit=money(normaliseCredits(prepayments,contactId));
-  const creditNoteCredit=money(normaliseCredits(creditNotes,contactId));
-  const availableCredit=money(overpaymentCredit+prepaymentCredit);
-
+const contactCreditBalance = ([overpayments, prepayments, creditNotes]: any[][], contactId: string) => {
+  const overpaymentCredit = money(normaliseCredits(overpayments, contactId));
+  const prepaymentCredit = money(normaliseCredits(prepayments, contactId));
+  const creditNoteCredit = money(normaliseCredits(creditNotes, contactId));
+  const availableCredit = money(overpaymentCredit + prepaymentCredit);
   return {
-    overpaymentCredit,
-    prepaymentCredit,
-    availableCredit,
-    creditNoteCredit,
-    totalCredit: money(availableCredit+creditNoteCredit),
+    overpaymentCredit, prepaymentCredit, availableCredit, creditNoteCredit,
+    totalCredit: money(availableCredit + creditNoteCredit),
     eligibleForPrepaid: availableCredit > 0.005,
   };
 };
+
+const fetchContactCredit = async (ctx: any, contactId: string) =>
+  contactCreditBalance(ctx.connected ? await readContactCredits(ctx, contactId) : [[], [], []], contactId);
 
 const xeroStringLiteral = (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 
@@ -955,8 +948,8 @@ Deno.serve(async (req: Request) => {
       }
 
       const tenantId = ctx.connection.tenant_id;
-      const [credit, invoices, reviews] = await Promise.all([
-        fetchContactCredit(ctx, contactId),
+      const [creditDocuments, invoices, reviews] = await Promise.all([
+        readContactCredits(ctx, contactId),
         listContactInvoices(ctx, contactId),
         readXeroPages(async page => {
           const { data, error } = await adminClient.from('manual_flight_invoice_reviews')
@@ -980,6 +973,8 @@ Deno.serve(async (req: Request) => {
       });
       if(await billingActionsEnabled(adminClient)) await syncMembershipPeriodsFromInvoices(adminClient, member.id, invoices);
       const outstandingInvoiceTotal = getOutstandingInvoiceTotal(invoices);
+      const credit = contactCreditBalance(creditDocuments, contactId);
+      const canSeeCreditHistory = caller.userId === member.id || caller.roles.includes('admin');
 
       return json({
         connected: true,
@@ -990,6 +985,7 @@ Deno.serve(async (req: Request) => {
         linked: true,
         minimumPrepaidPack: MINIMUM_PREPAID_PACK,
         ...credit,
+        ...(canSeeCreditHistory && { creditHistory: memberCreditHistory(creditDocuments.flat(), contactId, invoices) }),
         outstandingInvoiceTotal,
         netBalance: money(Number(credit.totalCredit ?? credit.availableCredit ?? 0) - outstandingInvoiceTotal),
         invoices: memberInvoices,
