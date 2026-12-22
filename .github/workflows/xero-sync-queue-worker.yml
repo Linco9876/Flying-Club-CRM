@@ -106,7 +106,7 @@ jobs:
             fi
           done
 
-      - name: Refresh linked flight invoice balances
+      - name: Refresh flight and ground invoice balances
         if: github.event_name != 'push' && !cancelled()
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_AU_URL }}

@@ -1,6 +1,6 @@
 import { assertEquals, assertThrows } from 'jsr:@std/assert';
 import { flightInvoiceDueDate, parseFlightInvoiceSettings, readFlightInvoicePolicy } from './manualFlightInvoicePolicy.ts';
-import { compareFlightInvoiceStatus, indexXeroInvoiceBatch, syncManualFlightInvoiceStatuses } from './manualFlightStatusSync.ts';
+import { compareFlightInvoiceStatus, indexXeroInvoiceBatch, projectManualFlightInvoiceStatuses } from './manualFlightStatusSync.ts';
 
 const invoiceId = '00000000-0000-4000-8000-000000000001';
 const contactId = '00000000-0000-4000-8000-000000000002';
@@ -71,10 +71,8 @@ Deno.test('the worker projects only unchanged reviews and does not repeat a conc
         return { error: null };
       },
     };
-    const result = await syncManualFlightInvoiceStatuses(db, 'tenant-1', ids => {
-      assertEquals(ids, [invoiceId]);
-      return Promise.resolve([invoice]);
-    });
+    const result = await projectManualFlightInvoiceStatuses(db, 'tenant-1', [draftReview],
+      new Map([[invoiceId, invoice]]), 'operation_token.is.null');
     assertEquals(result, { processed: 1, refreshed: concurrentlyChanged ? 0 : 1, needsReview: 0 });
     assertEquals(projections.length, concurrentlyChanged ? 0 : 1);
     if (!concurrentlyChanged) {

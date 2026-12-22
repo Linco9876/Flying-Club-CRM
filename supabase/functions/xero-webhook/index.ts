@@ -1,6 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
+import { readInvoiceWebhookEvent } from '../_shared/xeroInvoiceWebhookEvents.ts';
+
 const clean = (value: unknown) => String(value || "").trim();
 const toBase64 = (bytes: Uint8Array) => {
   let binary = "";
@@ -42,7 +44,15 @@ Deno.serve(async (req: Request) => {
     return new Response("Invalid webhook signature", { status: 401 });
   }
 
-  const payload = rawBody ? JSON.parse(rawBody) : {};
+  let payload;
+  try {
+    payload = JSON.parse(rawBody);
+  } catch {
+    return new Response("Invalid webhook payload", { status: 400 });
+  }
+  if (!Array.isArray(payload?.events)) return new Response("Invalid webhook events", { status: 400 });
+  // Xero validates the URL with a signed empty event list.
+  if (!payload.events.length) return new Response(null, { status: 200 });
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const adminClient = createClient(supabaseUrl, serviceRoleKey, {
@@ -50,31 +60,20 @@ Deno.serve(async (req: Request) => {
   });
   const { data: connection, error: connectionError } = await adminClient
     .from("xero_connection_settings")
-    .select("tenant_id,expected_tenant_id")
+    .select("tenant_id,expected_tenant_id,disconnected_at")
     .eq("id", true).maybeSingle();
   if (connectionError) return new Response("Connection lookup failed", { status: 500 });
 
-  const events = Array.isArray(payload?.events) ? payload.events : [];
-  for (const event of events) {
-    const tenantId = clean(event?.tenantId);
-    const eventId = clean(event?.eventId);
-    if (!tenantId || !eventId) continue;
-    const tenantMatches = Boolean(
-      connection?.expected_tenant_id &&
-      tenantId === connection.expected_tenant_id &&
-      tenantId === connection.tenant_id,
-    );
-    const { error } = await adminClient.from("xero_webhook_events").upsert({
-      tenant_id: tenantId,
-      event_id: eventId,
-      event_type: clean(event?.eventCategory || event?.eventType) || null,
-      signature_valid: true,
-      payload: event,
-      status: tenantMatches ? "pending" : "needs_review",
-      last_error: tenantMatches
-        ? null
-        : "Webhook tenant does not match the immutable active BFC tenant.",
-    }, { onConflict: "tenant_id,event_id" });
+  if (!connection?.tenant_id || connection.tenant_id !== connection.expected_tenant_id || connection.disconnected_at) {
+    return new Response("No verified Xero organisation", { status: 503 });
+  }
+  const receivedAt = new Date().toISOString();
+  const events = payload.events.map((event: unknown) => readInvoiceWebhookEvent(event, receivedAt))
+    .filter((event: ReturnType<typeof readInvoiceWebhookEvent>) => event?.tenant_id === connection.tenant_id);
+  if (events.length) {
+    const { error } = await adminClient.from("xero_webhook_events").upsert(events, {
+      onConflict: "tenant_id,event_id", ignoreDuplicates: true,
+    });
     if (error) return new Response("Webhook persistence failed", { status: 500 });
   }
   return new Response(null, { status: 200 });

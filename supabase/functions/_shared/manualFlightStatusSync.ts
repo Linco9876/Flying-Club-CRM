@@ -37,25 +37,28 @@ export function compareFlightInvoiceStatus(review: any, invoice: any) {
   }
 }
 
-export async function syncManualFlightInvoiceStatuses(db: any, tenantId: string, readInvoices: (ids: string[]) => Promise<unknown>) {
-  const now = new Date();
-  const dueBefore = new Date(now.getTime() - 9 * 60_000).toISOString();
-  const leaseExpired = new Date(now.getTime() - 10 * 60_000).toISOString();
-  const availableReview = `operation_token.is.null,operation_started_at.lt.${leaseExpired}`;
-  const settledBefore = new Date(now.getTime() - 24 * 60 * 60_000).toISOString();
-  const { data: reviews, error } = await db.from('manual_flight_invoice_reviews')
+export async function readManualFlightInvoiceStatusRows(
+  db: any, tenantId: string, availableReview: string, invoiceIds: string[], openBefore: string, settledBefore: string,
+) {
+  const query = () => db.from('manual_flight_invoice_reviews')
     .select('flight_log_id,quote,xero_invoice_id,xero_invoice_number,xero_invoice_status,xero_amount_due_cents,updated_at')
     .eq('status', 'invoiced').eq('credit_review_required', false).or(availableReview)
     .eq('quote->>tenantId', tenantId).not('xero_invoice_id', 'is', null)
-    .or('quote->>adjustments.is.null,quote->>adjustments.eq.[]')
-    .or(`xero_status_checked_at.is.null,and(xero_amount_due_cents.gt.0,xero_status_checked_at.lt.${dueBefore}),xero_status_checked_at.lt.${settledBefore}`)
-    .order('xero_status_checked_at', { ascending: true, nullsFirst: true }).order('flight_log_id').limit(25);
-  if (error) throw error;
-  if (!reviews?.length) return { processed: 0, refreshed: 0, needsReview: 0 };
+    .or('quote->>adjustments.is.null,quote->>adjustments.eq.[]');
+  const [events, periodic] = await Promise.all([
+    invoiceIds.length ? query().in('xero_invoice_id', invoiceIds) : { data: [], error: null },
+    query()
+      .or(`xero_status_checked_at.is.null,and(xero_amount_due_cents.gt.0,xero_status_checked_at.lt.${openBefore}),xero_status_checked_at.lt.${settledBefore}`)
+      .order('xero_status_checked_at', { ascending: true, nullsFirst: true }).order('flight_log_id').limit(8),
+  ]);
+  if (events.error) throw events.error;
+  if (periodic.error) throw periodic.error;
+  return [...new Map([...events.data, ...periodic.data].map((row: any) => [row.flight_log_id, row])).values()];
+}
 
-  const ids = [...new Set<string>(reviews.map((review: any) => review.xero_invoice_id))];
-  const byId = indexXeroInvoiceBatch(ids, await readInvoices(ids));
-
+export async function projectManualFlightInvoiceStatuses(
+  db: any, tenantId: string, reviews: any[], byId: ReadonlyMap<string, any>, availableReview: string,
+) {
   let refreshed = 0;
   let needsReview = 0;
   for (const review of reviews) {

@@ -1,6 +1,7 @@
 import { withXeroCreditContact, XeroCreditCorrectionError } from '../_shared/xeroCreditCorrectionLock.ts';
 import { flightHireDescription, flightInvoiceFields, readFlightInvoicePreviewReference, reuseFlightApprovalReads } from '../_shared/xeroFlightInvoiceFormat.ts';
-import { indexXeroInvoiceBatch, syncManualFlightInvoiceStatuses } from "../_shared/manualFlightStatusSync.ts";
+import { indexXeroInvoiceBatch } from "../_shared/manualFlightStatusSync.ts";
+import { syncXeroInvoiceWebhookStatuses } from "../_shared/xeroInvoiceWebhookSync.ts";
 import { flightInvoiceDueDate, readFlightInvoicePolicy } from "../_shared/manualFlightInvoicePolicy.ts";
 import { createInvoicePaymentCheckout, prepareStripeInvoiceCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
 import { sendFlightInvoicePaymentLink } from '../_shared/manualFlightInvoiceDelivery.ts';
@@ -6511,8 +6512,20 @@ Deno.serve(async (req: Request) => {
       const ctx = { connection: await getFreshXeroConnection(adminClient, { allowInventory: true }) };
       if (ctx.connection.tenant_id !== connection.data.tenant_id) return json({ processed: 0, disabled: true });
       try {
-        return json(await syncManualFlightInvoiceStatuses(adminClient, ctx.connection.tenant_id,
-          ids => getBackgroundXeroInvoices(ctx, ids, 'flight-status-worker')));
+        return json(await syncXeroInvoiceWebhookStatuses({
+          db: adminClient,
+          tenantId: ctx.connection.tenant_id,
+          readInvoices: ids => getBackgroundXeroInvoices(ctx, ids, 'flight-status-worker'),
+          async readPayments(ids) {
+            const where = ids.map(id => `PaymentID==Guid("${id}")`).join('||');
+            const result = await xeroRequest({
+              path: `Payments?where=${encodeURIComponent(where)}&page=1`,
+              tenantId: ctx.connection.tenant_id, accessToken: ctx.connection.access_token,
+              workflow: 'flight-status-worker', background: true,
+            });
+            return result?.Payments;
+          },
+        }));
       } catch (error) {
         if (isXeroRateError(error)) return json({ processed: 0, deferred: true, retryAfterSeconds: error.retryAfterSeconds });
         throw error;
