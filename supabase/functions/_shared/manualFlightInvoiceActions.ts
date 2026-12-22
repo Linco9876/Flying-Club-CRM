@@ -319,11 +319,14 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   const hourlyHireHours = flightHireHours(flight);
   const operationId = `manual-flight-invoice-${flightId}`;
   const token = crypto.randomUUID();
-  const claim = async (operation: string, quote?: any, reason?: string) =>
-    dataOf(await db.rpc('claim_manual_flight_invoice_review', {
+  const claim = async (operation: string, quote?: any, reason?: string) => {
+    const result = await db.rpc('claim_manual_flight_invoice_review', {
       p_flight_id: flightId, p_actor: actor, p_token: token, p_action: operation,
       p_quote: quote ?? null, p_reason: reason ?? null,
-    })) as any;
+    });
+    if (result.error?.code === 'P0001') throw new ManualFlightReviewError(result.error.message);
+    return dataOf(result) as any;
+  };
   const record = async (event: string, details: Record<string, unknown>) => dataOf(await db
     .from('manual_flight_invoice_events').insert({ flight_log_id: flightId, actor_id: actor, action: event, details }));
   const update = async (values: Record<string, unknown>) => {
