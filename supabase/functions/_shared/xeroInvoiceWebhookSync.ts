@@ -110,7 +110,7 @@ export async function syncXeroInvoiceWebhookStatuses({
 
   for (const share of shares) {
     const invoice = invoices.get(share.xero_invoice_id);
-    let changes = {};
+    let changes: { xero_invoice_status: string; amount_due_cents?: number };
     try {
       const dueCents = verifySharedFlightInvoice(invoice, {
         invoiceId: share.xero_invoice_id, contactId: share.xero_contact_id,
@@ -118,17 +118,22 @@ export async function syncXeroInvoiceWebhookStatuses({
       });
       changes = { xero_invoice_status: invoice.Status, amount_due_cents: dueCents };
     } catch {
-      // The shared invoice action verifies the amount and payer again before applying any credit.
-      // Preserve the last confirmed balance when Xero reports a correction.
-      state.needsReview += 1;
+      // The dashboard treats an unverified status as needing attention without discarding the last known balance.
+      changes = { xero_invoice_status: 'NEEDS_REVIEW' };
     }
     const query = db.from('flight_charge_shares').update({ ...changes, xero_status_checked_at: checkedAt })
       .eq('id', share.id).eq('xero_invoice_id', share.xero_invoice_id).eq('credit_review_required', false)
       .or(availableReview);
     const sameBalance = share.amount_due_cents === null ? query.is('amount_due_cents', null)
       : query.eq('amount_due_cents', share.amount_due_cents);
-    rows(await (share.xero_status_checked_at ? sameBalance.eq('xero_status_checked_at', share.xero_status_checked_at)
-      : sameBalance.is('xero_status_checked_at', null)));
+    const sameStatus = share.xero_invoice_status === null ? sameBalance.is('xero_invoice_status', null)
+      : sameBalance.eq('xero_invoice_status', share.xero_invoice_status);
+    const changed = rows(await (share.xero_status_checked_at ? sameStatus.eq('xero_status_checked_at', share.xero_status_checked_at)
+      : sameStatus.is('xero_status_checked_at', null)).select('id'));
+    if (changes.xero_invoice_status === 'NEEDS_REVIEW') state.needsReview += changed.length;
+    else if (changes.xero_invoice_status !== share.xero_invoice_status || changes.amount_due_cents !== share.amount_due_cents) {
+      state.refreshed += changed.length;
+    }
   }
 
   if (targets.length) {

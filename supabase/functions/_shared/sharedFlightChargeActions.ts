@@ -145,7 +145,7 @@ export async function processSharedFlightCharge(
     const sync = (current: any, due: number, creditApplied = 0, additional: Record<string, unknown> = {}) =>
       saveShare({
         xero_invoice_id: current.InvoiceID, xero_invoice_number: current.InvoiceNumber,
-        xero_invoice_status: current.Status, amount_due_cents: due,
+        xero_invoice_status: current.Status, amount_due_cents: due, xero_status_checked_at: new Date().toISOString(),
         xero_contact_id: contactId, xero_tenant_id: tenantId,
         ...(creating ? { invoiced_by: share.invoiced_by ?? actorId } : {}),
         ...additional,

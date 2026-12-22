@@ -54,7 +54,7 @@ Deno.test('an issued ground invoice must match the original charge before its pa
   }
 });
 
-function fixture(events: any[], scheduled: boolean) {
+function fixture(events: any[], scheduled: boolean, share?: Record<string, unknown>) {
   const writes: { table: string; values: any }[] = [];
   const db = {
     from(table: string) {
@@ -67,7 +67,8 @@ function fixture(events: any[], scheduled: boolean) {
         update: (changes: Record<string, unknown>) => { values = changes; writes.push({ table, values }); return query; },
         then(resolve: (result: unknown) => void) {
           const data = values ? [{ id: 'updated' }] : table === 'xero_webhook_events' ? events
-            : table === 'ground_session_logs' && (forEvent || scheduled) ? [session] : [];
+            : table === 'ground_session_logs' && !share && (forEvent || scheduled) ? [session]
+            : table === 'flight_charge_shares' && share && (forEvent || scheduled) ? [share] : [];
           resolve({ data, error: null });
         },
       };
@@ -109,4 +110,17 @@ Deno.test('a rate-limited invoice read leaves the webhook pending and makes no b
     readInvoices: () => Promise.reject(Object.assign(new Error('Xero limit'), { status: 429 })),
   }), Error, 'Xero limit');
   assertEquals(f.writes, []);
+});
+
+Deno.test('a changed shared invoice is flagged for review and keeps the verified balance', async () => {
+  const share = { id: 'share', xero_invoice_id: invoiceId, xero_contact_id: contactId, xero_invoice_number: 'INV-1',
+    xero_invoice_status: 'PAID', amount_cents: 14000, amount_due_cents: 0, xero_status_checked_at: null };
+  const f = fixture([invoiceEvent], false, share);
+  const result = await syncXeroInvoiceWebhookStatuses({
+    db: f.db, tenantId, now: Date.parse(now),
+    readPayments: () => Promise.reject(new Error('Unexpected payment read')),
+    readInvoices: () => Promise.resolve([{ ...invoice, Status: 'VOIDED' }]),
+  });
+  assertEquals(result, { processed: 1, refreshed: 0, needsReview: 1, webhookEvents: 1 });
+  assertEquals(f.writes[0].values, { xero_invoice_status: 'NEEDS_REVIEW', xero_status_checked_at: now });
 });
