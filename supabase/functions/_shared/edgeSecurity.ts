@@ -54,7 +54,7 @@ const decodeJwtPayload = (token: string) => {
   }
 };
 
-const timingSafeEqual = (left: string, right: string) => {
+export const timingSafeEqual = (left: string, right: string) => {
   const encoder = new TextEncoder();
   const a = encoder.encode(left);
   const b = encoder.encode(right);
