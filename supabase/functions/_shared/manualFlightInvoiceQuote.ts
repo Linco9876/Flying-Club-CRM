@@ -29,6 +29,17 @@ export function flightInvoiceBasis(f: any) {
     f.has_shared_charge, f.charge_split_status, f.is_test_mode, f.stripe_mode, f.xero_payment_id, f.stripe_payment_intent_id, f.financial_capture_suppressed, f.charge_split, optionalNumber(f.charge_split_gross)];
 }
 
+export function onlyFlightInvoiceEndTimeChanged(approved: unknown, current: unknown[]) {
+  // The wall-clock end time is separate from the meter readings and billable hours.
+  const endTime = 5;
+  if (!Array.isArray(approved) || approved.length !== current.length ||
+      !Number.isFinite(approved[endTime]) || !Number.isFinite(current[endTime]) ||
+      approved[endTime] === current[endTime]) return false;
+  const updatedBasis = [...approved];
+  updatedBasis[endTime] = current[endTime];
+  return JSON.stringify(updatedBasis) === JSON.stringify(current);
+}
+
 export function manualFlightRateMode(name: unknown) {
   const value = cleanFlightText(name).toLowerCase().replace(/[\s_-]/g, '');
   return value === 'prepaid' ? 'prepaid' : value === 'payg' ? 'payg' : 'other';
