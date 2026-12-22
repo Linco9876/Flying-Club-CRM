@@ -1230,7 +1230,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         }
       }
       if (!existingId && matching.length) throw new ManualFlightReviewError('A Xero invoice already matches the payer, date and amount. Review and link it before creating another.');
-      const overrideReason = clean(body.prepaidOverrideReason);
+      const overrideReason = typeof body.prepaidOverrideReason === 'string' ? body.prepaidOverrideReason.trim() : '';
       if (body.prepaidOverrideReason != null) {
         if (existingId || quote.mode !== 'prepaid') {
           throw new ManualFlightReviewError('The Pre-Paid rate override is only available when creating a new Pre-Paid invoice.');

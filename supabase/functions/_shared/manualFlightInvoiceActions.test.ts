@@ -1161,6 +1161,7 @@ Deno.test('an admin can keep the Pre-Paid rate with verified insufficient credit
   f.setCredit(0);
   const quote = await f.preview() as any;
   await assertRejects(() => f.approve(quote.fingerprint, { prepaidOverrideReason: '  ok  ' }), Error, 'Enter a reason');
+  await assertRejects(() => f.approve(quote.fingerprint, { prepaidOverrideReason: { text: 'Invalid reason' } }), Error, 'Enter a reason');
   assertEquals(f.calls.some(call => call.startsWith('POST')), false);
 
   const result = await f.approve(quote.fingerprint, { prepaidOverrideReason: '  Bank transfer expected tomorrow.  ' }) as any;
