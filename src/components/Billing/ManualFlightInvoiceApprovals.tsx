@@ -705,6 +705,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const requiresReason = !preview?.approvedSplit && pricing !== 'aircraft' && !(preview?.hold || flight.hold);
   const resetPreview = (reloadRates = false) => {
     resetPrepaidOverride();
+    setCorrectionDocument('');
     setSharingCharge(false);
     setPreview(value => value && {
       options: reloadRates ? [] : value.options,
@@ -853,6 +854,8 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   </section>;
 
   const topup = flight.topup ?? preview?.topup;
+  const adjustmentNumberInput = <input value={correctionDocument} className={field} disabled={busy} maxLength={255}
+    onChange={e => setCorrectionDocument(e.target.value)} />;
   return <div className="space-y-4 rounded-b-xl border-t border-blue-100 bg-gray-50/80 p-3 dark:border-blue-900/70 dark:bg-slate-800/40 sm:p-4">
     <h3 className="font-semibold">Invoice review</h3>
     <p>{flight.hours} h total · {flight.dualHours ?? 0} dual · {flight.soloHours ?? 0} solo{flight.instructor && ` · ${flight.instructor}`}</p>
@@ -1051,8 +1054,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
           <p>Ask the bookkeeper to reference {flight.review?.invoiceNumber} on the {savedChargeCorrection.differenceCents < 0
             ? 'Xero credit note' : 'additional Xero invoice'} for {money(Math.abs(savedChargeCorrection.differenceCents))}.</p>
           <label>{savedChargeCorrection.differenceCents < 0 ? 'Xero credit note number' : 'Additional Xero invoice number'}
-            <input value={correctionDocument} disabled={busy} maxLength={255} className={field}
-              onChange={e => setCorrectionDocument(e.target.value)} />
+            {adjustmentNumberInput}
           </label>
           <button type="button" className={primaryAction} disabled={!preview || busy || !correctionDocument.trim()}
             onClick={() => change('resolve-manual-flight-invoice-correction', { adjustmentReference: correctionDocument.trim() },
@@ -1172,14 +1174,18 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
         ? ` · Scholarship contribution ${money(preview.quote.scholarshipCents)}` : ''} · <strong>{money(preview.quote.totalCents)} incl. GST</strong></p>
       {status === 'correction_required' && flight.review?.invoiceNumber ? <>
         <p>Difference to the approved invoice <strong>{money(correctionDifference)}</strong></p>
-        {canEnterAdjustmentNumber && <label>{replacementRequired ? 'Replacement Xero invoice number'
+        {canEnterAdjustmentNumber ? <label>{replacementRequired ? 'Replacement Xero invoice number'
           : correctionDifference < 0 ? 'Xero credit note number (if issued separately)' : 'Additional Xero invoice number (if issued separately)'}
-          <input value={correctionDocument} className={field} disabled={busy} maxLength={255}
-            onChange={e => setCorrectionDocument(e.target.value)} />
-        </label>}
+          {adjustmentNumberInput}
+        </label> : <details className="space-y-2">
+          <summary className="cursor-pointer font-medium">Original invoice was replaced in Xero</summary>
+          <label>Replacement Xero invoice number
+            {adjustmentNumberInput}
+          </label>
+        </details>}
         <button className={actionClass} disabled={busy || !reason.trim() || (replacementRequired && !correctionDocument.trim())}
           onClick={() => change('resolve-manual-flight-invoice-correction', { ...amountFields(), fingerprint: preview.fingerprint,
-            ...(canEnterAdjustmentNumber && { adjustmentReference: correctionDocument.trim() }) },
+            ...(correctionDocument.trim() && { adjustmentReference: correctionDocument.trim() }) },
             'Verified the correction in Xero.')}>Confirm Xero correction</button>
       </> : <>
         {Boolean(preview.candidates?.length) && <label>Invoices already in Xero on this date

@@ -782,6 +782,28 @@ Deno.test('an additional Xero invoice number must match the payer, approved incr
   assertEquals(f.calls.filter(call => call.startsWith('POST')), ['POST Invoices?unitdp=4']);
 });
 
+Deno.test('a same-total replacement of a voided invoice can be confirmed by its Xero number', async () => {
+  const f = fixture({ prepaid: true });
+  await f.approve((await f.preview() as any).fingerprint);
+  const original = await f.deps.invoice(id(7));
+  f.rows.manual_flight_invoice_reviews[0].status = 'correction_required';
+  f.otherInvoices.push({ ...original, InvoiceID: id(42), InvoiceNumber: 'INV-12002',
+    Reference: 'Replacement for INV-11650' });
+  const readInvoice = f.deps.invoice;
+  f.deps.invoice = async invoiceId => invoiceId === id(7) ? { ...original, Status: 'VOIDED' } : await readInvoice(invoiceId);
+
+  const reason = 'Original invoice was replaced in Xero';
+  const preview = await f.run('preview-manual-flight-invoice', { reason }) as any;
+  const result = await f.run('resolve-manual-flight-invoice-correction', {
+    confirm: true, reason, fingerprint: preview.fingerprint, adjustmentReference: 'INV-12002',
+  }) as any;
+  assertEquals(result.review.invoiceId, id(42));
+  assertEquals(result.review.invoiceNumber, 'INV-12002');
+  assertEquals(result.review.approvedTotalCents, 34500);
+  assertEquals(f.rows.manual_flight_invoice_adjustments[0].document_kind, 'replacement');
+  assertEquals(f.calls.filter(call => call.startsWith('POST')), ['POST Invoices?unitdp=4']);
+});
+
 Deno.test('corrects an already settled flight charge without editing hours or writing to Xero', async () => {
   const f = fixture({ prepaid: true });
   const initial = await f.preview() as any;
