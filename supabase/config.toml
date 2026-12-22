@@ -124,6 +124,10 @@ verify_jwt = false
 # Internal worker secret or authenticated MFA administrator.
 verify_jwt = false
 
+[functions.xero-invoice-status-worker]
+# The Supabase scheduler authenticates with the private worker secret.
+verify_jwt = false
+
 [functions.send-overdue-training-record-alerts]
 # Verifies GitHub's signed identity for the main-branch reminder workflow.
 verify_jwt = false
