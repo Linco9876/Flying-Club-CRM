@@ -581,14 +581,33 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     const totals = verifyManualFlightInvoice(invoice, quote.contactId, id, expectedNumber, allowUnapproved);
     return { invoice, ...totals };
   };
-  const readAdjustment = async (adjustment: any, quote: any, root: any) => {
+  const findAdjustmentId = async (reference: string, contactId: string, creditNote: boolean) => {
+    if (uuid(reference)) return reference;
+    if (reference.length > 255 || /\p{Cc}/u.test(reference) || !uuid(contactId)) {
+      throw new ManualFlightReviewError('Enter the document number exactly as shown in Xero.');
+    }
+    const collection = creditNote ? 'CreditNotes' : 'Invoices';
+    const numberField = creditNote ? 'CreditNoteNumber' : 'InvoiceNumber';
+    const idField = creditNote ? 'CreditNoteID' : 'InvoiceID';
+    const type = creditNote ? 'ACCRECCREDIT' : 'ACCREC';
+    const documentName = creditNote ? 'credit note' : 'invoice';
+    const where = encodeURIComponent(`${numberField}==${JSON.stringify(reference)}&&Contact.ContactID==Guid("${contactId}")&&Type=="${type}"`);
+    const rows = (await deps.request({ path: `${collection}?where=${where}&page=1&pageSize=2` }))?.[collection];
+    if (!Array.isArray(rows)) throw new ManualFlightReviewError(`Xero could not verify the ${documentName} number. Try again.`);
+    const matches = rows.filter(row => clean(row?.[numberField]) === reference &&
+      row.Contact?.ContactID === contactId && row.Type === type && uuid(row[idField]));
+    if (!matches.length) throw new ManualFlightReviewError(`No Xero ${documentName} matches that number for this payer.`);
+    if (matches.length !== 1) throw new ManualFlightReviewError(`More than one Xero ${documentName} matched. Verify the document in Xero.`);
+    return clean(matches[0][idField]);
+  };
+  const readAdjustment = async (adjustment: any, quote: any, root: any, expectedNumber?: string) => {
     const { id, kind, signedAmountCents } = adjustment;
     const referenceMatches = (document: any) => Boolean(
       clean(document.Reference).includes(flightId) ||
       (root.InvoiceNumber && clean(document.Reference).includes(root.InvoiceNumber))
     );
     if (kind === 'additional_invoice') {
-      const posted = await readQuotedInvoice(quote, id, undefined, true);
+      const posted = await readQuotedInvoice(quote, id, expectedNumber, true);
       if (posted.totalCents !== signedAmountCents || !referenceMatches(posted.invoice) || id === root.InvoiceID) {
         throw new ManualFlightReviewError('The additional invoice must match the approved increase and reference the original flight or invoice.');
       }
@@ -597,7 +616,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     const credit = (await deps.request({ path: `CreditNotes/${id}` }))?.CreditNotes?.[0];
     const allocated = (credit?.Allocations ?? []).filter((row: any) => row.Invoice?.InvoiceID === root.InvoiceID)
       .reduce((sum: number, row: any) => sum + cents(row.Amount), 0);
-    if (credit?.CreditNoteID !== id || credit.Contact?.ContactID !== quote.contactId || credit.CurrencyCode !== 'AUD' ||
+    if (credit?.CreditNoteID !== id || (expectedNumber && clean(credit.CreditNoteNumber) !== expectedNumber) ||
+        credit.Contact?.ContactID !== quote.contactId || credit.CurrencyCode !== 'AUD' ||
         credit.Type !== 'ACCRECCREDIT' || credit.HasValidationErrors || !['AUTHORISED','PAID'].includes(credit.Status) ||
         cents(credit.Total) !== -signedAmountCents ||
         !(allocated === -signedAmountCents || (cents(root.AmountDue) === 0 && referenceMatches(credit)))) {
@@ -1459,21 +1479,23 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         throw new ManualFlightReviewError('The saved correction changed. Refresh the review before confirming.');
       }
       if (!correctionQuote || clean(savedCorrection ? correctionQuote.reason : body.reason).length < 5) throw new ManualFlightReviewError('Record why the invoice was corrected.');
-      const original = await deps.invoice(locked.xero_invoice_id);
-      const adjustmentId = clean(body.adjustmentId);
-      if ((savedCorrection || adjustmentId) && !uuid(adjustmentId)) {
-        throw new ManualFlightReviewError('Enter the Xero ID of the approved credit note or additional invoice.');
+      const adjustmentReference = clean(body.adjustmentReference ?? body.adjustmentId);
+      const expectedNumber = adjustmentReference && !uuid(adjustmentReference) ? adjustmentReference : undefined;
+      if (savedCorrection && !adjustmentReference) {
+        throw new ManualFlightReviewError('Enter the number shown on the approved Xero credit note or invoice.');
       }
       if (savedCorrection) await deps.assertNoHold(flightId, locked.xero_invoice_id);
+      const original = await deps.invoice(locked.xero_invoice_id);
       let invoice = original;
       let dueCents: number;
       let corrections = [...(locked.quote.adjustments ?? [])];
       let rootInvoiceTotalCents = locked.quote.rootInvoiceTotalCents ?? locked.quote.totalCents;
       if (original?.Status === 'VOIDED') {
-        if (!adjustmentId || original.InvoiceID !== locked.xero_invoice_id || original.Contact?.ContactID !== locked.quote.contactId) {
+        if (!adjustmentReference || original.InvoiceID !== locked.xero_invoice_id || original.Contact?.ContactID !== locked.quote.contactId) {
           throw new ManualFlightReviewError('Verify the voided original invoice and provide its replacement in Xero.');
         }
-        const replacement = await readQuotedInvoice(correctionQuote, adjustmentId);
+        const adjustmentId = await findAdjustmentId(adjustmentReference, correctionQuote.contactId, false);
+        const replacement = await readQuotedInvoice(correctionQuote, adjustmentId, expectedNumber);
         const referencesOriginal = correctionQuote.visitorReference
           ? clean(replacement.invoice.Url) === flightInvoiceFields(flightId).Url
           : clean(replacement.invoice.Reference).includes(flightId) || clean(replacement.invoice.Reference).includes(locked.xero_invoice_number);
@@ -1482,8 +1504,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
             ? 'The replacement invoice must match the visitor, contact and corrected total, and retain the original portal flight URL.'
             : 'The replacement invoice must match the corrected contact and total and reference the original.');
         }
-        await registerAdjustment({ id: adjustmentId, kind: 'replacement', signedAmountCents: correctionQuote.totalCents });
         verifyManualFlightInvoiceLines(replacement.invoice, correctionQuote);
+        await registerAdjustment({ id: adjustmentId, kind: 'replacement', signedAmountCents: correctionQuote.totalCents });
         invoice = replacement.invoice;
         dueCents = replacement.dueCents;
         corrections = [];
@@ -1494,18 +1516,20 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         const root = verifyManualFlightInvoice(original, locked.quote.contactId, locked.xero_invoice_id, locked.xero_invoice_number);
         dueCents = root.dueCents;
         const previousDelta = corrections.reduce((sum, item) => sum + Number(item.signedAmountCents), 0);
-        if (adjustmentId) {
+        if (adjustmentReference) {
           const delta = correctionQuote.totalCents - locked.quote.totalCents;
-          if (!delta || root.totalCents !== rootInvoiceTotalCents || corrections.some(item => item.id === adjustmentId)) {
+          if (!delta || root.totalCents !== rootInvoiceTotalCents) {
             throw new ManualFlightReviewError('Check the original and existing adjustment amounts before adding another Xero document.');
           }
+          const adjustmentId = await findAdjustmentId(adjustmentReference, correctionQuote.contactId, delta < 0);
+          if (corrections.some(item => item.id === adjustmentId)) throw new ManualFlightReviewError('This Xero document is already recorded for the invoice.');
           const adjustment = { id: adjustmentId, kind: delta < 0 ? 'credit_note' : 'additional_invoice', signedAmountCents: delta };
-          dueCents += await readAdjustment(adjustment, correctionQuote, original);
+          dueCents += await readAdjustment(adjustment, correctionQuote, original, expectedNumber);
           await registerAdjustment(adjustment);
           corrections.push(adjustment);
         } else {
           if (root.totalCents + previousDelta !== correctionQuote.totalCents) {
-            throw new ManualFlightReviewError('The corrected Xero total differs. Verify the updated invoice or provide the separate credit note or additional invoice.');
+            throw new ManualFlightReviewError('The Xero total differs from the reviewed charge. Verify the updated invoice or enter the number of the separate credit note or additional invoice.');
           }
           if (!corrections.length) verifyManualFlightInvoiceLines(original, correctionQuote);
           rootInvoiceTotalCents = root.totalCents;
@@ -1516,7 +1540,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       }
       // A zero-difference reconciliation can update the flight basis while keeping
       // the verified issued lines available for a later in-place edit.
-      const keepIssuedPayload = !adjustmentId && !corrections.length && locked.quote.payload &&
+      const keepIssuedPayload = !adjustmentReference && !corrections.length && locked.quote.payload &&
         correctionQuote.rateId === locked.quote.rateId && correctionQuote.totalCents === locked.quote.totalCents;
       const resolvedQuote = { ...correctionQuote, adjustments: corrections, rootInvoiceTotalCents,
         ...(keepIssuedPayload && { payload: locked.quote.payload, dueDate: locked.quote.dueDate }) };
