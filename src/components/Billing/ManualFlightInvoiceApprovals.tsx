@@ -131,6 +131,7 @@ const field = 'w-full rounded-md border border-slate-300 px-3 py-2 dark:border-s
 const actionClass = 'inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-blue-200 dark:hover:bg-slate-800';
 const primaryAction = 'inline-flex min-h-10 items-center rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50';
 const message = (error: unknown) => error instanceof Error ? error.message : 'Try the invoice action again.';
+const queueColumns = 'sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_7rem_5.5rem]';
 
 function InvoiceQueueFilters({ filters, onApply }: { filters: InvoiceFilters; onApply: (value: InvoiceFilters) => void }) {
   const [draft, setDraft] = useState(filters);
@@ -138,37 +139,25 @@ function InvoiceQueueFilters({ filters, onApply }: { filters: InvoiceFilters; on
   const change = (name: Exclude<keyof InvoiceFilters, 'statuses'>, value: string) =>
     setDraft(current => ({ ...current, [name]: value }));
   const invalidDates = Boolean(draft.from && draft.to && draft.from > draft.to);
+  const additionalFilters = [draft.billing, draft.from, draft.to].filter(Boolean).length;
 
   return <form aria-label="Filter flight invoices" className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-3 sm:p-4 dark:border-slate-700 dark:bg-slate-800/50"
     onSubmit={event => {
       event.preventDefault();
       if (!invalidDates) onApply({ ...draft, search: draft.search.trim() });
     }}>
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[2fr_repeat(3,minmax(0,1fr))]">
-      <label className="block min-w-0 sm:col-span-2 xl:col-span-1">
-        <span className="mb-1 block font-medium">Search</span>
+    <div className="flex flex-wrap items-center gap-2">
+      <label className="min-w-0 flex-1 basis-48">
+        <span className="sr-only">Search flight invoices</span>
         <input type="search" className={field} maxLength={100} placeholder="Pilot, aircraft or invoice number"
           value={draft.search} onChange={event => change('search', event.target.value)} />
       </label>
-      <div className="min-w-0">
-        <label htmlFor={`${fieldId}-billing`} className="mb-1 block font-medium">Billing type</label>
-        <select id={`${fieldId}-billing`} className={field} value={draft.billing} onChange={event => change('billing', event.target.value)}>
-          <option value="">All billing types</option>
-          <option value="payg">PAYG</option>
-          <option value="prepaid">Pre-Paid</option>
-        </select>
-      </div>
-      <label className="block min-w-0">
-        <span className="mb-1 block font-medium">Flight date from</span>
-        <input type="date" className={field} aria-invalid={invalidDates} value={draft.from} onChange={event => change('from', event.target.value)} />
-      </label>
-      <label className="block min-w-0">
-        <span className="mb-1 block font-medium">Flight date to</span>
-        <input type="date" className={field} aria-invalid={invalidDates} value={draft.to} onChange={event => change('to', event.target.value)} />
-      </label>
+      <button type="submit" className={primaryAction} disabled={invalidDates}>Apply filters</button>
+      {(hasInvoiceFilters(draft) || hasInvoiceFilters(filters)) &&
+        <button type="button" className={actionClass} onClick={() => { setDraft(emptyFilters); onApply(emptyFilters); }}>Clear filters</button>}
     </div>
     <fieldset className="min-w-0" aria-describedby={`${fieldId}-status-help`}>
-      <legend className="mb-1 font-medium">Invoice status</legend>
+      <legend className="sr-only">Invoice status</legend>
       <div className="flex flex-wrap gap-2">
         {invoiceStatuses.map(([status, label]) => (
           <label key={status} className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 has-[:checked]:border-blue-600 has-[:checked]:bg-blue-50 dark:border-slate-600 dark:bg-slate-900 dark:has-[:checked]:border-blue-400 dark:has-[:checked]:bg-blue-950">
@@ -184,16 +173,34 @@ function InvoiceQueueFilters({ filters, onApply }: { filters: InvoiceFilters; on
           </label>
         ))}
       </div>
-      <p id={`${fieldId}-status-help`} className="mt-1 text-xs text-gray-600 dark:text-slate-300">
+      <p id={`${fieldId}-status-help`} className="sr-only">
         Select any statuses, or leave them all unchecked to show every status.
       </p>
     </fieldset>
+    <details className="border-t border-slate-200 pt-1 dark:border-slate-700">
+      <summary className="min-h-9 cursor-pointer py-2 font-medium focus-visible:outline-blue-500">
+        Date and billing type{additionalFilters > 0 && ` (${additionalFilters})`}
+      </summary>
+      <div className="grid gap-3 pb-1 sm:grid-cols-3">
+        <div className="min-w-0">
+          <label htmlFor={`${fieldId}-billing`} className="mb-1 block font-medium">Billing type</label>
+          <select id={`${fieldId}-billing`} className={field} value={draft.billing} onChange={event => change('billing', event.target.value)}>
+            <option value="">All billing types</option>
+            <option value="payg">PAYG</option>
+            <option value="prepaid">Pre-Paid</option>
+          </select>
+        </div>
+        <label className="block min-w-0">
+          <span className="mb-1 block font-medium">Flight date from</span>
+          <input type="date" className={field} aria-invalid={invalidDates} value={draft.from} onChange={event => change('from', event.target.value)} />
+        </label>
+        <label className="block min-w-0">
+          <span className="mb-1 block font-medium">Flight date to</span>
+          <input type="date" className={field} aria-invalid={invalidDates} value={draft.to} onChange={event => change('to', event.target.value)} />
+        </label>
+      </div>
+    </details>
     {invalidDates && <p role="alert" className="text-red-700 dark:text-red-300">The end date must be on or after the start date.</p>}
-    <div className="flex flex-wrap items-center gap-2">
-      <button type="submit" className={primaryAction} disabled={invalidDates}>Apply filters</button>
-      {(hasInvoiceFilters(draft) || hasInvoiceFilters(filters)) &&
-        <button type="button" className={actionClass} onClick={() => { setDraft(emptyFilters); onApply(emptyFilters); }}>Clear filters</button>}
-    </div>
   </form>;
 }
 
@@ -393,27 +400,42 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
         <p>{flightId ? 'This flight is outside the invoice review queue.' : activeFilters ? 'No flight invoices match these filters.' : 'No flight logs in the rollout period.'}</p>
       </div>}
       {data && !data.flights.length && totalPages > 0 && <p>No flights on this page. Go back to the previous page to continue reviewing.</p>}
-      {Boolean(data?.flights.length) && <ul className="space-y-2">
+      {Boolean(data?.flights.length) && <>
+      <div className={`hidden gap-x-3 px-4 text-xs font-medium text-slate-600 sm:grid dark:text-slate-300 ${queueColumns}`} aria-hidden="true">
+        <span>Flight</span><span>Invoice</span><span className="text-right">Balance due</span>
+      </div>
+      <ul className="space-y-2">
         {data?.flights.map(flight => {
           const open = flight.id === selectedId;
           const task = tasks[flight.id];
           const processing = task?.state === 'queued' || task?.state === 'working';
+          const review = flight.review;
+          const due = review?.invoiceStatus === 'AUTHORISED' || review?.invoiceStatus === 'PAID' ? review.amountDueCents : null;
+          const statusId = `flight-invoice-state-${flight.id}`;
+          const balanceId = `flight-invoice-balance-${flight.id}`;
           return <li key={flight.id} className={`min-w-0 rounded-xl border ${open ? 'border-blue-300 dark:border-blue-800' : 'border-gray-200 dark:border-slate-700'}`}>
             <button type="button" aria-expanded={open}
               aria-label={`Review ${flight.payer} flight on ${flight.aircraft}`}
+              aria-describedby={due == null ? statusId : `${statusId} ${balanceId}`}
               onClick={() => setSelectedId(open ? '' : flight.id)}
-              className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-xl p-3 text-left hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:px-4 dark:hover:bg-slate-800/70">
+              className={`grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-xl p-3 text-left hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 sm:px-4 dark:hover:bg-slate-800/70 ${queueColumns}`}>
               <span className="min-w-0">
                 <span className="block break-words font-semibold">{flight.payer}{flight.visitor && <span className="ml-2 text-xs font-normal text-gray-600 dark:text-slate-300">Visitor</span>}</span>
                 <span className="mt-1 block text-xs text-gray-600 dark:text-slate-300">{flight.aircraft} · {localDate.format(new Date(flight.startedAt))} · {flight.hours} h</span>
               </span>
-              <span className="col-start-1 row-start-2 min-w-0 sm:col-start-2 sm:row-start-1">
+              <span id={statusId} className="col-start-1 row-start-2 min-w-0 sm:col-start-2 sm:row-start-1">
                 <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${statusTone(flight)}`}>{processing ? task.message : displayStatus(flight)}</span>
                 {flight.review?.invoiceNumber && <span className="mt-1 block break-words text-xs text-gray-600 dark:text-slate-300">{flight.review.invoiceNumber}</span>}
                 {!flight.review && !flight.hold && flight.suggestedRate && <span className="mt-1 block text-xs text-gray-600 dark:text-slate-300">Proposed rate {flight.suggestedRate.name}</span>}
                 {flight.topup && <span className="mt-1 block text-xs font-semibold text-amber-800 dark:text-amber-200">Top-up reported</span>}
               </span>
-              <span className="col-start-2 row-span-2 row-start-1 flex shrink-0 items-center gap-1 text-sm font-semibold text-blue-700 sm:col-start-3 sm:row-span-1 dark:text-blue-300">
+              <span id={balanceId} className="col-start-2 row-start-2 text-right text-xs text-slate-600 sm:col-start-3 sm:row-start-1 dark:text-slate-300">
+                {due != null ? <>
+                  <span className="block sm:sr-only">Balance due</span>
+                  <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">{money(due)}</span>
+                </> : <span className="hidden sm:inline" aria-hidden="true">—</span>}
+              </span>
+              <span className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-1 text-sm font-semibold text-blue-700 sm:col-start-4 dark:text-blue-300">
                 {open ? 'Close' : 'Review'} <ChevronDown className={`h-4 w-4 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
               </span>
             </button>
@@ -435,7 +457,7 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
               }} />}
           </li>;
         })}
-      </ul>}
+      </ul></>}
       {totalPages > 1 && <nav aria-label="Flight invoice pages" className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <button type="button" className={actionClass} disabled={loading || page === 0} onClick={() => { setSelectedId(''); setPage(v => v - 1); }}>Previous page</button>
         <button type="button" className={actionClass} disabled={loading || page + 1 >= totalPages}
@@ -857,8 +879,24 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const adjustmentNumberInput = <input value={correctionDocument} className={field} disabled={busy} maxLength={255}
     onChange={e => setCorrectionDocument(e.target.value)} />;
   return <div className="space-y-4 rounded-b-xl border-t border-blue-100 bg-gray-50/80 p-3 dark:border-blue-900/70 dark:bg-slate-800/40 sm:p-4">
-    <h3 className="font-semibold">Invoice review</h3>
-    <p>{flight.hours} h total · {flight.dualHours ?? 0} dual · {flight.soloHours ?? 0} solo{flight.instructor && ` · ${flight.instructor}`}</p>
+    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+      <div className="min-w-0 space-y-1">
+        <h3 className="font-semibold">Invoice review</h3>
+        <p>{flight.hours} h total · {flight.dualHours ?? 0} dual · {flight.soloHours ?? 0} solo{flight.instructor && ` · ${flight.instructor}`}</p>
+        {flight.review?.invoiceNumber && <p className="break-words">
+          {flight.review.invoiceId ? <a className="font-semibold text-blue-800 underline dark:text-blue-200" target="_blank" rel="noreferrer"
+            href={`https://go.xero.com/AccountsReceivable/View.aspx?InvoiceID=${encodeURIComponent(flight.review.invoiceId)}`}>
+            Xero {flight.review.invoiceNumber}
+          </a> : `Xero ${flight.review.invoiceNumber}`}
+        </p>}
+      </div>
+      {flight.review?.invoiceNumber && <dl className="flex flex-wrap gap-x-5 gap-y-2 tabular-nums sm:text-right">
+        <div><dt className="text-xs text-slate-600 dark:text-slate-300">Approved total</dt>
+          <dd className="font-semibold">{money(flight.review.approvedTotalCents)}</dd></div>
+        <div><dt className="text-xs text-slate-600 dark:text-slate-300">Balance due</dt>
+          <dd className="font-semibold">{money(flight.review.amountDueCents)}</dd></div>
+      </dl>}
+    </div>
     <FlightObservations observations={flight.observations} />
     {flight.review?.quote?.bookingChangeRequiresReview && <p>The linked booking changed. Check the logged flight and charge before confirming the invoice.</p>}
     {topup && <TopupReport topup={topup} />}
@@ -944,12 +982,6 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     {editable && postingPaused && <p className="text-sm text-amber-800 dark:text-amber-200">
       New flight invoices are paused. <Link to="/settings?tab=integrations" className="font-semibold underline">View Xero controls</Link>
     </p>}
-    {flight.review?.invoiceNumber && <p>
-      {flight.review.invoiceId ? <a className="font-semibold underline" target="_blank" rel="noreferrer"
-        href={`https://go.xero.com/AccountsReceivable/View.aspx?InvoiceID=${encodeURIComponent(flight.review.invoiceId)}`}>
-        Xero {flight.review.invoiceNumber}
-      </a> : `Xero ${flight.review.invoiceNumber}`} · Approved {money(flight.review.approvedTotalCents)} · Due {money(flight.review.amountDueCents)}
-    </p>}
     {flight.review?.replacedInvoices?.length ? (
       <p className="text-sm">Replaces {flight.review.replacedInvoices.map(({ id, number }, index) => (
         <span key={id}>{index > 0 && ', '}<a className="font-semibold underline" target="_blank" rel="noreferrer"
@@ -960,10 +992,6 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     {flight.review?.quote?.alternatePayer && <p className="text-sm">
       Xero contact <strong>{flight.review.quote.contactName || 'Selected payer'}</strong>
     </p>}
-    {canVoid && flight.review?.invoiceId && flight.review?.invoiceNumber && (
-      <VoidFlightInvoice invoiceId={flight.review.invoiceId} invoiceNumber={flight.review.invoiceNumber}
-        busy={busy || postingPaused} change={change} />
-    )}
     {status === 'issuing' && <button className={actionClass} disabled={busy} onClick={() => change('retry-manual-flight-invoice', {}, 'Checked the approved invoice in Xero.')}>Recover approved invoice</button>}
     {flight.review?.invoiceNumber && !overpaymentOperation && <div className="flex flex-wrap gap-2">
       <button className={actionClass} disabled={busy} onClick={() => change('refresh-manual-flight-invoice', {}, 'Xero status refreshed.')}>Refresh from Xero</button>
@@ -975,9 +1003,11 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
           setAllocationAmount(dollarInput(Math.max(0, (flight.review?.approvedTotalCents ?? 0) - (flight.review?.amountDueCents ?? 0))));
           setShowAllocation(true);
         }}>Change prepaid allocation</button>}
-
-
     </div>}
+    {canVoid && flight.review?.invoiceId && flight.review?.invoiceNumber && !showChargeEditor && !showAllocation && (
+      <VoidFlightInvoice invoiceId={flight.review.invoiceId} invoiceNumber={flight.review.invoiceNumber}
+        busy={busy || postingPaused} change={change} />
+    )}
     {preview?.canEditAfterEndTimeChange && canEditCharge && !showChargeEditor &&
       <p>The logged end time changed. Use <strong>Edit invoice</strong> to submit a revised charge on the existing invoice.</p>}
     {showChargeEditor && canEditCharge && <IssuedChargeEditor flightId={flight.id} hours={correctionHourlyHours}

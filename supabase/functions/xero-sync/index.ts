@@ -1,7 +1,7 @@
 import { withXeroCreditContact, XeroCreditCorrectionError } from '../_shared/xeroCreditCorrectionLock.ts';
 import { flightHireDescription, flightInvoiceFields, readFlightInvoicePreviewReference, reuseFlightApprovalReads } from '../_shared/xeroFlightInvoiceFormat.ts';
 import { indexXeroInvoiceBatch } from "../_shared/manualFlightStatusSync.ts";
-import { syncXeroInvoiceWebhookStatuses } from "../_shared/xeroInvoiceWebhookSync.ts";
+import { compareGroundInvoiceStatus, syncXeroInvoiceWebhookStatuses } from "../_shared/xeroInvoiceWebhookSync.ts";
 import { flightInvoiceDueDate, readFlightInvoicePolicy } from "../_shared/manualFlightInvoicePolicy.ts";
 import { createInvoicePaymentCheckout, prepareStripeInvoiceCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
 import { sendFlightInvoicePaymentLink } from '../_shared/manualFlightInvoiceDelivery.ts';
@@ -3519,7 +3519,7 @@ const listGroundSessionInvoices = async (db: SupabaseAdminClient, body: any) => 
   const page = Math.max(0, Math.min(10000, Math.trunc(Number(body.page) || 0)));
   const issued = body.view === 'issued';
   const query = db.from('ground_session_logs')
-    .select(`id, flight_type_id, start_time, duration_hours, calculated_cost, billing_pricing_mode, billing_unit_amount, billing_prepaid,
+    .select(`id, flight_type_id, start_time, duration_hours, calculated_cost, billing_pricing_mode, billing_unit_amount,
       updated_at, description_text, payment_status, xero_invoice_id, xero_invoice_number,
       xero_invoice_status, xero_sync_status, xero_sync_error, credit_requested_by,
       approved:invoice_approval->approvedAt,
@@ -3656,6 +3656,9 @@ const groundInvoiceState = async (db: SupabaseAdminClient, session: any, invoice
       invoice.Contact?.ContactID !== session.invoice_approval?.invoice.Contact.ContactID) {
     throw new ManualFlightReviewError('The Xero invoice or payer could not be verified. Check the invoice in Xero.');
   }
+  if (['AUTHORISED', 'PAID'].includes(invoice.Status) && 'issue' in compareGroundInvoiceStatus(session, invoice)) {
+    throw new ManualFlightReviewError('The linked ground invoice differs from the approved charge. Review it in Xero.');
+  }
   const status = groundInvoicePaymentStatus(invoice);
   const { error } = await db.from('ground_session_logs').update({
     xero_invoice_status: invoice.Status, payment_status: status, xero_last_synced_at: new Date().toISOString(),
@@ -3683,8 +3686,7 @@ const applyReviewedGroundSessionCredit = async (
   }
   const legacyAmount = body.amountCents === undefined && session.billing_prepaid && body.amount === money(invoice.AmountDue);
   const { amountCents, creditNoteCents } = reviewedCreditAmount(
-    legacyAmount ? { expectedCents: dueCents, amountCents: dueCents } : body, dueCents, session.billing_prepaid);
-  verifyGroundSessionInvoice(invoice, session.invoice_approval.invoice, money(session.calculated_cost));
+    legacyAmount ? { expectedCents: dueCents, amountCents: dueCents } : body, dueCents);
   await assertInvoiceCollectionClear(db, invoiceId);
   const operationId = `ground-credit-${session.id}-${crypto.randomUUID()}`;
   const allocations: Record<string, unknown>[] = [];
@@ -3703,8 +3705,8 @@ const applyReviewedGroundSessionCredit = async (
       creditNoteAmount: creditNoteCents / 100,
       async beforeAllocation() {
         const latest = await getXeroInvoice(ctx, invoiceId);
-        verifyGroundSessionInvoice(latest, session.invoice_approval.invoice, money(session.calculated_cost));
-        if (latest.Status !== 'AUTHORISED' || creditCents(money(latest.AmountDue)) !== dueCents) {
+        if ('issue' in compareGroundInvoiceStatus(session, latest) || latest.Status !== 'AUTHORISED' ||
+            creditCents(money(latest.AmountDue)) !== dueCents) {
           throw new ManualFlightReviewError('The invoice balance changed. Refresh the Xero balance and review the amount again.');
         }
         await assertInvoiceCollectionClear(db, invoiceId);
@@ -3722,8 +3724,8 @@ const applyReviewedGroundSessionCredit = async (
       },
     });
     const updated = await getXeroInvoice(ctx, invoiceId);
-    verifyGroundSessionInvoice(updated, session.invoice_approval.invoice, money(session.calculated_cost));
-    if (creditCents(result.applied) !== amountCents || creditCents(money(updated.AmountDue)) !== dueCents - amountCents) {
+    if ('issue' in compareGroundInvoiceStatus(session, updated) ||
+        creditCents(result.applied) !== amountCents || creditCents(money(updated.AmountDue)) !== dueCents - amountCents) {
       throw new Error('The resulting invoice balance needs reconciliation.');
     }
     await saveAudit('confirmed');
@@ -3736,7 +3738,10 @@ const applyReviewedGroundSessionCredit = async (
       xero_sync_status: 'synced', xero_sync_error: null,
     }).eq('id', session.id);
     if (error) throw error;
-    return { status: updated.Status, amountDue: money(updated.AmountDue), appliedCents: amountCents };
+    const state = { status: updated.Status, amountDue: money(updated.AmountDue), appliedCents: amountCents };
+    if (!('availableCreditAfter' in result)) return state;
+    const noteCents = creditCents(result.creditNoteCreditAfter ?? 0);
+    return { ...state, credit: { prepaidCents: creditCents(result.availableCreditAfter) - noteCents, noteCents } };
   } catch (error) {
     if (!started) throw error;
     const reason = 'Check the credit allocation in Xero before matching or retrying payment.';
@@ -3785,7 +3790,6 @@ const groundSessionInvoiceAction = async (
       if (invoice.Status !== 'AUTHORISED' || !state.amountDue || groundSessionCreditBlocked(session)) {
         return { ...state, available: null };
       }
-      verifyGroundSessionInvoice(invoice, session.invoice_approval.invoice, money(session.calculated_cost));
       await assertInvoiceCollectionClear(db, session.xero_invoice_id);
       const credit = invoiceCreditBalance(await fetchFlightAccountCreditItems(ctx, invoice.Contact.ContactID));
       return { ...state, available: credit.prepaidCents / 100, credit };

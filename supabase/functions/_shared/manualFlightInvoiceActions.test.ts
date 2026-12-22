@@ -621,6 +621,35 @@ Deno.test('PAYG credit is held if the payer changed or another payment is in pro
   assertEquals(f.calls.includes('allocate prepaid'), false);
 });
 
+Deno.test('a flight credit request reports an externally changed total as a correction, not an allocation', async () => {
+  const f = fixture();
+  await f.approve((await f.preview() as any).fingerprint);
+  const original = f.deps.invoice;
+  f.deps.invoice = async invoiceId => ({ ...await original(invoiceId), Total: 340, AmountDue: 340 });
+  await assertRejects(() => f.run('apply-manual-flight-credit', {
+    confirm: true, amountCents: 7300, expectedDueCents: 34500,
+  }), ManualFlightReviewError, 'differs from the approved amount');
+  assertEquals(f.status(), 'correction_required');
+  assertEquals(f.rows.manual_flight_invoice_reviews[0].xero_amount_due_cents, 34000);
+  assertEquals(f.calls.includes('allocate prepaid'), false);
+});
+
+Deno.test('flight credit stops if an external payment lands while the credit sources are being checked', async () => {
+  const f = fixture();
+  await f.approve((await f.preview() as any).fingerprint);
+  const allocate = f.deps.allocateCredit;
+  f.deps.allocateCredit = (...input) => {
+    f.setInvoiceDue(300);
+    return allocate(...input);
+  };
+  await assertRejects(() => f.run('apply-manual-flight-credit', {
+    confirm: true, amountCents: 7300, expectedDueCents: 34500,
+  }), ManualFlightReviewError, 'invoice balance changed');
+  assertEquals(f.rows.manual_flight_invoice_reviews[0].xero_amount_due_cents, 30000);
+  assertEquals(Boolean(f.rows.manual_flight_invoice_reviews[0].credit_review_required), false);
+  assertEquals(f.calls.includes('allocate prepaid'), false);
+});
+
 Deno.test('flight invoice approval shows credit notes and allocates only the explicitly reviewed split', async () => {
   const f = fixture({ prepaid: true });
   f.setCredit(45);
