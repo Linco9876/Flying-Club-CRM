@@ -7,7 +7,7 @@ import {
   bfrLapseSeverity,
   credentialLapseSeverity,
 } from './safetyComplianceRules.ts';
-import { bookingCredentialContext } from './bookingCredentialContext.ts';
+import { bookingCredentialContext, isGroundBookingSelection } from './bookingCredentialContext.ts';
 import { reminderIsHidden } from './credentialReminders.ts';
 
 const safetySettings: SafetyComplianceSettings = {
@@ -40,17 +40,25 @@ const pilot: Student = {
   licences: [],
 };
 
-test('dismissed RAAus credentials still block RAAus bookings but not unrelated CASA bookings', () => {
+test('dismissed RAAus credentials still block Tecnam bookings and CASA reviews still apply on GA flights', () => {
   const person = { ...pilot, licenceExpiry: new Date(2020, 0, 1), lastFlightReview: new Date(2020, 0, 1), lastCasaAfrDate: new Date(2026, 0, 1) };
   const preferences = [{ notice_key: 'raaus-membership', label: 'RAAus', dismissed: true, remind_after: null }];
   assert.equal(reminderIsHidden(preferences, 'raaus-membership'), true);
-  const raaus = buildSafetyComplianceSummary(person, safetySettings, [], { ...bookingCredentialContext('24-4851'), at: new Date(2026, 10, 14) });
+  const raaus = buildSafetyComplianceSummary(person, safetySettings, [], { ...bookingCredentialContext({ registration: '24-4851', make: 'Tecnam' }), at: new Date(2026, 10, 14) });
   assert.ok(raaus.blockingConcerns.some(item => item.type === 'licence'));
   assert.ok(raaus.blockingConcerns.some(item => item.type === 'bfr'));
-  const casa = buildSafetyComplianceSummary(person, safetySettings, [], { ...bookingCredentialContext('VH-ABC'), at: new Date(2026, 10, 14) });
+  const casaContext = bookingCredentialContext({ registration: 'VH-ABC', make: 'Piper' });
+  const casa = buildSafetyComplianceSummary(person, safetySettings, [], { ...casaContext, at: new Date(2026, 10, 14) });
   assert.equal(casa.concerns.some(item => ['licence', 'bfr'].includes(item.type)), false);
-  const expiredCasa = buildSafetyComplianceSummary(person, safetySettings, [], { ...bookingCredentialContext('VH-ABC'), at: new Date(2030, 10, 14) });
+  const expiredCasa = buildSafetyComplianceSummary(person, safetySettings, [], { ...casaContext, at: new Date(2030, 10, 14) });
   assert.ok(expiredCasa.blockingConcerns.some(item => item.type === 'bfr' && item.label.includes('CASA')));
+});
+
+test('explicit and aircraft-free ground sessions are distinct from voucher flights', () => {
+  assert.equal(isGroundBookingSelection({ bookingKind: 'ground', aircraftId: 'stale-selection' }), true);
+  assert.equal(isGroundBookingSelection({ bookingKind: 'flight', aircraftId: '' }), true);
+  assert.equal(isGroundBookingSelection({ bookingKind: 'flight', trialFlightVoucherId: 'voucher' }), false);
+  assert.equal(isGroundBookingSelection({ aircraftId: 'aircraft' }), false);
 });
 
 test('expired credential blocking follows the configured switch', () => {

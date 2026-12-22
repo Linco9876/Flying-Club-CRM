@@ -1,7 +1,7 @@
 import { formatPhoneNumber, phoneSearchValues } from '../../utils/phoneNumbers';
 import { useKeyboardDialog } from '../../hooks/useKeyboardDialog';
 import { BusyBookingCancelled } from '../../utils/calendarDowntime';
-import { bookingCredentialContext } from '../../utils/bookingCredentialContext';
+import { bookingCredentialContext, isGroundBookingSelection } from '../../utils/bookingCredentialContext';
 
 import { VisitorContactPicker } from './VisitorContactPicker';
 
@@ -211,12 +211,6 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
   const { aircraft, loading: aircraftLoading, error: aircraftError } = useAircraft({ participateInPageLoad: false, includePrivateOption: true });
 
   const { users, getInstructors, loading: usersLoading, error: usersError } = useUsers();
-
-  const { students, loading: studentsLoading, error: studentsError } = useStudents({ participateInPageLoad: false });
-
-  const { settings: trainingSettings, loading: trainingSettingsLoading, error: trainingSettingsError } = useTrainingSettings();
-
-  const { settings: safetySettings, loading: safetySettingsLoading, error: safetySettingsError } = useSafetySettings({ participateInPageLoad: false });
 
   const { settings: bookingFieldSettings, isFieldRequired, isFieldVisible, loading: bookingFieldsLoading, error: bookingFieldsError } = useBookingFieldSettings();
 
@@ -474,7 +468,18 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
   const [formData, setFormData] = useState(buildInitialFormData);
 
-  const safetyHistoryPilotId = isOpen && formData.studentId ? formData.studentId : undefined;
+  const checkFlightSafety = isOpen && !isGroundBookingSelection(formData);
+  const { students, loading: studentsLoading, error: studentsError } = useStudents({
+    enabled: checkFlightSafety, participateInPageLoad: false,
+  });
+  const { settings: trainingSettings, loading: trainingSettingsLoading, error: trainingSettingsError } = useTrainingSettings({
+    enabled: checkFlightSafety,
+  });
+  const { settings: safetySettings, loading: safetySettingsLoading, error: safetySettingsError } = useSafetySettings({
+    enabled: checkFlightSafety,
+    participateInPageLoad: false,
+  });
+  const safetyHistoryPilotId = checkFlightSafety && formData.studentId ? formData.studentId : undefined;
   const { flightLogs, loading: flightLogsLoading, error: flightLogsError } = useFlightLogs(safetyHistoryPilotId, {
     loadList: Boolean(safetyHistoryPilotId),
     loadFinancialProviders: false,
@@ -486,7 +491,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
     loading: externalLogbookLoading,
     error: externalLogbookError,
   } = useExternalLogbook(safetyHistoryPilotId, Boolean(safetyHistoryPilotId));
-  const safetyHistoryLoading = flightLogsLoading || externalLogbookLoading;
+  const safetyHistoryLoading = checkFlightSafety && (flightLogsLoading || externalLogbookLoading);
 
   const guestEmailIsValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.guestEmail.trim());
 
@@ -716,15 +721,17 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
     && !displayUserRoles.some(role => ['admin', 'cfi', 'instructor', 'senior_instructor'].includes(role));
 
-  const isLoading = kioskPilotsLoading || aircraftLoading || usersLoading || studentsLoading || locationsLoading
+  const isLoading = kioskPilotsLoading || aircraftLoading || usersLoading || locationsLoading
 
-    || trainingSettingsLoading || financialProvidersLoading || safetySettingsLoading || bookingFieldsLoading || billingSettingsLoading
+    || (checkFlightSafety && (studentsLoading || trainingSettingsLoading || safetySettingsLoading))
+    || financialProvidersLoading || bookingFieldsLoading || billingSettingsLoading
 
     || portalSettingsLoading || bookingRulesLoading || organisationSettingsLoading;
 
-  const bookingDataError = kioskPilotsError || aircraftError || usersError || studentsError || flightLogsError || externalLogbookError
+  const bookingDataError = kioskPilotsError || aircraftError || usersError
+    || (checkFlightSafety && (studentsError || trainingSettingsError || safetySettingsError || flightLogsError || externalLogbookError))
 
-    || trainingSettingsError || safetySettingsError || bookingFieldsError || billingSettingsError || locationsError
+    || bookingFieldsError || billingSettingsError || locationsError
 
     || portalSettingsError || bookingRulesError || organisationSettingsError;
 
@@ -1277,7 +1284,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
     if (privateError) { toast.error(privateError); return; }
 
-    const effectiveGroundSession = formData.bookingKind === 'ground' || (!formData.aircraftId && !formData.trialFlightVoucherId);
+    const effectiveGroundSession = isGroundBookingSelection(formData);
 
 
 
@@ -1591,7 +1598,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
     try {
 
-      const effectiveBookingKind = data.bookingKind === 'ground' || (!data.aircraftId && !data.trialFlightVoucherId) ? 'ground' : 'flight';
+      const effectiveBookingKind = isGroundBookingSelection(data) ? 'ground' : 'flight';
 
       const billingSelection = financialCaptureEnabled
 
@@ -1748,7 +1755,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
   const getEndorsementWarning = (data: typeof formData) => {
 
-    if (isKioskMode || isPrivateAircraft(data.aircraftId) || data.instructorId || data.externalInstructorName || data.bookingKind === 'ground') return null;
+    if (isKioskMode || isGroundBookingSelection(data) || isPrivateAircraft(data.aircraftId) || data.instructorId || data.externalInstructorName) return null;
 
 
 
@@ -1928,6 +1935,11 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
   const runSafetyCheckOrSubmit = (data: typeof formData & { status?: Booking['status'] }) => {
 
+    if (isGroundBookingSelection(data)) {
+      void submitBookingData(data);
+      return;
+    }
+
     const selectedPerson = students.find((student) => student.id === data.studentId);
 
     if (selectedPerson) {
@@ -1935,15 +1947,10 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
       const flightAircraft = aircraft.find(item => item.id === data.aircraftId);
       const privateBooking = isPrivateAircraft(data.aircraftId);
 
-      const credentialContext = bookingCredentialContext(
-
-        privateBooking ? data.privateAircraftRegistration || '' : flightAircraft?.registration || '',
-
-        flightAircraft?.requiredLicenceTypes,
-
-        flightAircraft?.requiredAllLicenceTypes,
-
-      );
+      const credentialContext = bookingCredentialContext({
+        ...flightAircraft,
+        registration: privateBooking ? data.privateAircraftRegistration || '' : flightAircraft?.registration || '',
+      });
 
       const compliance = buildSafetyComplianceSummary(selectedPerson, safetySettings, flightLogs, {
 
@@ -2180,7 +2187,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
                     ? 'Please wait while we save the booking.'
 
-                    : 'Preparing members, aircraft and safety checks for this booking.'}
+                    : 'Preparing members and booking options.'}
 
                 </p>
 
