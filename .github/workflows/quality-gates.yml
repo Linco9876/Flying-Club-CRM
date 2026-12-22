@@ -90,6 +90,10 @@ jobs:
         run: |
           psql -v ON_ERROR_STOP=1 -c 'create role anon; create role authenticated; create role service_role;'
           psql -v ON_ERROR_STOP=1 -f tests/database/rpc-review-schema.sql -f supabase/migrations/20260912020000_unify_rpc_flight_tests.sql -f tests/database/rpc-review-workflow.sql
+      - name: Clear resolved waitlists for ended ground sessions
+        run: |
+          createdb ended_ground_session_waitlist
+          psql -d ended_ground_session_waitlist -v ON_ERROR_STOP=1 -f tests/database/ended-ground-session-waitlist.sql
       - name: Verify the manual flight invoice approval guards
         run: |
           createdb manual_flight_invoice_test
