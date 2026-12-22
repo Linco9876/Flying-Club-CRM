@@ -14,6 +14,8 @@ import { XeroInvoiceContactPicker, type XeroInvoiceContact } from './XeroInvoice
 
 type HirePricing = 'aircraft' | 'hourly' | 'total';
 type ReviewedHourlyRates = { soloCents?: number; dualCents?: number };
+type ReportedTopup = { amount?: number; method?: string; reference?: string; paidOn?: string };
+type PrepaidOverride = { reason: string; availableCents: number; requiredCents: number };
 type ChargeCorrection = {
   originalTotalCents: number;
   correctedTotalCents: number;
@@ -51,12 +53,13 @@ type Review = {
   lastError?: string;
   deliveryStatus?: 'sending' | 'sent' | 'needs_review';
   deliveryMode?: 'xero_email' | 'stripe_link';
-  quote?: { mode: string; rateId: string; contactId?: string; contactName?: string; alternatePayer?: boolean; visitorReference?: string; hasAdjustments?: boolean; reviewedHireCents?: number | null; reviewedHourlyRates?: ReviewedHourlyRates; reason?: string; scholarshipCents?: number };
+  quote?: { mode: string; rateId: string; contactId?: string; contactName?: string; alternatePayer?: boolean; visitorReference?: string; hasAdjustments?: boolean; reviewedHireCents?: number | null; reviewedHourlyRates?: ReviewedHourlyRates; reason?: string; scholarshipCents?: number; prepaidOverride?: PrepaidOverride };
 };
 type Flight = {
   id: string; startedAt: string; aircraft: string; payer: string; instructor?: string;
   hours: number; dualHours: number; soloHours: number; hold?: string; review?: Review;
   observations?: string; canRecordNoInvoice?: boolean; privateInstruction?: boolean; sharedCharge?: boolean;
+  topup?: ReportedTopup | null;
   sharedInvoiceStatus?: Exclude<InvoiceStatus, 'excluded'>;
   suggestedRate?: { id: string; name: string } | null;
   deliveryPreference?: 'xero_email' | 'stripe_link';
@@ -70,7 +73,7 @@ type Preview = {
   sharePilotId?: string;
   payerBalance?: PrepaidBalance;
   hourlyHireHours?: { solo: number; dual: number };
-  topup?: { amount: number; method: string; reference: string; paidOn: string } | null;
+  topup?: ReportedTopup | null;
   flightDate: string; fingerprint?: string; hold?: string; approvedSplit?: boolean; requiresReviewedHire?: boolean; staleChargeCorrection?: boolean;
   accounting?: { accountCode: string; taxType: string } | { issue: string } | null;
   candidates?: { id: string; number: string; totalCents: number; status: string }[];
@@ -407,6 +410,7 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
                 <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${statusTone(flight)}`}>{processing ? task.message : displayStatus(flight)}</span>
                 {flight.review?.invoiceNumber && <span className="mt-1 block break-words text-xs text-gray-600 dark:text-slate-300">{flight.review.invoiceNumber}</span>}
                 {!flight.review && !flight.hold && flight.suggestedRate && <span className="mt-1 block text-xs text-gray-600 dark:text-slate-300">Proposed rate {flight.suggestedRate.name}</span>}
+                {flight.topup && <span className="mt-1 block text-xs font-semibold text-amber-800 dark:text-amber-200">Top-up reported</span>}
               </span>
               <span className="col-start-2 row-span-2 row-start-1 flex shrink-0 items-center gap-1 text-sm font-semibold text-blue-700 sm:col-start-3 sm:row-span-1 dark:text-blue-300">
                 {open ? 'Close' : 'Review'} <ChevronDown className={`h-4 w-4 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
@@ -418,6 +422,7 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
             </p>}
             {open && flight.sharedCharge && <div className="space-y-3 border-t border-gray-200 p-3 dark:border-slate-700 sm:p-4">
               <FlightObservations observations={flight.observations} />
+              {flight.topup && <TopupReport topup={flight.topup} />}
               <Link className={actionClass} to={`/financial-dashboard?view=shared-flights&flight=${encodeURIComponent(flight.id)}`}>View payer shares</Link>
             </div>}
             {open && !flight.sharedCharge && <FlightApproval flight={flight} processing={processing}
@@ -606,6 +611,8 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const [noInvoiceReason, setNoInvoiceReason] = useState(previousNoInvoiceReason);
   const [checkedExisting, setCheckedExisting] = useState(false);
   const [existingInvoice, setExistingInvoice] = useState('');
+  const [keepPrepaidRate, setKeepPrepaidRate] = useState(false);
+  const [prepaidOverrideReason, setPrepaidOverrideReason] = useState('');
   const [correctionDocument, setCorrectionDocument] = useState('');
   const [showChargeEditor, setShowChargeEditor] = useState(false);
   const [showAllocation, setShowAllocation] = useState(false);
@@ -665,9 +672,18 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const allowsPartialCredit = flight.review?.allowsPartialCredit ?? (flight.review?.quote?.mode === 'payg');
   const payerBalance = initialContactId ? preview?.payerBalance : balance;
   const quotedBalance = payerBalance && payerBalance.contactId === quote?.contactId ? payerBalance.availableCents : null;
-  const prepaidShortfall = prepaidRequired === null || quotedBalance === null ? null : Math.max(prepaidRequired - quotedBalance, 0);
-  const prepaidApprovalBlocked = prepaidRequired !== null && !existingInvoice && (prepaidShortfall === null || prepaidShortfall > 0);
+  const prepaidShortfall = prepaidRequired === null || quotedBalance === null || !Number.isSafeInteger(quotedBalance) || quotedBalance < 0
+    ? null : Math.max(prepaidRequired - quotedBalance, 0);
+  const showPrepaidOverride = ready && editable && !existingInvoice && !sharingCharge && prepaidShortfall !== null && prepaidShortfall > 0;
+  const requestedOverrideReason = showPrepaidOverride && keepPrepaidRate ? prepaidOverrideReason.trim() : '';
+  const prepaidApprovalBlocked = prepaidRequired !== null && !existingInvoice &&
+    (prepaidShortfall === null || (prepaidShortfall > 0 && requestedOverrideReason.length < 5));
+  const resetPrepaidOverride = () => {
+    setKeepPrepaidRate(false);
+    setPrepaidOverrideReason('');
+  };
   const refreshBalance = () => {
+    resetPrepaidOverride();
     setBalance(undefined);
     setBalanceUnavailable(false);
     onRefreshBalance();
@@ -682,6 +698,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     ? defaultPricing : hirePricing ?? defaultPricing;
   const requiresReason = !preview?.approvedSplit && pricing !== 'aircraft' && !(preview?.hold || flight.hold);
   const resetPreview = (reloadRates = false) => {
+    resetPrepaidOverride();
     setSharingCharge(false);
     setPreview(value => value && {
       options: reloadRates ? [] : value.options,
@@ -828,10 +845,17 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     {error && <p role="alert">{error}</p>}
   </section>;
 
+  const topup = flight.topup ?? preview?.topup;
   return <div className="space-y-4 rounded-b-xl border-t border-blue-100 bg-gray-50/80 p-3 dark:border-blue-900/70 dark:bg-slate-800/40 sm:p-4">
     <h3 className="font-semibold">Invoice review</h3>
     <p>{flight.hours} h total · {flight.dualHours ?? 0} dual · {flight.soloHours ?? 0} solo{flight.instructor && ` · ${flight.instructor}`}</p>
     <FlightObservations observations={flight.observations} />
+    {topup && <TopupReport topup={topup} />}
+    {flight.review?.quote?.prepaidOverride && <div className="rounded-lg border border-blue-200 p-3 dark:border-blue-900">
+      <p className="font-semibold">Pre-Paid rate kept by admin</p>
+      <p>At approval, {money(flight.review.quote.prepaidOverride.availableCents)} of {money(flight.review.quote.prepaidOverride.requiredCents)} was available in Xero.</p>
+      <p className="whitespace-pre-wrap break-words">{flight.review.quote.prepaidOverride.reason}</p>
+    </div>}
     {excluded ? <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
       <strong>{flight.review?.noInvoiceCategory || 'No invoice'}</strong>{flight.review?.reason && ` · ${flight.review.reason}`}
     </p> : (preview?.hold || flight.hold) && <p>{preview?.hold || flight.hold}</p>}
@@ -1108,6 +1132,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     </div>}
     <div className="flex flex-wrap gap-2">
       {editable && !(preview?.hold || flight.hold) && <button className={primaryAction} disabled={busy || !selectedRate || (showContactPicker && !initialContactId)} onClick={() => void run(async () => {
+        resetPrepaidOverride();
         setPreview(await request<Preview>('preview-manual-flight-invoice', amountFields()));
         setCheckedExisting(false);
       })}>Preview charge</button>}
@@ -1124,7 +1149,6 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
         ? <p role="alert" className="text-amber-800 dark:text-amber-200">{preview.accounting.issue}{' '}
           <Link to={xeroAccountingReviewLink('flight', rate)} className="font-semibold underline">Review Xero settings</Link></p>
         : <p>Xero account {preview.accounting.accountCode} · GST code {preview.accounting.taxType}</p>)}
-      {preview.topup && <p>Top-up reported · {money(Math.round(preview.topup.amount * 100))} · {preview.topup.method} · {preview.topup.paidOn}<br />{preview.topup.reference}</p>}
       {preview.approvedSplit ? <p>Approved member portion · Club-funded {money(preview.quote.clubFundedCents)}</p>
         : preview.quote.hourlyHireBasis && pricing === 'aircraft' ? <p>
           {flight.privateInstruction ? 'Hourly instruction' : 'Hourly hire'} · {flight.hours} h at the {preview.quote.hourlyHireBasis} rate · {currency.format(preview.quote.dualRate)}/h
@@ -1144,7 +1168,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
             'Verified the correction in Xero.')}>Confirm Xero correction</button>
       </> : <>
         {Boolean(preview.candidates?.length) && <label>Invoices already in Xero on this date
-          <select className={field} value={existingInvoice} onChange={e => { setExistingInvoice(e.target.value); setCheckedExisting(false); }}>
+          <select className={field} value={existingInvoice} onChange={e => { setExistingInvoice(e.target.value); setCheckedExisting(false); resetPrepaidOverride(); }}>
             <option value="">Create a new invoice</option>
             {preview.candidates?.map(invoice => <option key={invoice.id} value={invoice.id}
               disabled={invoice.totalCents !== preview.quote?.totalCents || !['AUTHORISED','PAID'].includes(invoice.status)}>
@@ -1157,18 +1181,28 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
         {!sharingCharge && prepaidRequired !== null && !existingInvoice && <p role="status" className={prepaidShortfall === 0
           ? 'text-emerald-800 dark:text-emerald-200' : 'text-amber-800 dark:text-amber-200'}>
           {prepaidShortfall === 0 ? `Verified credit covers the ${money(prepaidRequired)} Pre-Paid charge.`
-            : prepaidShortfall !== null ? `Pre-Paid is short by ${money(prepaidShortfall)}. Wait for the top-up or review the PAYG rate.`
+            : prepaidShortfall !== null ? `Verified Xero credit is short by ${money(prepaidShortfall)}.`
               : checkingBalance ? 'Verifying credit for this Pre-Paid charge…'
                 : payerBalance?.contactId && payerBalance.contactId !== quote?.contactId
                   ? 'The Xero payer changed. Refresh credit before approving.'
                   : 'Verify the available credit before creating a Pre-Paid invoice.'}
         </p>}
+        {showPrepaidOverride && <div className="space-y-2 rounded-lg border border-amber-200 p-3 dark:border-amber-900">
+          <label className="flex items-start gap-2 font-semibold"><input className="mt-1" type="checkbox" checked={keepPrepaidRate}
+            disabled={busy} onChange={e => setKeepPrepaidRate(e.target.checked)} />Keep the Pre-Paid rate</label>
+          <p>This creates an unpaid invoice at the Pre-Paid rate. Apply credit once funds are confirmed.</p>
+          {keepPrepaidRate && <label className="block">Reason for keeping the Pre-Paid rate
+            <input value={prepaidOverrideReason} className={field} maxLength={500} aria-required="true" disabled={busy}
+              onChange={e => setPrepaidOverrideReason(e.target.value)} />
+          </label>}
+        </div>}
         <label className="flex items-start gap-2"><input className="mt-1" type="checkbox" checked={checkedExisting}
           onChange={e => setCheckedExisting(e.target.checked)} />I checked the rate, payer and any existing Xero invoice or receipt for this flight.</label>
         <div className="flex flex-wrap gap-2">
           {!sharingCharge && <button className={primaryAction} disabled={busy || !checkedExisting || prepaidApprovalBlocked || Boolean(accountingIssue) || (!existingInvoice && postingPaused)}
             onClick={() => change('approve-manual-flight-invoice',
-            { ...amountFields(), fingerprint: preview.fingerprint, checkedExisting, existingInvoiceId: existingInvoice }, 'Approved and verified the invoice in Xero.')}>
+            { ...amountFields(), fingerprint: preview.fingerprint, checkedExisting, existingInvoiceId: existingInvoice,
+              ...(requestedOverrideReason && { prepaidOverrideReason: requestedOverrideReason }) }, 'Approved and verified the invoice in Xero.')}>
             {existingInvoice ? 'Approve and link existing invoice' : 'Approve and create Xero invoice'}
           </button>}
           {preview.sharePilotId && !existingInvoice &&
@@ -1191,5 +1225,16 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     {checkingDetails && !processing && <p role="status">Checking invoice details…</p>}
     {error && <p role="alert" className="text-red-700 dark:text-red-300">{error}</p>}
     {feedback && <p role="status">{feedback}</p>}
+  </div>;
+}
+
+function TopupReport({ topup }: { topup: ReportedTopup }) {
+  const details = [typeof topup.amount === 'number' ? money(Math.round(topup.amount * 100)) : '', topup.method, topup.paidOn]
+    .filter(Boolean).join(' · ');
+  return <div className="space-y-1 rounded-lg border border-amber-200 p-3 text-sm dark:border-amber-900">
+    <p className="font-semibold">Top-up reported in flight log</p>
+    {details && <p className="break-words">{details}</p>}
+    {topup.reference && <p className="whitespace-pre-wrap break-words">{topup.reference}</p>}
+    <p>Check the Xero balance before applying credit.</p>
   </div>;
 }

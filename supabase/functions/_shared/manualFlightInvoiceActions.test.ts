@@ -1141,6 +1141,7 @@ Deno.test('an unverified top-up preserves the requested rate without issuing an 
   const f = fixture({ prepaid: true });
   f.setCredit(344.99);
   f.rows.flight_logs[0].declared_topup = { amount: 1000, method: 'Bank transfer', reference: 'Transferred today', paidOn: '2026-12-10' };
+  assertEquals((await f.list()).flights[0].topup, f.rows.flight_logs[0].declared_topup);
   const quote = await f.preview() as any;
   assertEquals(quote.topup.reference, 'Transferred today');
   assertEquals(quote.quote.prepaidRequiredCents, 34500);
@@ -1155,6 +1156,45 @@ Deno.test('an unverified top-up preserves the requested rate without issuing an 
   assertEquals(f.status(), 'invoiced');
 });
 
+Deno.test('an admin can keep the Pre-Paid rate with verified insufficient credit and the invoice stays unpaid', async () => {
+  const f = fixture({ prepaid: true });
+  f.setCredit(0);
+  const quote = await f.preview() as any;
+  await assertRejects(() => f.approve(quote.fingerprint, { prepaidOverrideReason: '  ok  ' }), Error, 'Enter a reason');
+  await assertRejects(() => f.approve(quote.fingerprint, { prepaidOverrideReason: { text: 'Invalid reason' } }), Error, 'Enter a reason');
+  assertEquals(f.calls.some(call => call.startsWith('POST')), false);
+
+  const result = await f.approve(quote.fingerprint, { prepaidOverrideReason: '  Bank transfer expected tomorrow.  ' }) as any;
+  const override = { reason: 'Bank transfer expected tomorrow.', availableCents: 0, requiredCents: 34500 };
+  assertEquals(result.review.quote.prepaidOverride, override);
+  assertEquals(f.rows.manual_flight_invoice_reviews[0].quote.prepaidOverride, override);
+  assertEquals(result.review.amountDueCents, 34500);
+  assertEquals(f.calls.filter(call => call.startsWith('POST')).length, 1);
+  const credit = await f.run('preview-manual-flight-credit') as any;
+  assertEquals(credit.maxCents, 0);
+});
+
+Deno.test('a Pre-Paid rate override is saved with approval and survives a definitive Xero rejection', async () => {
+  const f = fixture({ prepaid: true, rejectOnce: 400 });
+  f.setCredit(45);
+  const quote = await f.preview() as any;
+  await assertRejects(() => f.approve(quote.fingerprint, { prepaidOverrideReason: 'Approved by club administrator' }), Error, 'Xero rejected');
+  const retried = await f.run('retry-manual-flight-invoice', { confirm: true }) as any;
+  assertEquals(retried.review.quote.prepaidOverride.availableCents, 4500);
+  assertEquals(retried.review.amountDueCents, 34500);
+  assertEquals(f.calls.filter(call => call.startsWith('read credit')).length, 1);
+});
+
+Deno.test('a top-up is visible in the list independently of billing rate and cannot override a PAYG invoice', async () => {
+  const f = fixture();
+  const topup = { amount: 500, method: 'Bank transfer', reference: 'Transfer receipt', paidOn: '2026-12-10' };
+  f.rows.flight_logs[0].declared_topup = { ...topup, recordedBy: id(3), verification: 'pending' };
+  assertEquals((await f.list()).flights[0].topup, topup);
+  const quote = await f.preview() as any;
+  await assertRejects(() => f.approve(quote.fingerprint, { prepaidOverrideReason: 'Unexpected PAYG override' }), Error, 'only available when creating a new Pre-Paid invoice');
+  assertEquals(f.calls.some(call => call.startsWith('POST')), false);
+});
+
 Deno.test('a saved Pre-Paid rate awaits approval until the deferred balance can be verified', async () => {
   const f = fixture({ prepaid: true });
   Object.assign(f.rows.flight_logs[0], { invoice_rate_type_id: id(5) });
@@ -1166,6 +1206,7 @@ Deno.test('a saved Pre-Paid rate awaits approval until the deferred balance can 
   const readCredit = f.deps.creditItems;
   f.deps.creditItems = async () => { throw Object.assign(new Error('Xero is rate limiting credit checks.'), { status: 429 }); };
   await assertRejects(() => f.approve(quote.fingerprint), Error, 'Xero is rate limiting credit checks.');
+  await assertRejects(() => f.approve(quote.fingerprint, { prepaidOverrideReason: 'Bank transfer is expected' }), Error, 'Xero is rate limiting credit checks.');
   assertEquals(f.status(), undefined);
   assertEquals(f.calls.some(call => call.startsWith('POST')), false);
 
