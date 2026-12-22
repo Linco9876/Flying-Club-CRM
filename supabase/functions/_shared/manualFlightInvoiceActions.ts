@@ -1512,7 +1512,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       const keepIssuedPayload = !adjustmentId && !corrections.length && locked.quote.payload &&
         correctionQuote.rateId === locked.quote.rateId && correctionQuote.totalCents === locked.quote.totalCents;
       const resolvedQuote = { ...correctionQuote, adjustments: corrections, rootInvoiceTotalCents,
-        ...(keepIssuedPayload && { payload: locked.quote.payload }) };
+        ...(keepIssuedPayload && { payload: locked.quote.payload, dueDate: locked.quote.dueDate }) };
       await record('invoice_correction_verified', { original: locked.quote, revised: resolvedQuote, invoiceId: invoice.InvoiceID });
       return { review: summary(await attachInvoice(locked, invoice, dueCents, 'invoiced', resolvedQuote)) };
     }

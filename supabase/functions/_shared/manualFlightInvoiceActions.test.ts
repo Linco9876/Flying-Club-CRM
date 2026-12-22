@@ -1,4 +1,4 @@
-import { assertEquals, assertRejects, assertThrows } from 'jsr:@std/assert';
+import { assertEquals, assertNotEquals, assertRejects, assertThrows } from 'jsr:@std/assert';
 import { FlightHireReviewError, listManualFlightInvoices, manualFlightInvoiceAction } from './manualFlightInvoiceActions.ts';
 import { ManualFlightReviewError, priceApprovedFlightSplit, priceManualFlight, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
 import { PRIVATE_AIRCRAFT_ID } from './privateAircraftIdentity.ts';
@@ -1922,10 +1922,15 @@ Deno.test('confirming a zero-difference end-time correction keeps the issued lin
   log.end_time = new Date(new Date(log.end_time).getTime() - 15 * 60 * 1000).toISOString();
   f.local.status = 'correction_required';
   const issuedPayload = structuredClone(f.local.quote.payload);
+  const originalDueDate = f.local.quote.dueDate;
+  const originalDay = f.deps.day;
+  f.deps.day = date => date ? originalDay(date) : '2026-12-21';
   const reason = 'Recorded end time corrected';
   const preview = await f.run('preview-manual-flight-invoice', { reason }) as any;
+  assertNotEquals(preview.quote.dueDate, originalDueDate);
   await f.run('resolve-manual-flight-invoice-correction', { reason, confirm: true, fingerprint: preview.fingerprint });
   assertEquals(f.rows.manual_flight_invoice_reviews[0].quote.payload, issuedPayload);
+  assertEquals(f.rows.manual_flight_invoice_reviews[0].quote.dueDate, originalDueDate);
   assertEquals((await f.previewEdit()).creditCents, 34500);
   assertEquals(f.writes, []);
 });
