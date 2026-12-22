@@ -75,6 +75,7 @@ type Preview = {
   hourlyHireHours?: { solo: number; dual: number };
   topup?: ReportedTopup | null;
   flightDate: string; fingerprint?: string; hold?: string; approvedSplit?: boolean; requiresReviewedHire?: boolean; staleChargeCorrection?: boolean;
+  canEditAfterEndTimeChange?: boolean;
   accounting?: { accountCode: string; taxType: string } | { issue: string } | null;
   candidates?: { id: string; number: string; totalCents: number; status: string }[];
   quote?: {
@@ -638,14 +639,15 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
   const overpaymentOperation = flight.review?.overpaymentOperation;
   const canPreviewOverpayment = Boolean(flight.review?.canPreviewOverpayment && !preview?.staleChargeCorrection);
   const excluded = status === 'excluded';
-  const editable = !status || (excluded && reopenInvoice) || (status === 'correction_required' && !savedChargeCorrection && !overpaymentOperation);
+  const editable = !showChargeEditor &&
+    (!status || (excluded && reopenInvoice) || (status === 'correction_required' && !savedChargeCorrection && !overpaymentOperation));
   const canRecordNoInvoice = flight.canRecordNoInvoice &&
     (!status || excluded || (status === 'correction_required' && !flight.review?.invoiceId));
   const initialContactId = !status || status === 'excluded' ? selectedContact?.contactId : undefined;
   const showContactPicker = editable && preview?.canSelectPayer && (choosingContact || preview.needsXeroContact);
   const canEditCharge = Boolean(flight.review?.invoiceId && !flight.review.creditReviewRequired && preview &&
     !preview.approvedSplit && !preview.staleChargeCorrection && !overpaymentOperation &&
-    (status === 'invoiced' || savedChargeCorrection || (status === 'correction_required' &&
+    (status === 'invoiced' || savedChargeCorrection || preview.canEditAfterEndTimeChange || (status === 'correction_required' &&
       ['DRAFT', 'SUBMITTED'].includes(flight.review.invoiceStatus ?? ''))));
   const correctionHourlyHours = flight.review?.quote?.reviewedHireCents == null &&
     preview?.options.some(option => option.id === flight.review?.quote?.rateId && option.chargeType === 'tach')
@@ -705,6 +707,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       canSelectPayer: value.canSelectPayer, needsXeroContact: value.needsXeroContact, flightDate: value.flightDate, hold: value.hold,
       approvedSplit: value.approvedSplit, requiresReviewedHire: value.requiresReviewedHire, hourlyHireHours: value.hourlyHireHours,
       staleChargeCorrection: value.staleChargeCorrection,
+      canEditAfterEndTimeChange: value.canEditAfterEndTimeChange,
     });
     setCheckedExisting(false);
     setExistingInvoice('');
@@ -967,6 +970,8 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
 
 
     </div>}
+    {preview?.canEditAfterEndTimeChange && canEditCharge && !showChargeEditor &&
+      <p>The logged end time changed. Use <strong>Edit invoice</strong> to submit a revised charge on the existing invoice.</p>}
     {showChargeEditor && canEditCharge && <IssuedChargeEditor flightId={flight.id} hours={correctionHourlyHours}
       onClose={() => setShowChargeEditor(false)} onSubmitEdit={async (payload, success) => {
         if (await onAction('submit-flight-invoice-edit', payload, success)) {
@@ -1139,7 +1144,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
       {flight.review?.creditReviewRequired && <button className={actionClass} disabled={busy || reason.trim().length < 5}
         onClick={() => change('confirm-manual-flight-credit-review', { reason }, 'Recorded the Xero reconciliation.')}>Confirm reviewed in Xero</button>}
     </div>
-    {ready && preview?.quote && <div className="space-y-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900 sm:p-4">
+    {!showChargeEditor && ready && preview?.quote && <div className="space-y-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900 sm:p-4">
       <p><strong>{preview.quote.rateName}</strong> · Flight date {preview.flightDate} · Xero contact {preview.quote.contactName}</p>
       {(preview.quote.visitorReference || preview.quote.alternatePayerReference) && <p className="break-words">
         Invoice reference <strong>{preview.quote.visitorReference ?? preview.quote.alternatePayerReference}</strong>

@@ -1887,6 +1887,49 @@ Deno.test('a funded invoice releases the original credit sources, waits for appr
   assertEquals(f.calls.includes('allocate prepaid'), false);
 });
 
+Deno.test('a paid invoice can return credit and be edited after only the logged end time changed', async () => {
+  const f = await editableXeroInvoice('PAID', true);
+  const log = f.rows.flight_logs[0];
+  log.end_time = new Date(new Date(log.end_time).getTime() - 15 * 60 * 1000).toISOString();
+  f.local.status = 'correction_required';
+  const preview = await f.run('preview-manual-flight-invoice', { rateId: null }) as any;
+  assertEquals(preview.canEditAfterEndTimeChange, true);
+
+  const originalDuration = log.flight_duration;
+  log.flight_duration = 1.2;
+  assertEquals((await f.run('preview-manual-flight-invoice', { rateId: null }) as any).canEditAfterEndTimeChange, false);
+  await assertRejects(f.previewEdit, ManualFlightReviewError, 'Check the original invoice and flight details');
+  assertEquals(f.writes, []);
+  log.flight_duration = originalDuration;
+
+  const fields = { reviewedHireCents: 52000, reason: 'One-off dual hire rate' };
+  const proposal = await f.run('preview-flight-invoice-edit', fields) as any;
+  assertEquals(proposal.creditCents, 34500);
+  assertEquals(proposal.correctedTotalCents, 53500);
+  const staged = await f.run('submit-flight-invoice-edit', { ...fields, fingerprint: proposal.fingerprint, confirm: true }) as any;
+  assertEquals(staged.review.invoiceEdit.phase, 'awaiting_approval');
+  const applied = await f.run('approve-flight-invoice-edit', { confirm: true }) as any;
+  assertEquals(applied.review.invoiceId, id(7));
+  assertEquals(applied.review.amountDueCents, 53500);
+  assertEquals(f.rows.manual_flight_invoice_reviews[0].quote.basis[5], new Date(log.end_time).getTime() / 1000);
+  assertEquals(f.writes, ['release Overpayments', 'release CreditNotes', 'release Prepayments', 'edit invoice']);
+  assertEquals(f.calls.includes('allocate prepaid'), false);
+});
+
+Deno.test('confirming a zero-difference end-time correction keeps the issued lines available for editing', async () => {
+  const f = await editableXeroInvoice('PAID', true);
+  const log = f.rows.flight_logs[0];
+  log.end_time = new Date(new Date(log.end_time).getTime() - 15 * 60 * 1000).toISOString();
+  f.local.status = 'correction_required';
+  const issuedPayload = structuredClone(f.local.quote.payload);
+  const reason = 'Recorded end time corrected';
+  const preview = await f.run('preview-manual-flight-invoice', { reason }) as any;
+  await f.run('resolve-manual-flight-invoice-correction', { reason, confirm: true, fingerprint: preview.fingerprint });
+  assertEquals(f.rows.manual_flight_invoice_reviews[0].quote.payload, issuedPayload);
+  assertEquals((await f.previewEdit()).creditCents, 34500);
+  assertEquals(f.writes, []);
+});
+
 Deno.test('in-place edits stop for locked periods and cash payments before any Xero changes', async () => {
   const f = await editableXeroInvoice('AUTHORISED');
   f.lockPeriod();

@@ -1,7 +1,7 @@
 import { flightInvoiceDueDate, readFlightInvoicePolicy } from './manualFlightInvoicePolicy.ts';
 import {
   cleanFlightText as clean, FlightHireReviewError, ManualFlightReviewError, flightInvoiceBasis, flightMoneyCents as cents, FLIGHT_INVOICE_CUTOVER,
-  flightHireHours, manualFlightRateMode, priceApprovedFlightSplit, priceManualFlight, type ReviewedHourlyRates, validFlightUuid as uuid,
+  flightHireHours, manualFlightRateMode, onlyFlightInvoiceEndTimeChanged, priceApprovedFlightSplit, priceManualFlight, type ReviewedHourlyRates, validFlightUuid as uuid,
   flightScholarshipDescription, invoiceHasFlightScholarship, verifyManualFlightInvoice, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay,
 } from './manualFlightInvoiceQuote.ts';
 import { flightHireDescription, flightInvoiceFields, recoverIssuedFlightInvoice, submitNumberedFlightInvoice } from './xeroFlightInvoiceFormat.ts';
@@ -630,6 +630,12 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   const currentBasis = flightInvoiceBasis(flight);
   const staleChargeCorrection = (current: any) => Boolean(current?.quote?.chargeCorrection &&
     JSON.stringify(current.quote.chargeCorrection.quote?.basis) !== JSON.stringify(currentBasis));
+  const canEditOriginal = (current: any) => Boolean(current?.xero_invoice_id && current.quote &&
+    ['invoiced', 'correction_required'].includes(current.status) && !current.credit_review_required &&
+    !current.quote.adjustments?.length && !current.quote.replacement && !flight.charge_split_status &&
+    !booking?.trial_flight_voucher_id &&
+    (JSON.stringify(current.quote.basis) === JSON.stringify(currentBasis) ||
+      onlyFlightInvoiceEndTimeChanged(current.quote.basis, currentBasis)));
 
   const replacement = review?.quote?.replacement;
   if (replacement && !['void-manual-flight-invoice', 'preview-flight-replacement', 'issue-flight-replacement',
@@ -695,8 +701,11 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       ? needsReviewedHire(levies, body.rateId)
       : options.every(option => option.requiresReviewedHire));
     const hold = review?.xero_invoice_id ? '' : postingBlocked(flight) || (!review && flight.xero_invoice_id ? 'Already linked to a Xero invoice.' : '');
+    const canEditAfterEndTimeChange = review?.status === 'correction_required' &&
+      canEditOriginal(review) && !review.quote.overpaymentOperation &&
+      onlyFlightInvoiceEndTimeChanged(review.quote.basis, currentBasis);
     if (!body.rateId || (hold && !review?.xero_invoice_id)) return { options, hold, review: summary(review), flightDate, approvedSplit, requiresReviewedHire, hourlyHireHours,
-      staleChargeCorrection: staleChargeCorrection(review), canSelectPayer, needsXeroContact };
+      staleChargeCorrection: staleChargeCorrection(review), canEditAfterEndTimeChange, canSelectPayer, needsXeroContact };
     const quote = await makeQuote(selectedContact, review?.xero_invoice_id ? 'correction' : 'initial');
     const [candidates, accounting, payerBalance] = await Promise.all([
       review?.xero_invoice_id ? [] : candidatesForDay(quote),
@@ -708,6 +717,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     ]);
     const topup = !quote.alternatePayer && quote.mode === 'prepaid' ? reportedTopup(flight.declared_topup) : null;
     return { options, hold, review: summary(review), flightDate, candidates, accounting, approvedSplit, requiresReviewedHire, hourlyHireHours, topup, canSelectPayer, needsXeroContact, payerBalance,
+      canEditAfterEndTimeChange,
       sharePilotId: canShareCharge && !quote.alternatePayer && !quote.scholarshipCents ? flight.student_id : undefined, fingerprint: await stringHash(quote),
       quote: { ...quotePublic(quote), dueDate: quote.dueDate, prepaidRequiredCents: quote.mode === 'prepaid' ? quote.creditCapCents ?? quote.totalCents : null,
         rateName: quote.rateName, lines: quote.lines, clubFundedCents: quote.clubFundedCents, configuredHireCents: quote.configuredHireCents,
@@ -759,11 +769,6 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   const canCorrectIssuedCharge = (current: any) => Boolean(current?.xero_invoice_id && current?.quote &&
     (current.status === 'invoiced' || (current.status === 'correction_required' && current.quote.chargeCorrection)) &&
     !approvedSplit && !current.credit_review_required &&
-    JSON.stringify(current.quote.basis) === JSON.stringify(currentBasis));
-  const canEditOriginal = (current: any) => Boolean(current?.xero_invoice_id && current.quote &&
-    ['invoiced', 'correction_required'].includes(current.status) && !current.credit_review_required &&
-    !current.quote.adjustments?.length && !current.quote.replacement && !flight.charge_split_status &&
-    !booking?.trial_flight_voucher_id &&
     JSON.stringify(current.quote.basis) === JSON.stringify(currentBasis));
   const assertInvoiceEditPayer = async (quote: any) => {
     if (!quote.visitorReference) return await assertApprovedCreditPayer(quote);
@@ -1502,7 +1507,12 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
           dueCents += await readAdjustment(previous, correctionQuote, original);
         }
       }
-      const resolvedQuote = { ...correctionQuote, adjustments: corrections, rootInvoiceTotalCents };
+      // A zero-difference reconciliation can update the flight basis while keeping
+      // the verified issued lines available for a later in-place edit.
+      const keepIssuedPayload = !adjustmentId && !corrections.length && locked.quote.payload &&
+        correctionQuote.rateId === locked.quote.rateId && correctionQuote.totalCents === locked.quote.totalCents;
+      const resolvedQuote = { ...correctionQuote, adjustments: corrections, rootInvoiceTotalCents,
+        ...(keepIssuedPayload && { payload: locked.quote.payload }) };
       await record('invoice_correction_verified', { original: locked.quote, revised: resolvedQuote, invoiceId: invoice.InvoiceID });
       return { review: summary(await attachInvoice(locked, invoice, dueCents, 'invoiced', resolvedQuote)) };
     }
