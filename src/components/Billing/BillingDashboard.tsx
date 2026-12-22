@@ -1,6 +1,7 @@
 import { FlightInvoiceCorrectionSummary } from './FlightInvoiceCorrectionSummary';
 import { createStripeTopupCheckout } from '../../lib/stripeTopupCheckout';
 import { ReadOnlyBillingView } from './ReadOnlyBillingView';
+import { XeroCreditHistory } from './XeroCreditHistory';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
@@ -14,7 +15,7 @@ import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { usePageLoadState } from '../../context/PageLoadContext';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
-import { fetchOwnXeroInvoices, openOwnXeroInvoicePdf, payOwnXeroInvoice, publishXeroMemberBalance, XeroPortalInvoice } from '../../lib/xeroMemberBalance';
+import { fetchOwnXeroInvoices, openOwnXeroInvoicePdf, payOwnXeroInvoice, publishXeroMemberBalance, type XeroCreditHistoryEntry, type XeroPortalInvoice } from '../../lib/xeroMemberBalance';
 import { writeStripeLoadingPage } from '../../utils/stripePopup';
 import { canExposeMemberFinancialInformation, getMemberBillingState } from '../../utils/memberBillingState';
 import { formatBillingDescription } from '../../utils/billingDescription';
@@ -66,6 +67,7 @@ export const BillingDashboard: React.FC = () => {
   const [stripeCardLoading, setStripeCardLoading] = useState(true);
   const [stripeConsentAccepted, setStripeConsentAccepted] = useState(false);
   const [xeroInvoices, setXeroInvoices] = useState<XeroPortalInvoice[]>([]);
+  const [xeroCreditHistory, setXeroCreditHistory] = useState<{ userId: string; entries: XeroCreditHistoryEntry[] }>();
   const [xeroCredit, setXeroCredit] = useState({
     availableCredit: 0,
     creditNoteCredit: 0,
@@ -179,6 +181,7 @@ export const BillingDashboard: React.FC = () => {
     if (financialProviders.billingActionsEnabled !== true || !user?.id || !financialProviders.xero.accountingAvailable) {
       setOwnXeroConnected(false);
       setXeroInvoices([]);
+      setXeroCreditHistory(undefined);
       setXeroInvoicesLinked(false);
       setXeroInvoicesLoading(false);
       setXeroInvoicesChecked(true);
@@ -190,6 +193,7 @@ export const BillingDashboard: React.FC = () => {
       publishXeroMemberBalance(data);
       setOwnXeroConnected(Boolean(data.connected));
       setXeroInvoices(data.invoices || []);
+      setXeroCreditHistory(data.creditHistory && data.userId === user.id ? { userId: user.id, entries: data.creditHistory } : undefined);
       setXeroInvoicesLinked(data.linked !== false);
       setXeroCredit({
         availableCredit: Number(data.availableCredit || 0),
@@ -204,6 +208,7 @@ export const BillingDashboard: React.FC = () => {
       setOwnXeroConnected(false);
       publishXeroMemberBalance(null);
       setXeroInvoices([]);
+      setXeroCreditHistory(undefined);
       setXeroCredit({
         availableCredit: 0,
     creditNoteCredit: 0,
@@ -818,6 +823,10 @@ export const BillingDashboard: React.FC = () => {
           </button>
         </div>
       </form>
+      )}
+
+      {xeroAccountLinked && xeroCreditHistory && xeroCreditHistory.userId === user?.id && (
+        <XeroCreditHistory key={xeroCreditHistory.userId} entries={xeroCreditHistory.entries} dateLocale={dateLocale} />
       )}
 
       {xeroAccountLinked && (

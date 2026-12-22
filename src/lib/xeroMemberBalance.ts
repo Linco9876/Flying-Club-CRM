@@ -44,7 +44,18 @@ export interface XeroPortalInvoice {
   flightCorrection?: { total: number; adjustment: number; soloRate?: number; dualRate?: number };
 }
 
+export interface XeroCreditHistoryEntry {
+  id: string;
+  kind: 'overpayment' | 'prepayment' | 'credit_note';
+  date: string;
+  total: number;
+  remaining: number;
+  currency: string;
+  allocations: { id: string; date: string; amount: number; invoiceNumber: string }[];
+}
+
 export interface XeroPortalInvoicesResponse extends XeroMemberBalance {
+  creditHistory?: XeroCreditHistoryEntry[];
   invoices: XeroPortalInvoice[];
   checkedAt?: string;
 }
