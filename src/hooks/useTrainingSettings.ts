@@ -112,7 +112,7 @@ const toRow = (settings: TrainingSyllabusSettingsData) => ({
   pilot_status_endorsement_types: [],
 });
 
-export function useTrainingSettings() {
+export function useTrainingSettings({ enabled = true }: { enabled?: boolean } = {}) {
   const [settings, setSettings] = useState<TrainingSyllabusSettingsData>(DEFAULT_TRAINING_SETTINGS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -137,11 +137,12 @@ export function useTrainingSettings() {
   };
 
   useEffect(() => {
+    if (!enabled) return;
     fetchSettings();
     const handleUpdated = () => fetchSettings();
     window.addEventListener(TRAINING_SETTINGS_UPDATED_EVENT, handleUpdated);
     return () => window.removeEventListener(TRAINING_SETTINGS_UPDATED_EVENT, handleUpdated);
-  }, []);
+  }, [enabled]);
 
   const updateSettings = async (updates: Partial<TrainingSyllabusSettingsData>) => {
     if (error) throw new Error('Training settings must load successfully before they can be changed.');
@@ -213,7 +214,7 @@ export function useTrainingSettings() {
 
   return {
     settings,
-    loading,
+    loading: enabled && loading,
     error,
     updateSettings,
     renameEndorsementReferences,

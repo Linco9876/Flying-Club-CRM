@@ -21,11 +21,12 @@ test('snooze ends at its exact time; invalid or missing preferences never suppre
   assert.equal(reminderIsHidden([{ ...preference, remind_after: 'invalid' }], 'bfr:raaus', now), false);
   assert.equal(reminderIsHidden([], 'bfr:raaus', now), false);
 });
-test('booking credential context depends on aircraft, never reminder preferences', () => {
-  assert.deepEqual(bookingCredentialContext('VH-ABC'), { reviewAuthority: 'casa', requireRaausMembership: false });
-  assert.deepEqual(bookingCredentialContext('24-4851'), { reviewAuthority: 'raaus', requireRaausMembership: true });
-  assert.equal(bookingCredentialContext('VH-ABC', [], ['RAAus Pilot Certificate']).requireRaausMembership, true);
-  assert.equal(bookingCredentialContext('').requireRaausMembership, true);
+test('the booking RAAus membership warning applies to Tecnams with RAAus requirements', () => {
+  assert.deepEqual(bookingCredentialContext({ registration: 'VH-ABC', make: 'Piper' }), { reviewAuthority: 'casa', requireRaausMembership: false });
+  assert.deepEqual(bookingCredentialContext({ registration: '24-4851', make: 'Tecnam' }), { reviewAuthority: 'raaus', requireRaausMembership: true });
+  assert.equal(bookingCredentialContext({ registration: 'VH-ABC', make: 'Tecnam' }).requireRaausMembership, false);
+  assert.equal(bookingCredentialContext({ registration: 'VH-ABC', make: 'Tecnam', requiredAllLicenceTypes: ['RAAus Pilot Certificate'] }).requireRaausMembership, true);
+  assert.equal(bookingCredentialContext({ registration: '' }).requireRaausMembership, false);
 });
 test('CASA review reminder is separate and routine processing does not mutate booking concerns', () => {
   const person = { id: 'test', lastCasaAfrDate: new Date(2020, 0, 1) } as Student;

@@ -36,6 +36,7 @@ const isSchemaCacheError = (error: unknown) => {
 };
 
 interface UseStudentsOptions {
+  enabled?: boolean;
   participateInPageLoad?: boolean;
   scopeStudentId?: string;
 }
@@ -43,6 +44,7 @@ interface UseStudentsOptions {
 let studentsCache: Student[] | null = null;
 
 export const useStudents = (options?: UseStudentsOptions) => {
+  const enabled = options?.enabled ?? true;
   const participateInPageLoad = options?.participateInPageLoad ?? true;
   const scopeStudentId = options?.scopeStudentId;
   const [students, setStudents] = useState<Student[]>(() =>
@@ -57,7 +59,7 @@ export const useStudents = (options?: UseStudentsOptions) => {
   );
   const [error, setError] = useState<string | null>(null);
   usePageLoadState(
-    participateInPageLoad && loading,
+    enabled && participateInPageLoad && loading,
     'Loading members',
     'Preparing member profiles, roles, endorsements and contact details...'
   );
@@ -677,20 +679,20 @@ export const useStudents = (options?: UseStudentsOptions) => {
   };
 
   useEffect(() => {
+    if (!enabled) return;
     void fetchStudents();
-  }, [fetchStudents]);
-
-  useEffect(() => { window.addEventListener(MEDICALS_UPDATED, fetchStudents); return () => window.removeEventListener(MEDICALS_UPDATED, fetchStudents); }, [fetchStudents]);
-
-  useEffect(() => {
     const refresh = () => { studentsCache = null; void fetchStudents(); };
+    window.addEventListener(MEDICALS_UPDATED, fetchStudents);
     window.addEventListener('bfc:member-profile-updated', refresh);
-    return () => window.removeEventListener('bfc:member-profile-updated', refresh);
-  }, [fetchStudents]);
+    return () => {
+      window.removeEventListener(MEDICALS_UPDATED, fetchStudents);
+      window.removeEventListener('bfc:member-profile-updated', refresh);
+    };
+  }, [enabled, fetchStudents]);
 
   return {
     students,
-    loading,
+    loading: enabled && loading,
     error,
     addStudent,
     updateStudent,
