@@ -2,6 +2,11 @@ const text = (value: unknown) => String(value ?? '').trim().toUpperCase();
 const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 export type CustomerCreditKind = 'overpayment' | 'prepayment' | 'credit_note';
 
+export function openMemberCreditPage(collection: 'Overpayments' | 'Prepayments', page: number) {
+ const query = new URLSearchParams({ where: 'Status=="AUTHORISED"', page: String(page), pageSize: '100' });
+ return `${collection}?${query}`;
+}
+
 export function issuedCustomerCreditKind(item: any, contactId: string): CustomerCreditKind | null {
  if (!contactId || (item?.Contact?.ContactID || item?.ContactID) !== contactId) return null;
  if (!['AUTHORISED','PAID'].includes(text(item.Status))) return null;

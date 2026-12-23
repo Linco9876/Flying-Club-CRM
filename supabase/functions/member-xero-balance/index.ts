@@ -2,7 +2,7 @@ import { memberFlightInvoiceCorrection } from '../_shared/memberFlightInvoiceCor
 import { isXeroFlightOverpaymentAdjustment, withXeroCreditContact } from '../_shared/xeroCreditCorrectionLock.ts';
 import { createInvoicePaymentCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
 import { refreshApplicationInvoiceStatus } from '../_shared/applicationInvoiceStatus.ts';
-import { customerCreditsByContact, remainingCustomerCredit, outstandingSalesInvoiceTotal } from '../_shared/memberBalanceAmounts.ts';
+import { customerCreditsByContact, openMemberCreditPage, remainingCustomerCredit, outstandingSalesInvoiceTotal } from '../_shared/memberBalanceAmounts.ts';
 import { memberCreditHistory } from '../_shared/memberCreditHistory.ts';
 import { readXeroPages } from '../_shared/xeroPagedRead.ts';
 import { isXeroRateError, waitForXeroSlot, xeroWorkload } from '../_shared/xeroApiSlot.ts';
@@ -879,10 +879,10 @@ Deno.serve(async (req: Request) => {
         if(error)throw error;return data||[];
       },500);
 
-      // Only scan credit that is still available. Historical, fully allocated documents can span many pages.
+      // Xero only exposes RemainingCredit in the response for these collections.
+      // Request authorised documents and calculate remaining customer credit locally.
       const readCollection = (collection: 'Overpayments' | 'Prepayments') => readXeroPages<any>(async page => {
-        const query = new URLSearchParams({ where: 'RemainingCredit>0', page: String(page), pageSize: '100' });
-        const result=await xeroRequest({path:`${collection}?${query}`,tenantId:ctx.connection.tenant_id,accessToken:ctx.connection.access_token,
+        const result=await xeroRequest({path:openMemberCreditPage(collection, page),tenantId:ctx.connection.tenant_id,accessToken:ctx.connection.access_token,
           workflow:'staff-bulk-balances',background:true});
         if(!Array.isArray(result?.[collection]))throw new Error('Xero returned an incomplete credit list.');
         return result[collection];
