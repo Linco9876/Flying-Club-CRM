@@ -1,16 +1,19 @@
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { SearchableSelect } from '../common/SearchableSelect';
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { Download, Search, AlertCircle, TrendingUp, TrendingDown, Clock, XCircle, ShieldCheck, ShieldAlert, ShieldX, CreditCard, Loader2, FileText, ExternalLink } from 'lucide-react';
-import { useBillingAccounts } from '../../hooks/useBillingAccounts';
+import type { AccountTransaction, useBillingAccounts } from '../../hooks/useBillingAccounts';
 import { writeStripeLoadingPage } from '../../utils/stripePopup';
-import { openOwnXeroInvoicePdf } from '../../lib/xeroMemberBalance';
+import { fetchUserXeroBalance, openOwnXeroInvoicePdf } from '../../lib/xeroMemberBalance';
 import { format, parseISO } from 'date-fns';
 import toast from 'react-hot-toast';
 import { StudentFileLink } from '../Students/StudentFileLink';
 import { formatBillingDescription } from '../../utils/billingDescription';
+import { confirmedMoney } from '../../utils/balancePresentation';
 
 type BillingHook = ReturnType<typeof useBillingAccounts>;
+type TransactionKind = AccountTransaction['type'] | 'unpaid';
+type TransactionFilter = 'all' | TransactionKind;
 
 interface XeroMatchCandidate {
   id: string;
@@ -70,7 +73,6 @@ const SplitPaymentModal: React.FC<{
   totalAmount: number;
   amountPaid: number;
   amountRemaining: number;
-  pilotBalance: number;
   stripeAvailable: boolean;
   xeroAvailable: boolean;
   onClose: () => void;
@@ -85,7 +87,6 @@ const SplitPaymentModal: React.FC<{
   totalAmount,
   amountPaid,
   amountRemaining,
-  pilotBalance,
   stripeAvailable,
   xeroAvailable,
   onClose,
@@ -94,9 +95,23 @@ const SplitPaymentModal: React.FC<{
   onSavedCardPayment,
 }) => {
   const [pilotAmount, setPilotAmount] = useState('');
+  const [pilotBalance, setPilotBalance] = useState<number | null>();
+  const [creditAttempt, setCreditAttempt] = useState(0);
   const [checkoutAmount, setCheckoutAmount] = useState(amountRemaining.toFixed(2));
   const [savedCardAmount, setSavedCardAmount] = useState(amountRemaining.toFixed(2));
   const [busyAction, setBusyAction] = useState<'pilot' | 'checkout' | 'card' | null>(null);
+  const canUseCredit = pilotBalance != null && pilotBalance > 0;
+
+  useEffect(() => {
+    if (!xeroAvailable) return;
+    let active = true;
+    fetchUserXeroBalance(userId, { forceRefresh: creditAttempt > 0 })
+      .then(balance => {
+        if (active) setPilotBalance(balance.connected && balance.linked ? confirmedMoney(balance.availableCredit) : null);
+      })
+      .catch(() => { if (active) setPilotBalance(null); });
+    return () => { active = false; };
+  }, [creditAttempt, userId, xeroAvailable]);
 
   const normaliseAmount = (value: string) => {
     const amount = Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -188,21 +203,27 @@ const SplitPaymentModal: React.FC<{
             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h4 className="text-sm font-semibold text-gray-900">Prepaid credit</h4>
-                <p className="text-xs text-gray-500">Available verified prepaid balance: ${pilotBalance.toFixed(2)}</p>
+                <p role="status" className="text-xs text-gray-500">{pilotBalance === undefined ? 'Checking Xero credit…'
+                  : pilotBalance === null ? 'Xero credit could not be confirmed.'
+                    : `Available verified prepaid balance: $${pilotBalance.toFixed(2)}`}</p>
               </div>
-              <button
+              {pilotBalance === null ? <button type="button" className="text-xs font-medium text-blue-600"
+                onClick={() => { setPilotBalance(undefined); setCreditAttempt(attempt => attempt + 1); }}>Retry credit check</button> : <button
                 type="button"
-                onClick={() => setPilotAmount(Math.min(pilotBalance, amountRemaining).toFixed(2))}
-                className="text-xs font-medium text-blue-600 hover:text-blue-700"
+                disabled={!canUseCredit || busyAction !== null}
+                onClick={() => { if (canUseCredit) setPilotAmount(Math.min(pilotBalance, amountRemaining).toFixed(2)); }}
+                className="text-xs font-medium text-blue-600 hover:text-blue-700 disabled:opacity-60"
               >
                 Use available
-              </button>
+              </button>}
             </div>
             <div className="mt-3 flex gap-2">
               <input
                 type="number"
                 min="0"
                 step="0.01"
+                aria-label="Prepaid amount"
+                disabled={!canUseCredit || busyAction !== null}
                 value={pilotAmount}
                 onChange={event => setPilotAmount(event.target.value)}
                 placeholder="0.00"
@@ -210,7 +231,7 @@ const SplitPaymentModal: React.FC<{
               />
               <button
                 type="button"
-                disabled={busyAction !== null || !pilotAmount}
+                disabled={!canUseCredit || busyAction !== null || !pilotAmount}
                 onClick={() => runAction('pilot')}
                 className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-60"
               >
@@ -524,7 +545,6 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
   const {
     transactions,
     unpaidFlights,
-    pilotAccounts,
     loading,
     stripeAvailable,
     xeroAvailable,
@@ -541,7 +561,7 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
   const [searchTerm, setSearchTerm] = useState('');
   const [dateStart, setDateStart] = useState('');
   const [dateEnd, setDateEnd] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | 'credit' | 'debit' | 'unpaid'>('all');
+  const [typeFilter, setTypeFilter] = useState<TransactionFilter>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
@@ -588,6 +608,7 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
       paymentMethod: string | null;
       balanceAfter: number | null;
       rowType: 'credit' | 'debit' | 'unpaid';
+      kind: TransactionKind;
       paymentType: string | null;
       isTopup: boolean;
       verifiedStatus: 'pending' | 'verified' | 'rejected' | null;
@@ -613,6 +634,7 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
         paymentMethod: t.paymentMethodName,
         balanceAfter: t.balanceAfter,
         rowType: (t.type === 'topup' || t.type === 'refund' ? 'credit' : 'debit') as 'credit' | 'debit',
+        kind: t.type,
         paymentType: null,
         isTopup: t.type === 'topup',
         verifiedStatus: t.verifiedStatus,
@@ -638,6 +660,7 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
         paymentMethod: null,
         balanceAfter: null,
         rowType: 'unpaid' as const,
+        kind: 'unpaid' as const,
         paymentType: f.paymentType,
         isTopup: false,
         verifiedStatus: null,
@@ -662,7 +685,7 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
       const rowDate = new Date(row.date);
       const matchStart = !dateStart || rowDate >= new Date(dateStart);
       const matchEnd = !dateEnd || rowDate <= new Date(dateEnd + 'T23:59:59');
-      const matchType = typeFilter === 'all' || row.rowType === typeFilter;
+      const matchType = typeFilter === 'all' || row.kind === typeFilter;
       return matchSearch && matchStart && matchEnd && matchType;
     });
   }, [allRows, searchTerm, dateStart, dateEnd, typeFilter]);
@@ -1065,13 +1088,16 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
           <label className="col-span-2 block min-w-0 lg:col-span-1">
             <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500">Type</span>
             <SearchableSelect
+              aria-label="Transaction type"
               value={typeFilter}
-              onChange={e => { setTypeFilter(e.target.value as any); setCurrentPage(1); }}
+              onChange={e => { setTypeFilter(e.target.value as TransactionFilter); setCurrentPage(1); }}
               className="min-w-0 w-full px-2 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 sm:px-3"
             >
               <option value="all">All Types</option>
-              <option value="credit">Top-ups only</option>
-              <option value="debit">Charges only</option>
+              <option value="topup">Top-ups only</option>
+              <option value="flight_charge">Charges only</option>
+              <option value="refund">Refunds only</option>
+              <option value="adjustment">Adjustments only</option>
               <option value="unpaid">Outstanding flights</option>
             </SearchableSelect>
           </label>
@@ -1325,6 +1351,7 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
 
       {splitPayment && (
         <SplitPaymentModal
+          key={splitPayment.flightId}
           flightId={splitPayment.flightId}
           description={splitPayment.description}
           userId={splitPayment.userId}
@@ -1332,7 +1359,6 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
           totalAmount={splitPayment.totalAmount}
           amountPaid={splitPayment.amountPaid}
           amountRemaining={splitPayment.amountRemaining}
-          pilotBalance={pilotAccounts.find(account => account.userId === splitPayment.userId)?.balance ?? 0}
           stripeAvailable={stripeAvailable}
           xeroAvailable={xeroAvailable}
           onClose={() => setSplitPayment(null)}

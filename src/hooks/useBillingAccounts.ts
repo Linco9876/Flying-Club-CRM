@@ -61,6 +61,7 @@ export interface PilotAccount {
 
 interface UseBillingAccountsOptions {
   enabled?: boolean;
+  includePilotAccounts?: boolean;
   scope?: 'admin' | 'member';
   userId?: string | null;
   stripeAvailable?: boolean;
@@ -69,6 +70,7 @@ interface UseBillingAccountsOptions {
 
 export const useBillingAccounts = (options: UseBillingAccountsOptions = {}) => {
   const enabled = options.enabled !== false;
+  const includePilotAccounts = options.includePilotAccounts !== false;
   const scope = options.scope ?? 'admin';
   const scopedUserId = options.userId ?? null;
   const stripeAvailable = options.stripeAvailable === true;
@@ -82,6 +84,7 @@ export const useBillingAccounts = (options: UseBillingAccountsOptions = {}) => {
   const [accountXeroLinked, setAccountXeroLinked] = useState<boolean | null>(null);
   const [minimumPrepaidPack, setMinimumPrepaidPack] = useState(1000);
   const [loadWarning, setLoadWarning] = useState<string | null>(null);
+  const [balanceWarning, setBalanceWarning] = useState<string | null>(null);
 
   const withTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -103,9 +106,9 @@ export const useBillingAccounts = (options: UseBillingAccountsOptions = {}) => {
       return;
     }
     void fetchAll({ deferPilotAccounts: true });
-    // fetchAll intentionally reloads the full provider-scoped dataset when these capability inputs change.
+    // Reload the provider-scoped data required by the current billing view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, scope, scopedUserId, stripeAvailable, xeroAvailable]);
+  }, [enabled, includePilotAccounts, scope, scopedUserId, stripeAvailable, xeroAvailable]);
 
   const createAdminAuditEntry = async ({
     action,
@@ -147,8 +150,9 @@ export const useBillingAccounts = (options: UseBillingAccountsOptions = {}) => {
       return;
     }
     setLoading(true);
-    setPilotAccountsLoading(true);
+    setPilotAccountsLoading(includePilotAccounts);
     setLoadWarning(null);
+    if (includePilotAccounts) setBalanceWarning(null);
     const memberId = scope === 'member' ? scopedUserId : null;
     const eligibleUsersQuery = supabase
       .from('users')
@@ -188,12 +192,9 @@ export const useBillingAccounts = (options: UseBillingAccountsOptions = {}) => {
         ? Promise.resolve(setUnpaidFlights([]))
         : fetchUnpaidFlights(false, memberId, eligibleUserIds),
     ]);
-    const pilotAccountsRequest = fetchPilotAccounts(
-      memberId,
-      eligibleUserIds,
-      xeroLinkedUserIds,
-    )
-      .finally(() => setPilotAccountsLoading(false));
+    const pilotAccountsRequest = includePilotAccounts
+      ? fetchPilotAccounts(memberId, eligibleUserIds, xeroLinkedUserIds).finally(() => setPilotAccountsLoading(false))
+      : Promise.resolve();
 
     if (fetchOptions.deferPilotAccounts) {
       await coreRequest;
@@ -264,6 +265,7 @@ export const useBillingAccounts = (options: UseBillingAccountsOptions = {}) => {
       );
     } catch (err) {
       console.error('Error fetching transactions:', err);
+      setLoadWarning('Portal transactions could not be loaded.');
     }
   };
 
@@ -381,6 +383,7 @@ const fetchUnpaidFlights = async (
       }
     } catch (err) {
       console.error('Error fetching unpaid flights:', err);
+      setLoadWarning('Outstanding flight records could not be loaded.');
     }
   };
 
@@ -436,7 +439,7 @@ const fetchUnpaidFlights = async (
         } catch (error) {
           console.warn('Unable to confirm member Xero balance:', error);
           setXeroConnected(false);
-          setLoadWarning(error instanceof Error ? error.message : 'Xero member balance could not be confirmed.');
+          setBalanceWarning(error instanceof Error ? error.message : 'Xero member balance could not be confirmed.');
         }
 
         const { data: unpaid, error: unpaidError } = await supabase
@@ -476,7 +479,7 @@ const fetchUnpaidFlights = async (
         const xeroData = await withTimeout(
           fetchAllMemberXeroBalances(),
           6_000,
-          'Xero took too long to return member balances. Transactions are available, but Xero credit may be incomplete.'
+          'Xero took too long to return member balances.'
         );
         useXeroBalances = Boolean(xeroData.connected);
         setXeroConnected(useXeroBalances);
@@ -496,7 +499,7 @@ const fetchUnpaidFlights = async (
         } else {
           console.warn('Unable to confirm Xero connection while loading pilot accounts:', error);
           setXeroConnected(false);
-          setLoadWarning(message || 'Xero member balances could not be confirmed.');
+          setBalanceWarning(message || 'Xero member balances could not be confirmed.');
         }
       }
 
@@ -537,6 +540,7 @@ const fetchUnpaidFlights = async (
       );
     } catch (err) {
       console.error('Error fetching pilot accounts:', err);
+      setBalanceWarning('Pilot account records could not be loaded.');
     }
   };
 
@@ -984,7 +988,7 @@ const fetchUnpaidFlights = async (
     stripeAvailable,
     xeroAvailable,
     accountXeroLinked,
-    loadWarning,
+    loadWarning: loadWarning ?? (includePilotAccounts ? balanceWarning : null),
     minimumPrepaidPack,
     addTopUp,
     createFlightPaymentCheckout,
