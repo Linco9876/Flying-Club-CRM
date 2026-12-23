@@ -7,6 +7,7 @@ import { formatBillingDescription } from '../../utils/billingDescription';
 import toast from 'react-hot-toast';
 import { StudentFileLink } from '../Students/StudentFileLink';
 import { useLatestEffect } from '../../hooks/useLatestEffect';
+import { Link } from 'react-router-dom';
 
 interface AccountHistoryModalProps {
   isOpen: boolean;
@@ -64,6 +65,7 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
           .from('flight_logs')
           .select('id, start_time, flight_duration, calculated_cost, payment_status, payment_type, aircraft!flight_logs_aircraft_id_fkey(registration), users!flight_logs_student_id_fkey(name, email), flight_types(name)')
           .eq('student_id', userId)
+          .is('xero_invoice_id', null).not('has_shared_charge', 'is', true).gt('calculated_cost', 0)
           .or('payment_status.is.null,payment_status.eq.unpaid')
           .order('start_time', { ascending: false }).order('id').range(from, to)),
       ]);
@@ -177,7 +179,11 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
           </div>
         )}
 
-        <p className="px-6 pt-3 text-xs text-gray-500">Portal history includes pending and rejected entries. These historical amounts do not represent your current Xero credit.</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-6 pt-3 text-xs text-gray-600 dark:text-slate-300">
+          <p>Portal history includes pending and rejected entries.</p>
+          <Link to={`/financial-dashboard?view=transactions&records=invoices&period=this-year&member=${encodeURIComponent(userId)}`}
+            className="font-semibold text-blue-700 underline dark:text-blue-300">View this pilot’s Xero invoices</Link>
+        </div>
         {error && <p role="alert" className="px-6 py-3 text-red-700">{error} <button className="underline" onClick={() => void fetchHistory()}>Retry</button></p>}
         {/* Table */}
         <div className="flex-1 overflow-y-auto px-6 py-4">

@@ -27,15 +27,24 @@ export async function listSharedFlightCharges(db: any, body: { flightId?: unknow
   const flightId = clean(body.flightId);
   if (flightId && !validFlightUuid(flightId)) throw new ManualFlightReviewError('Choose a valid flight to review.');
   const page = Math.max(0, Math.min(10_000, Math.trunc(Number(body.page) || 0)));
-  const pageSize = 24;
+  const pageSize = 12;
+  const flightsQuery = db.from('flight_logs').select('id').eq('has_shared_charge', true)
+    .not('is_test_mode', 'is', true).or('stripe_mode.is.null,stripe_mode.neq.test')
+    .order('start_time', { ascending: false }).order('id');
+  const flights = await (flightId ? flightsQuery.eq('id', flightId) : flightsQuery.range(page * pageSize, (page + 1) * pageSize));
+  if (flights.error) throw flights.error;
+  const ids: string[] = flights.data.slice(0, pageSize).map((flight: { id: string }) => flight.id);
+  if (!ids.length) return { shares: [], hasMore: false };
   const query = db.from('flight_charge_shares')
     .select(`id,flight_log_id,amount_cents,amount_due_cents,xero_invoice_id,xero_invoice_number,xero_invoice_status,credit_review_required,
       payer:users!flight_charge_shares_payer_id_fkey(name),
       flight:flight_logs(start_time,observations,private_aircraft_registration,aircraft:aircraft_id(registration))`)
-    .order('created_at', { ascending: false }).order('flight_log_id').order('payer_order');
-  const { data, error } = await (flightId ? query.eq('flight_log_id', flightId) : query.range(page * pageSize, (page + 1) * pageSize));
+    .in('flight_log_id', ids).order('payer_order');
+  const { data, error } = await query;
   if (error) throw error;
-  return { shares: data.slice(0, pageSize), hasMore: !flightId && data.length > pageSize };
+  const order = new Map(ids.map((id, index) => [id, index]));
+  return { shares: data.sort((a: { flight_log_id: string }, b: { flight_log_id: string }) =>
+    (order.get(a.flight_log_id) ?? 0) - (order.get(b.flight_log_id) ?? 0)), hasMore: !flightId && flights.data.length > pageSize };
 }
 
 export async function processSharedFlightCharge(

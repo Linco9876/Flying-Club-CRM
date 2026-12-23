@@ -122,6 +122,7 @@ const remainingApprovedCredit = (quote: any, dueCents: number) => quote.creditCa
 
 const summary = (review: any) => review ? {
   status: review.status, invoiceId: review.xero_invoice_id, invoiceNumber: review.xero_invoice_number,
+  historicalInvoice: Boolean(review.quote?.historicalEvidence),
   invoiceStatus: review.xero_invoice_status, amountDueCents: review.xero_amount_due_cents,
   creditReviewRequired: review.credit_review_required, reason: review.review_reason,
   ...(!review.xero_invoice_id && readNoInvoice(review.review_reason)),
@@ -212,7 +213,7 @@ export async function listManualFlightInvoices(db: any, body: any) {
   if (flightId) query.eq('id', flightId);
   if (selection) query.in('id', selection.ids);
   const queryPage = selection ? 0 : page;
-  const result = await query.order('start_time').order('id').range(queryPage * pageSize, (queryPage + 1) * pageSize - 1);
+  const result = await query.order('start_time', { ascending: false }).order('id', { ascending: false }).range(queryPage * pageSize, (queryPage + 1) * pageSize - 1);
   const flights = dataOf<any[]>(result) ?? [];
   const suggestedRateId = (flight: any) => flight.charge_split_status === 'approved'
     ? flight.flight_type_id : flight.invoice_rate_type_id ?? flight.flight_type_id;
@@ -277,6 +278,9 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     throw new ManualFlightReviewError('This flight is outside the standard approval queue.');
   }
   const review = dataOf(await db.from('manual_flight_invoice_reviews').select('*').eq('flight_log_id', flightId).maybeSingle()) as any;
+  if (review?.quote?.historicalEvidence && action !== 'refresh-manual-flight-invoice') {
+    throw new ManualFlightReviewError('This invoice was issued before portal billing. Review changes in Xero.');
+  }
   if (!review && Date.parse(flight.start_time) < Date.parse(FLIGHT_INVOICE_CUTOVER)) {
     throw new ManualFlightReviewError('This flight is outside the standard approval queue.');
   }

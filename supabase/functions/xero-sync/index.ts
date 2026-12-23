@@ -13,7 +13,8 @@ import { listSharedFlightCharges, processSharedFlightCharge } from "../_shared/s
 import { loadAccountingReview, approvedAccountingReview, approvedAccountingRow, approvedRevenueAccount, assertAccountingReview, reviewState, selectAccountingDraftRows, stable } from '../_shared/accountingSettingsReview.ts';
 import { runScopedFlightBilling } from "../_shared/scopedFlightBilling.ts";
 import { assertQueueRetryAllowed, claimPendingXeroQueueItem, XeroQueueControlError } from '../_shared/xeroQueueControls.ts';
-import { groundSessionInvoiceAmounts, groundInvoicePaymentStatus, groundSessionCreditBlocked, firstGroundRelation, verifyGroundSessionInvoice } from '../_shared/groundSessionInvoice.ts';
+import { groundSessionInvoiceAmounts, groundInvoiceDueCents, groundInvoicePaymentStatus, groundSessionCreditBlocked, firstGroundRelation, verifyGroundSessionInvoice } from '../_shared/groundSessionInvoice.ts';
+import { getFinancialDashboardOverview, listFinancialDashboardInvoices } from '../_shared/financialDashboardRead.ts';
 import { flightTrackingInstructor, invoiceAreaSnapshot, loadInvoiceAreaTracking } from '../_shared/instructorAreaTracking.ts';
 import { AircraftTrackingValidationError, findExistingAircraftTracking } from '../_shared/aircraftTracking.ts';
 import { processMembershipApplications } from '../_shared/membershipApplicationBilling.ts';
@@ -3517,16 +3518,19 @@ const groundSessionReviewActions = new Set([
 
 const listGroundSessionInvoices = async (db: SupabaseAdminClient, body: any) => {
   const page = Math.max(0, Math.min(10000, Math.trunc(Number(body.page) || 0)));
+  const sessionId = clean(body.sessionId);
+  if (sessionId && !validFlightUuid(sessionId)) throw new ManualFlightReviewError('Choose a valid ground session.');
   const issued = body.view === 'issued';
   const query = db.from('ground_session_logs')
     .select(`id, flight_type_id, start_time, duration_hours, calculated_cost, billing_pricing_mode, billing_unit_amount,
       updated_at, description_text, payment_status, xero_invoice_id, xero_invoice_number,
-      xero_invoice_status, xero_sync_status, xero_sync_error, credit_requested_by,
+      xero_invoice_status, xero_amount_due_cents, xero_sync_status, xero_sync_error, credit_requested_by,
       approved:invoice_approval->approvedAt,
       student:student_id(name), instructor:instructor_id(name), flight_types(name)`)
     .not('billing_pricing_mode', 'is', null).gt('calculated_cost', 0)
     .order(issued ? 'xero_invoice_synced_at' : 'start_time', { ascending: false }).order('id', { ascending: false })
     .range(page * 25, page * 25 + 25);
+  if (sessionId) query.eq('id', sessionId);
   const { data, error } = await (issued ? query.not('xero_invoice_id', 'is', null) : query.is('xero_invoice_id', null));
   if (error) throw error;
   return { sessions: data.slice(0, 25), hasMore: data.length > 25 };
@@ -3638,6 +3642,7 @@ const approveGroundSessionInvoice = async (
     const { error } = await db.from('ground_session_logs').update({
       xero_invoice_id: invoice.InvoiceID, xero_invoice_number: clean(invoice.InvoiceNumber),
       xero_invoice_status: invoice.Status, xero_invoice_synced_at: new Date().toISOString(),
+      xero_amount_due_cents: groundInvoiceDueCents(invoice),
       payment_status: groundInvoicePaymentStatus(invoice), xero_origin_verified: true, xero_sync_status: 'synced', xero_sync_error: null,
     }).eq('id', session.id);
     if (error) throw error;
@@ -3662,6 +3667,7 @@ const groundInvoiceState = async (db: SupabaseAdminClient, session: any, invoice
   const status = groundInvoicePaymentStatus(invoice);
   const { error } = await db.from('ground_session_logs').update({
     xero_invoice_status: invoice.Status, payment_status: status, xero_last_synced_at: new Date().toISOString(),
+    xero_amount_due_cents: ['AUTHORISED', 'PAID'].includes(invoice.Status) ? groundInvoiceDueCents(invoice) : null,
   }).eq('id', session.id);
   if (error) throw error;
   return { amountDue: invoice.AmountDue == null ? null : money(invoice.AmountDue), status: invoice.Status };
@@ -3734,6 +3740,7 @@ const applyReviewedGroundSessionCredit = async (
     const { error } = await db.from('ground_session_logs').update({
       xero_payment_id: `credit-allocation:${allocationIds}`,
       xero_invoice_status: updated.Status, payment_status: groundInvoicePaymentStatus(updated),
+      xero_amount_due_cents: groundInvoiceDueCents(updated),
       xero_payment_synced_at: new Date().toISOString(), xero_last_synced_at: new Date().toISOString(),
       xero_sync_status: 'synced', xero_sync_error: null,
     }).eq('id', session.id);
@@ -6500,6 +6507,12 @@ Deno.serve(async (req: Request) => {
 
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || "");
+    if (action === 'financial-dashboard-overview' || action === 'financial-dashboard-invoices') {
+      if (auth.actorType !== 'user') return json({ error: 'Administrator login required.' }, 403);
+      return json(await (action === 'financial-dashboard-overview'
+        ? getFinancialDashboardOverview(adminClient, body)
+        : listFinancialDashboardInvoices(adminClient, body)));
+    }
     if (action === 'refresh-flight-invoice-statuses') {
       if (auth.actorType !== 'worker') return json({ error: 'Integration worker required.' }, 403);
       const [settings, connection] = await Promise.all([

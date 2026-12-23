@@ -38,8 +38,8 @@ export function PaymentReconciliation() {
   setLoading(true);setError('');
   try {
    const [a,b]=await Promise.all([
-    supabase.from('payment_reconciliation_cases').select('*,member:user_id(name)').eq('status',showResolved?'resolved':'open').order('updated_at',{ascending:false}).limit(200),
-    supabase.from('account_transactions').select('id,flight_log_id,amount,description,xero_sync_status,xero_sync_error,xero_invoice_id,xero_payment_id,payment_methods(system_key)').in('xero_sync_status',['needs_review','syncing']).order('created_at',{ascending:false}).limit(200)
+    supabase.from('payment_reconciliation_cases').select('*,member:user_id(name)').eq('status',showResolved?'resolved':'open').eq('mode','live').order('updated_at',{ascending:false}).limit(200),
+    supabase.from('account_transactions').select('id,flight_log_id,amount,description,xero_sync_status,xero_sync_error,xero_invoice_id,xero_payment_id,payment_methods(system_key)').in('xero_sync_status',['needs_review','syncing']).not('is_test_mode','is',true).or('stripe_mode.is.null,stripe_mode.neq.test').order('created_at',{ascending:false}).limit(200)
    ]);
    if(a.error)throw a.error;if(b.error)throw b.error;
    setCases(a.data||[]);setTransactions(b.data||[]);

@@ -1,4 +1,4 @@
-import { groundInvoicePaymentStatus, verifyGroundSessionInvoice } from './groundSessionInvoice.ts';
+import { groundInvoiceDueCents, groundInvoicePaymentStatus, verifyGroundSessionInvoice } from './groundSessionInvoice.ts';
 import { verifyManualFlightInvoice, validFlightUuid, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
 import {
   indexXeroInvoiceBatch, projectManualFlightInvoiceStatuses, readManualFlightInvoiceStatusRows,
@@ -95,6 +95,7 @@ export async function syncXeroInvoiceWebhookStatuses({
     const changes = 'issue' in fresh
       ? { xero_sync_status: 'needs_review', xero_sync_error: fresh.issue }
       : { xero_invoice_status: fresh.invoiceStatus, payment_status: fresh.paymentStatus,
+        xero_amount_due_cents: groundInvoiceDueCents(invoices.get(session.xero_invoice_id)),
         ...(session.xero_sync_status === 'needs_review' && { xero_sync_status: 'synced', xero_sync_error: null }) };
     const current = db.from('ground_session_logs').update({ ...changes, xero_last_synced_at: checkedAt })
       .eq('id', session.id).eq('xero_invoice_id', session.xero_invoice_id).eq('xero_sync_status', session.xero_sync_status)
