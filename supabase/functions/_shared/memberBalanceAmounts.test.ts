@@ -1,4 +1,4 @@
-import { remainingCustomerCredit, outstandingSalesInvoiceTotal } from './memberBalanceAmounts.ts';
+import { customerCreditsByContact, remainingCustomerCredit, outstandingSalesInvoiceTotal } from './memberBalanceAmounts.ts';
 import { readXeroPages } from './xeroPagedRead.ts';
 const equal=(a:unknown,b:unknown)=>{if(a!==b)throw Error(`${a} != ${b}`)};
 const fails=(fn:()=>unknown)=>{let threw=false;try{fn()}catch{threw=true}if(!threw)throw Error('Expected validation failure')};
@@ -9,6 +9,22 @@ Deno.test('remaining customer funds exclude spent, supplier, void and unrelated 
  equal(remainingCustomerCredit({...credit,Type:'ACCRECCREDIT',RemainingCredit:42.3},'member'),42.3);
  fails(()=>remainingCustomerCredit({...credit,RemainingCredit:undefined},'member'));
  fails(()=>remainingCustomerCredit({...credit,CurrencyCode:'USD'},'member'));
+});
+Deno.test('bulk credit totals isolate unavailable accounts from valid AUD balances', () => {
+ const balances = customerCreditsByContact([
+  credit,
+  { ...credit, RemainingCredit: 0.27 },
+  { ...credit, Type: 'SPEND-OVERPAYMENT', RemainingCredit: 50 },
+  { ...credit, Contact: { ContactID: 'foreign' }, CurrencyCode: 'USD' },
+  { ...credit, Contact: { ContactID: 'foreign' }, CurrencyCode: 'AUD' },
+  { ...credit, Contact: { ContactID: 'incomplete' }, RemainingCredit: undefined },
+  { ...credit, Contact: { ContactID: 'unlinked' } },
+ ], new Set(['member', 'foreign', 'incomplete', 'no-credit']));
+ equal(balances.get('member'), 125.27);
+ equal(balances.get('foreign'), null);
+ equal(balances.get('incomplete'), null);
+ equal(balances.get('no-credit'), undefined);
+ equal(balances.get('unlinked'), undefined);
 });
 Deno.test('only authorised sales invoices contribute remaining amounts, with currency and completeness checks',()=>{
  equal(outstandingSalesInvoiceTotal([{status:'AUTHORISED',amountDue:10.1},{status:'AUTHORISED',amountDue:0.2},...['PAID','VOIDED','DELETED','DRAFT','SUBMITTED'].map(status=>({status,amountDue:100}))]),10.3);

@@ -23,6 +23,23 @@ export function remainingCustomerCredit(item: any, contactId: string): number {
  if(amount>0 && item.CurrencyCode && text(item.CurrencyCode)!=='AUD') throw new Error('This account has non-AUD credit. Ask the club to review its currency before displaying an AUD balance.');
  return round(amount);
 }
+
+export function customerCreditsByContact(documents: any[], contactIds: Set<string>) {
+ const totals = new Map<string, number | null>();
+ for (const item of documents) {
+  const contactId = item?.Contact?.ContactID || item?.ContactID;
+  if (!contactIds.has(contactId) || totals.get(contactId) === null) continue;
+  try {
+   const amount = remainingCustomerCredit(item, contactId);
+   totals.set(contactId, round((totals.get(contactId) ?? 0) + amount));
+  } catch {
+   // An incomplete amount or another currency affects only this contact.
+   totals.set(contactId, null);
+  }
+ }
+ return totals;
+}
+
 export function outstandingSalesInvoiceTotal(invoices: Array<{status?: string;amountDue?:number;currency?:string}>) {
  return round(invoices.reduce((sum,i)=>{
   if(text(i.status)!=='AUTHORISED')return sum;
