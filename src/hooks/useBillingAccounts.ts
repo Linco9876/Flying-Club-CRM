@@ -109,7 +109,11 @@ export const useBillingAccounts = (options: UseBillingAccountsOptions = {}) => {
       return;
     }
     void fetchAll({ deferPilotAccounts: true });
-    return () => { pilotAccountLoad.current++; };
+    return () => {
+      // Invalidate the latest load, including one started by an in-tab retry.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      pilotAccountLoad.current++;
+    };
     // Reload the provider-scoped data required by the current billing view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, includePilotAccounts, scope, scopedUserId, stripeAvailable, xeroAvailable]);
