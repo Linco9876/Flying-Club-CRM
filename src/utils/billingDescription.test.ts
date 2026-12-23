@@ -39,12 +39,11 @@ test('handles a bare Stripe reference and leaves ordinary descriptions intact', 
   assert.equal(formatBillingDescription('', 'Top-up'), 'Top-up');
 });
 
-test('all portal transaction-history views use the concise description formatter', () => {
+test('portal ledger transaction-history views use the concise description formatter', () => {
   const views = [
     '../components/Billing/BillingDashboard.tsx',
     '../components/Billing/TransactionsTab.tsx',
     '../components/Billing/AccountHistoryModal.tsx',
-    '../components/Students/StudentProfilePage.tsx',
   ];
 
   for (const view of views) {

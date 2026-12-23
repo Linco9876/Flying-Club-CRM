@@ -69,6 +69,7 @@ export function FinancialDashboard() {
   const loadAccounts = view === 'transactions' || view === 'accounts' || view === 'split-approvals';
   const billing = useBillingAccounts({
     enabled: authorised && !loading && !error && loadAccounts && billingEnabled && capabilities.financeEnabled,
+    includePilotAccounts: view === 'accounts',
     stripeAvailable: capabilities.stripe.paymentsAvailable,
     xeroAvailable: capabilities.xero.accountingAvailable,
   });
