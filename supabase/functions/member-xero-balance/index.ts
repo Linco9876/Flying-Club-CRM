@@ -2,7 +2,7 @@ import { memberFlightInvoiceCorrection } from '../_shared/memberFlightInvoiceCor
 import { isXeroFlightOverpaymentAdjustment, withXeroCreditContact } from '../_shared/xeroCreditCorrectionLock.ts';
 import { createInvoicePaymentCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
 import { refreshApplicationInvoiceStatus } from '../_shared/applicationInvoiceStatus.ts';
-import { remainingCustomerCredit, outstandingSalesInvoiceTotal } from '../_shared/memberBalanceAmounts.ts';
+import { customerCreditsByContact, remainingCustomerCredit, outstandingSalesInvoiceTotal } from '../_shared/memberBalanceAmounts.ts';
 import { memberCreditHistory } from '../_shared/memberCreditHistory.ts';
 import { readXeroPages } from '../_shared/xeroPagedRead.ts';
 import { isXeroRateError, waitForXeroSlot, xeroWorkload } from '../_shared/xeroApiSlot.ts';
@@ -879,20 +879,26 @@ Deno.serve(async (req: Request) => {
         if(error)throw error;return data||[];
       },500);
 
-      // Read each credit collection once, rather than two requests per member.
+      // Only scan credit that is still available. Historical, fully allocated documents can span many pages.
       const readCollection = (collection: 'Overpayments' | 'Prepayments') => readXeroPages<any>(async page => {
-        const result=await xeroRequest({path:`${collection}?page=${page}&pageSize=100`,tenantId:ctx.connection.tenant_id,accessToken:ctx.connection.access_token,
+        const query = new URLSearchParams({ where: 'RemainingCredit>0', page: String(page), pageSize: '100' });
+        const result=await xeroRequest({path:`${collection}?${query}`,tenantId:ctx.connection.tenant_id,accessToken:ctx.connection.access_token,
           workflow:'staff-bulk-balances',background:true});
         if(!Array.isArray(result?.[collection]))throw new Error('Xero returned an incomplete credit list.');
         return result[collection];
       });
-      const [overpayments,prepayments]=await cachedXeroRead(`all-credits:${ctx.connection.tenant_id}`, async()=>[await readCollection('Overpayments'),await readCollection('Prepayments')]);
+      const [overpayments,prepayments]=await cachedXeroRead(`open-credits:${ctx.connection.tenant_id}`, async()=>[await readCollection('Overpayments'),await readCollection('Prepayments')]);
+      const contactIds = new Set<string>(members.map(member => clean(member.xero_contact_id)).filter(Boolean));
+      const overpaymentByContact = customerCreditsByContact(overpayments, contactIds);
+      const prepaymentByContact = customerCreditsByContact(prepayments, contactIds);
       const balances=(members||[]).map((member:any)=>{
         const contactId=clean(member.xero_contact_id);
-        const overpaymentCredit=money(normaliseCredits(overpayments,contactId));
-        const prepaymentCredit=money(normaliseCredits(prepayments,contactId));
-        const availableCredit=money(overpaymentCredit+prepaymentCredit);
-        return {userId:member.id,name:clean(member.name),email:clean(member.email),xeroContactId:contactId,linked:true,minimumPrepaidPack:MINIMUM_PREPAID_PACK,overpaymentCredit,prepaymentCredit,availableCredit,eligibleForPrepaid:availableCredit>0.005};
+        const overpayment = overpaymentByContact.get(contactId);
+        const prepayment = prepaymentByContact.get(contactId);
+        const overpaymentCredit = overpayment === undefined ? 0 : overpayment;
+        const prepaymentCredit = prepayment === undefined ? 0 : prepayment;
+        const availableCredit=contactId && overpaymentCredit !== null && prepaymentCredit !== null ? money(overpaymentCredit+prepaymentCredit) : null;
+        return {userId:member.id,name:clean(member.name),email:clean(member.email),xeroContactId:contactId,linked:Boolean(contactId),minimumPrepaidPack:MINIMUM_PREPAID_PACK,overpaymentCredit,prepaymentCredit,availableCredit,eligibleForPrepaid:(availableCredit ?? 0)>0.005};
       });
 
       return json({

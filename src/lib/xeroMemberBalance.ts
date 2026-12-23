@@ -209,3 +209,17 @@ export const fetchAllMemberXeroBalances = async () => cachedXeroRead('all-balanc
   if ((data as any)?.error) throw new Error((data as any).error);
   return data ?? { connected: false, balances: [] };
 });
+
+export const fetchPilotPrepaidCredit = async (userId: string) => {
+  const { data, error } = await supabase.functions.invoke<{
+    connected?: boolean;
+    linked?: boolean;
+    availableCredit?: number;
+    creditCheck?: string;
+  }>('member-xero-balance', { body: { action: 'flight-prepaid-credit', userId } });
+  if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Could not check this pilot’s Xero credit.'));
+  if (data?.creditCheck === 'rate_limited') throw new Error('Xero is limiting requests. Try this pilot again shortly.');
+  const credit = confirmedMoney(data?.availableCredit);
+  if (!data?.connected || !data.linked || credit === null) throw new Error('This pilot’s Xero credit could not be confirmed.');
+  return credit;
+};

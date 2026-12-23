@@ -119,13 +119,30 @@ const TopUpModal: React.FC<TopUpModalProps> = ({ userId, userName, onClose, onCo
 };
 
 export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }) => {
-  const { pilotAccounts, pilotAccountsLoading, addTopUp, xeroConnected } = billing;
+  const {
+    pilotAccounts, pilotAccountsLoading, pilotBalancesLoading, pilotBalancesWarning,
+    refreshPilotBalances, checkPilotBalance, addTopUp, xeroConnected,
+  } = billing;
   const { paymentMethods } = useBillingSettings();
   const [search, setSearch] = useState('');
   const [sortField, setSortField] = useState<'name' | 'balance' | 'unpaidFlightCount'>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [topUpUserId, setTopUpUserId] = useState<string | null>(null);
+  const [checkingUserId, setCheckingUserId] = useState<string | null>(null);
+  const [creditError, setCreditError] = useState<{ userId: string; message: string } | null>(null);
+
+  const handleCheckCredit = async (userId: string) => {
+    setCheckingUserId(userId);
+    setCreditError(null);
+    try {
+      await checkPilotBalance(userId);
+    } catch (error) {
+      setCreditError({ userId, message: error instanceof Error ? error.message : 'Could not check Xero credit.' });
+    } finally {
+      setCheckingUserId(null);
+    }
+  };
 
   const handleSort = (field: typeof sortField) => {
     if (sortField === field) {
@@ -168,6 +185,17 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
 
   return (
     <div className="space-y-6">
+      {(pilotBalancesLoading || pilotBalancesWarning) && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm dark:border-slate-700 dark:bg-slate-800">
+          <p>{pilotBalancesLoading ? 'Checking prepaid credit in Xero…' : pilotBalancesWarning}</p>
+          {!pilotBalancesLoading && (
+            <button type="button" disabled={checkingUserId !== null} onClick={() => void refreshPilotBalances()}
+              className="rounded-md px-2 py-1 font-semibold text-blue-700 underline disabled:opacity-50 dark:text-blue-300">
+              Retry all balances
+            </button>
+          )}
+        </div>
+      )}
       {/* Summary */}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3 sm:p-5">
@@ -176,11 +204,11 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
           {unlinkedCount > 0 && <p className="mt-1 text-xs font-medium text-amber-700">{unlinkedCount} need setup</p>}
         </div>
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3 sm:p-5">
-          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{xeroConnected ? 'Prepaid credit held' : 'Xero credit unavailable'}</p>
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Prepaid credit held</p>
           <p className={`text-2xl font-bold mt-1 ${totalBalance >= 0 ? 'text-gray-900' : 'text-red-600'}`}>
-            {xeroConnected && balanceSummary.complete ? `$${totalBalance.toFixed(2)}` : 'Unavailable'}
+            {pilotBalancesLoading ? 'Checking…' : xeroConnected && balanceSummary.complete ? `$${totalBalance.toFixed(2)}` : 'Unavailable'}
           </p>
-          {balanceSummary.missing > 0 && <p className="mt-1 text-xs text-amber-700">{balanceSummary.missing} linked account balances could not be confirmed. No partial total is shown.</p>}
+          {!pilotBalancesLoading && balanceSummary.missing > 0 && <p className="mt-1 text-xs text-amber-700">{balanceSummary.missing} linked account balances could not be confirmed.</p>}
         </div>
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3 sm:p-5">
           <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Low / Negative</p>
@@ -259,13 +287,23 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
                       </div>
                     </td>
                     <td data-label="Email" className="px-5 py-3.5 whitespace-nowrap text-sm text-gray-500">{account.email}</td>
-                    <td data-label="Xero credit" className="px-5 py-3.5 whitespace-nowrap">
+                    <td data-label="Xero credit" className="px-5 py-3.5">
                       {!account.xeroLinked ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">
                           <AlertCircle className="h-3.5 w-3.5" /> Xero setup required
                         </span>
                       ) : account.balance === null ? (
-                        <span className="text-xs font-medium text-gray-500">Temporarily unavailable</span>
+                        pilotBalancesLoading || checkingUserId === account.userId ? (
+                          <span className="text-xs text-gray-500">Checking…</span>
+                        ) : (
+                          <div className="space-y-1">
+                            <button type="button" disabled={checkingUserId !== null} onClick={() => void handleCheckCredit(account.userId)}
+                              className="text-xs font-semibold text-blue-700 underline disabled:opacity-50 dark:text-blue-300">
+                              Check credit<span className="sr-only"> for {account.name}</span>
+                            </button>
+                            {creditError?.userId === account.userId && <p role="alert" className="max-w-xs text-xs text-amber-700">{creditError.message}</p>}
+                          </div>
+                        )
                       ) : (
                         <>
                           <span className={`text-sm font-semibold ${
@@ -348,7 +386,7 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
       )}
 
       {/* Account history modal */}
-      {selectedUserId && selectedAccount?.xeroLinked && selectedAccount.balance !== null && (
+      {selectedUserId && selectedAccount?.xeroLinked && (
         <AccountHistoryModal
           isOpen
           userId={selectedUserId}

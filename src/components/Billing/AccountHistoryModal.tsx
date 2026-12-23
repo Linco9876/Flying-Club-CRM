@@ -14,7 +14,7 @@ interface AccountHistoryModalProps {
   userId: string;
   userName: string;
   userEmail: string;
-  currentBalance: number;
+  currentBalance: number | null;
 }
 
 interface HistoryRow {
@@ -156,8 +156,8 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
         <div className="grid grid-cols-3 divide-x divide-gray-100 bg-gray-50 border-b border-gray-100">
           <div className="px-6 py-4 text-center">
             <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Available prepaid credit</p>
-            <p className={`text-xl font-bold mt-0.5 ${currentBalance < 0 ? 'text-red-600' : currentBalance < 100 ? 'text-amber-600' : 'text-gray-900'}`}>
-              ${currentBalance.toFixed(2)}
+            <p className={`text-xl font-bold mt-0.5 ${currentBalance === null ? 'text-gray-500' : currentBalance < 0 ? 'text-red-600' : currentBalance < 100 ? 'text-amber-600' : 'text-gray-900'}`}>
+              {currentBalance === null ? 'Unavailable' : `$${currentBalance.toFixed(2)}`}
             </p>
           </div>
           <div className="px-6 py-4 text-center">
