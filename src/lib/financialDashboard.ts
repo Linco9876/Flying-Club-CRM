@@ -34,6 +34,8 @@ export const financeRangeOptions = [
   ['this-month', 'This month'],
   ['last-month', 'Last month'],
   ['last-30', 'Last 30 days'],
+  ['this-financial-year', 'This financial year'],
+  ['last-financial-year', 'Last financial year'],
   ['this-year', 'This calendar year'],
 ] as const;
 export type FinanceRange = typeof financeRangeOptions[number][0];
@@ -51,6 +53,9 @@ export function financeDateRange(period: FinanceRange, now = new Date()) {
     to: day(new Date(Date.UTC(year, month - 1, 0))),
   };
   if (period === 'last-30') return { from: day(new Date(Date.UTC(year, month - 1, date - 29))), to: today };
+  const financialYearStart = month >= 7 ? year : year - 1;
+  if (period === 'this-financial-year') return { from: `${financialYearStart}-07-01`, to: today };
+  if (period === 'last-financial-year') return { from: `${financialYearStart - 1}-07-01`, to: `${financialYearStart}-06-30` };
   return { from: period === 'this-year' ? `${year}-01-01` : `${today.slice(0, 7)}-01`, to: today };
 }
 
