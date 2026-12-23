@@ -86,7 +86,10 @@ export async function syncXeroInvoiceWebhookStatuses({
       .not('xero_invoice_id', 'is', null).not('xero_contact_id', 'is', null),
       invoiceIds, 'xero_status_checked_at', 'amount_due_cents.gt.0', openBefore, settledBefore),
   ]);
-  const requested = [...new Set<string>([...flights, ...ground, ...shares].map(row => row.xero_invoice_id))];
+  // Sales invoices made in Xero or for memberships also change a pilot's net balance.
+  // Include those receipts in the same batch without creating any local flight records.
+  const linkedIds = [...flights, ...ground, ...shares].map(row => row.xero_invoice_id);
+  const requested = [...new Set<string>([...linkedIds, ...invoiceIds])];
   const invoices = requested.length ? indexXeroInvoiceBatch(requested, await readInvoices(requested)) : new Map();
   const state = await projectManualFlightInvoiceStatuses(db, tenantId, flights, invoices, availableReview);
   const checkedAt = new Date(now).toISOString();

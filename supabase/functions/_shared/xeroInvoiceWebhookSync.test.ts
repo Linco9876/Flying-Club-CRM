@@ -54,7 +54,7 @@ Deno.test('an issued ground invoice must match the original charge before its pa
   }
 });
 
-function fixture(events: any[], scheduled: boolean, share?: Record<string, unknown>) {
+function fixture(events: any[], scheduled: boolean, share?: Record<string, unknown>, hasGroundLog = true) {
   const writes: { table: string; values: any }[] = [];
   const refreshes: any[] = [];
   const db = {
@@ -69,7 +69,7 @@ function fixture(events: any[], scheduled: boolean, share?: Record<string, unkno
         update: (changes: Record<string, unknown>) => { values = changes; writes.push({ table, values }); return query; },
         then(resolve: (result: unknown) => void) {
           const data = values ? [{ id: 'updated' }] : table === 'xero_webhook_events' ? events
-            : table === 'ground_session_logs' && !share && (forEvent || scheduled) ? [session]
+            : table === 'ground_session_logs' && hasGroundLog && !share && (forEvent || scheduled) ? [session]
             : table === 'flight_charge_shares' && share && (forEvent || scheduled) ? [share] : [];
           resolve({ data, error: null });
         },
@@ -93,6 +93,28 @@ Deno.test('a payment and repeated invoice events are verified in a single invoic
   assertEquals(result, { processed: 1, refreshed: 1, needsReview: 0, webhookEvents: 3 });
   assertEquals(f.writes.map(write => [write.table, write.values.payment_status ?? write.values.status]),
     [['ground_session_logs', 'paid'], ['xero_webhook_events', 'processed']]);
+});
+
+Deno.test('membership and Xero-only sales receipts refresh the payer without a linked flight or ground log', async () => {
+  const directId = '00000000-0000-4000-8000-000000000005';
+  const supplierId = '00000000-0000-4000-8000-000000000006';
+  const supplierContact = '00000000-0000-4000-8000-000000000007';
+  const f = fixture([invoiceEvent, paymentEvent, { ...invoiceEvent, id: 'supplier', payload: { resourceId: supplierId } }],
+    false, undefined, false);
+  const reads: string[][] = [];
+  const result = await syncXeroInvoiceWebhookStatuses({
+    db: f.db, tenantId, now: Date.parse(now),
+    readPayments: () => Promise.resolve([{ PaymentID: paymentId, Invoice: { InvoiceID: directId } }]),
+    readInvoices: ids => {
+      reads.push(ids);
+      return Promise.resolve([invoice, { ...invoice, InvoiceID: directId },
+        { ...invoice, InvoiceID: supplierId, Type: 'ACCPAY', Contact: { ContactID: supplierContact } }]);
+    },
+  });
+  assertEquals(reads, [[invoiceId, directId, supplierId]]);
+  assertEquals(f.refreshes.map(row => row.contact_id), [contactId]);
+  assertEquals(f.writes.map(write => write.table), ['xero_webhook_events']);
+  assertEquals(result.webhookEvents, 3);
 });
 
 Deno.test('the periodic check still reconciles a missed event without reading payments', async () => {
