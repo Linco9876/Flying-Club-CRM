@@ -16,6 +16,7 @@ import { StripeTestModeBanner } from '../Billing/StripeTestModeBanner';
 import { StudentFileLink } from '../Students/StudentFileLink';
 import { useFinancialProviders } from '../../context/financialProviderState';
 import { hasRole } from '../../utils/rbac';
+import { xeroSyncQueueLink } from '../../utils/settingsDeepLink';
 import { VoucherShopSettings } from './VoucherShopSettings';
 
 const defaultEmailBody =
@@ -2702,7 +2703,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                                 : 'No voucher accounting entry confirmed'}
                       </p>
                     </div>
-                    <Link className="font-medium text-blue-700 underline dark:text-blue-300" to="/financial-dashboard?view=xero-sync">Open Xero queue</Link>
+                    <Link className="font-medium text-blue-700 underline dark:text-blue-300" to={xeroSyncQueueLink}>Open Xero queue</Link>
                   </div>
                   <div className={`mt-3 rounded-lg border px-3 py-2 text-xs leading-5 ${
                     delivery.state === 'due'

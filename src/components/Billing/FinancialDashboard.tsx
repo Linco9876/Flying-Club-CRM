@@ -1,14 +1,15 @@
 import { Suspense } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowRight, ArrowUpRight, ClipboardCheck, CreditCard, FileText, Gift, GitBranch, Landmark,
+  ArrowRight, ArrowUpRight, ClipboardCheck, CreditCard, FileText, Gift, Landmark,
   LayoutGrid, RefreshCw, ShieldCheck, Split, Users, Wallet,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useFinancialProviders } from '../../context/financialProviderState';
 import { useBillingAccounts } from '../../hooks/useBillingAccounts';
 import { lazyWithRecovery as lazy } from '../../lib/lazyWithRecovery';
-import { can } from '../../utils/rbac';
+import { can, hasRole } from '../../utils/rbac';
+import { xeroSyncQueueLink } from '../../utils/settingsDeepLink';
 import type { FinancialProviderCapabilities } from '../../types/financialProviders';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { StripeTestModeBanner } from './StripeTestModeBanner';
@@ -21,7 +22,6 @@ const PaymentReconciliation = lazy(() => import('./PaymentReconciliation').then(
 const TransactionsTab = lazy(() => import('./TransactionsTab').then(m => ({ default: m.TransactionsTab })));
 const PilotAccountsTab = lazy(() => import('./PilotAccountsTab').then(m => ({ default: m.PilotAccountsTab })));
 const ReadOnlyBillingView = lazy(() => import('./ReadOnlyBillingView').then(m => ({ default: m.ReadOnlyBillingView })));
-const XeroSyncQueueCard = lazy(() => import('../Settings/XeroSyncQueueCard').then(m => ({ default: m.XeroSyncQueueCard })));
 
 const sections = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
@@ -32,7 +32,6 @@ const sections = [
   { id: 'transactions', label: 'Transactions', icon: FileText },
   { id: 'accounts', label: 'Pilot accounts', icon: Wallet },
   { id: 'reconciliation', label: 'Reconciliation', icon: ShieldCheck },
-  { id: 'xero-sync', label: 'Xero queue', icon: GitBranch },
 ] as const;
 
 type Section = typeof sections[number]['id'];
@@ -50,7 +49,6 @@ function sectionAvailable(id: Section, capabilities: FinancialProviderCapabiliti
   switch (id) {
     case 'transactions': return billingEnabled && capabilities.financeEnabled;
     case 'accounts': return capabilities.xero.accountingAvailable;
-    case 'xero-sync': return !billingEnabled || capabilities.xero.accountingAvailable;
     case 'reconciliation': return billingEnabled;
     case 'split-approvals': return !billingEnabled || capabilities.financeEnabled;
     default: return true;
@@ -75,6 +73,9 @@ export function FinancialDashboard() {
   });
 
   if (!authorised) return <Navigate to="/" replace />;
+  if (params.get('view') === 'xero-sync' && hasRole(user, 'admin')) {
+    return <Navigate to={xeroSyncQueueLink} replace />;
+  }
 
   return (
     <div className="mx-auto min-w-0 max-w-[96rem] space-y-4 p-3 sm:space-y-6 sm:p-6">
@@ -126,7 +127,6 @@ export function FinancialDashboard() {
               {view === 'accounts' && (billingEnabled && capabilities.financeEnabled ? <PilotAccountsTab billing={billing} /> :
                 <div className={cardClass}><ReadOnlyBillingView canManage showInvoices embedded /></div>)}
               {view === 'reconciliation' && <div className={`${cardClass} p-4 sm:p-5`}><PaymentReconciliation /></div>}
-              {view === 'xero-sync' && <XeroSyncQueueCard />}
             </Suspense>
           </section>
         )}
@@ -201,7 +201,6 @@ function FinanceOverview({ capabilities, refresh }: { capabilities: FinancialPro
             {sectionAvailable('transactions', capabilities) && <OverviewLink href={sectionUrl('transactions')} title="Transactions" description="Find receipts, top-ups and outstanding flight charges." icon={FileText} />}
             {sectionAvailable('accounts', capabilities) && <OverviewLink href={sectionUrl('accounts')} title="Pilot accounts" description="Find a member and check prepaid credit and account activity." icon={Wallet} />}
             {sectionAvailable('reconciliation', capabilities) && <OverviewLink href={sectionUrl('reconciliation')} title="Reconciliation" description="Review refunds, disputes and payments that need checking." icon={ShieldCheck} />}
-            {sectionAvailable('xero-sync', capabilities) && <OverviewLink href={sectionUrl('xero-sync')} title="Xero queue" description="Check what has synced and which jobs need attention." icon={GitBranch} />}
           </div>
       </section>
     </div>
