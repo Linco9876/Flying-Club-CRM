@@ -1,4 +1,4 @@
-import type { BalanceSnapshot } from './savedXeroBalances.ts';
+import { savedPrepaidCents, type BalanceSnapshot } from './savedXeroBalances.ts';
 import { flightInvoiceDueDate, readFlightInvoicePolicy } from './manualFlightInvoicePolicy.ts';
 import {
   cleanFlightText as clean, FlightHireReviewError, ManualFlightReviewError, flightInvoiceBasis, flightMoneyCents as cents, FLIGHT_INVOICE_CUTOVER,
@@ -177,6 +177,46 @@ const reportedTopup = (value: any) => value && typeof value === 'object' ? {
   amount: value.amount, method: value.method, reference: value.reference, paidOn: value.paidOn,
 } : null;
 
+// Read only the saved balances for this page. Opening the queue must never call Xero.
+async function flightPageCredits(db: any, flights: any[]) {
+  const credits = new Map<string, { contactId: string; prepaidCents: number; checkedAt: string }>();
+  if (!flights.length) return credits;
+  try {
+    const connection = dataOf<any>(await db.from('xero_connection_settings')
+      .select('tenant_id,expected_tenant_id,disconnected_at').eq('id', true).maybeSingle());
+    const tenant = connection?.tenant_id;
+    if (!tenant || tenant !== connection.expected_tenant_id || connection.disconnected_at) return credits;
+    const contacts = new Map<string, string>();
+    for (const flight of flights) {
+      const booking = one(flight.booking);
+      const review = one(flight.review);
+      if (flight.has_shared_charge || usesSharedVisitorContact(booking, review)) continue;
+      const quote = review?.quote;
+      const pilot = one(flight.student);
+      const linked = booking?.is_guest_booking ? one(booking.casual)?.xero_contact_id
+        : pilot?.xero_tenant_id === tenant ? pilot.xero_contact_id : null;
+      const contact = quote?.alternatePayer ? quote.contactId : linked;
+      if (!uuid(contact)) continue;
+      if ((review?.xero_invoice_id || quote?.contactId) &&
+          (quote?.tenantId !== tenant || quote.contactId !== contact)) continue;
+      contacts.set(flight.id, contact);
+    }
+    if (!contacts.size) return credits;
+    const rows = dataOf<BalanceSnapshot[]>(await db.from('xero_balance_snapshots')
+      .select('contact_id,checked_at,overpayment_cents,prepayment_cents')
+      .eq('tenant_id', tenant).in('contact_id', [...new Set(contacts.values())]));
+    const byContact = new Map(rows.map(row => [row.contact_id, row]));
+    for (const [id, contactId] of contacts) {
+      const row = byContact.get(contactId);
+      if (row) credits.set(id, { contactId, prepaidCents: savedPrepaidCents(row), checkedAt: row.checked_at });
+    }
+  } catch {
+    // Saved credit is optional. Keep invoice review accessible if the balance store is unavailable.
+    console.warn('Could not load saved prepaid balances for flight invoices.');
+  }
+  return credits;
+}
+
 export async function listManualFlightInvoices(db: any, body: any) {
   const page = Number(body.page ?? 0);
   if (!Number.isSafeInteger(page) || page < 0 || page > 1000) throw new ManualFlightReviewError('Invalid page.');
@@ -220,9 +260,11 @@ export async function listManualFlightInvoices(db: any, body: any) {
   const suggestedRateId = (flight: any) => flight.charge_split_status === 'approved'
     ? flight.flight_type_id : flight.invoice_rate_type_id ?? flight.flight_type_id;
   const rateIds = [...new Set(flights.map(suggestedRateId).filter(uuid))];
-  const rates = rateIds.length
-    ? dataOf<{ id: string; name: string }[]>(await db.from('flight_types').select('id,name').in('id', rateIds).eq('active', true)) ?? []
-    : [];
+  const [credits, rateResult] = await Promise.all([
+    flightPageCredits(db, flights),
+    rateIds.length ? db.from('flight_types').select('id,name').in('id', rateIds).eq('active', true) : null,
+  ]);
+  const rates = rateResult ? dataOf<{ id: string; name: string }[]>(rateResult) ?? [] : [];
   const rateNames = new Map(rates.map(rate => [rate.id, rate.name]));
   const visitorIds = flights.filter(flight => one(flight.review)?.quote?.visitorReference).map(flight => flight.id);
   const visitorPayments = visitorIds.length
@@ -255,6 +297,7 @@ export async function listManualFlightInvoices(db: any, body: any) {
         privateInstruction: isPrivateAircraft(flight.aircraft_id),
         payer: (booking?.is_guest_booking ? booking.guest_name : one(flight.student)?.name) || 'Payer pending',
         instructor: one(flight.instructor)?.name || '', purpose: booking?.booking_purpose,
+        prepaidCredit: credits.get(flight.id) ?? null,
         prepaidContactId: useVisitorContact ? null :
           (booking?.is_guest_booking ? one(booking.casual)?.xero_contact_id : one(flight.student)?.xero_contact_id) ?? null,
         deliveryPreference: flight.invoice_delivery_preference,

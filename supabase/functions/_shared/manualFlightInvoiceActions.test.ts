@@ -45,6 +45,8 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
   if (options.split) Object.assign(log, { flight_type_id: id(5), charge_split_status: 'approved',
     charge_split_gross: 345, calculated_cost: 172.5, aircraft_levy_amount: 15, aircraft_levy_snapshot: [levy] });
   const rows: Record<string, any[]> = {
+    xero_connection_settings: [{ id: true, tenant_id: id(9), expected_tenant_id: id(9), disconnected_at: null }],
+    xero_balance_snapshots: [],
     account_transactions: [],
     flight_logs: [log], manual_flight_invoice_reviews: [], manual_flight_invoice_events: [], xero_operation_log: [],
     flight_charge_shares: [], shared_flight_invoice_statuses: [], ground_session_logs: [], membership_financial_periods: [], xero_invoice_portal_payments: [],
@@ -331,6 +333,53 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
       xeroInvoice.Status = amount === 0 ? 'PAID' : 'AUTHORISED';
     } };
 }
+
+Deno.test('invoice rows show Pilot accounts prepaid credit, keeping notes, outstanding invoices and unknowns separate', async () => {
+  const f = fixture();
+  const checked = '2026-12-23T20:00:00Z';
+  const snapshot = { contact_id: id(4), tenant_id: id(9), overpayment_cents: 5500, prepayment_cents: 1825,
+    credit_note_cents: 50000, outstanding_cents: 34400, checked_at: checked };
+  f.rows.xero_balance_snapshots.push(snapshot, { ...snapshot, tenant_id: id(88), overpayment_cents: 99999 });
+  f.rows.flight_logs.push({ ...flight, id: id(22) });
+  const list = async () => (await f.list()).flights.map(row => row.prepaidCredit);
+  const expected = { contactId: id(4), prepaidCents: 7325, checkedAt: checked };
+  assertEquals(await list(), [expected, expected]);
+  Object.assign(snapshot, { overpayment_cents: 0, prepayment_cents: 0 });
+  assertEquals((await list())[0]?.prepaidCents, 0);
+  f.rows.xero_connection_settings[0].disconnected_at = checked;
+  assertEquals(await list(), [null, null]);
+  f.rows.xero_connection_settings[0].disconnected_at = null;
+  f.rows.xero_connection_settings[0].expected_tenant_id = id(80);
+  assertEquals(await list(), [null, null]);
+  f.rows.xero_connection_settings[0].expected_tenant_id = id(9);
+  f.rows.xero_balance_snapshots.length = 0;
+  assertEquals(await list(), [null, null]);
+  assertEquals(f.calls, []);
+});
+
+Deno.test('invoice credit follows the approved payer while hiding shared, changed and unrelated accounts', async () => {
+  const f = fixture();
+  const snapshot = { tenant_id: id(9), overpayment_cents: 5000, prepayment_cents: 0, checked_at: '2026-12-23T20:00:00Z' };
+  f.rows.xero_balance_snapshots.push({ ...snapshot, contact_id: id(4) }, { ...snapshot, contact_id: id(8), prepayment_cents: 3000 });
+  const log = f.rows.flight_logs[0];
+  const credit = async () => (await f.list()).flights[0].prepaidCredit;
+  log.has_shared_charge = true;
+  assertEquals(await credit(), null);
+  log.has_shared_charge = false;
+  log.student.xero_tenant_id = id(20);
+  assertEquals(await credit(), null);
+  log.student.xero_tenant_id = id(9);
+  log.review = { status: 'invoiced', xero_invoice_id: id(40), quote: { contactId: id(8), tenantId: id(9), mode: 'payg' } };
+  assertEquals(await credit(), null);
+  log.review.quote.alternatePayer = true;
+  assertEquals((await credit())?.prepaidCents, 8000);
+  log.review.quote.tenantId = id(20);
+  assertEquals(await credit(), null);
+  log.review.quote.tenantId = id(9);
+  log.review.quote.visitorReference = 'Shared visitor';
+  assertEquals(await credit(), null);
+  assertEquals(f.calls, []);
+});
 
 Deno.test('the finance queue displays the saved multiline flight observations', async () => {
   const f = fixture();

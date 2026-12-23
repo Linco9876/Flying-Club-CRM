@@ -20,8 +20,11 @@ type Collection = keyof typeof documentIds;
 const creditEvents = { OVERPAYMENT: 'Overpayments', PREPAYMENT: 'Prepayments', CREDITNOTE: 'CreditNotes' } as const;
 const cents = (value: number) => Math.round(value * 100);
 
+export const savedPrepaidCents = (row: Pick<BalanceSnapshot, 'overpayment_cents' | 'prepayment_cents'>) =>
+  row.overpayment_cents + row.prepayment_cents;
+
 export function presentSnapshot(row: BalanceSnapshot) {
-  const prepaid = row.overpayment_cents + row.prepayment_cents;
+  const prepaid = savedPrepaidCents(row);
   const total = prepaid + row.credit_note_cents;
   return {
     checkedAt: row.checked_at,
