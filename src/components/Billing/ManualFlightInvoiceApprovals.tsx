@@ -1,3 +1,4 @@
+import { useSavedBalanceUpdates } from '../../hooks/useSavedBalanceUpdates';
 import { lastBalanceCheck } from '../../utils/balancePresentation';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -57,6 +58,7 @@ type Review = {
   deliveryMode?: 'xero_email' | 'stripe_link';
   quote?: { mode: string; rateId: string; contactId?: string; contactName?: string; alternatePayer?: boolean; visitorReference?: string; hasAdjustments?: boolean; reviewedHireCents?: number | null; reviewedHourlyRates?: ReviewedHourlyRates; reason?: string; scholarshipCents?: number; prepaidOverride?: PrepaidOverride; bookingChangeRequiresReview?: boolean };
 };
+type PilotCredit = { contactId: string; prepaidCents: number; checkedAt: string };
 type Flight = {
   id: string; startedAt: string; aircraft: string; payer: string; instructor?: string;
   hours: number; dualHours: number; soloHours: number; hold?: string; review?: Review;
@@ -66,6 +68,7 @@ type Flight = {
   suggestedRate?: { id: string; name: string } | null;
   deliveryPreference?: 'xero_email' | 'stripe_link';
   prepaidContactId?: string | null;
+  prepaidCredit?: PilotCredit | null;
   visitor?: { usesSharedContact: boolean; email: string | null; paymentNeedsReview?: string } | null;
 };
 type Preview = {
@@ -107,6 +110,16 @@ const balanceKey = (flight: Flight) => {
   const quote = flight.review?.quote;
   return (quote?.alternatePayer && !quote.visitorReference ? quote.contactId : flight.prepaidContactId) ?? flight.id;
 };
+// This is the Pilot accounts figure. The allocation controls also include credit notes.
+function rowCredit(flight: Flight, recent: Record<string, PilotCredit>) {
+  const contact = balanceKey(flight);
+  const quote = flight.review?.quote;
+  if (flight.sharedCharge || flight.visitor?.usesSharedContact || quote?.visitorReference ||
+      (quote?.contactId && quote.contactId !== contact)) return null;
+  const saved = flight.prepaidCredit?.contactId === contact ? flight.prepaidCredit : null;
+  const updated = recent[contact];
+  return updated && (!saved || Date.parse(updated.checkedAt) > Date.parse(saved.checkedAt)) ? updated : saved;
+}
 const balanceLifetimeMs = 60_000;
 const maxQueuedActions = 8;
 
@@ -133,7 +146,7 @@ const field = 'w-full rounded-md border border-slate-300 px-3 py-2 dark:border-s
 const actionClass = 'inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-blue-200 dark:hover:bg-slate-800';
 const primaryAction = 'inline-flex min-h-10 items-center rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50';
 const message = (error: unknown) => error instanceof Error ? error.message : 'Try the invoice action again.';
-const queueColumns = 'sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_7rem_5.5rem]';
+const queueColumns = 'sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_6rem_6.5rem_5.5rem]';
 
 function InvoiceQueueFilters({ filters, onApply }: { filters: InvoiceFilters; onApply: (value: InvoiceFilters) => void }) {
   const [draft, setDraft] = useState(filters);
@@ -266,6 +279,7 @@ function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; ini
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState(flightId);
   const [tasks, setTasks] = useState<Record<string, FlightTask>>({});
+  const [recentCredits, setRecentCredits] = useState<Record<string, PilotCredit>>({});
   const [balanceVersions, setBalanceVersions] = useState<Record<string, number>>({});
   const writeTail = useRef(Promise.resolve());
   const balanceTail = useRef(Promise.resolve());
@@ -305,10 +319,23 @@ function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; ini
     return () => { active = false; };
   }, [page, revision, filteredRevision, flightId, activeFilters, filters]);
 
+  const rememberCredit = useCallback((balance: PrepaidBalance) => {
+    if (!balance.contactId || balance.availableCents == null) return;
+    const { contactId, checkedAt = new Date().toISOString() } = balance;
+    const prepaidCents = balance.availableCents - (balance.creditNoteCents ?? 0);
+    if (!Number.isSafeInteger(prepaidCents) || prepaidCents < 0) return;
+    setRecentCredits(current => {
+      const previous = current[contactId];
+      if (previous && Date.parse(previous.checkedAt) >= Date.parse(checkedAt)) return current;
+      return { ...current, [contactId]: { contactId, prepaidCents, checkedAt } };
+    });
+  }, []);
+
   const refreshBalance = useCallback((key: string, balance?: PrepaidBalance) => {
+    if (balance) rememberCredit(balance);
     balances.current.set(key, { balance, expiresAt: balance ? Date.now() + balanceLifetimeMs : 0 });
     setBalanceVersions(current => ({ ...current, [key]: (current[key] ?? 0) + 1 }));
-  }, []);
+  }, [rememberCredit]);
 
   const readBalance = useCallback((id: string, key: string, signal: AbortSignal) => {
     const result = balanceTail.current.then(async () => {
@@ -317,12 +344,15 @@ function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; ini
       if (cached?.balance && cached.expiresAt > Date.now()) return cached.balance;
       const balance = await request<PrepaidBalance>('get-manual-flight-prepaid-balance', { flightId: id, forceRefresh: cached?.expiresAt === 0 });
       const latest = balances.current.get(key);
-      if (latest === cached) balances.current.set(key, { balance, expiresAt: Date.now() + balanceLifetimeMs });
+      if (latest === cached) {
+        balances.current.set(key, { balance, expiresAt: Date.now() + balanceLifetimeMs });
+        rememberCredit(balance);
+      }
       return (latest !== cached ? latest?.balance : null) ?? balance;
     });
     balanceTail.current = result.then(() => undefined, () => undefined);
     return result;
-  }, []);
+  }, [rememberCredit]);
 
   const runAction = async (flight: Flight, action: string, payload: Record<string, unknown>, success: string) => {
     const id = flight.id;
@@ -374,6 +404,9 @@ function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; ini
     return () => window.removeEventListener('beforeunload', confirmLeaving);
   }, [pendingCount]);
 
+  useSavedBalanceUpdates(Boolean(data?.flights.length) && !selectedId && !pendingCount, async () => {
+    if (!loading) setRevision(value => value + 1);
+  });
   const totalPages = Math.ceil((data?.total ?? 0) / (data?.pageSize || 1));
   return (
     <section aria-label="Flight invoice approvals" aria-busy={loading} className="space-y-4 text-sm">
@@ -408,6 +441,7 @@ function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; ini
       {Boolean(data?.flights.length) && <>
       <div className={`hidden gap-x-3 px-4 text-xs font-medium text-slate-600 sm:grid dark:text-slate-300 ${queueColumns}`} aria-hidden="true">
         <span>Flight</span><span>Invoice</span><span className="text-right">Balance due</span>
+        <span className="text-right">Prepaid credit</span>
       </div>
       <ul className="space-y-2">
         {data?.flights.map(flight => {
@@ -416,31 +450,37 @@ function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; ini
           const processing = task?.state === 'queued' || task?.state === 'working';
           const review = flight.review;
           const due = review?.invoiceStatus === 'AUTHORISED' || review?.invoiceStatus === 'PAID' ? review.amountDueCents : null;
+          const credit = rowCredit(flight, recentCredits);
+          const creditId = `flight-invoice-credit-${flight.id}`;
           const statusId = `flight-invoice-state-${flight.id}`;
           const balanceId = `flight-invoice-balance-${flight.id}`;
           return <li key={flight.id} className={`min-w-0 rounded-xl border ${open ? 'border-blue-300 dark:border-blue-800' : 'border-gray-200 dark:border-slate-700'}`}>
             <button type="button" aria-expanded={open}
               aria-label={`Review ${flight.payer} flight on ${flight.aircraft}`}
-              aria-describedby={due == null ? statusId : `${statusId} ${balanceId}`}
+              aria-describedby={`${statusId} ${balanceId} ${creditId}`}
               onClick={() => setSelectedId(open ? '' : flight.id)}
               className={`grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-xl p-3 text-left hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 sm:px-4 dark:hover:bg-slate-800/70 ${queueColumns}`}>
               <span className="min-w-0">
                 <span className="block break-words font-semibold">{flight.payer}{flight.visitor && <span className="ml-2 text-xs font-normal text-gray-600 dark:text-slate-300">Visitor</span>}</span>
-                <span className="mt-1 block text-xs text-gray-600 dark:text-slate-300">{flight.aircraft} · {localDate.format(new Date(flight.startedAt))} · {flight.hours} h</span>
+                <span className="mt-1 block text-xs text-gray-600 dark:text-slate-300">{flight.aircraft} · {localDate.format(new Date(flight.startedAt))} · <span className="whitespace-nowrap">{flight.hours} h</span></span>
               </span>
-              <span id={statusId} className="col-start-1 row-start-2 min-w-0 sm:col-start-2 sm:row-start-1">
+              <span id={statusId} className="col-span-2 col-start-1 row-start-2 min-w-0 sm:col-span-1 sm:col-start-2 sm:row-start-1">
                 <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${statusTone(flight)}`}>{processing ? task.message : displayStatus(flight)}</span>
                 {flight.review?.invoiceNumber && <span className="mt-1 block break-words text-xs text-gray-600 dark:text-slate-300">{flight.review.invoiceNumber}</span>}
                 {!flight.review && !flight.hold && flight.suggestedRate && <span className="mt-1 block text-xs text-gray-600 dark:text-slate-300">Proposed rate {flight.suggestedRate.name}</span>}
                 {flight.topup && <span className="mt-1 block text-xs font-semibold text-amber-800 dark:text-amber-200">Top-up reported</span>}
               </span>
-              <span id={balanceId} className="col-start-2 row-start-2 text-right text-xs text-slate-600 sm:col-start-3 sm:row-start-1 dark:text-slate-300">
-                {due != null ? <>
-                  <span className="block sm:sr-only">Balance due</span>
-                  <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">{money(due)}</span>
-                </> : <span className="hidden sm:inline" aria-hidden="true">—</span>}
+              <span id={balanceId} className="col-start-1 row-start-3 text-xs text-slate-600 sm:col-start-3 sm:row-start-1 sm:text-right dark:text-slate-300">
+                <span className="block sm:sr-only">Balance due</span>
+                <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">{money(due)}</span>
               </span>
-              <span className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-1 text-sm font-semibold text-blue-700 sm:col-start-4 dark:text-blue-300">
+              <span id={creditId} className="col-start-2 row-start-3 text-right text-xs text-slate-600 sm:col-start-4 sm:row-start-1 dark:text-slate-300"
+                title={credit ? lastBalanceCheck(credit.checkedAt) : 'No saved balance for a single payer'}>
+                <span className="block sm:sr-only">Prepaid credit</span>
+                <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">{money(credit?.prepaidCents)}</span>
+                {credit && review?.quote?.alternatePayer && <span className="block max-w-32 [overflow-wrap:anywhere]">For {review.quote.contactName || 'alternate payer'}</span>}
+              </span>
+              <span className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-1 text-sm font-semibold text-blue-700 sm:col-start-5 dark:text-blue-300">
                 {open ? 'Close' : 'Review'} <ChevronDown className={`h-4 w-4 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
               </span>
             </button>
@@ -463,7 +503,7 @@ function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; ini
                   onClick={() => void runAction(flight, 'refresh-manual-flight-invoice', {}, 'Xero status refreshed.')}>Refresh from Xero</button>}
               </div>
             </div>}
-            {open && !flight.sharedCharge && !flight.review?.historicalInvoice && <FlightApproval flight={flight} processing={processing}
+            {open && !flight.sharedCharge && !flight.review?.historicalInvoice && <FlightApproval flight={flight} processing={processing} credit={credit}
               balanceVersion={balanceVersions[balanceKey(flight)] ?? 0} readBalance={readBalance}
               onRefreshBalance={() => refreshBalance(balanceKey(flight))}
               onAction={(action, payload, success) => runAction(flight, action, payload, success)}
@@ -612,9 +652,10 @@ function OverpaymentAmounts({ change }: { change: OverpaymentChange }) {
   </dl>;
 }
 
-function FlightApproval({ flight, processing, balanceVersion, readBalance, onRefreshBalance, onAction, onChanged }: {
+function FlightApproval({ flight, processing, credit, balanceVersion, readBalance, onRefreshBalance, onAction, onChanged }: {
   flight: Flight;
   processing: boolean;
+  credit: PilotCredit | null;
   balanceVersion: number;
   readBalance: (id: string, key: string, signal: AbortSignal) => Promise<PrepaidBalance>;
   onRefreshBalance: () => void;
@@ -910,6 +951,10 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
           <dd className="font-semibold">{money(flight.review.approvedTotalCents)}</dd></div>
         <div><dt className="text-xs text-slate-600 dark:text-slate-300">Balance due</dt>
           <dd className="font-semibold">{money(flight.review.amountDueCents)}</dd></div>
+        <div title={credit ? lastBalanceCheck(credit.checkedAt) : undefined}>
+          <dt className="text-xs text-slate-600 dark:text-slate-300">Prepaid credit</dt>
+          <dd className="font-semibold">{money(credit?.prepaidCents)}</dd>
+        </div>
       </dl>}
     </div>
     <FlightObservations observations={flight.observations} />
