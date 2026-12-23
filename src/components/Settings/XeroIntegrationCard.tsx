@@ -2,7 +2,7 @@ import { XeroSettingHelp, XeroSetupGuide } from './XeroSetupHelp';
 import { clearXeroReadCache, readXeroReference } from '../../lib/xeroReadCache';
 import { Link, useLocation } from 'react-router-dom';
 import { SearchableSelect } from '../common/SearchableSelect';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ExternalLink, FileText, Loader2, RefreshCw, Settings2, Sparkles, Unlink, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { supabase } from '../../lib/supabase';
@@ -12,6 +12,11 @@ import {
 } from '../../utils/xeroAccountRules';
 import { requestFinancialProviderRefresh } from '../../context/financialProviderState';
 import { useLatestEffect } from '../../hooks/useLatestEffect';
+import { lazyWithRecovery } from '../../lib/lazyWithRecovery';
+import { XERO_SYNC_QUEUE_ID } from '../../utils/settingsDeepLink';
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
+
+const XeroSyncQueueCard = lazyWithRecovery(() => import('./XeroSyncQueueCard').then(module => ({ default: module.XeroSyncQueueCard })));
 
 interface XeroIntegrationCardProps {
   canEdit: boolean;
@@ -179,6 +184,9 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
   const { search, hash } = useLocation();
   const reviewKey = new URLSearchParams(search).get('accountingReview');
   const accountingReviewSection = useRef<HTMLDivElement>(null);
+  const queueSection = useRef<HTMLDetailsElement>(null);
+  const queueSummary = useRef<HTMLElement>(null);
+  const [queueOpened, setQueueOpened] = useState(false);
   const [xeroStatus, setXeroStatus] = useState<XeroStatus | null>(null);
   const [xeroLoading, setXeroLoading] = useState(true);
   const [xeroLoaded, setXeroLoaded] = useState(false);
@@ -217,6 +225,14 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       accountingReviewSection.current?.scrollIntoView({ block: 'start' });
     }
   }, [hash, reviewKey, connected, accountingReview.length, reviewError]);
+
+  useEffect(() => {
+    const section = queueSection.current;
+    if (hash !== `#${XERO_SYNC_QUEUE_ID}` || !section) return;
+    section.open = true;
+    queueSummary.current?.focus({ preventScroll: true });
+    section.scrollIntoView({ block: 'start' });
+  }, [hash, xeroLoaded]);
 
   const loadXeroStatus = useCallback(async () => {
     setXeroLoading(true);
@@ -770,6 +786,24 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
             )}
           </div>
         </div>
+
+        <details
+          id={XERO_SYNC_QUEUE_ID}
+          ref={queueSection}
+          onToggle={event => { if (event.currentTarget.open) setQueueOpened(true); }}
+          className="mt-5 min-w-0 scroll-mt-32 rounded-lg border border-gray-200 bg-gray-50"
+        >
+          <summary ref={queueSummary} className="cursor-pointer rounded-lg px-4 py-3 text-sm font-semibold text-gray-900 focus-visible:outline-blue-600">
+            Xero sync queue
+          </summary>
+          {queueOpened && (
+            <div className="p-2 pt-0 sm:p-3 sm:pt-0">
+              <Suspense fallback={<PortalSectionLoader message="Opening Xero sync queue" />}>
+                <XeroSyncQueueCard />
+              </Suspense>
+            </div>
+          )}
+        </details>
 
         <XeroSetupGuide connected={connected} />
 

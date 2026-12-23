@@ -38,6 +38,9 @@ export interface SettingsDeepLink {
   focusLabel: string | null;
 }
 
+export const XERO_SYNC_QUEUE_ID = 'xero-sync-queue';
+export const xeroSyncQueueLink = `/settings?tab=integrations#${XERO_SYNC_QUEUE_ID}`;
+
 export const xeroAccountingReviewLink = (kind: 'flight' | 'ground', rateId?: string | null) => {
   const params = new URLSearchParams({ tab: 'integrations' });
   if (rateId) params.set('accountingReview', `${kind}:${rateId}`);
