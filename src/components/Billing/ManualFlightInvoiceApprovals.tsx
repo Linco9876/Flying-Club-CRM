@@ -1,3 +1,4 @@
+import { lastBalanceCheck } from '../../utils/balancePresentation';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, ClipboardCheck, RefreshCw } from 'lucide-react';
@@ -84,7 +85,7 @@ type Preview = {
     soloRate: number; dualRate: number; hourlyHireBasis?: 'solo' | 'dual'; reviewedHourlyRates?: ReviewedHourlyRates; clubFundedCents?: number | null; lines: { levies: { name: string; quantity: number; unitAmount: number }[] };
   };
 };
-type PrepaidBalance = { availableCents: number; contactId: string; creditNoteCents?: number } | { availableCents: null; contactId: null; creditNoteCents?: never };
+type PrepaidBalance = { checkedAt?: string; availableCents: number; contactId: string; creditNoteCents?: number } | { checkedAt?: never; availableCents: null; contactId: null; creditNoteCents?: never };
 
 type FlightPage = { flights: Flight[]; total: number; pageSize: number };
 const invoiceStatuses = [
@@ -314,7 +315,7 @@ function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; ini
       signal.throwIfAborted();
       const cached = balances.current.get(key);
       if (cached?.balance && cached.expiresAt > Date.now()) return cached.balance;
-      const balance = await request<PrepaidBalance>('get-manual-flight-prepaid-balance', { flightId: id });
+      const balance = await request<PrepaidBalance>('get-manual-flight-prepaid-balance', { flightId: id, forceRefresh: cached?.expiresAt === 0 });
       const latest = balances.current.get(key);
       if (latest === cached) balances.current.set(key, { balance, expiresAt: Date.now() + balanceLifetimeMs });
       return (latest !== cached ? latest?.balance : null) ?? balance;
@@ -979,6 +980,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     {showBalance && (!canAllocateCredit || !allocationBalance) && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900">
       <div role="status">
         <p className="font-semibold">Available Xero credit</p>
+        {balance?.checkedAt && <p className="text-xs">{lastBalanceCheck(balance.checkedAt)}</p>}
         <p className="mt-1 text-gray-700 dark:text-slate-200">{checkingBalance ? 'Checking Xero…'
           : balanceUnavailable ? 'Could not verify credit in Xero.'
             : balance?.availableCents == null ? canAllocateCredit ? 'Could not verify the invoice’s Xero contact.'
@@ -1122,6 +1124,7 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
     {canAllocateCredit && !showChargeEditor && !showAllocation && availablePrepaid != null && allocationDue != null &&
       <div className="space-y-2">
         {creditPaused && <p>Flight credit allocation is paused in Xero settings.</p>}
+        {allocationBalance?.checkedAt && <p className="text-xs">{lastBalanceCheck(allocationBalance.checkedAt)} · Rechecked before applying credit</p>}
         <InvoiceCreditReview key={`${key}-${allocationDue}-${balanceVersion}`}
           balance={{ dueCents: allocationDue, prepaidCents: availablePrepaid, noteCents: availableNotes }}
           maxCents={allocationCents} requireFull={!allowsPartialCredit} allowNotes busy={busy || creditPaused}
@@ -1245,8 +1248,8 @@ function FlightApproval({ flight, processing, balanceVersion, readBalance, onRef
           <p>Available Xero credit for {preview.quote.contactName} <strong>{money(quotedBalance)}</strong></p>}
         {!sharingCharge && prepaidRequired !== null && !existingInvoice && <p role="status" className={prepaidShortfall === 0
           ? 'text-emerald-800 dark:text-emerald-200' : 'text-amber-800 dark:text-amber-200'}>
-          {prepaidShortfall === 0 ? `Verified credit covers the ${money(prepaidRequired)} Pre-Paid charge.`
-            : prepaidShortfall !== null ? `Verified Xero credit is short by ${money(prepaidShortfall)}.`
+          {prepaidShortfall === 0 ? `Credit covers the ${money(prepaidRequired)} Pre-Paid charge.`
+            : prepaidShortfall !== null ? `Xero credit is short by ${money(prepaidShortfall)}.`
               : checkingBalance ? 'Verifying credit for this Pre-Paid charge…'
                 : payerBalance?.contactId && payerBalance.contactId !== quote?.contactId
                   ? 'The Xero payer changed. Refresh credit before approving.'

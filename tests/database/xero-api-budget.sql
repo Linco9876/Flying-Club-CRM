@@ -80,3 +80,5 @@ begin
   end if;
 end;
 $$;
+
+\ir xero-saved-balances.sql

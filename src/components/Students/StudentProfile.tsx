@@ -1,3 +1,4 @@
+import { lastBalanceCheck } from '../../utils/balancePresentation';
 import { PhoneInput, PhoneLink } from '../common/PhoneNumber';
 import { formatPhoneNumber } from '../../utils/phoneNumbers';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
@@ -55,6 +56,7 @@ export const StudentProfile: React.FC = () => {
   const [profile, setProfile] = useState<ProfileData>(empty);
   const [draft, setDraft] = useState<ProfileData>(empty);
   const [endorsements, setEndorsements] = useState<Endorsement[]>([]);
+  const [checkedAt, setCheckedAt] = useState<string>();
   const [accountBalance, setAccountBalance] = useState<number | null>(null);
   const [xeroLinked, setXeroLinked] = useState(false);
   const [flightStats, setFlightStats] = useState({ total: 0, solo: 0, dual: 0 });
@@ -105,7 +107,8 @@ export const StudentProfile: React.FC = () => {
       if (linked) {
         const xeroBalance = await fetchUserXeroBalance(user.id).catch(() => null);
         if (xeroBalance?.connected && xeroBalance.linked) {
-          setAccountBalance(Number(xeroBalance.availableCredit || 0));
+          setAccountBalance(xeroBalance.availableCredit ?? null);
+          setCheckedAt(xeroBalance.checkedAt);
         }
       }
 
@@ -336,6 +339,7 @@ export const StudentProfile: React.FC = () => {
                   Prepaid credit
                 </span>
                 <span className={`text-lg font-bold ${accountBalance !== null && accountBalance < 0 ? 'text-red-600' : 'text-green-600'}`}>
+                  {accountBalance !== null && <span className="block text-xs font-normal">{lastBalanceCheck(checkedAt)}</span>}
                   {accountBalance !== null ? `$${accountBalance.toFixed(2)}` : '—'}
                 </span>
               </div>}

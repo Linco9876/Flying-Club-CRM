@@ -1,3 +1,4 @@
+import type { BalanceSnapshot } from './savedXeroBalances.ts';
 import { flightInvoiceDueDate, readFlightInvoicePolicy } from './manualFlightInvoicePolicy.ts';
 import {
   cleanFlightText as clean, FlightHireReviewError, ManualFlightReviewError, flightInvoiceBasis, flightMoneyCents as cents, FLIGHT_INVOICE_CUTOVER,
@@ -25,6 +26,7 @@ interface Dependencies {
   ensureScholarshipItem?: (line: { ItemCode: string; AccountCode: string; TaxType: string }) => Promise<void>;
   assertNoHold: (flightId: string, invoiceId?: string) => Promise<void>;
   lockInvoiceCollection?: (invoiceId: string) => Promise<() => Promise<void>>;
+  displayBalance?: (contactId: string, refresh: boolean) => Promise<BalanceSnapshot | null>;
   creditItems: (contactId: string) => Promise<{ amount: number; kind: 'overpayment' | 'prepayment' | 'credit_note' }[]>;
   prepareDelivery?: (mode: 'xero_email' | 'stripe_link', invoice: any, flight: any, quote: any) => Promise<{
     send: () => Promise<void>; release?: () => Promise<void>;
@@ -395,10 +397,19 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
     const issuedQuote = review?.xero_invoice_id ? review.quote : null;
     const creditContactId = issuedQuote?.alternatePayer === true ? issuedQuote.contactId
       : !useVisitorContact && contactLinked ? linkedContactId : '';
-    if (issuedQuote?.visitorReference || (issuedQuote && (issuedQuote.tenantId !== tenantId || issuedQuote.contactId !== creditContactId)) ||
-        !await readActiveXeroContact(creditContactId)) {
+    if (!uuid(creditContactId) || issuedQuote?.visitorReference ||
+        (issuedQuote && (issuedQuote.tenantId !== tenantId || issuedQuote.contactId !== creditContactId))) {
       return { availableCents: null, contactId: null };
     }
+    // Only the display action may use a snapshot. Approval and allocation use their live reads.
+    if (deps.displayBalance && !booking?.is_guest_booking && !issuedQuote?.alternatePayer && payer?.xero_tenant_id === tenantId) {
+      const row = await deps.displayBalance(creditContactId, body.forceRefresh === true);
+      if (row && row.tenant_id === tenantId && row.contact_id === creditContactId) {
+        return { contactId: creditContactId, checkedAt: row.checked_at, creditNoteCents: row.credit_note_cents,
+          availableCents: row.overpayment_cents + row.prepayment_cents + row.credit_note_cents };
+      }
+    }
+    if (!await readActiveXeroContact(creditContactId)) return { availableCents: null, contactId: null };
     return await creditBalance(creditContactId);
   }
 

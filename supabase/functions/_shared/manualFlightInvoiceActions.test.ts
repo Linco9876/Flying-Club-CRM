@@ -2087,3 +2087,30 @@ Deno.test('in-place edits stop for locked periods and cash payments before any X
   await assertRejects(f.previewEdit, ManualFlightReviewError, 'cash or bank payment');
   assertEquals(f.writes, []);
 });
+
+Deno.test('a saved balance can inform the review but cannot authorise an invoice or spend credit', async () => {
+  const f = fixture({ prepaid: true });
+  const refreshes: boolean[] = [];
+  Object.assign(f.deps, { displayBalance: (contact: string, refresh: boolean) => {
+    refreshes.push(refresh);
+    return { tenant_id: id(9), contact_id: contact, checked_at: '2026-12-23T00:00:00Z',
+      overpayment_cents: 60000, prepayment_cents: 100, credit_note_cents: 200, outstanding_cents: 0 };
+  } });
+  const saved = await f.run('get-manual-flight-prepaid-balance') as any;
+  assertEquals(saved.availableCents, 60300);
+  assertEquals(saved.creditNoteCents, 200);
+  assertEquals(saved.checkedAt, '2026-12-23T00:00:00Z');
+  await f.run('get-manual-flight-prepaid-balance', { forceRefresh: true });
+  assertEquals(refreshes, [false, true]);
+  assertEquals(f.calls, []);
+  f.setCredit(0);
+  const preview = await f.preview() as any;
+  await assertRejects(() => f.approve(preview.fingerprint), Error, 'credit is still short');
+  f.setCredit(400);
+  await f.approve(preview.fingerprint);
+  f.setCredit(1);
+  await assertRejects(() => f.run('apply-manual-flight-credit', { confirm: true, expectedDueCents: 34500, amountCents: 34500 }),
+    Error, 'Available Xero credit changed');
+  assertEquals(f.calls.includes('allocate prepaid'), false);
+  assertEquals(refreshes, [false, true]);
+});

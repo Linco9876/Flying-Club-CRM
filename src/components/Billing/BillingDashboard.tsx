@@ -1,3 +1,4 @@
+import { useSavedBalanceUpdates } from '../../hooks/useSavedBalanceUpdates';
 import { FlightInvoiceCorrectionSummary } from './FlightInvoiceCorrectionSummary';
 import { createStripeTopupCheckout } from '../../lib/stripeTopupCheckout';
 import { ReadOnlyBillingView } from './ReadOnlyBillingView';
@@ -15,7 +16,8 @@ import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { usePageLoadState } from '../../context/PageLoadContext';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
-import { fetchOwnXeroInvoices, openOwnXeroInvoicePdf, payOwnXeroInvoice, publishXeroMemberBalance, type XeroCreditHistoryEntry, type XeroPortalInvoice } from '../../lib/xeroMemberBalance';
+import { lastBalanceCheck } from '../../utils/balancePresentation';
+import { fetchUserXeroBalance, fetchOwnXeroInvoices, openOwnXeroInvoicePdf, payOwnXeroInvoice, publishXeroMemberBalance, type XeroCreditHistoryEntry, type XeroPortalInvoice } from '../../lib/xeroMemberBalance';
 import { writeStripeLoadingPage } from '../../utils/stripePopup';
 import { canExposeMemberFinancialInformation, getMemberBillingState } from '../../utils/memberBillingState';
 import { formatBillingDescription } from '../../utils/billingDescription';
@@ -66,9 +68,15 @@ export const BillingDashboard: React.FC = () => {
   const [stripeCardStatus, setStripeCardStatus] = useState<StripeCardStatus | null>(null);
   const [stripeCardLoading, setStripeCardLoading] = useState(true);
   const [stripeConsentAccepted, setStripeConsentAccepted] = useState(false);
+  const balanceRequest = useRef(0);
+  const [balanceOwner, setBalanceOwner] = useState<string>();
+  const [detailsLoaded, setDetailsLoaded] = useState(false);
+  const [balanceError, setBalanceError] = useState('');
   const [xeroInvoices, setXeroInvoices] = useState<XeroPortalInvoice[]>([]);
   const [xeroCreditHistory, setXeroCreditHistory] = useState<{ userId: string; entries: XeroCreditHistoryEntry[] }>();
   const [xeroCredit, setXeroCredit] = useState({
+    checkedAt: undefined as string | undefined,
+    outstanding: 0,
     availableCredit: 0,
     creditNoteCredit: 0,
     overpaymentCredit: 0,
@@ -101,6 +109,7 @@ export const BillingDashboard: React.FC = () => {
   const { paymentMethods, loading: paymentMethodsLoading } = useBillingSettings({ paymentMethodsOnly: true });
   const billing = useBillingAccounts({
     scope: 'member',
+    includePilotAccounts: false,
     userId: user?.id,
     enabled: financialProviders.billingActionsEnabled === true && financialProviders.financeEnabled && Boolean(user?.id),
     stripeAvailable: financialProviders.stripe.paymentsAvailable,
@@ -177,9 +186,11 @@ export const BillingDashboard: React.FC = () => {
     void loadStripeCardStatus();
   }, [loadStripeCardStatus]);
 
-  const loadXeroInvoices = useCallback(async (options: { forceRefresh?: boolean } = {}) => {
+  const loadXeroInvoices = useCallback(async (options: { forceRefresh?: boolean; summary?: boolean } = {}) => {
+    const request = ++balanceRequest.current;
     if (financialProviders.billingActionsEnabled !== true || !user?.id || !financialProviders.xero.accountingAvailable) {
       setOwnXeroConnected(false);
+      setBalanceOwner(undefined);
       setXeroInvoices([]);
       setXeroCreditHistory(undefined);
       setXeroInvoicesLinked(false);
@@ -188,43 +199,47 @@ export const BillingDashboard: React.FC = () => {
       return;
     }
     setXeroInvoicesLoading(true);
+    setBalanceError('');
     try {
-      const data = await fetchOwnXeroInvoices(options);
+      const details = options.summary ? undefined : await fetchOwnXeroInvoices({ forceRefresh: true });
+      const data = details ?? await fetchUserXeroBalance(user.id, options);
+      if (request !== balanceRequest.current || (data.userId && data.userId !== user.id)) return;
+      const confirmed = data.connected && data.linked && data.availableCredit != null && data.checkedAt;
       publishXeroMemberBalance(data);
+      setBalanceOwner(user.id);
       setOwnXeroConnected(Boolean(data.connected));
-      setXeroInvoices(data.invoices || []);
-      setXeroCreditHistory(data.creditHistory && data.userId === user.id ? { userId: user.id, entries: data.creditHistory } : undefined);
-      setXeroInvoicesLinked(data.linked !== false);
+      setXeroInvoices(details?.invoices ?? []);
+      setDetailsLoaded(Boolean(details));
+      setXeroCreditHistory(details?.creditHistory ? { userId: user.id, entries: details.creditHistory } : undefined);
+      setXeroInvoicesLinked(data.linked === true);
       setXeroCredit({
-        availableCredit: Number(data.availableCredit || 0),
-        creditNoteCredit: Number(data.creditNoteCredit || 0),
-        overpaymentCredit: Number(data.overpaymentCredit || 0),
-        prepaymentCredit: Number(data.prepaymentCredit || 0),
-        eligibleForPrepaid: Boolean(data.eligibleForPrepaid),
+        checkedAt: confirmed || undefined,
+        outstanding: data.outstandingInvoiceTotal ?? 0,
+        availableCredit: data.availableCredit ?? 0,
+        creditNoteCredit: data.creditNoteCredit ?? 0,
+        overpaymentCredit: data.overpaymentCredit ?? 0,
+        prepaymentCredit: data.prepaymentCredit ?? 0,
+        eligibleForPrepaid: (data.availableCredit ?? 0) > 0,
       });
-    } catch (error: any) {
-      console.warn('Failed to load Xero invoices:', error);
-      if (isAdminBilling) toast.error(error?.message || 'Failed to load Xero invoices');
-      setOwnXeroConnected(false);
-      publishXeroMemberBalance(null);
-      setXeroInvoices([]);
-      setXeroCreditHistory(undefined);
-      setXeroCredit({
-        availableCredit: 0,
-    creditNoteCredit: 0,
-        overpaymentCredit: 0,
-        prepaymentCredit: 0,
-        eligibleForPrepaid: false,
-      });
+    } catch {
+      if (request !== balanceRequest.current) return;
+      setBalanceError('Could not refresh Xero. Any amounts shown are from the last successful check.');
     } finally {
-      setXeroInvoicesChecked(true);
-      setXeroInvoicesLoading(false);
+      if (request === balanceRequest.current) {
+        setXeroInvoicesChecked(true);
+        setXeroInvoicesLoading(false);
+      }
     }
-  }, [financialProviders.billingActionsEnabled, financialProviders.xero.accountingAvailable, isAdminBilling, user?.id]);
+  }, [financialProviders.billingActionsEnabled, financialProviders.xero.accountingAvailable, user?.id]);
 
   useEffect(() => {
-    void loadXeroInvoices();
+    void loadXeroInvoices({ summary: true });
+    return () => { balanceRequest.current++; };
   }, [loadXeroInvoices]);
+
+  useSavedBalanceUpdates(Boolean(user?.id && financialProviders.xero.accountingAvailable && !detailsLoaded), async () => {
+    if (!xeroInvoicesLoading) await loadXeroInvoices({ summary: true });
+  });
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -334,12 +349,12 @@ export const BillingDashboard: React.FC = () => {
   const pageLoading = financialProvidersLoading ||
     billing.loading ||
     paymentMethodsLoading ||
-    (financialProviders.xero.accountingAvailable && (xeroInvoicesLoading || !xeroInvoicesChecked));
-  usePageLoadState(pageLoading, 'Loading your balance', 'Checking Xero credit, saved card status and recent transactions...');
+    (financialProviders.xero.accountingAvailable && !xeroInvoicesChecked);
+  usePageLoadState(pageLoading, 'Loading your balance', 'Loading your saved balance and recent transactions…');
   if (pageLoading) {
     return (
       <div className="p-3 sm:p-6">
-        <PortalSectionLoader message="Loading your balance" detail="Checking Xero credit, saved card status and recent transactions..." />
+        <PortalSectionLoader message="Loading your balance" detail="Loading your saved balance and recent transactions…" />
       </div>
     );
   }
@@ -403,10 +418,11 @@ export const BillingDashboard: React.FC = () => {
     xeroConnected: ownXeroConnected,
     memberLinked: xeroInvoicesLinked,
   });
-  const xeroAccountLinked = canExposeMemberFinancialInformation(memberBillingState);
+  const xeroAccountLinked = balanceOwner === user?.id && canExposeMemberFinancialInformation(memberBillingState);
+  const balanceKnown = Boolean(xeroCredit.checkedAt);
   const displayedCredit = xeroCredit.availableCredit;
   const prepaidEligible = xeroAccountLinked && xeroCredit.eligibleForPrepaid;
-  const outstandingInvoiceTotal = xeroInvoices.filter(invoice => invoice.status === 'AUTHORISED').reduce((total, invoice) => total + Math.max(0, Number(invoice.amountDue || 0)), 0);
+  const outstandingInvoiceTotal = xeroCredit.outstanding;
   const formatInvoiceDate = (value: string) => {
     if (!value) return '-';
     const date = new Date(value);
@@ -572,7 +588,7 @@ export const BillingDashboard: React.FC = () => {
   const processingFundsTotal = pendingTopUpAmount + awaitingXeroTopUpAmount;
   const visibleTransactions = showAllTransactions ? transactions : transactions.slice(0, 8);
   const prepaidStatusMessage = prepaidEligible
-    ? 'Prepaid aircraft rates are available on your account.'
+    ? 'We check your available funds with Xero before applying credit.'
     : 'A positive cleared balance is required to use prepaid aircraft rates.';
   const refreshXeroAccount = () => {
     setXeroInvoicesChecked(false);
@@ -587,6 +603,10 @@ export const BillingDashboard: React.FC = () => {
         <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">Your Bendigo Flying Club flying account. All prices and charges include GST.</p>
       </div>
       <FinancialProviderStatus compact />
+      {balanceError && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+        {balanceError} <button type="button" disabled={xeroInvoicesLoading} className="font-semibold underline"
+          onClick={() => void loadXeroInvoices({ forceRefresh: true })}>Try again</button>
+      </div>}
 
       {isAdminBilling && financialProviders.xero.accountingAvailable && memberBillingState === 'temporarily-unavailable' && (
         <section className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-100 sm:flex-row sm:items-center sm:justify-between">
@@ -676,32 +696,36 @@ export const BillingDashboard: React.FC = () => {
             <div>
               <p id="account-balance-title" className="text-sm font-medium text-blue-100">Prepaid credit</p>
               <p className="mt-1 text-4xl font-bold tracking-tight">
-                {currencyFormatter(displayedCredit)}
+                {balanceKnown ? currencyFormatter(displayedCredit) : '—'}
               </p>
-              <p className="mt-2 max-w-xl text-sm text-blue-100">
-                Xero overpayments and prepayments available for eligible account charges.
-              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-blue-100">
+                <span>{lastBalanceCheck(xeroCredit.checkedAt)}</span>
+                <button type="button" className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-white/15 px-3 font-medium text-white hover:bg-white/25 disabled:opacity-60"
+                  disabled={xeroInvoicesLoading} onClick={() => void loadXeroInvoices({ summary: !detailsLoaded, forceRefresh: true })}>
+                  <RefreshCw aria-hidden="true" className={xeroInvoicesLoading ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} /> Refresh balance
+                </button>
+              </div>
             </div>
             <span className={`inline-flex w-fit items-center rounded-full px-3 py-1.5 text-sm font-semibold ${
               prepaidEligible
                 ? 'bg-emerald-100 text-emerald-800'
                 : 'bg-amber-100 text-amber-900'
             }`}>
-              Prepaid access {prepaidEligible ? 'unlocked' : 'locked'}
+              {balanceKnown ? prepaidEligible ? 'Prepaid credit available' : 'No prepaid credit' : 'Awaiting first check'}
             </span>
           </div>
-          {xeroCredit.creditNoteCredit > 0 && <p className="mt-3 text-sm">Credit notes: {currencyFormatter(xeroCredit.creditNoteCredit)}. Shown separately from prepaid funds; contact the club to allocate these.</p>}
-          <p className="mt-4 text-sm text-blue-50">{prepaidStatusMessage}</p>
+          {xeroCredit.creditNoteCredit > 0 && <p className="mt-3 text-sm">Credit notes of {currencyFormatter(xeroCredit.creditNoteCredit)} are separate. Contact the club to allocate them.</p>}
+          <p className="mt-4 text-sm text-blue-50">{balanceKnown ? prepaidStatusMessage : 'Refresh to check your balance now.'}</p>
         </div>
 
-        <div className="grid divide-y divide-gray-200 dark:divide-[#2c2f36] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+        <div className={`grid divide-y divide-gray-200 dark:divide-[#2c2f36] sm:divide-x sm:divide-y-0 ${financialProviders.stripe.paymentsAvailable ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
           <div className="p-4 sm:p-5">
             <p className="text-sm text-gray-500 dark:text-gray-400">Invoices owing</p>
             <p className="mt-1 text-xl font-bold text-gray-900 dark:text-gray-100">
-              {currencyFormatter(outstandingInvoiceTotal)}
+              {balanceKnown ? currencyFormatter(outstandingInvoiceTotal) : '—'}
             </p>
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              {outstandingInvoiceTotal > 0.005 ? 'Payment is required on open invoices.' : 'Nothing currently due.'}
+              {!balanceKnown ? 'Awaiting first check.' : outstandingInvoiceTotal > 0.005 ? 'Payment is required on open invoices.' : 'Nothing currently due.'}
             </p>
           </div>
           <div className="p-4 sm:p-5">
@@ -711,8 +735,8 @@ export const BillingDashboard: React.FC = () => {
               {processingFundsTotal > 0.005 ? 'Submitted funds will appear after confirmation.' : 'No payments awaiting confirmation.'}
             </p>
           </div>
-          <div className="p-4 sm:p-5">
-            {financialProviders.stripe.paymentsAvailable && <button
+          {financialProviders.stripe.paymentsAvailable && <div className="p-4 sm:p-5">
+            <button
               type="button"
               ref={savedCardTriggerRef}
               onClick={() => setShowSavedCardModal(true)}
@@ -733,8 +757,8 @@ export const BillingDashboard: React.FC = () => {
                       : 'No saved card'}
                 </span>
               </span>
-            </button>}
-          </div>
+            </button>
+          </div>}
         </div>
       </section>
       )}
@@ -848,7 +872,7 @@ export const BillingDashboard: React.FC = () => {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-blue-50 px-3 py-1 text-sm font-semibold text-blue-800 dark:bg-blue-950/40 dark:text-blue-200">
-              Owing {currencyFormatter(outstandingInvoiceTotal)}
+              Owing {balanceKnown ? currencyFormatter(outstandingInvoiceTotal) : '—'}
             </span>
             <button
               type="button"
@@ -857,12 +881,12 @@ export const BillingDashboard: React.FC = () => {
               className="inline-flex items-center justify-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60 dark:border-[#363b45] dark:text-gray-200 dark:hover:bg-[#20242c]"
             >
               <RefreshCw className={`h-4 w-4 ${xeroInvoicesLoading ? 'animate-spin' : ''}`} />
-              Refresh
+              {detailsLoaded ? 'Refresh' : 'View invoices & credit history'}
             </button>
           </div>
         </div>
 
-        {xeroInvoices.length === 0 ? (
+        {!detailsLoaded ? (xeroInvoicesLoading && <p role="status" className="p-4 text-sm">Checking Xero…</p>) : xeroInvoices.length === 0 ? (
           <p className="p-5 text-sm text-gray-500 dark:text-gray-400">No invoices to show.</p>
         ) : (
           <div className="divide-y divide-gray-100 dark:divide-[#2c2f36]">

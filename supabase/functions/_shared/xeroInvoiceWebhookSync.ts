@@ -1,3 +1,4 @@
+import { queueBalanceChecks } from './savedXeroBalances.ts';
 import { groundInvoiceDueCents, groundInvoicePaymentStatus, verifyGroundSessionInvoice } from './groundSessionInvoice.ts';
 import { verifyManualFlightInvoice, validFlightUuid, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
 import {
@@ -85,7 +86,10 @@ export async function syncXeroInvoiceWebhookStatuses({
       .not('xero_invoice_id', 'is', null).not('xero_contact_id', 'is', null),
       invoiceIds, 'xero_status_checked_at', 'amount_due_cents.gt.0', openBefore, settledBefore),
   ]);
-  const requested = [...new Set<string>([...flights, ...ground, ...shares].map(row => row.xero_invoice_id))];
+  // Sales invoices made in Xero or for memberships also change a pilot's net balance.
+  // Include those receipts in the same batch without creating any local flight records.
+  const linkedIds = [...flights, ...ground, ...shares].map(row => row.xero_invoice_id);
+  const requested = [...new Set<string>([...linkedIds, ...invoiceIds])];
   const invoices = requested.length ? indexXeroInvoiceBatch(requested, await readInvoices(requested)) : new Map();
   const state = await projectManualFlightInvoiceStatuses(db, tenantId, flights, invoices, availableReview);
   const checkedAt = new Date(now).toISOString();
@@ -138,6 +142,13 @@ export async function syncXeroInvoiceWebhookStatuses({
   }
 
   if (targets.length) {
+    // Reuse confirmed invoice contacts. Never derive a balance by applying webhook deltas.
+    const refreshes = targets.flatMap(target => {
+      const invoice = target.invoiceId && invoices.get(target.invoiceId);
+      const contactId = invoice?.Contact?.ContactID;
+      return invoice?.Type === 'ACCREC' && validFlightUuid(contactId) ? [contactId] : [];
+    });
+    await queueBalanceChecks(db, tenantId, refreshes);
     rows(await db.from('xero_webhook_events').update({ status: 'processed', processed_at: checkedAt })
       .eq('tenant_id', tenantId).eq('status', 'pending').in('id', targets.map(target => target.id)));
   }

@@ -6,6 +6,7 @@ import { getSupabaseFunctionErrorMessage } from './supabaseFunctionErrors';
 
 export interface XeroMemberBalance {
   connected: boolean;
+  checkedAt?: string;
   userId?: string;
   name?: string;
   email?: string;
@@ -57,7 +58,6 @@ export interface XeroCreditHistoryEntry {
 export interface XeroPortalInvoicesResponse extends XeroMemberBalance {
   creditHistory?: XeroCreditHistoryEntry[];
   invoices: XeroPortalInvoice[];
-  checkedAt?: string;
 }
 
 export interface XeroInvoicePaymentResponse {
@@ -94,16 +94,37 @@ export const fetchUserXeroInvoices = async (userId: string, options: { forceRefr
         throw new Error('Xero returned incomplete balance information. Please refresh or contact the club.');
       }
     }
-    return {...(data ?? {connected:false,invoices:[]}), checkedAt:new Date().toISOString()};
+    return data;
   },options.forceRefresh===true);
 };
-export const fetchUserXeroBalance = (userId: string, options: {forceRefresh?: boolean} = {}) => fetchUserXeroInvoices(userId, options);
+export const fetchUserXeroBalance = (userId: string, options: { forceRefresh?: boolean } = {}) => {
+  const action = options.forceRefresh ? 'refresh-balance' : 'saved-balance';
+  return cachedXeroRead<XeroMemberBalance>(action + ':' + userId, async () => {
+    const { data, error } = await supabase.functions.invoke<XeroMemberBalance>('member-xero-balance', { body: { action, userId } });
+    if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Could not load prepaid credit.'));
+    if (!data || (data.connected && data.userId !== userId)) throw new Error('Could not confirm the Xero account.');
+    if (data.linked && data.availableCredit != null && (!data.checkedAt || confirmedMoney(data.availableCredit) === null ||
+      confirmedMoney(data.netBalance) === null || confirmedMoney(data.outstandingInvoiceTotal) === null)) {
+      throw new Error('Incomplete Xero balance.');
+    }
+    if (options.forceRefresh) {
+      if (!data.linked || confirmedMoney(data.availableCredit) === null) throw new Error('Could not verify the latest balance.');
+      clearXeroReadCache();
+      publishXeroMemberBalance(data);
+    }
+    return data;
+  }, options.forceRefresh === true, 10_000);
+};
 export const fetchOwnXeroInvoices = async (options: {forceRefresh?:boolean;priorityRefresh?:boolean} = {}) => {
   const {data}=await supabase.auth.getSession();
   if(!data.session?.user.id)throw new Error('Sign in to view Xero information.');
   return fetchUserXeroInvoices(data.session.user.id, options);
 };
-export const fetchOwnXeroBalance = () => fetchOwnXeroInvoices();
+export const fetchOwnXeroBalance = async () => {
+  const { data } = await supabase.auth.getSession();
+  if (!data.session?.user.id) throw new Error('Sign in to view Xero information.');
+  return fetchUserXeroBalance(data.session.user.id);
+};
 
 export const payOwnXeroInvoice = async ({
   invoiceId,
@@ -197,7 +218,7 @@ export const openXeroInvoicePdf = async (invoiceId: string, userId?: string, sho
 export const openOwnXeroInvoicePdf = (invoiceId: string, _invoiceNumber?: string | null, showDiagnostics = false) =>
   openXeroInvoicePdf(invoiceId, undefined, showDiagnostics);
 
-export const fetchAllMemberXeroBalances = async () => cachedXeroRead('all-balances', async () => {
+export const fetchAllMemberXeroBalances = async () => {
   const { data, error } = await supabase.functions.invoke<XeroMemberBalanceListResponse>('member-xero-balance', {
     body: { action: 'all' },
   });
@@ -208,18 +229,4 @@ export const fetchAllMemberXeroBalances = async () => cachedXeroRead('all-balanc
 
   if ((data as any)?.error) throw new Error((data as any).error);
   return data ?? { connected: false, balances: [] };
-});
-
-export const fetchPilotPrepaidCredit = async (userId: string) => {
-  const { data, error } = await supabase.functions.invoke<{
-    connected?: boolean;
-    linked?: boolean;
-    availableCredit?: number;
-    creditCheck?: string;
-  }>('member-xero-balance', { body: { action: 'flight-prepaid-credit', userId } });
-  if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Could not check this pilot’s Xero credit.'));
-  if (data?.creditCheck === 'rate_limited') throw new Error('Xero is limiting requests. Try this pilot again shortly.');
-  const credit = confirmedMoney(data?.availableCredit);
-  if (!data?.connected || !data.linked || credit === null) throw new Error('This pilot’s Xero credit could not be confirmed.');
-  return credit;
 };

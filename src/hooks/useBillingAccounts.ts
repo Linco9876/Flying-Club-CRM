@@ -1,10 +1,11 @@
+import { useSavedBalanceUpdates } from './useSavedBalanceUpdates';
 import { confirmedMoney } from '../utils/balancePresentation';
 import { loadBatchedQuery, loadPagedQuery } from '../utils/trainingRecordQueries';
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
 import { getSupabaseFunctionErrorMessage } from '../lib/supabaseFunctionErrors';
-import { fetchAllMemberXeroBalances, fetchPilotPrepaidCredit, fetchUserXeroBalance } from '../lib/xeroMemberBalance';
+import { fetchAllMemberXeroBalances, fetchUserXeroBalance } from '../lib/xeroMemberBalance';
 import { fetchAllPrepaidLedgerBalances, fetchUserPrepaidLedgerBalance } from '../lib/prepaidLedger';
 
 export interface AccountTransaction {
@@ -54,6 +55,7 @@ export interface PilotAccount {
   email: string;
   xeroLinked: boolean;
   balance: number | null;
+  checkedAt?: string;
   lastTransactionDate: string | null;
   totalTransactions: number | null;
   unpaidFlightCount: number | null;
@@ -427,7 +429,7 @@ const fetchUnpaidFlights = async (
 
         const ledger = await fetchUserPrepaidLedgerBalance(memberUserId, { readXero: false });
         let useXeroBalances = false;
-        let xeroBalance = 0;
+        let xeroBalance: number | null = null;
         if (xeroAvailable) try {
           const xeroData = await withTimeout(
             fetchUserXeroBalance(memberUserId),
@@ -437,7 +439,7 @@ const fetchUnpaidFlights = async (
           useXeroBalances = Boolean(xeroData.connected && xeroData.linked !== false);
           setXeroConnected(useXeroBalances);
           setMinimumPrepaidPack(Number(xeroData.minimumPrepaidPack ?? 1000));
-          xeroBalance = Number(xeroData.availableCredit ?? 0);
+          xeroBalance = confirmedMoney(xeroData.availableCredit);
         } catch (error) {
           console.warn('Unable to confirm member Xero balance:', error);
           setXeroConnected(false);
@@ -523,19 +525,20 @@ const fetchUnpaidFlights = async (
     }
   };
 
-  const refreshPilotBalances = async (accountLoad = pilotAccountLoad.current) => {
-    setPilotBalancesLoading(true);
+  const refreshPilotBalances = async (accountLoad = pilotAccountLoad.current, silent = false) => {
+    if (!silent) setPilotBalancesLoading(true);
     setPilotBalancesWarning(null);
     try {
       const xero = await fetchAllMemberXeroBalances();
       if (accountLoad !== pilotAccountLoad.current) return;
       if (!xero.connected || !Array.isArray(xero.balances)) throw new Error('Xero did not return the pilot balances.');
       const balances = new Map(xero.balances.flatMap(balance =>
-        balance.userId && balance.linked ? [[balance.userId, confirmedMoney(balance.availableCredit)] as const] : []));
-      setPilotAccounts(accounts => accounts.map(account => ({
-        ...account,
-        balance: account.xeroLinked ? balances.get(account.userId) ?? null : null,
-      })));
+        balance.userId && balance.linked ? [[balance.userId, balance] as const] : []));
+      setPilotAccounts(accounts => accounts.map(account => {
+        const row = account.xeroLinked ? balances.get(account.userId) : undefined;
+        if (row?.checkedAt && account.checkedAt && Date.parse(row.checkedAt) < Date.parse(account.checkedAt)) return account;
+        return { ...account, balance: confirmedMoney(row?.availableCredit), checkedAt: row?.checkedAt };
+      }));
       setXeroConnected(true);
       setMinimumPrepaidPack(Number(xero.minimumPrepaidPack ?? 1000));
     } catch (error) {
@@ -546,12 +549,16 @@ const fetchUnpaidFlights = async (
     }
   };
 
+  useSavedBalanceUpdates(enabled && scope === 'admin' && includePilotAccounts && xeroAvailable, async () => {
+    if (!pilotAccountsLoading && !pilotBalancesLoading) await refreshPilotBalances(pilotAccountLoad.current, true);
+  });
+
   const checkPilotBalance = async (userId: string) => {
     const accountLoad = pilotAccountLoad.current;
-    const credit = await fetchPilotPrepaidCredit(userId);
+    const credit = await fetchUserXeroBalance(userId, { forceRefresh: true });
     if (accountLoad !== pilotAccountLoad.current) return;
     setPilotAccounts(accounts => accounts.map(account => account.userId === userId && account.xeroLinked
-      ? { ...account, balance: credit }
+      ? { ...account, balance: confirmedMoney(credit.availableCredit), checkedAt: credit.checkedAt }
       : account));
     setXeroConnected(true);
   };
