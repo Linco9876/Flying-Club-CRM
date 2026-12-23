@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, ArrowUpRight, CircleCheck, Clock3, RefreshCw } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, CheckCircle2, Clock3, RefreshCw } from 'lucide-react';
 import { financeDateRange, financeRangeOptions, readFinancialDashboard, type FinancialOverview, type FinanceRange } from '../../lib/financialDashboard';
 import type { FinancialProviderCapabilities } from '../../types/financialProviders';
 import { FinancialInvoiceList } from './FinancialInvoiceRecords';
@@ -68,7 +68,7 @@ export function FinanceOverview({ capabilities, canSeeTransactions, canSeeReconc
         : overview && counts ? <>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-4 text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-100">
-              <p className="flex items-center gap-2 text-sm font-semibold"><CircleCheck size={16} aria-hidden="true" /> Settled in Xero</p>
+              <p className="flex items-center gap-2 text-sm font-semibold"><CheckCircle2 size={16} aria-hidden="true" /> Settled in Xero</p>
               <p className="mt-1 text-3xl font-bold tabular-nums">{counts.paid && counts.paid === overview.settledUnconfirmed ? 'Unconfirmed' : invoiceMoney(overview.settledCents)}</p>
               <p className="mt-1 text-sm">{counts.paid} settled {counts.paid === 1 ? 'invoice' : 'invoices'}{overview.settledUnconfirmed ? ` · ${overview.settledUnconfirmed} totals unconfirmed` : ''}</p>
             </div>
