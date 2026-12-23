@@ -1,8 +1,17 @@
-import { customerCreditsByContact, remainingCustomerCredit, outstandingSalesInvoiceTotal } from './memberBalanceAmounts.ts';
+import { customerCreditsByContact, openMemberCreditPage, remainingCustomerCredit, outstandingSalesInvoiceTotal } from './memberBalanceAmounts.ts';
 import { readXeroPages } from './xeroPagedRead.ts';
 const equal=(a:unknown,b:unknown)=>{if(a!==b)throw Error(`${a} != ${b}`)};
 const fails=(fn:()=>unknown)=>{let threw=false;try{fn()}catch{threw=true}if(!threw)throw Error('Expected validation failure')};
 const credit={Contact:{ContactID:'member'},Type:'RECEIVE-OVERPAYMENT',Status:'AUTHORISED',RemainingCredit:125,CurrencyCode:'AUD'};
+Deno.test('both bulk prepaid collections use the supported Xero status filter', () => {
+ for (const collection of ['Overpayments', 'Prepayments'] as const) {
+  const url = new URL(openMemberCreditPage(collection, 2), 'https://api.xero.com/api.xro/2.0/');
+  equal(url.pathname, `/api.xro/2.0/${collection}`);
+  equal(url.searchParams.get('where'), 'Status=="AUTHORISED"');
+  equal(url.searchParams.get('page'), '2');
+  equal(url.searchParams.get('pageSize'), '100');
+ }
+});
 Deno.test('remaining customer funds exclude spent, supplier, void and unrelated credits',()=>{
  equal(remainingCustomerCredit(credit,'member'),125);
  for(const patch of [{Type:'SPEND-OVERPAYMENT'},{Status:'VOIDED'},{Status:'DRAFT'},{Contact:{ContactID:'other'}},{RemainingCredit:0}]) equal(remainingCustomerCredit({...credit,...patch},'member'),0);
@@ -14,6 +23,7 @@ Deno.test('bulk credit totals isolate unavailable accounts from valid AUD balanc
  const balances = customerCreditsByContact([
   credit,
   { ...credit, RemainingCredit: 0.27 },
+  { ...credit, RemainingCredit: 0 },
   { ...credit, Type: 'SPEND-OVERPAYMENT', RemainingCredit: 50 },
   { ...credit, Contact: { ContactID: 'foreign' }, CurrencyCode: 'USD' },
   { ...credit, Contact: { ContactID: 'foreign' }, CurrencyCode: 'AUD' },
