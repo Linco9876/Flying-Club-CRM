@@ -9,7 +9,7 @@ import { format, parseISO } from 'date-fns';
 import toast from 'react-hot-toast';
 import { StudentFileLink } from '../Students/StudentFileLink';
 import { formatBillingDescription } from '../../utils/billingDescription';
-import { confirmedMoney } from '../../utils/balancePresentation';
+import { confirmedMoney, lastBalanceCheck } from '../../utils/balancePresentation';
 
 type BillingHook = ReturnType<typeof useBillingAccounts>;
 type TransactionKind = AccountTransaction['type'] | 'unpaid';
@@ -96,6 +96,7 @@ const SplitPaymentModal: React.FC<{
 }) => {
   const [pilotAmount, setPilotAmount] = useState('');
   const [pilotBalance, setPilotBalance] = useState<number | null>();
+  const [balanceTime, setBalanceTime] = useState<string>();
   const [creditAttempt, setCreditAttempt] = useState(0);
   const [checkoutAmount, setCheckoutAmount] = useState(amountRemaining.toFixed(2));
   const [savedCardAmount, setSavedCardAmount] = useState(amountRemaining.toFixed(2));
@@ -107,7 +108,10 @@ const SplitPaymentModal: React.FC<{
     let active = true;
     fetchUserXeroBalance(userId, { forceRefresh: creditAttempt > 0 })
       .then(balance => {
-        if (active) setPilotBalance(balance.connected && balance.linked ? confirmedMoney(balance.availableCredit) : null);
+        if (active) {
+          setPilotBalance(balance.connected && balance.linked ? confirmedMoney(balance.availableCredit) : null);
+          setBalanceTime(balance.checkedAt);
+        }
       })
       .catch(() => { if (active) setPilotBalance(null); });
     return () => { active = false; };
@@ -205,10 +209,11 @@ const SplitPaymentModal: React.FC<{
                 <h4 className="text-sm font-semibold text-gray-900">Prepaid credit</h4>
                 <p role="status" className="text-xs text-gray-500">{pilotBalance === undefined ? 'Checking Xero credit…'
                   : pilotBalance === null ? 'Xero credit could not be confirmed.'
-                    : `Available verified prepaid balance: $${pilotBalance.toFixed(2)}`}</p>
+                    : `Saved balance $${pilotBalance.toFixed(2)} · ${lastBalanceCheck(balanceTime)}`}</p>
               </div>
-              {pilotBalance === null ? <button type="button" className="text-xs font-medium text-blue-600"
-                onClick={() => { setPilotBalance(undefined); setCreditAttempt(attempt => attempt + 1); }}>Retry credit check</button> : <button
+              {pilotBalance !== undefined && <button type="button" className="text-xs font-medium text-blue-600"
+                onClick={() => { setPilotBalance(undefined); setCreditAttempt(attempt => attempt + 1); }}>{pilotBalance === null ? 'Retry credit check' : 'Refresh balance'}</button>}
+              {pilotBalance != null && <button
                 type="button"
                 disabled={!canUseCredit || busyAction !== null}
                 onClick={() => { if (canUseCredit) setPilotAmount(Math.min(pilotBalance, amountRemaining).toFixed(2)); }}

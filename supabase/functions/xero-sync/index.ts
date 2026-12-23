@@ -1,3 +1,4 @@
+import { queueBalanceChecks, readOpenBalances, saveBalances, savedBalance } from '../_shared/savedXeroBalances.ts';
 import { withXeroCreditContact, XeroCreditCorrectionError } from '../_shared/xeroCreditCorrectionLock.ts';
 import { flightHireDescription, flightInvoiceFields, readFlightInvoicePreviewReference, reuseFlightApprovalReads } from '../_shared/xeroFlightInvoiceFormat.ts';
 import { indexXeroInvoiceBatch } from "../_shared/manualFlightStatusSync.ts";
@@ -1809,6 +1810,11 @@ const applyAvailableCreditToInvoice = async (
 
     return { applied, allocations, remaining, availableCreditAfter: money(available - applied),
       ...(manual && { creditNoteCreditAfter: money(availableNotes - manual.creditNoteAmount + remainingNotes) }) };
+  }).finally(async () => {
+    if (allocations.length) {
+      await queueBalanceChecks(xeroRateLimitAdminClient, ctx.connection.tenant_id, [contactId])
+        .catch(() => console.warn('Could not queue a balance refresh after credit allocation.'));
+    }
   });
 };
 
@@ -6674,6 +6680,17 @@ Deno.serve(async (req: Request) => {
             await release();
             throw error;
           }
+        },
+        async displayBalance(contactId, refresh) {
+          const tenantId = ctx.connection.tenant_id;
+          if (!refresh) {
+            const row = await savedBalance(adminClient, tenantId, contactId);
+            if (row) return row;
+          }
+          const rows = await readOpenBalances(path => requestFlight({ path }), tenantId, new Set([contactId]), new Date().toISOString());
+          if (!rows.length) throw new ManualFlightReviewError('Could not verify the Xero credit balance.');
+          await saveBalances(adminClient, rows);
+          return await savedBalance(adminClient, tenantId, contactId);
         },
         creditItems: contactId => fetchFlightAccountCreditItems(ctx, contactId),
         allocateCredit: (invoiceId, contactId, amount, creditNoteAmount, beforeAllocation, onAllocation) =>

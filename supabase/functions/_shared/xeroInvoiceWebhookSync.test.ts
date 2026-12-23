@@ -56,11 +56,13 @@ Deno.test('an issued ground invoice must match the original charge before its pa
 
 function fixture(events: any[], scheduled: boolean, share?: Record<string, unknown>) {
   const writes: { table: string; values: any }[] = [];
+  const refreshes: any[] = [];
   const db = {
     from(table: string) {
       let values: Record<string, unknown> | undefined;
       let forEvent = false;
       const query: any = {
+        upsert: (events: any[]) => { refreshes.push(...events); return { error: null }; },
         select: () => query, eq: () => query, or: () => query, not: () => query, is: () => query, gte: () => query,
         in: (key: string) => { if (key === 'xero_invoice_id') forEvent = true; return query; },
         order: () => query, limit: () => query,
@@ -75,7 +77,7 @@ function fixture(events: any[], scheduled: boolean, share?: Record<string, unkno
       return query;
     },
   };
-  return { db, writes };
+  return { db, writes, refreshes };
 }
 
 Deno.test('a payment and repeated invoice events are verified in a single invoice read', async () => {
@@ -87,6 +89,7 @@ Deno.test('a payment and repeated invoice events are verified in a single invoic
     readInvoices: ids => { reads.push(ids); return Promise.resolve([invoice]); },
   });
   assertEquals(reads, [[invoiceId]]);
+  assertEquals(f.refreshes.map(row => row.contact_id), [contactId]);
   assertEquals(result, { processed: 1, refreshed: 1, needsReview: 0, webhookEvents: 3 });
   assertEquals(f.writes.map(write => [write.table, write.values.payment_status ?? write.values.status]),
     [['ground_session_logs', 'paid'], ['xero_webhook_events', 'processed']]);

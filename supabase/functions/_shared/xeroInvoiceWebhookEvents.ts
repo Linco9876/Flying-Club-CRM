@@ -7,23 +7,26 @@ function uuid(value: unknown): string | null {
 export function readInvoiceWebhookEvent(event: any, receivedAt: string) {
   const tenantId = uuid(event?.tenantId);
   const resourceId = uuid(event?.resourceId);
-  const category = event?.eventCategory;
+  const category = event?.eventCategory === 'CREDIT_NOTE' ? 'CREDITNOTE' : event?.eventCategory;
+  const credit = ['OVERPAYMENT', 'PREPAYMENT', 'CREDITNOTE'].includes(category);
+  const contactId = credit ? uuid(event?.data?.Contact?.ContactID ?? event?.data?.ContactID ?? event?.data?.contactId) : null;
   const type = event?.eventType;
   const utc = event?.eventDateUtc;
   const timestamp = typeof utc === 'string'
     ? Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(utc) ? utc : `${utc}Z`)
     : NaN;
   if (!tenantId || !resourceId || !Number.isFinite(timestamp) || event?.tenantType !== 'ORGANISATION' ||
-      !['INVOICE', 'PAYMENT'].includes(category) || !['CREATE', 'UPDATE'].includes(type)) return null;
+      (!credit && !['INVOICE', 'PAYMENT'].includes(category)) || !['CREATE', 'UPDATE'].includes(type)) return null;
+  if (credit && ['ACCPAYCREDIT', 'SPEND-OVERPAYMENT', 'SPEND-PREPAYMENT'].includes(event.data?.Type)) return null;
   const paymentType = event.data?.PaymentType;
   if (category === 'PAYMENT' && paymentType && paymentType !== 'ACCRECPAYMENT') return null;
   return {
     tenant_id: tenantId,
     // Xero supplies a resource and event time rather than a per-event ID.
     event_id: [category, resourceId, type, new Date(timestamp).toISOString()].join(':'),
-    event_type: category as 'INVOICE' | 'PAYMENT',
+    event_type: category as 'INVOICE' | 'PAYMENT' | 'OVERPAYMENT' | 'PREPAYMENT' | 'CREDITNOTE',
     signature_valid: true,
-    payload: { resourceId },
+    payload: { resourceId, ...(contactId && { contactId }) },
     received_at: receivedAt,
     status: 'pending' as const,
   };

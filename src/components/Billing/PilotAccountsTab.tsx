@@ -1,8 +1,8 @@
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
-import { accountCreditSummary } from '../../utils/balancePresentation';
+import { accountCreditSummary, lastBalanceCheck } from '../../utils/balancePresentation';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useState } from 'react';
-import { User, ArrowUpDown, Eye, Plus, AlertCircle, CheckCircle, Search } from 'lucide-react';
+import { User, ArrowUpDown, RefreshCw, Eye, Plus, AlertCircle, CheckCircle, Search } from 'lucide-react';
 import { useBillingAccounts } from '../../hooks/useBillingAccounts';
 import { useBillingSettings } from '../../hooks/useBillingSettings';
 import { AccountHistoryModal } from './AccountHistoryModal';
@@ -171,7 +171,7 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
   const balanceSummary = accountCreditSummary(pilotAccounts);
   const totalBalance = balanceSummary.knownTotal;
   const lowBalanceCount = linkedAccounts.filter(account => account.balance !== null && account.balance < 100 && account.balance >= 0).length;
-  const negativeCount = linkedAccounts.filter(account => account.balance !== null && account.balance < 0).length;
+  const knownCount = linkedAccounts.length - balanceSummary.missing;
   const totalUnpaidFlights = linkedAccounts.reduce((sum, account) => sum + (account.unpaidFlightCount ?? 0), 0);
 
   const SortIcon = ({ field }: { field: typeof sortField }) => (
@@ -187,11 +187,11 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
     <div className="space-y-6">
       {(pilotBalancesLoading || pilotBalancesWarning) && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm dark:border-slate-700 dark:bg-slate-800">
-          <p>{pilotBalancesLoading ? 'Checking prepaid credit in Xero…' : pilotBalancesWarning}</p>
+          <p>{pilotBalancesLoading ? 'Loading saved prepaid balances…' : pilotBalancesWarning}</p>
           {!pilotBalancesLoading && (
             <button type="button" disabled={checkingUserId !== null} onClick={() => void refreshPilotBalances()}
               className="rounded-md px-2 py-1 font-semibold text-blue-700 underline disabled:opacity-50 dark:text-blue-300">
-              Retry all balances
+              Reload saved balances
             </button>
           )}
         </div>
@@ -204,19 +204,16 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
           {unlinkedCount > 0 && <p className="mt-1 text-xs font-medium text-amber-700">{unlinkedCount} need setup</p>}
         </div>
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3 sm:p-5">
-          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Prepaid credit held</p>
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{balanceSummary.complete ? 'Saved prepaid credit' : 'Known prepaid subtotal'}</p>
           <p className={`text-2xl font-bold mt-1 ${totalBalance >= 0 ? 'text-gray-900' : 'text-red-600'}`}>
-            {pilotBalancesLoading ? 'Checking…' : xeroConnected && balanceSummary.complete ? `$${totalBalance.toFixed(2)}` : 'Unavailable'}
+            {pilotBalancesLoading ? 'Checking…' : xeroConnected && knownCount ? `$${totalBalance.toFixed(2)}` : '—'}
           </p>
-          {!pilotBalancesLoading && balanceSummary.missing > 0 && <p className="mt-1 text-xs text-amber-700">{balanceSummary.missing} linked account balances could not be confirmed.</p>}
+          {!pilotBalancesLoading && balanceSummary.missing > 0 && <p className="mt-1 text-xs text-amber-700">{knownCount} of {linkedAccounts.length} balances checked.</p>}
         </div>
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3 sm:p-5">
-          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Low / Negative</p>
-          <p className="text-2xl font-bold text-gray-900 mt-1">
-            <span className="text-amber-500">{xeroConnected && balanceSummary.complete ? lowBalanceCount : '—'}</span>
-            <span className="text-gray-300 mx-1">/</span>
-            <span className="text-red-500">{xeroConnected && balanceSummary.complete ? negativeCount : '—'}</span>
-          </p>
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Below $100</p>
+          <p className="text-2xl font-bold mt-1 text-amber-600">{xeroConnected && knownCount ? lowBalanceCount : '—'}</p>
+          <p className="mt-1 text-xs text-gray-500">Includes zero balances</p>
         </div>
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3 sm:p-5">
           <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Unpaid Flights</p>
@@ -226,6 +223,7 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
         </div>
       </div>
 
+      <p className="text-xs text-gray-600 dark:text-slate-300">Saved Xero balances update automatically. Times are local to Bendigo. Refresh a pilot to check Xero now.</p>
       {/* Table */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-gray-200 p-4 dark:border-slate-700">
@@ -292,36 +290,22 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">
                           <AlertCircle className="h-3.5 w-3.5" /> Xero setup required
                         </span>
-                      ) : account.balance === null ? (
-                        pilotBalancesLoading || checkingUserId === account.userId ? (
-                          <span className="text-xs text-gray-500">Checking…</span>
-                        ) : (
-                          <div className="space-y-1">
-                            <button type="button" disabled={checkingUserId !== null} onClick={() => void handleCheckCredit(account.userId)}
-                              className="text-xs font-semibold text-blue-700 underline disabled:opacity-50 dark:text-blue-300">
-                              Check credit<span className="sr-only"> for {account.name}</span>
-                            </button>
-                            {creditError?.userId === account.userId && <p role="alert" className="max-w-xs text-xs text-amber-700">{creditError.message}</p>}
-                          </div>
-                        )
                       ) : (
-                        <>
-                          <span className={`text-sm font-semibold ${
-                            account.balance < 0 ? 'text-red-600' :
-                            account.balance <= 0 ? 'text-amber-600' :
-                            'text-green-600'
-                          }`}>
-                            ${account.balance.toFixed(2)}
-                          </span>
-                          {account.balance < 0 && (
-                            <span className="ml-2 inline-flex items-center gap-0.5 text-xs text-red-500">
-                              <AlertCircle className="h-3 w-3" /> Overdrawn
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-x-3">
+                            <span className="text-sm font-semibold tabular-nums">
+                              {account.balance === null ? '—' : '$' + account.balance.toFixed(2)}
                             </span>
-                          )}
-                          {account.balance <= 0 && (
-                            <span className="ml-2 text-xs text-amber-500">{xeroConnected ? 'Needs positive Xero credit' : 'Xero credit unavailable'}</span>
-                          )}
-                        </>
+                            <button type="button" disabled={pilotBalancesLoading || checkingUserId !== null}
+                              onClick={() => void handleCheckCredit(account.userId)}
+                              className="inline-flex min-h-9 items-center gap-1 rounded-md px-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-60 dark:text-blue-300 dark:hover:bg-blue-950">
+                              <RefreshCw aria-hidden="true" className={'h-3.5 w-3.5 ' + (checkingUserId === account.userId ? 'animate-spin' : '')} />
+                              {checkingUserId === account.userId ? 'Refreshing…' : 'Refresh balance'}<span className="sr-only"> for {account.name}</span>
+                            </button>
+                          </div>
+                          <p className="text-xs text-gray-500 dark:text-slate-400">{pilotBalancesLoading ? 'Loading…' : lastBalanceCheck(account.checkedAt)}</p>
+                          {creditError?.userId === account.userId && <p role="alert" className="max-w-xs text-xs text-amber-700 dark:text-amber-300">{creditError.message}</p>}
+                        </div>
                       )}
                     </td>
                     <td data-label="Unpaid flights" className="px-5 py-3.5 whitespace-nowrap">

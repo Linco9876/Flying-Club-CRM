@@ -1,3 +1,4 @@
+import { queueBalanceChecks } from './savedXeroBalances.ts';
 import { groundInvoiceDueCents, groundInvoicePaymentStatus, verifyGroundSessionInvoice } from './groundSessionInvoice.ts';
 import { verifyManualFlightInvoice, validFlightUuid, xeroFlightInvoiceDay } from './manualFlightInvoiceQuote.ts';
 import {
@@ -138,6 +139,13 @@ export async function syncXeroInvoiceWebhookStatuses({
   }
 
   if (targets.length) {
+    // Reuse confirmed invoice contacts. Never derive a balance by applying webhook deltas.
+    const refreshes = targets.flatMap(target => {
+      const invoice = target.invoiceId && invoices.get(target.invoiceId);
+      const contactId = invoice?.Contact?.ContactID;
+      return invoice?.Type === 'ACCREC' && validFlightUuid(contactId) ? [contactId] : [];
+    });
+    await queueBalanceChecks(db, tenantId, refreshes);
     rows(await db.from('xero_webhook_events').update({ status: 'processed', processed_at: checkedAt })
       .eq('tenant_id', tenantId).eq('status', 'pending').in('id', targets.map(target => target.id)));
   }

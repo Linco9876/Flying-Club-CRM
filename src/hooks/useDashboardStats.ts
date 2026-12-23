@@ -45,6 +45,7 @@ export interface DashboardStats {
   };
   myPrepaidBalance: number;
   myCreditVisible: boolean;
+  myCreditCheckedAt?: string;
 }
 
 const mapSchedule = (rows: any[] | null): DashboardStats['recentBookingsToday'] => (rows ?? []).map((b: any) => ({
@@ -251,6 +252,7 @@ export function useDashboardStats(
       let nextBooking: DashboardStats['nextBooking'] = undefined;
       let myPrepaidBalance = 0;
       let myCreditVisible = false;
+      let myCreditCheckedAt: string | undefined;
 
       if (userRole === 'instructor' || userRole === 'senior_instructor') {
         const [myStudentsResult, myBookingsTodayResult, myHoursResult] = await Promise.all([
@@ -298,7 +300,8 @@ export function useDashboardStats(
         ]);
 
         myFlightHours = (myHoursResult.data || []).reduce((sum, log) => sum + (log.flight_duration || 0), 0);
-        myCreditVisible = Boolean(xeroBalanceResult.connected && xeroBalanceResult.linked);
+        myCreditCheckedAt = 'checkedAt' in xeroBalanceResult ? xeroBalanceResult.checkedAt : undefined;
+        myCreditVisible = Boolean(xeroBalanceResult.connected && xeroBalanceResult.linked && Number.isFinite(xeroBalanceResult.availableCredit));
         myPrepaidBalance = xeroBalanceResult.connected && xeroBalanceResult.linked
           ? Number(xeroBalanceResult.availableCredit)
           : 0;
@@ -326,7 +329,7 @@ export function useDashboardStats(
         myFlightHours,
         nextBooking,
         myPrepaidBalance,
-        myCreditVisible,
+        myCreditVisible, myCreditCheckedAt,
       });
     } catch (err) {
       if (request === generation.current) setError('The booking schedule could not be loaded.');

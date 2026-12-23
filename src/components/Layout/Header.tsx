@@ -1,3 +1,4 @@
+import { lastBalanceCheck } from '../../utils/balancePresentation';
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
@@ -40,6 +41,7 @@ export const Header: React.FC = () => {
   const { settings } = useOrganisationSettings();
   const { settings: portalSettings } = usePortalUxSettings();
   const { capabilities: financialProviders } = useFinancialProviders();
+  const [balanceTime, setBalanceTime] = React.useState<string>();
   const [balance, setBalance] = React.useState<number | null>(null);
   const navigate = useNavigate();
   const businessName = settings?.club_name?.trim() || 'Bendigo Flying Club';
@@ -53,7 +55,8 @@ export const Header: React.FC = () => {
     const applyBalance = (data: XeroMemberBalance | null) => {
       if (!mounted || (data?.userId && data.userId !== user?.id)) return;
       const showLinkedBalance = Boolean(data?.connected && data?.linked);
-      const netBalance = Number(data?.netBalance ?? (Number(data?.availableCredit ?? 0) - Number(data?.outstandingInvoiceTotal ?? 0)));
+      const netBalance = data?.netBalance ?? NaN;
+      setBalanceTime(data?.checkedAt);
       setBalance(showLinkedBalance && Number.isFinite(netBalance) ? netBalance : null);
     };
 
@@ -112,7 +115,7 @@ export const Header: React.FC = () => {
           </div>
 
           <div className="flex items-center justify-end gap-1 sm:gap-3">
-            {financialProviders.financeEnabled && <button type="button" onClick={() => navigate('/billing')} aria-label="Net credit less outstanding invoices" title="Net credit: Xero credit less outstanding invoices. This is not the amount available for prepaid payment." className="hidden items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200 lg:inline-flex"><CreditCard className="h-4 w-4" /><span>{balanceLabel ? `Net ${balanceLabel}` : 'Billing'}</span></button>}
+            {financialProviders.financeEnabled && <button type="button" onClick={() => navigate('/billing')} aria-label="Net credit less outstanding invoices" title={'Xero credit less outstanding invoices. ' + lastBalanceCheck(balanceTime)} className="hidden items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200 lg:inline-flex"><CreditCard className="h-4 w-4" /><span>{balanceLabel ? `Net ${balanceLabel}` : 'Billing'}</span></button>}
             <div className="hidden sm:block">
               <PwaInstallButton />
             </div>

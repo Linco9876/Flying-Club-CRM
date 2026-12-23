@@ -2,7 +2,9 @@ import { memberFlightInvoiceCorrection } from '../_shared/memberFlightInvoiceCor
 import { isXeroFlightOverpaymentAdjustment, withXeroCreditContact } from '../_shared/xeroCreditCorrectionLock.ts';
 import { createInvoicePaymentCheckout } from '../_shared/xeroInvoiceStripeCheckout.ts';
 import { refreshApplicationInvoiceStatus } from '../_shared/applicationInvoiceStatus.ts';
-import { customerCreditsByContact, openMemberCreditPage, remainingCustomerCredit, outstandingSalesInvoiceTotal } from '../_shared/memberBalanceAmounts.ts';
+import { remainingCustomerCredit, outstandingSalesInvoiceTotal } from '../_shared/memberBalanceAmounts.ts';
+import { timingSafeEqual } from '../_shared/edgeSecurity.ts';
+import { queueBalanceChecks, listSavedBalances, presentSnapshot, readOpenBalances, savedBalance, saveBalances, syncSavedBalances } from '../_shared/savedXeroBalances.ts';
 import { memberCreditHistory } from '../_shared/memberCreditHistory.ts';
 import { readXeroPages } from '../_shared/xeroPagedRead.ts';
 import { isXeroRateError, waitForXeroSlot, xeroWorkload } from '../_shared/xeroApiSlot.ts';
@@ -139,7 +141,7 @@ const xeroRequest = async ({
       body: body ? JSON.stringify(body) : undefined,
     });
     const text = await response.text();
-    const payload = text ? JSON.parse(text) : {};
+
     if (response.status === 429) {
       const retryAfterMs = parseRetryAfterMs(response.headers.get("Retry-After"));
       if (attempt < maxAttempts && retryAfterMs > 0 && retryAfterMs <= 15_000) {
@@ -156,6 +158,7 @@ const xeroRequest = async ({
         { status: 429, retryAfterSeconds: seconds },
       );
     }
+    const payload = text ? JSON.parse(text) : {};
     if (!response.ok) {
       const message = payload?.Message || payload?.Title || payload?.Detail || `Xero request failed with HTTP ${response.status}`;
       throw Object.assign(new Error(message), { status: response.status });
@@ -378,7 +381,7 @@ const mapInvoice = async (ctx: any, invoice: any) => {
 };
 
 const listContactInvoices = async (ctx: any, contactId: string) => {
-  const invoices = await cachedXeroRead(`invoices-v2:${contactId}:${ctx.connection.tenant_id}`,()=>readContactCollection(ctx,contactId,'Invoices'),XERO_READ_CACHE_MS,Boolean(ctx.priorityRefresh));
+  const invoices = await readContactCollection(ctx, contactId, 'Invoices');
   const sales=invoices.filter((invoice:any)=>clean(invoice.Type).toUpperCase()==='ACCREC');
   sales.sort((a:any,b:any)=>String(b.DateString||b.Date).localeCompare(String(a.DateString||a.Date)));
   return Promise.all(sales.map((invoice:any)=>mapInvoice(ctx,invoice)));
@@ -488,6 +491,11 @@ const applyAvailableCreditToInvoice = async (ctx: any, invoiceId: string, contac
     }
 
     return { applied, allocations, remaining };
+  }).finally(async () => {
+    if (allocations.length) {
+      await queueBalanceChecks(xeroRateLimitAdminClient, ctx.connection.tenant_id, [contactId])
+        .catch(() => console.warn('Could not queue a balance refresh after credit allocation.'));
+    }
   });
 };
 
@@ -845,12 +853,57 @@ Deno.serve(async (req: Request) => {
     });
     xeroRateLimitAdminClient = adminClient;
 
+    const body = await req.json().catch(() => ({}));
+    const action = clean(body.action || "self").toLowerCase();
+    if (action === 'sync-saved-balances') {
+      const secret = Deno.env.get('PUSH_WORKER_SECRET');
+      if (!secret || !timingSafeEqual(secret, req.headers.get('X-Push-Worker-Secret') || '')) {
+        return json({ error: 'Scheduler authentication required' }, 401);
+      }
+      if (!await billingActionsEnabled(adminClient)) return json({ disabled: true });
+      const connection = await getFreshXeroConnection(adminClient, { allowInventory: true });
+      if (!connection.tenant_id || connection.tenant_id !== connection.expected_tenant_id ||
+          connection.tenant_id !== body.tenantId) return json({ disabled: true });
+      return json(await syncSavedBalances(adminClient, connection.tenant_id, body.sweep === true, path =>
+        xeroRequest({ path, tenantId: connection.tenant_id, accessToken: connection.access_token,
+          workflow: 'saved-balance-worker', background: true })));
+    }
+
     const caller = await getCaller({ req, supabaseUrl, anonKey, adminClient });
     if (!caller.ok) return json({ error: caller.error }, caller.status);
 
-    const body = await req.json().catch(() => ({}));
-    const action = clean(body.action || "self").toLowerCase();
-    if(!['self','user','all','invoices','invoice-pdf','application-invoice-status','flight-prepaid-credit'].includes(action)) await assertBillingActionsEnabled(adminClient);
+    // Browsing never refreshes an OAuth token, fetches history or consumes Xero API slots.
+    if (action === 'all' || action === 'saved-balance' || action === 'refresh-balance') {
+      const userId = clean(body.userId) || caller.userId;
+      if (!caller.isStaff && (action === 'all' || userId !== caller.userId)) return json({ error: 'Not authorised' }, 403);
+      if (action === 'all' && !await billingActionsEnabled(adminClient)) {
+        return json({ error: 'Select a member to view their balance during read-only setup.' }, 409);
+      }
+      const { data: link, error } = await adminClient.from('xero_connection_settings')
+        .select('tenant_id,expected_tenant_id,disconnected_at').eq('id', true).maybeSingle();
+      if (error) throw error;
+      const tenantId = link?.tenant_id;
+      if (!tenantId || tenantId !== link.expected_tenant_id || link.disconnected_at) return json({ connected: false });
+      const base = { connected: true, minimumPrepaidPack: MINIMUM_PREPAID_PACK };
+      if (action === 'all') return json({ ...base, balances: await listSavedBalances(adminClient, tenantId) });
+      const { data: member, error: memberError } = await adminClient.from('users')
+        .select('xero_contact_id,xero_tenant_id').eq('id', userId).maybeSingle();
+      if (memberError) throw memberError;
+      const contactId = member?.xero_contact_id;
+      if (!contactId || member.xero_tenant_id !== tenantId) return json({ ...base, userId, linked: false });
+      if (action === 'refresh-balance') {
+        const connection = await getFreshXeroConnection(adminClient, { allowInventory: true });
+        if (connection.tenant_id !== tenantId) throw new Error('The Xero organisation changed.');
+        const rows = await readOpenBalances(path => xeroRequest({ path, tenantId, accessToken: connection.access_token,
+          workflow: 'pilot-balance' }), tenantId, new Set([contactId]), new Date().toISOString());
+        if (!rows.length) throw new Error('Could not confirm this account in AUD. Previous balance retained.');
+        await saveBalances(adminClient, rows);
+        clearContactReadCache(contactId);
+      }
+      const row = await savedBalance(adminClient, tenantId, contactId);
+      return json({ ...base, userId, linked: true, ...(row && presentSnapshot(row)) });
+    }
+    if(!['self','user','invoices','invoice-pdf','application-invoice-status','flight-prepaid-credit'].includes(action)) await assertBillingActionsEnabled(adminClient);
     const ctx: any = await getXeroContext(adminClient);
     ctx.priorityRefresh = body.priorityRefresh === true || body.forceRefresh === true;
 
@@ -870,44 +923,6 @@ Deno.serve(async (req: Request) => {
       return json({connected: true, ...result});
     }
 
-    if (action === "all") {
-      if (!await billingActionsEnabled(adminClient)) return json({error:"Select a member to view their balance during read-only setup."},409);
-      if (!caller.isStaff) return json({ error: "Only staff can view all member balances" }, 403);
-
-      const members=await readXeroPages<any>(async page=>{
-        const {data,error}=await adminClient.from('users').select('id,name,email,xero_contact_id').not('xero_contact_id','is',null).order('id').range((page-1)*500,page*500-1);
-        if(error)throw error;return data||[];
-      },500);
-
-      // Xero only exposes RemainingCredit in the response for these collections.
-      // Request authorised documents and calculate remaining customer credit locally.
-      const readCollection = (collection: 'Overpayments' | 'Prepayments') => readXeroPages<any>(async page => {
-        const result=await xeroRequest({path:openMemberCreditPage(collection, page),tenantId:ctx.connection.tenant_id,accessToken:ctx.connection.access_token,
-          workflow:'staff-bulk-balances',background:true});
-        if(!Array.isArray(result?.[collection]))throw new Error('Xero returned an incomplete credit list.');
-        return result[collection];
-      });
-      const [overpayments,prepayments]=await cachedXeroRead(`open-credits:${ctx.connection.tenant_id}`, async()=>[await readCollection('Overpayments'),await readCollection('Prepayments')]);
-      const contactIds = new Set<string>(members.map(member => clean(member.xero_contact_id)).filter(Boolean));
-      const overpaymentByContact = customerCreditsByContact(overpayments, contactIds);
-      const prepaymentByContact = customerCreditsByContact(prepayments, contactIds);
-      const balances=(members||[]).map((member:any)=>{
-        const contactId=clean(member.xero_contact_id);
-        const overpayment = overpaymentByContact.get(contactId);
-        const prepayment = prepaymentByContact.get(contactId);
-        const overpaymentCredit = overpayment === undefined ? 0 : overpayment;
-        const prepaymentCredit = prepayment === undefined ? 0 : prepayment;
-        const availableCredit=contactId && overpaymentCredit !== null && prepaymentCredit !== null ? money(overpaymentCredit+prepaymentCredit) : null;
-        return {userId:member.id,name:clean(member.name),email:clean(member.email),xeroContactId:contactId,linked:Boolean(contactId),minimumPrepaidPack:MINIMUM_PREPAID_PACK,overpaymentCredit,prepaymentCredit,availableCredit,eligibleForPrepaid:(availableCredit ?? 0)>0.005};
-      });
-
-      return json({
-        connected: true,
-        minimumPrepaidPack: MINIMUM_PREPAID_PACK,
-        balances,
-      });
-    }
-
     const requestedUserId = clean(body.userId) || caller.userId;
     if (requestedUserId !== caller.userId && !caller.isStaff) {
       return json({ error: "Not authorised to view another member's Xero balance" }, 403);
@@ -915,12 +930,15 @@ Deno.serve(async (req: Request) => {
 
     const { data: member, error } = await adminClient
       .from("users")
-      .select("id,name,email,xero_contact_id")
+      .select("id,name,email,xero_contact_id,xero_tenant_id")
       .eq("id", requestedUserId)
       .maybeSingle();
     if (error) throw error;
     if (!member) return json({ error: "Member not found" }, 404);
 
+    if (member.xero_tenant_id && member.xero_tenant_id !== ctx.connection.tenant_id) {
+      return json({ error: 'This account belongs to a different Xero organisation.' }, 409);
+    }
     const contactId = clean(member.xero_contact_id);
     if (action === 'flight-prepaid-credit') {
       assertTenantBoundConnection(ctx.connection);
@@ -954,9 +972,26 @@ Deno.serve(async (req: Request) => {
       }
 
       const tenantId = ctx.connection.tenant_id;
-      const [creditDocuments, invoices, reviews] = await Promise.all([
-        readContactCredits(ctx, contactId),
-        listContactInvoices(ctx, contactId),
+      const [{ creditDocuments, invoices, checkedAt }, reviews] = await Promise.all([
+        cachedXeroRead(`details:${contactId}:${tenantId}`, async () => {
+          const checkedAt = new Date().toISOString();
+          const [creditDocuments, invoices] = await Promise.all([
+            readContactCredits({ ...ctx, priorityRefresh: true }, contactId),
+            listContactInvoices(ctx, contactId),
+          ]);
+          const credit = contactCreditBalance(creditDocuments, contactId);
+          const due = getOutstandingInvoiceTotal(invoices);
+          if (member.xero_tenant_id === tenantId && tenantId === ctx.connection.expected_tenant_id) {
+            await saveBalances(adminClient, [{
+              tenant_id: tenantId, contact_id: contactId, checked_at: checkedAt,
+              overpayment_cents: Math.round(credit.overpaymentCredit * 100),
+              prepayment_cents: Math.round(credit.prepaymentCredit * 100),
+              credit_note_cents: Math.round(credit.creditNoteCredit * 100),
+              outstanding_cents: Math.round(due * 100),
+            }]).catch(() => console.warn('Could not save the Xero balance summary.'));
+          }
+          return { creditDocuments, invoices, checkedAt };
+        }, XERO_READ_CACHE_MS, ctx.priorityRefresh),
         readXeroPages(async page => {
           const { data, error } = await adminClient.from('manual_flight_invoice_reviews')
             .select('flight_log_id,xero_invoice_id,quote,flight_logs!inner(student_id)')
@@ -990,7 +1025,7 @@ Deno.serve(async (req: Request) => {
         xeroContactId: contactId,
         linked: true,
         minimumPrepaidPack: MINIMUM_PREPAID_PACK,
-        ...credit,
+        ...credit, checkedAt,
         ...(canSeeCreditHistory && { creditHistory: memberCreditHistory(creditDocuments.flat(), contactId, invoices) }),
         outstandingInvoiceTotal,
         netBalance: money(Number(credit.totalCredit ?? credit.availableCredit ?? 0) - outstandingInvoiceTotal),
@@ -1010,7 +1045,9 @@ Deno.serve(async (req: Request) => {
     }
 
     if (["membership-donation","pay-invoice"].includes(action)) assertTenantBoundConnection(ctx.connection);
-    const credit = contactId ? await fetchContactCredit(ctx, contactId) : emptyCredit;
+    // Payment has a separate live credit read inside the contact lock.
+    const credit = !['membership-donation', 'pay-invoice', 'invoice-pdf'].includes(action) && contactId
+      ? await fetchContactCredit(ctx, contactId) : emptyCredit;
 
     if (action === "membership-donation") {
       const invoiceId=clean(body.invoiceId),amount=money(body.amount);

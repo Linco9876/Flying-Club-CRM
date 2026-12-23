@@ -1,3 +1,4 @@
+import { lastBalanceCheck } from '../../utils/balancePresentation';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
@@ -342,7 +343,7 @@ export const Dashboard: React.FC = () => {
               value={formatCurrency(stats.myPrepaidBalance)}
               icon={<DollarSign className="h-6 w-6 text-orange-600" />}
               iconBg="bg-orange-100"
-              subtitle="Xero overpayments and prepayments"
+              subtitle={lastBalanceCheck(stats.myCreditCheckedAt)}
             />}
             <StatCard
               title="Available Aircraft"
