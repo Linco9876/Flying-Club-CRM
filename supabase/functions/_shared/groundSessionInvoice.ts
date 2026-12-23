@@ -11,11 +11,16 @@ export const groundSessionInvoiceAmounts = (cost: number, hours: number, fixed: 
   return { quantity, unitAmount };
 };
 
+export function groundInvoiceDueCents(invoice: { AmountDue?: number | string | null }) {
+  if (invoice.AmountDue == null || String(invoice.AmountDue).trim() === '') return null;
+  const due = cents(invoice.AmountDue);
+  return Number.isSafeInteger(due) && Number(invoice.AmountDue) >= 0 ? due : null;
+}
+
 export const groundInvoicePaymentStatus = (invoice: { Status?: string; AmountDue?: number | string | null }) => {
-  const due = invoice.AmountDue;
   const status = String(invoice.Status || "").toUpperCase();
   if (!["PAID", "AUTHORISED"].includes(status)) return "pending";
-  return status === 'PAID' || (due !== null && due !== undefined && String(due).trim() !== "" && Number.isFinite(Number(due)) && Number(due) <= 0.005) ? 'paid' : 'pending';
+  return status === 'PAID' || groundInvoiceDueCents(invoice) === 0 ? 'paid' : 'pending';
 };
 
 export function groundSessionCreditBlocked(session: {

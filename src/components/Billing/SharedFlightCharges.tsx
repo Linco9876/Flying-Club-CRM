@@ -49,12 +49,13 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
         const { data, error } = await supabase.functions.invoke<{ shares: Share[]; hasMore: boolean }>('xero-sync', {
           body: { action: 'list-shared-flight-charges', flightId, page },
         });
-        if (error || !data || !Array.isArray(data.shares)) throw new Error('Shared flight charges could not be loaded.');
+        if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Shared flight charges could not be loaded.'));
+        if (!data || !Array.isArray(data.shares)) throw new Error('Shared flight charges could not be loaded.');
         if (!active) return;
         setShares(data.shares);
         setHasMore(data.hasMore);
-      } catch {
-        if (active) setLoadError('Shared flight charges could not be loaded.');
+      } catch (loadError) {
+        if (active) setLoadError(loadError instanceof Error ? loadError.message : 'Shared flight charges could not be loaded.');
       } finally {
         if (active) setLoading(false);
       }
@@ -132,8 +133,11 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
             <FlightObservations observations={flight.observations} />
           </div>}
           {flightShares.map(share => {
-            const statusNeedsReview = ['NEEDS_REVIEW', 'VOIDED', 'DELETED'].includes(share.xero_invoice_status ?? '');
-            const invoiceStatus = statusNeedsReview ? 'Needs review in Xero' : share.amount_due_cents === 0
+            const statusNeedsReview = share.credit_review_required || (Boolean(share.xero_invoice_id) &&
+              (!['AUTHORISED', 'PAID', 'DRAFT', 'SUBMITTED'].includes(share.xero_invoice_status ?? '') ||
+                (share.xero_invoice_status === 'PAID' && share.amount_due_cents !== 0)));
+            const invoiceStatus = statusNeedsReview ? 'Needs review in Xero'
+              : ['DRAFT', 'SUBMITTED'].includes(share.xero_invoice_status ?? '') ? 'Unapproved in Xero' : share.amount_due_cents === 0
               ? 'Paid in Xero' : share.amount_due_cents == null ? 'Balance unconfirmed' : invoiceMoney(share.amount_due_cents) + ' due';
             return <div key={share.id} className="space-y-2 p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -152,7 +156,7 @@ export function SharedFlightCharges({ xeroConnected, manualBillingAvailable, pos
                   disabled={loading || busy !== null || !manualBillingAvailable}
                   onClick={() => { setFeedback(undefined); setReview({ share, kind: 'invoice' }); }}>{postingPaused ? 'Recover approved invoice' : 'Review charge'}</button> : <>
                   <button type="button" className={actionClass}
-                    disabled={loading || busy !== null || !manualBillingAvailable || creditPaused || statusNeedsReview || share.credit_review_required || !share.amount_due_cents}
+                    disabled={loading || busy !== null || !manualBillingAvailable || creditPaused || statusNeedsReview || share.xero_invoice_status !== 'AUTHORISED' || !share.amount_due_cents}
                     onClick={() => {
                       setReview({ share, kind: 'credit' });
                       void runAction(share, 'preview-shared-flight-credit');

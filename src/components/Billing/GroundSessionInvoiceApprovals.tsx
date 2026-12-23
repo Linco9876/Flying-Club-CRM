@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
@@ -21,6 +21,8 @@ type Session = {
   xero_invoice_id: string | null;
   xero_invoice_number: string | null;
   xero_invoice_status: string | null;
+  xero_amount_due_cents?: number | null;
+  xero_sync_status?: string | null;
   xero_sync_error: string | null;
   approved: string | null;
   student: { name: string } | null;
@@ -44,7 +46,13 @@ async function request<T>(action: string, body: Record<string, unknown>) {
 }
 
 export function GroundSessionInvoiceApprovals() {
-  const [view, setView] = useState<'review' | 'issued'>('review');
+  const [params] = useSearchParams();
+  const sessionId = params.get('session') ?? '';
+  return <GroundInvoiceQueue key={sessionId} sessionId={sessionId} />;
+}
+
+function GroundInvoiceQueue({ sessionId }: { sessionId: string }) {
+  const [view, setView] = useState<'review' | 'issued'>(sessionId ? 'issued' : 'review');
   const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
   const [queue, setQueue] = useState<Queue | null>(null);
@@ -52,18 +60,18 @@ export function GroundSessionInvoiceApprovals() {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [actionError, setActionError] = useState('');
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(sessionId || null);
   const [confirmed, setConfirmed] = useState(false);
   const [balance, setBalance] = useState<InvoiceBalance | null>(null);
 
   useEffect(() => {
     let active = true;
     setListError('');
-    request<Queue>('list-ground-session-invoices', { page, view })
+    request<Queue>('list-ground-session-invoices', { page, view, ...(sessionId && { sessionId }) })
       .then(result => { if (active) setQueue(result); })
       .catch(error => { if (active) setListError(error.message); });
     return () => { active = false; };
-  }, [page, revision, view]);
+  }, [page, revision, sessionId, view]);
 
   function selectView(nextView: typeof view, nextPage = 0) {
     setQueue(null);
@@ -118,10 +126,10 @@ export function GroundSessionInvoiceApprovals() {
   return (
     <div className="space-y-4 text-slate-900 dark:text-slate-100">
       <p className="text-sm text-slate-600 dark:text-slate-300">Review the saved rate and charge before approving a Xero invoice. Apply verified account credit or match the payment in Xero after approval.</p>
-      <div className="flex flex-wrap gap-2" aria-label="Ground invoice status">
+      {sessionId ? <Link to="/financial-dashboard?view=ground-invoices" className={button}>Show all ground invoices</Link> : <div className="flex flex-wrap gap-2" aria-label="Ground invoice status">
         <button type="button" className={button} aria-pressed={view === 'review'} disabled={busy || view === 'review'} onClick={() => selectView('review')}>Awaiting approval</button>
         <button type="button" className={button} aria-pressed={view === 'issued'} disabled={busy || view === 'issued'} onClick={() => selectView('issued')}>Issued invoices</button>
-      </div>
+      </div>}
       {feedback && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100">{feedback}</p>}
       {listError && (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
@@ -140,9 +148,14 @@ export function GroundSessionInvoiceApprovals() {
         const active = session.id === expanded;
         const charge = Number(session.calculated_cost);
         const invoiceStatus = balance && active ? balance.status : session.xero_invoice_status;
-        const paid = invoiceStatus === 'PAID' ||
-          (invoiceStatus === 'AUTHORISED' && (active && balance ? balance.amountDue === 0 : session.payment_status === 'paid'));
-        const invoiceError = actionError || session.xero_sync_error;
+        const due = active && balance ? balance.amountDue
+          : session.xero_amount_due_cents == null ? null : session.xero_amount_due_cents / 100;
+        const needsReview = session.xero_sync_status === 'needs_review' ||
+          Boolean(invoiceStatus && !['AUTHORISED', 'PAID'].includes(invoiceStatus)) ||
+          (invoiceStatus === 'PAID' && due !== null && due > 0);
+        const paid = !needsReview && (due === 0 || (due === null && session.payment_status === 'paid' && ['AUTHORISED', 'PAID'].includes(invoiceStatus ?? '')));
+        const invoiceLabel = needsReview ? 'Needs attention in Xero' : paid ? 'Paid in Xero' : due === null ? 'Balance unconfirmed' : `${amount(due)} due in Xero`;
+        const invoiceError = (active && actionError) || session.xero_sync_error;
         return (
           <article key={session.id} className="rounded-xl border border-slate-200 dark:border-slate-700">
             <div className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -154,6 +167,7 @@ export function GroundSessionInvoiceApprovals() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3">
+                {session.xero_invoice_number && <span className="text-sm font-semibold">{session.xero_invoice_number} · {invoiceLabel}</span>}
                 <span className="font-semibold tabular-nums">{amount(charge)}</span>
                 <button type="button" className={button} onClick={() => open(session)} disabled={busy} aria-expanded={active}
                   aria-controls={`ground-invoice-${session.id}`}>{active ? 'Close details' : session.xero_invoice_id ? 'View invoice' : 'Review charge'}</button>
@@ -179,9 +193,7 @@ export function GroundSessionInvoiceApprovals() {
                 {session.xero_invoice_id ? (
                   <>
                     <p>
-                      {session.xero_invoice_number} · {paid
-                        ? 'Paid in Xero' : invoiceStatus === 'AUTHORISED' ? 'Awaiting payment' : invoiceStatus}
-                      {balance?.amountDue != null && ` · ${amount(balance.amountDue)} due`}
+                      {session.xero_invoice_number} · {invoiceLabel}
                     </p>
                     {balance?.credit && balance.amountDue != null && balance.amountDue > 0 &&
                       <InvoiceCreditReview key={`${session.id}-${balance.amountDue}`}

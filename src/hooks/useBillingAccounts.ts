@@ -204,7 +204,7 @@ export const useBillingAccounts = (options: UseBillingAccountsOptions = {}) => {
         : fetchTransactions(memberId, eligibleUserIds),
       xeroAvailable && !stripeAvailable && memberLinked === false
         ? Promise.resolve(setUnpaidFlights([]))
-        : fetchUnpaidFlights(false, memberId, eligibleUserIds),
+        : fetchUnpaidFlights(memberId, eligibleUserIds),
     ]);
     const pilotAccountsRequest = includePilotAccounts
       ? fetchPilotAccounts(memberId, eligibleUserIds, xeroLinkedUserIds, accountLoad).finally(() => {
@@ -286,7 +286,6 @@ export const useBillingAccounts = (options: UseBillingAccountsOptions = {}) => {
   };
 
 const fetchUnpaidFlights = async (
-    skipXeroRefresh = false,
     memberUserId?: string | null,
     linkedUserIds?: Set<string>,
   ) => {
@@ -324,6 +323,11 @@ const fetchUnpaidFlights = async (
         `)
         .or('payment_status.is.null,payment_status.eq.unpaid,payment_status.eq.pending')
         .order('start_time', { ascending: false });
+      if (scope === 'admin') {
+        // Issued invoices and shared payers use the Xero records view.
+        query.is('xero_invoice_id', null).not('has_shared_charge', 'is', true)
+          .gt('calculated_cost', 0).not('is_test_mode', 'is', true).or('stripe_mode.is.null,stripe_mode.neq.test');
+      }
 
       const { data, error } = memberUserId
         ? await loadPagedQuery((from, to) => query.eq('student_id', memberUserId).order('id').range(from, to))
@@ -378,25 +382,6 @@ const fetchUnpaidFlights = async (
 
       setUnpaidFlights(mappedFlights);
 
-      const xeroFlightIds = xeroAvailable ? mappedFlights
-        .filter((flight: UnpaidFlight) => flight.xeroInvoiceId)
-        .map((flight: UnpaidFlight) => flight.id) : [];
-      if (!skipXeroRefresh && xeroFlightIds.length > 0) {
-        void (async () => {
-          try {
-            const { data: refreshData, error: refreshError } = await supabase.functions.invoke('xero-sync', {
-              body: { action: 'refresh-paid-flight-invoices', flightLogIds: xeroFlightIds },
-            });
-            if (refreshError) throw refreshError;
-            if ((refreshData as any)?.paidCount > 0) {
-              await fetchUnpaidFlights(true, memberUserId, linkedUserIds);
-              await fetchTransactions(memberUserId, linkedUserIds);
-            }
-          } catch (refreshErr) {
-            console.warn('Unable to refresh Xero invoice payment statuses:', refreshErr);
-          }
-        })();
-      }
     } catch (err) {
       console.error('Error fetching unpaid flights:', err);
       setLoadWarning('Outstanding flight records could not be loaded.');
@@ -497,6 +482,8 @@ const fetchUnpaidFlights = async (
             .from('flight_logs')
             .select('student_id')
             .in('student_id', batchIds)
+            .or('calculated_cost.gt.0,xero_invoice_id.not.is.null')
+            .not('is_test_mode', 'is', true).or('stripe_mode.is.null,stripe_mode.neq.test')
             .or('payment_status.is.null,payment_status.eq.unpaid,payment_status.eq.pending').order('id').range(from, to))
         : { data: [], error: null };
       const { data: unpaid, error: unpaidError } = unpaidResult;

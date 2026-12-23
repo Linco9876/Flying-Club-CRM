@@ -13,7 +13,7 @@ import { confirmedMoney } from '../../utils/balancePresentation';
 
 type BillingHook = ReturnType<typeof useBillingAccounts>;
 type TransactionKind = AccountTransaction['type'] | 'unpaid';
-type TransactionFilter = 'all' | TransactionKind;
+type TransactionFilter = 'all' | 'pending-topups' | TransactionKind;
 
 interface XeroMatchCandidate {
   id: string;
@@ -541,7 +541,7 @@ const XeroMatchModal: React.FC<{
   );
 };
 
-export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing }) => {
+export const TransactionsTab: React.FC<{ billing: BillingHook; initialTopups?: boolean }> = ({ billing, initialTopups }) => {
   const {
     transactions,
     unpaidFlights,
@@ -561,7 +561,7 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
   const [searchTerm, setSearchTerm] = useState('');
   const [dateStart, setDateStart] = useState('');
   const [dateEnd, setDateEnd] = useState('');
-  const [typeFilter, setTypeFilter] = useState<TransactionFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<TransactionFilter>(initialTopups ? 'pending-topups' : 'all');
   const [currentPage, setCurrentPage] = useState(1);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
@@ -685,7 +685,8 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
       const rowDate = new Date(row.date);
       const matchStart = !dateStart || rowDate >= new Date(dateStart);
       const matchEnd = !dateEnd || rowDate <= new Date(dateEnd + 'T23:59:59');
-      const matchType = typeFilter === 'all' || row.kind === typeFilter;
+      const matchType = typeFilter === 'all' || row.kind === typeFilter ||
+        (typeFilter === 'pending-topups' && row.kind === 'topup' && row.verifiedStatus === 'pending');
       return matchSearch && matchStart && matchEnd && matchType;
     });
   }, [allRows, searchTerm, dateStart, dateEnd, typeFilter]);
@@ -1095,6 +1096,7 @@ export const TransactionsTab: React.FC<{ billing: BillingHook }> = ({ billing })
             >
               <option value="all">All Types</option>
               <option value="topup">Top-ups only</option>
+              <option value="pending-topups">Pending top-ups</option>
               <option value="flight_charge">Charges only</option>
               <option value="refund">Refunds only</option>
               <option value="adjustment">Adjustments only</option>

@@ -33,6 +33,7 @@ type OverpaymentChange = {
 type OverpaymentPreview = OverpaymentChange & { fingerprint: string };
 type Review = {
   status: 'issuing' | 'invoiced' | 'correction_required' | 'excluded';
+  historicalInvoice?: boolean;
   invoiceNumber?: string;
   invoiceId?: string;
   invoiceStatus?: string;
@@ -223,6 +224,8 @@ function displayStatus(flight: Flight) {
     if (r.invoiceStatus === 'DRAFT' || r.invoiceStatus === 'SUBMITTED') return 'Unapproved in Xero';
     if (r.invoiceStatus === 'VOIDED' || r.invoiceStatus === 'DELETED') return 'Voided or deleted in Xero';
     if (r.amountDueCents == null) return 'Invoice created · balance unconfirmed';
+    if (!['AUTHORISED', 'PAID'].includes(r.invoiceStatus ?? '') || r.amountDueCents < 0 ||
+        (r.invoiceStatus === 'PAID' && r.amountDueCents !== 0)) return 'Invoice status needs attention';
     return r.amountDueCents === 0 ? 'Paid in Xero' : 'Outstanding in Xero';
   }
   return flight.hold ? 'Needs review' : 'Awaiting invoice approval';
@@ -246,13 +249,14 @@ function statusTone(flight: Flight) {
 export function ManualFlightInvoiceApprovals() {
   const [params] = useSearchParams();
   const flightId = params.get('flight') ?? '';
-  return <FlightInvoiceQueue key={flightId} flightId={flightId} />;
+  const status = invoiceStatuses.find(([value]) => value === params.get('status'))?.[0];
+  return <FlightInvoiceQueue key={`${flightId}:${status ?? ''}`} flightId={flightId} initialStatus={status} />;
 }
 
-function FlightInvoiceQueue({ flightId }: { flightId: string }) {
+function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; initialStatus?: InvoiceStatus }) {
   const [data, setData] = useState<FlightPage>();
   const [page, setPage] = useState(0);
-  const [filters, setFilters] = useState(emptyFilters);
+  const [filters, setFilters] = useState<InvoiceFilters>(() => initialStatus ? { ...emptyFilters, statuses: [initialStatus] } : emptyFilters);
   const activeFilters = hasInvoiceFilters(filters);
   const [revision, setRevision] = useState(0);
   const [actionRevision, setActionRevision] = useState(0);
@@ -448,7 +452,17 @@ function FlightInvoiceQueue({ flightId }: { flightId: string }) {
               {flight.topup && <TopupReport topup={flight.topup} />}
               <Link className={actionClass} to={`/financial-dashboard?view=shared-flights&flight=${encodeURIComponent(flight.id)}`}>View payer shares</Link>
             </div>}
-            {open && !flight.sharedCharge && <FlightApproval flight={flight} processing={processing}
+            {open && !flight.sharedCharge && flight.review?.historicalInvoice && <div className="space-y-3 rounded-b-xl border-t border-slate-200 p-4 text-sm dark:border-slate-700">
+              <p>Matched to an invoice issued before portal billing using the Xero contact, flight date, aircraft and logged hours.</p>
+              {flight.review.lastError && <p role="status" className="text-amber-800 dark:text-amber-200">{flight.review.lastError}</p>}
+              <div className="flex flex-wrap gap-2">
+                <a className={actionClass} target="_blank" rel="noreferrer"
+                  href={`https://go.xero.com/AccountsReceivable/View.aspx?InvoiceID=${encodeURIComponent(flight.review.invoiceId ?? '')}`}>Open {flight.review.invoiceNumber} in Xero</a>
+                {flight.review.status === 'invoiced' && <button type="button" className={actionClass} disabled={processing}
+                  onClick={() => void runAction(flight, 'refresh-manual-flight-invoice', {}, 'Xero status refreshed.')}>Refresh from Xero</button>}
+              </div>
+            </div>}
+            {open && !flight.sharedCharge && !flight.review?.historicalInvoice && <FlightApproval flight={flight} processing={processing}
               balanceVersion={balanceVersions[balanceKey(flight)] ?? 0} readBalance={readBalance}
               onRefreshBalance={() => refreshBalance(balanceKey(flight))}
               onAction={(action, payload, success) => runAction(flight, action, payload, success)}

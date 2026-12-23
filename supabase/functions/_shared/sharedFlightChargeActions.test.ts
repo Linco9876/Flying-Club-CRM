@@ -181,28 +181,50 @@ Deno.test('a shared payer submission begun before Xero numbering keeps its reser
   assertEquals(f.calls.length, 1);
 });
 
-Deno.test('staff shared flight listing preserves payer rows and uses an extra record for pagination', async () => {
-  const flightId = invoiceId(123);
-  const shares = Array.from({ length: 26 }, (_, index) => ({
-    id: invoiceId(index), flight_log_id: index < 24 ? invoiceId(456) : flightId,
-    xero_invoice_id: invoiceId(index + 200), amount_due_cents: 0,
-  }));
+Deno.test('staff shared flight listing pages whole flights with both payers', async () => {
+  const flights = Array.from({ length: 13 }, (_, index) => ({ id: invoiceId(index + 400) }));
+  const shares = flights.flatMap(flight => [0, 1].map((order) => ({
+    id: invoiceId(Number(flight.id.slice(-3)) * 2 + order), flight_log_id: flight.id,
+    xero_invoice_id: invoiceId(Number(flight.id.slice(-3)) * 2 + order + 1000), amount_due_cents: 0,
+  })));
+  const flightId = flights[12].id;
   const db = {
     from(table: string) {
+      if (table === 'flight_logs') {
+        let chosenFlight = '';
+        const query = {
+          select() { return query; },
+          not() { return query; },
+          or() { return query; },
+          eq(column: string, value: string) {
+            if (column === 'id') chosenFlight = value;
+            return query;
+          },
+          order() { return query; },
+          range(start: number, end: number) {
+            return Promise.resolve({ data: flights.slice(start, end + 1), error: null });
+          },
+          then(resolve: (result: unknown) => void) {
+            resolve({ data: flights.filter(flight => flight.id === chosenFlight), error: null });
+          },
+        };
+        return query;
+      }
       assertEquals(table, 'flight_charge_shares');
+      let selected: string[] = [];
       const query = {
         select(columns: string) {
           assertEquals(columns.includes('xero_invoice_id'), true);
           assertEquals(columns.includes('credit_allocations'), false);
           return query;
         },
-        order() { return query; },
-        range(start: number, end: number) {
-          return Promise.resolve({ data: shares.slice(start, end + 1), error: null });
-        },
-        eq(column: string, value: string) {
+        in(column: string, values: string[]) {
           assertEquals(column, 'flight_log_id');
-          return Promise.resolve({ data: shares.filter(share => share.flight_log_id === value), error: null });
+          selected = values;
+          return query;
+        },
+        order() {
+          return Promise.resolve({ data: shares.filter(share => selected.includes(share.flight_log_id)), error: null });
         },
       };
       return query;
