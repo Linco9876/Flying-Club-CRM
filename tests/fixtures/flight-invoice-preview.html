@@ -1,0 +1,13 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<div id="root"></div>
+<script type="module">
+  import { createElement } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { MemoryRouter } from 'react-router-dom';
+  import { ManualFlightInvoiceApprovals } from '../../src/components/Billing/ManualFlightInvoiceApprovals';
+  import '../../src/index.css';
+  createRoot(document.querySelector('#root')).render(
+    createElement(MemoryRouter, null, createElement(ManualFlightInvoiceApprovals))
+  );
+</script>
