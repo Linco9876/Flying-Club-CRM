@@ -1,3 +1,4 @@
+import { requestRenewal } from './renewalClient';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { OrganisationDocumentLibrary } from './OrganisationDocumentLibrary';
 import { MembershipApplicationApprovalCard } from './MembershipApplicationApprovalCard';
@@ -479,6 +480,18 @@ const MyMembership = ({ membershipApi }: { membershipApi: ReturnType<typeof useM
   const { capabilities: financialProviders } = useFinancialProviders();
   const { ownApplication, ownMembership, ownPeriods, busyAction, refreshOwnXeroInvoices } = membershipApi;
   const xeroLinked = financialProviders.xero.accountingAvailable && Boolean(ownMembership?.xeroLinked);
+  const [checkoutReady, setCheckoutReady] = useState(false);
+  React.useEffect(() => {
+    if (ownMembership?.id && window.location.hash === '#change-membership') {
+      document.getElementById('change-membership')?.scrollIntoView({block:'center'});
+    }
+  }, [ownMembership?.id]);
+  React.useEffect(() => {
+    if (!ownMembership?.id) return;
+    let active = true;
+    void requestRenewal('access').then(result => { if (active) setCheckoutReady(result.enabled); }).catch(() => {});
+    return () => { active = false; };
+  }, [ownMembership?.id]);
   const today = new Date().toISOString().slice(0, 10);
   const currentPeriod = ownPeriods.find(period =>
     period.financialYearStart <= today && period.financialYearEnd >= today
@@ -523,9 +536,13 @@ const MyMembership = ({ membershipApi }: { membershipApi: ReturnType<typeof useM
           <p className="mt-1 text-sm text-slate-600">Voting rights are determined by the membership product configured by the club.</p>
         </div>
       </div>
-      <MembershipRenewalPayment preference={membershipApi.ownPaymentPreference} periods={ownPeriods} onPaid={membershipApi.refetch} />
+      {checkoutReady && <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-blue-950 p-5 text-white">
+        <div><h2 className="text-lg font-bold">My membership</h2><p className="text-sm text-blue-100">Review renewal, view your digital card or manage cancellation.</p></div>
+        <a href="/membership?renewal=mine" className="inline-flex min-h-12 items-center gap-3 rounded-xl bg-white px-5 py-2 font-semibold text-blue-950">Manage membership <ArrowRight size={18}/></a>
+      </section>}
+      <MembershipRenewalPayment preference={membershipApi.ownPaymentPreference} periods={ownPeriods.filter(period => !period.paymentFirst)} onPaid={membershipApi.refetch} />
       {membershipApi.isAdmin && financialProviders.financeEnabled && <MembershipBillingStatus period={currentPeriod} />}
-      {xeroLinked && upcomingPeriod && <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5 text-blue-950"><div className="flex items-start gap-3"><CalendarClock className="mt-0.5 h-5 w-5 shrink-0" /><div><h3 className="font-bold">Next renewal prepared</h3><p className="mt-1 text-sm">{moneyLabel(upcomingPeriod.amountDue)} is due {dateLabel(upcomingPeriod.dueDate)}. This future invoice does not affect your current-year booking access.</p></div></div></div>}
+      {xeroLinked && upcomingPeriod && !upcomingPeriod.paymentFirst && <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5 text-blue-950"><div className="flex items-start gap-3"><CalendarClock className="mt-0.5 h-5 w-5 shrink-0" /><div><h3 className="font-bold">Next renewal prepared</h3><p className="mt-1 text-sm">{moneyLabel(upcomingPeriod.amountDue)} is due {dateLabel(upcomingPeriod.dueDate)}. This renewal does not affect your current-year booking access.</p></div></div></div>}
       {financialProviders.financeEnabled && currentPeriod && !isFinanciallyCleared(currentPeriod.feeDisposition) && <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-amber-950">
         <div className="flex gap-3"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" /><div><h3 className="font-bold">Aircraft self-booking is unavailable</h3><p className="mt-1 text-sm">Your legal membership continues until {dateLabel(currentPeriod.graceExpiresAt)}, but the fee must be paid or waived before you can book an aircraft yourself.</p></div></div>
         {financialProviders.xero.accountingAvailable && currentPeriod.xeroInvoiceId && <button disabled={busyAction === 'xero:own'} onClick={() => void refreshOwnXeroInvoices()} className="mt-4 inline-flex items-center gap-2 rounded-lg border border-amber-400 bg-white px-3 py-2 text-sm font-bold hover:bg-amber-100"><RefreshCw className={`h-4 w-4 ${busyAction === 'xero:own' ? 'animate-spin' : ''}`} /> Refresh Xero payment</button>}
@@ -533,9 +550,9 @@ const MyMembership = ({ membershipApi }: { membershipApi: ReturnType<typeof useM
       {ownMembership.canSelfBookAircraft === false && <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-amber-950"><div className="flex gap-3"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" /><div><h3 className="font-bold">Aircraft self-booking is not included</h3><p className="mt-1 text-sm">Your membership remains current, but this membership product requires an instructor or administrator to create aircraft bookings for you.</p></div></div></div>}
       {currentPeriod?.waiverReason && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900"><span className="font-bold">Fee waiver:</span> {currentPeriod.waiverReason}</div>}
       {membershipApi.ownPaymentPreference?.autoRenew && <div className="rounded-xl border bg-white p-4"><p className="text-sm">Automatic renewal is enabled. The next annual payment is due {dateLabel(upcomingPeriod?.dueDate || `${Number(today.slice(0,4))+(today.slice(5)>='07-01'?1:0)}-07-01`)}. Turning it off keeps your paid membership valid.</p><button className="mt-2 rounded border px-3 py-2 text-sm font-semibold" disabled={busyAction==='stop-auto-renew'} onClick={()=>void membershipApi.stopAutoRenew()}>Stop future automatic payments</button></div>}
-      {financialProviders.financeEnabled && ownMembership.legalStatus === 'current' && <MembershipPaymentPreferencesCard membershipApi={membershipApi} />}
-      <OwnMembershipChangeCard membershipApi={membershipApi} currentPeriod={currentPeriod} />
-      <MembershipCancellation membershipApi={membershipApi} />
+      {financialProviders.financeEnabled && ownMembership.legalStatus === 'current' && !(checkoutReady && ownMembership.membershipClassName?.toLowerCase() === 'junior') && <MembershipPaymentPreferencesCard membershipApi={membershipApi} />}
+      <div id="change-membership"><OwnMembershipChangeCard membershipApi={membershipApi} currentPeriod={currentPeriod} /></div>
+      {!checkoutReady && <MembershipCancellation membershipApi={membershipApi} />}
     </> : <>
       <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5">
         <div className="flex items-start gap-3"><Clock3 className="mt-0.5 h-5 w-5 text-amber-700" /><div><h2 className="font-bold text-amber-950">Application pending</h2><p className="mt-1 text-sm text-amber-900">Submitted {dateLabel(ownApplication?.submittedAt)}. If the committee has not decided it earlier, membership is scheduled to commence on {dateLabel(ownApplication?.automaticCommencementAt)}.</p></div></div>
@@ -1023,20 +1040,6 @@ const RegisterAdmin = ({
           </button>
           {financialProviders.xero.postingAvailable && (
             <>
-              <button
-                disabled={membershipApi.busyAction === "xero:issue-renewals"}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "Prepare renewals and queue the next batch of up to 100 due invoices or authorised automatic collections?",
-                    )
-                  )
-                    void membershipApi.issueMembershipRenewals();
-                }}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-300 px-3 py-2.5 text-sm font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
-              >
-                <CircleDollarSign className="h-4 w-4" /> Prepare renewals
-              </button>
               <button
                 disabled={membershipApi.busyAction === "xero:all"}
                 onClick={() => void membershipApi.refreshAllXeroInvoices()}
@@ -1782,9 +1785,9 @@ const MembershipSettingsPanel = ({ membershipApi }: { membershipApi: ReturnType<
       </section>
 
       <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div><h2 className="text-lg font-bold text-slate-950">Renewals and reminders</h2><p className="mt-1 text-sm text-slate-600">Renewal invoices are prepared in advance. Automatic payment is never attempted before the due date.</p></div>
+        <div><h2 className="text-lg font-bold text-slate-950">Renewals and reminders</h2><p className="mt-1 text-sm text-slate-600">Invite members to renew without issuing an invoice. Automatic payments require advance notice and wait until the due date.</p></div>
         <div className="grid gap-4 sm:grid-cols-3">
-          <MembershipSettingField inputId="membership-renewal-lead" label="Prepare invoices" setting="renewalInvoiceLead" activeHelp={activeHelp} onHelp={openHelp} hint={<span className="mt-1 block text-xs text-slate-500">days before renewal</span>}>
+          <MembershipSettingField inputId="membership-renewal-lead" label="Prepare invitations" setting="renewalInvoiceLead" activeHelp={activeHelp} onHelp={openHelp} hint={<span className="mt-1 block text-xs text-slate-500">days before renewal</span>}>
             <input id="membership-renewal-lead" type="number" min={0} max={120} value={draft.renewalInvoiceLeadDays} onChange={event => setDraft(current => ({ ...current, renewalInvoiceLeadDays: Number(event.target.value) }))} className={inputClass} />
           </MembershipSettingField>
           <MembershipSettingField inputId="membership-upcoming-reminders" label="Upcoming reminders" setting="upcomingReminders" activeHelp={activeHelp} onHelp={openHelp} hint={<span className="mt-1 block text-xs text-slate-500">days before due, comma separated</span>}>
@@ -1877,7 +1880,10 @@ const MembershipSettingsPanel = ({ membershipApi }: { membershipApi: ReturnType<
 
 export const MembershipDashboard: React.FC = () => {
   const membershipApi = useMembership();
-  const [tab, setTab] = useState<MembershipTab>(() => membershipApi.isAdmin ? 'dashboard' : 'mine');
+  const [tab, setTab] = useState<MembershipTab>(() => {
+    if (!membershipApi.isAdmin) return 'mine';
+    return new URLSearchParams(window.location.search).get('tab') === 'settings' ? 'settings' : 'dashboard';
+  });
   const [registerFocus, setRegisterFocus] = useState<MembershipRegisterFocus>('current');
   if (membershipApi.loading) return <PortalSectionLoader message="Loading club membership" detail="Checking membership records and applications." />;
   if (membershipApi.error) {

@@ -102,7 +102,7 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.membership-renewals]
-# Scheduled worker secret, or verified AAL2 administrator for preview and configuration.
+# Verify signed-in membership ownership, staff AAL2 or the scheduled worker secret internally.
 verify_jwt = false
 
 [functions.send-instructor-acknowledgement]

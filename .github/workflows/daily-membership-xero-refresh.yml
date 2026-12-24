@@ -15,7 +15,7 @@ jobs:
     name: Refresh membership invoice payments
     runs-on: ubuntu-latest
     steps:
-      - name: Issue renewals and refresh membership invoices in Xero
+      - name: Refresh existing membership invoices in Xero
         env:
           ENABLE_XERO_SYNC_WORKER: ${{ vars.ENABLE_XERO_SYNC_WORKER }}
           SUPABASE_URL: ${{ secrets.SUPABASE_AU_URL }}
@@ -54,31 +54,6 @@ jobs:
             if [ "$welcome_failed" -gt 0 ]; then
               echo "::warning::${welcome_failed} membership welcome email(s) failed and will be retried."
             fi
-          fi
-
-          issue_response_file="$(mktemp)"
-          issue_http_code="$(
-            curl --silent --show-error \
-              --request POST \
-              --header "Content-Type: application/json" \
-              --header "X-Integration-Worker-Secret: ${INTEGRATION_WORKER_SECRET}" \
-              --data '{"action":"issue-membership-renewals","sendEmail":true}' \
-              --output "$issue_response_file" \
-              --write-out "%{http_code}" \
-              "${SUPABASE_URL%/}/functions/v1/xero-sync"
-          )"
-
-          cat "$issue_response_file"
-          echo
-          if [ "$issue_http_code" -lt 200 ] || [ "$issue_http_code" -ge 300 ]; then
-            echo "::error::Membership invoice issue failed with HTTP ${issue_http_code}."
-            exit 1
-          fi
-
-          issue_failed="$(jq '.failed // 0' "$issue_response_file")"
-          if [ "$issue_failed" -gt 0 ]; then
-            echo "::error::${issue_failed} membership invoice issue(s) failed. Review Xero item settings and member contact details."
-            exit 1
           fi
 
           refresh_response_file="$(mktemp)"

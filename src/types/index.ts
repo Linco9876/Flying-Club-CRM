@@ -299,6 +299,7 @@ export interface MembershipChangeRequest {
 }
 
 export interface MembershipFinancialPeriod {
+  paymentFirst?: boolean;
   id: string;
   membershipId: string;
   financialYearStart: string;
