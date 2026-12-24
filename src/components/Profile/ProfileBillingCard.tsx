@@ -1,56 +1,59 @@
-import { lastBalanceCheck } from '../../utils/balancePresentation';
-import React, { useEffect, useState, useRef } from 'react';
-import { useAuth } from '../../context/AuthContext';
+import React, { useEffect, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 import { useFinancialProviders } from '../../context/financialProviderState';
+import { useSavedBalanceUpdates } from '../../hooks/useSavedBalanceUpdates';
 import { fetchUserXeroBalance, type XeroMemberBalance } from '../../lib/xeroMemberBalance';
+import { confirmedMoney } from '../../utils/balancePresentation';
 
 export function ProfileBillingCard({ userId, decimals = 2 }: { userId: string; decimals?: number }) {
   const { user } = useAuth();
   const isAdmin = (user?.roles?.length ? user.roles : [user?.role]).includes('admin');
-  const { capabilities, loading: providerLoading, error: providerError, refresh } = useFinancialProviders();
-  const [data, setData] = useState<XeroMemberBalance | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const lastAttempt = useRef(0);
-  const [attempt, setAttempt] = useState(0);
+  const { capabilities, loading, error } = useFinancialProviders();
+  const enabled = !loading && !error && capabilities.xero.accountingAvailable;
+  const [snapshot, setSnapshot] = useState<{ userId: string; data: XeroMemberBalance | null }>();
+  const [revision, setRevision] = useState(0);
+  useSavedBalanceUpdates(enabled, async () => setRevision(value => value + 1));
+
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
-    setData(previous => previous?.userId === userId ? previous : null); setError('');
-    if (providerLoading || providerError || !capabilities.xero.accountingAvailable) {
-      setLoading(false);
-      return () => { active = false; };
-    }
-    setLoading(true);
-    const forceRefresh = attempt !== lastAttempt.current;
-    lastAttempt.current = attempt;
-    void fetchUserXeroBalance(userId, { forceRefresh }).then(result => {
-      if (active) setData(result);
-    }).catch(e => { if (active) setError(e.message || 'Please try again.'); })
-      .finally(() => { if (active) setLoading(false); });
+    void fetchUserXeroBalance(userId).then(data => {
+      if (active) setSnapshot({ userId, data });
+    }).catch(() => {
+      if (active) setSnapshot({ userId, data: null });
+    });
     return () => { active = false; };
-  }, [userId, providerLoading, providerError, capabilities.xero.accountingAvailable, attempt]);
-  const failed = providerError || (error && !data?.checkedAt);
-  if (data?.userId && data.userId !== userId) return null;
-  if (!isAdmin && (failed || !capabilities.xero.accountingAvailable || !data?.connected || !data.linked)) return null;
-  const money = (value?: number) => value == null ? '—' : new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD', minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(value || 0);
-  return <section aria-label="Profile billing" className="rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-left backdrop-blur-sm">
-    <h2 className="text-xs font-medium uppercase tracking-wide text-slate-300">Invoices &amp; credits</h2>
-    {providerLoading || (loading && !data) ? <p role="status" className="mt-2 text-sm">Loading billing…</p> : failed ? <div role="alert" className="mt-2 text-sm">
-      <p className="font-semibold">Unable to load billing</p>
-      <p className="mt-1 text-xs text-slate-300">{failed}</p>
-      <button type="button" onClick={() => { if (providerError) void refresh(); else setAttempt(value => value + 1); }} className="mt-2 min-h-11 font-semibold underline underline-offset-4">Retry billing</button>
-    </div> : !capabilities.xero.accountingAvailable || data?.connected === false ? <p className="mt-2 text-sm">Xero is currently disconnected.</p> : data?.linked ? <dl className="mt-2 space-y-2 text-sm">
-      <div className="flex flex-wrap justify-between gap-x-3"><dt className="text-slate-300">Prepaid credit</dt><dd className="font-semibold">{money(data.availableCredit)}</dd></div>
-      {(data.creditNoteCredit ?? 0) > 0 && <div className="flex flex-wrap justify-between gap-x-3"><dt className="text-slate-300">Credit notes</dt><dd className="font-semibold">{money(data.creditNoteCredit)}</dd></div>}
-      <div className="flex flex-wrap justify-between gap-x-3"><dt className="text-slate-300">Outstanding invoices</dt><dd className="font-semibold">{money(data.outstandingInvoiceTotal)}</dd></div>
-    </dl> : <p className="mt-2 text-sm">Your account isn’t linked to Xero yet.</p>}
-    {data?.linked && <div className="mt-2 flex flex-wrap items-center gap-x-3 text-xs text-slate-300">
-      <span>{lastBalanceCheck(data.checkedAt)}</span>
-      <button type="button" className="min-h-10 font-semibold text-white underline" disabled={loading}
-        onClick={() => setAttempt(value => value + 1)}>{loading ? 'Refreshing…' : 'Refresh balance'}</button>
-      {error && <span role="alert">Could not refresh. Showing saved balance.</span>}
-    </div>}
-    <Link to="/billing" className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-blue-100 underline underline-offset-4 hover:text-white">View invoices &amp; credits</Link>
-  </section>;
+  }, [enabled, userId, revision]);
+
+  const current = snapshot?.userId === userId ? snapshot : undefined;
+  const data = enabled && current?.data?.connected && current.data.linked ? current.data : null;
+  if (!isAdmin && !data) return null;
+
+  // Xero's netBalance includes credit notes. This shortcut only counts prepaid funds.
+  const credit = confirmedMoney(data?.availableCredit);
+  const due = confirmedMoney(data?.outstandingInvoiceTotal);
+  const net = credit === null || due === null ? null : (Math.round(credit * 100) - Math.round(due * 100)) / 100;
+  const pending = loading || (enabled && !current);
+  const amount = net === null ? null : new Intl.NumberFormat('en-AU', {
+    style: 'currency', currency: 'AUD', minimumFractionDigits: decimals, maximumFractionDigits: decimals,
+  }).format(net);
+
+  return (
+    <Link
+      to="/billing"
+      title="Prepaid credit minus outstanding invoices"
+      className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-left text-white backdrop-blur-sm hover:bg-black/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+    >
+      <span className="min-w-0">
+        <span className="text-xs font-medium uppercase tracking-wide text-slate-300">Net prepaid balance</span>
+        <span className="mt-1 block break-words text-xl font-bold tabular-nums">
+          {pending ? 'Loading…' : amount ?? 'Unavailable'}
+        </span>
+        <span className="sr-only">Open Balance &amp; billing</span>
+      </span>
+      <ChevronRight className="h-5 w-5 shrink-0 text-slate-300" aria-hidden="true" />
+    </Link>
+  );
 }
