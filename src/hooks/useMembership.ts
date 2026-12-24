@@ -76,6 +76,7 @@ interface ClubMembershipRow {
 }
 
 interface MembershipFinancialPeriodRow {
+  payment_first?: boolean;
   id: string;
   membership_id: string;
   financial_year_start: string;
@@ -245,6 +246,7 @@ const mapChangeRequest = (row: MembershipChangeRequestRow): MembershipChangeRequ
 });
 
 const mapPeriod = (row: MembershipFinancialPeriodRow): MembershipFinancialPeriod => ({
+  paymentFirst: row.payment_first === true,
   id: row.id,
   membershipId: row.membership_id,
   financialYearStart: row.financial_year_start,

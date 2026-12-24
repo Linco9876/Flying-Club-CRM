@@ -41,6 +41,7 @@ export function ManualMembershipInvoiceButton({ period, memberName, onCreated }:
     }
   }
 
+  if (period.paymentFirst) return null;
   return <>
     <button type="button" onClick={() => { setOpen(true); setError(''); }} className={invoiceAction}>Review membership invoice</button>
     {open && <InvoiceReviewDialog title="Review membership invoice"

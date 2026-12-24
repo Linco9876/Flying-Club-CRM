@@ -25,6 +25,7 @@ const LessonAcknowledgementPage = lazy(() => import('./components/Training/Lesso
 const TrialVoucherRedeemPage = lazy(() => import('./components/Vouchers/TrialVoucherRedeemPage').then(module => ({ default: module.TrialVoucherRedeemPage })));
 const TrialVoucherSalesPage = lazy(() => import('./components/Vouchers/TrialVoucherSalesPage').then(module => ({ default: module.TrialVoucherSalesPage })));
 const CalendarBookingPage = lazy(() => import('./components/Calendar/CalendarBookingPage').then(module => ({ default: module.CalendarBookingPage })));
+const RenewalPage = lazy(() => import('./components/Membership/RenewalPage'));
 const ScholarshipPage = lazy(() => import('./components/Scholarship/ScholarshipPage'));
 const LoginForm = lazy(() => import('./components/Auth/LoginForm').then(module => ({ default: module.LoginForm })));
 const KioskLoginForm = lazy(() => import('./components/Kiosk/KioskLoginForm').then(module => ({ default: module.KioskLoginForm })));
@@ -220,6 +221,10 @@ const AppContent: React.FC = () => {
 
   if (!user) {
     return <Suspense fallback={<PortalBootScreen message="Opening sign-in" />}><LoginForm /></Suspense>;
+  }
+
+  if (normalisedPathname === '/membership' && new URLSearchParams(location.search).has('renewal')) {
+    return <Suspense fallback={<PageLoader />}><RenewalPage key={user.id + location.search} /></Suspense>;
   }
 
   return (

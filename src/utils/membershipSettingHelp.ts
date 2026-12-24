@@ -68,8 +68,8 @@ export const membershipSettingHelp = {
     description: 'Sets the lowest first-year fee after proration, including GST. Use $0 when a very late-year applicant may pay less than any fixed minimum.',
   },
   renewalInvoiceLead: {
-    title: 'Prepare invoices',
-    description: 'How many days before renewal the system prepares annual Xero invoices. This gives members advance notice; automatic card or BECS collection still waits until the due date.',
+    title: 'Prepare invitations',
+    description: 'Choose how many days before renewal to prepare invitations. An invitation creates no invoice. Allow at least 14 days for advance payment notices.',
   },
   upcomingReminders: {
     title: 'Upcoming reminders',

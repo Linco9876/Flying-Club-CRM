@@ -1,3 +1,4 @@
+import { renewalWebhook } from '../_shared/renewalStripe.ts';
 import { waitForXeroSlot, xeroWorkload } from '../_shared/xeroApiSlot.ts';
 import { visitorInvoiceCanAcceptPayment, visitorPaymentMatchesCheckout } from '../_shared/visitorFlightInvoice.ts';
 import { verifyStripeSignature } from "../_shared/stripeWebhookSignature.ts";
@@ -2536,6 +2537,9 @@ Deno.serve(async (req: Request) => {
     if (isReversalEvent(event.type)) {
       await ingestStripeReversal(adminClient, event, webhookMode, stripeSecretKey);
       return json({ received: true, reconciliationRequired: true });
+    }
+    if (webhookMode === 'live' && session.metadata?.renewal_order && await renewalWebhook(adminClient,session,event.account)) {
+      return json({received:true});
     }
     if (
       ![

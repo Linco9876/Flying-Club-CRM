@@ -19,6 +19,8 @@ import { getFinancialDashboardOverview, listFinancialDashboardInvoices } from '.
 import { flightTrackingInstructor, invoiceAreaSnapshot, loadInvoiceAreaTracking } from '../_shared/instructorAreaTracking.ts';
 import { AircraftTrackingValidationError, findExistingAircraftTracking } from '../_shared/aircraftTracking.ts';
 import { processMembershipApplications } from '../_shared/membershipApplicationBilling.ts';
+import { renewalAccounting, validRenewalInvoice } from '../_shared/renewalAccounting.ts';
+import { dueReference } from '../_shared/renewalPolicy.ts';
 import { manualMembershipCreditAction } from '../_shared/manualMembershipCreditAction.ts';
 import { ManualMembershipCreditError } from '../_shared/manualMembershipCredit.ts';
 import { ManualMembershipInvoiceError, validateManualMembershipInvoice, membershipInvoiceCandidates } from '../_shared/manualMembershipInvoice.ts';
@@ -4203,6 +4205,9 @@ const queueMembershipBilling = async (
   requestedBy: string | null,
   payload: Record<string, unknown> = {},
 ) => {
+  const { data: eligibility, error: gateError } = await adminClient.from("membership_financial_periods").select("payment_first").eq("id",periodId).single();
+  if(gateError)throw gateError;
+  if(eligibility.payment_first)throw new Error("Use the renewal checkout to confirm payment first.");
   const { data: existing, error: existingError } = await adminClient
     .from("xero_sync_queue")
     .select("*")
@@ -5465,11 +5470,17 @@ const createOrRefreshMembershipInvoice = async (
   periodId: string,
   sendEmail = false,
   allowCollection = true,
+  renewalOrder?: string,
 ) => {
   const { period, membership, membershipClass } = await getMembershipPeriod(
     adminClient,
     periodId,
   );
+  if (period.payment_first) {
+    if (!renewalOrder || sendEmail || allowCollection || period.xero_invoice_id) throw new Error('Annual renewals are invoiced only from a confirmed checkout.');
+    const { data, error } = await adminClient.from('renewal_orders').select('id').eq('id',renewalOrder).eq('period_id',period.id).eq('state','posting').single();
+    if(error || !data) throw new Error('Renewal order could not be verified.');
+  }
   if (
     ["waived", "fee_exempt"].includes(
       clean(period.fee_disposition).toLowerCase(),
@@ -5636,18 +5647,19 @@ const createOrRefreshMembershipInvoice = async (
   }
 
   const member = await getMember(adminClient, membership.user_id);
-  const contact = await syncMemberContact(adminClient, ctx, membership.user_id);
+  const contact = renewalOrder ? null : await syncMemberContact(adminClient, ctx, membership.user_id);
   const contactId = clean(contact?.contactId || member.xero_contact_id);
   if (!contactId) {
     throw new Error("The member could not be linked to a Xero contact.");
   }
 
-  const reference = `BFC membership ${financialYearLabel}`;
+  const reference = renewalOrder ? dueReference(period.id) : `BFC membership ${financialYearLabel}`;
   const legacyReference = `${reference} [${period.id}]`;
   const recovered = await xeroRequest({path:`Invoices?where=${encodeURIComponent(`Contact.ContactID==Guid("${xeroStringLiteral(contactId)}") AND (Reference=="${xeroStringLiteral(reference)}" OR Reference=="${xeroStringLiteral(legacyReference)}")`)}`,tenantId:ctx.connection.tenant_id,accessToken:ctx.connection.access_token});
   const matches=(recovered?.Invoices||[]).filter((i:any)=>!["VOIDED","DELETED"].includes(i.Status));
   if(matches.length>1)throw new Error("Multiple renewal invoices have the same reference. Staff review is required.");
   if(matches.length===1){
+    if(renewalOrder) throw new Error("Existing renewal invoice requires reconciliation.");
     if(clean(matches[0].Contact?.ContactID)!==contactId)throw new Error("Recovered renewal invoice has a different contact.");
     return await updateMembershipPeriodFromInvoice(adminClient,period.id,matches[0]);
   }
@@ -5662,7 +5674,7 @@ const createOrRefreshMembershipInvoice = async (
         Type: "ACCREC",
         Contact: { ContactID: contactId },
         Date: membershipLocalDate(),
-        DueDate: membershipLocalDate(),
+        DueDate: renewalOrder && period.due_date > membershipLocalDate() ? period.due_date : membershipLocalDate(),
         Status: "AUTHORISED",
         Reference: truncateText(reference),
         LineAmountTypes: XERO_SALES_LINE_AMOUNT_TYPE,
@@ -5673,6 +5685,9 @@ const createOrRefreshMembershipInvoice = async (
   const invoice = result?.Invoices?.[0];
   if (!invoice?.InvoiceID) {
     throw new Error("Xero did not return a membership invoice ID.");
+  }
+  if (renewalOrder && (!validRenewalInvoice(invoice,contactId,Math.round(Number(period.amount_due)*100),reference) || Number(invoice.AmountDue)!==Number(period.amount_due))) {
+    throw new Error("Review the renewal invoice before posting any payment.");
   }
   const synced = await updateMembershipPeriodFromInvoice(
     adminClient,
@@ -5737,6 +5752,7 @@ const issueMembershipRenewals = async (
     )
     .in("fee_disposition", ["invoice_required", "invoiced", "overdue"])
     .gt("amount_due", 0)
+    .eq("payment_first", false)
     .lte("due_date", issueThrough.toISOString().slice(0, 10))
     .order("due_date", { ascending: true })
     .limit(100);
@@ -5908,6 +5924,7 @@ const issueMemberMembershipInvoice = async (
     .from("membership_financial_periods")
     .select("id")
     .eq("membership_id", membership.id)
+    .eq("payment_first", false)
     .order("financial_year_start", { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -6751,6 +6768,7 @@ Deno.serve(async (req: Request) => {
       "process-membership-applications",
       "process-next",
       "process-renewal-period",
+      "renewal-accounting",
       "pay-member-renewal",
       "issue-membership-renewals",
       "refresh-membership-invoices",
@@ -7281,6 +7299,7 @@ Deno.serve(async (req: Request) => {
       if(!locked)return json({error:'This membership invoice is already being prepared. Please wait and refresh.'},409);
       try {
         const {period,membership,membershipClass}=await getMembershipPeriod(adminClient,periodId);
+        if(period.payment_first) return json({error:"Use the renewal checkout to confirm payment first."},409);
         validateManualMembershipInvoice(period,membership,membershipClass,body.expectedAmount,dueDate,membershipLocalDate());
         await assertAccountingReview(adminClient,ctx,await reviewXeroAccounts(ctx),[`membership:${membershipClass.id}`,...(Number(period.scholarship_contribution_amount)>0?['scholarship']:[])]);
         const member=await getMember(adminClient,membership.user_id);
@@ -7381,6 +7400,7 @@ Deno.serve(async (req: Request) => {
 
     if (action === "pay-member-renewal") {
       const {period,membership}=await getMembershipPeriod(adminClient,clean(body.periodId));
+      if(period.payment_first)return json({error:"Review payment in the renewal checkout."},409);
       if(membership.user_id!==clean(body.userId)||membership.legal_status!=="current")return json({error:"Membership invoice ownership could not be verified."},403);
       const invoice=await getXeroInvoice(ctx,clean(period.xero_invoice_id));
       if(!invoice || Math.abs(money(invoice.AmountDue)-money(body.expectedAmount))>0.005)return json({error:"The invoice balance changed. Refresh it before confirming payment."},409);
@@ -7389,8 +7409,24 @@ Deno.serve(async (req: Request) => {
       return json({collection});
     }
 
+    if(action==='renewal-accounting') {
+      if(auth.actorType!=='worker')return json({error:'Worker access required.'},403);
+      assertContactManagementConnection(ctx.connection);
+      return json(await renewalAccounting(adminClient,body,{
+        tenantId:ctx.connection.tenant_id,
+        request:(args:any)=>xeroRequest({...args,tenantId:ctx.connection.tenant_id,accessToken:ctx.connection.access_token}),
+        getPeriod:(id:string)=>getMembershipPeriod(adminClient,id),
+        getMember:(id:string)=>getMember(adminClient,id),
+        invoice:(id:string)=>getXeroInvoice(ctx,id),
+        syncInvoice:(id:string,invoice:any)=>updateMembershipPeriodFromInvoice(adminClient,id,invoice),
+        create:(id:string,order:string)=>createOrRefreshMembershipInvoice(adminClient,ctx,id,false,false,order),
+        record:(id:string,amount:number,reference:string,intent:string)=>createMembershipXeroPayment(ctx,id,amount,reference,intent),
+      }));
+    }
+
     if (action === "process-renewal-period") {
       const { period, membership } = await getMembershipPeriod(adminClient, clean(body.periodId));
+      if(period.payment_first)return json({skipped:true});
       const { data: renewalSettings, error: renewalSettingsError } = await adminClient.from("membership_settings").select("renewal_automation_enabled,renewal_automation_start_date").eq("id",true).single();
       if (renewalSettingsError) throw renewalSettingsError;
       if (!renewalSettings.renewal_automation_enabled || membership.legal_status !== "current" || period.financial_year_start < renewalSettings.renewal_automation_start_date) return json({ skipped: true });
