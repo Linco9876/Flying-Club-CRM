@@ -414,7 +414,7 @@ function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; ini
         <div>
           <p className="font-semibold text-gray-900 dark:text-slate-100">{flightId ? 'Selected flight' : 'Flights from 1 December 2026'}</p>
           {flightId && <Link className="text-blue-700 underline dark:text-blue-300" to="/financial-dashboard?view=flight-invoices">Show all flight invoices</Link>}
-          <p className="mt-1 leading-5 text-gray-600 dark:text-slate-300">Review each charge before creating its Xero invoice. The bookkeeper matches PAYG receipts in Xero.</p>
+          <p className="mt-1 leading-5 text-gray-600 dark:text-slate-300">Review each charge before creating its Xero invoice. You can apply available credit to PAYG and Pre-Paid invoices.</p>
         </div>
         <button type="button" className={actionClass} disabled={loading} onClick={() => setRevision(v => v + 1)}>
           <RefreshCw className="h-4 w-4" aria-hidden="true" /> {loading && data ? 'Refreshing…' : 'Refresh queue'}
@@ -733,7 +733,8 @@ function FlightApproval({ flight, processing, credit, balanceVersion, readBalanc
     ? preview.hourlyHireHours : undefined;
   const allocationCents = flight.review?.prepaidAllocationCents ?? 0;
   const allocationDue = flight.review?.amountDueCents;
-  const canAllocateCredit = allocationCents > 0 && allocationDue != null && !overpaymentOperation;
+  const canAllocateCredit = allocationCents > 0 && allocationDue != null && allocationDue > 0 && !overpaymentOperation;
+  const invoiceMode = flight.review?.quote?.mode;
   const quote = preview?.quote;
   const correctionDifference = quote ? quote.totalCents - (flight.review?.approvedTotalCents ?? 0) : 0;
   const replacementRequired = flight.review?.invoiceStatus === 'VOIDED';
@@ -741,7 +742,7 @@ function FlightApproval({ flight, processing, credit, balanceVersion, readBalanc
   const canCheckCredit = editable && !flight.hold && !flight.review?.invoiceNumber && !sharedVisitor &&
     !initialContactId && !preview?.needsXeroContact;
   const showBalance = !replacing && (
-    (canAllocateCredit && (creditRequested || flight.review?.quote?.mode === 'prepaid')) ||
+    (canAllocateCredit && (creditRequested || invoiceMode === 'prepaid' || invoiceMode === 'payg')) ||
     (canCheckCredit && (creditRequested || quote?.mode === 'prepaid'))
   );
   const key = balanceKey(flight);
@@ -753,7 +754,7 @@ function FlightApproval({ flight, processing, credit, balanceVersion, readBalanc
   const ready = Boolean(preview?.quote && preview.fingerprint);
   const accountingIssue = preview?.accounting && 'issue' in preview.accounting ? preview.accounting.issue : '';
   const prepaidRequired = quote?.mode === 'prepaid' ? quote.prepaidRequiredCents ?? quote.totalCents : null;
-  const allowsPartialCredit = flight.review?.allowsPartialCredit ?? (flight.review?.quote?.mode === 'payg');
+  const allowsPartialCredit = flight.review?.allowsPartialCredit ?? (invoiceMode === 'payg');
   const payerBalance = initialContactId ? preview?.payerBalance : balance;
   const quotedBalance = payerBalance && payerBalance.contactId === quote?.contactId ? payerBalance.availableCents : null;
   const prepaidShortfall = prepaidRequired === null || quotedBalance === null || !Number.isSafeInteger(quotedBalance) || quotedBalance < 0

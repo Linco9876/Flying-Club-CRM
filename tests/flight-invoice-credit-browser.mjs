@@ -1,0 +1,113 @@
+// Run with node tests/flight-invoice-credit-browser.mjs. No live accounting calls.
+import assert from 'node:assert/strict';
+import { chromium } from '@playwright/test';
+import { createServer } from 'vite';
+
+function invoice(id, mode, due = 12000) {
+  return {
+    id, payer: id, aircraft: 'VH-TST', startedAt: '2026-12-12T01:00:00Z', hours: 1, prepaidContactId: id,
+    review: {
+      status: 'invoiced', invoiceId: id, invoiceNumber: 'INV-' + id, invoiceStatus: due ? 'AUTHORISED' : 'PAID',
+      approvedTotalCents: 12000, amountDueCents: due, prepaidAllocationCents: due || null,
+      allowsPartialCredit: mode === 'payg', quote: { mode, contactId: id, rateId: mode },
+    },
+  };
+}
+
+const flights = [invoice('Partial', 'payg'), invoice('Full', 'payg'), invoice('Notes', 'payg'),
+  invoice('Empty', 'payg'), invoice('Paid', 'payg', 0), invoice('Prepaid', 'prepaid'),
+  { ...invoice('New', 'payg'), review: null, suggestedRate: { id: 'payg', name: 'PAYG' } }];
+const server = await createServer({
+  configFile: false, envDir: false, server: { host: '127.0.0.1', hmr: false },
+  define: {
+    'import.meta.env.VITE_SUPABASE_URL': JSON.stringify('https://invoices.invalid'),
+    'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify('fixture'),
+  },
+});
+let browser;
+try {
+  await server.listen();
+  const origin = new URL(server.resolvedUrls.local[0]).origin;
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  for (const width of [1280, 375, 320]) {
+    const page = await browser.newPage({ viewport: { width, height: 860 }, isMobile: width < 600, hasTouch: width < 600 });
+    const calls = [];
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', async route => {
+      const request = route.request();
+      if (new URL(request.url()).origin === origin) return route.continue();
+      if (request.url() !== 'https://invoices.invalid/functions/v1/xero-sync') return route.abort();
+      const body = request.postDataJSON();
+      calls.push(body);
+      const { action, flightId } = body;
+      if (action === 'list-manual-flight-invoices') return route.fulfill({ json: { flights, total: flights.length, pageSize: 50 } });
+      if (action === 'preview-manual-flight-invoice') return route.fulfill({ json: {
+        options: [{ id: 'payg', label: 'PAYG' }],
+        ...(body.rateId && { fingerprint: 'test', flightDate: '2026-12-12', quote: {
+          mode: 'payg', rateName: 'PAYG', contactId: flightId, contactName: flightId,
+          hireCents: 12000, totalCents: 12000, lines: { levies: [] },
+        } }),
+      } });
+      if (action === 'approve-manual-flight-invoice') return route.fulfill({ json: {
+        review: invoice(flightId, 'payg').review,
+      } });
+      if (action === 'get-manual-flight-prepaid-balance') return route.fulfill({ json: {
+        contactId: flightId, availableCents: ({ Partial: 7300, Empty: 0, Notes: 2000 })[flightId] ?? 20000,
+        creditNoteCents: flightId === 'Notes' ? 2000 : 0,
+      } });
+      if (action === 'apply-manual-flight-credit') return route.fulfill({ json: {
+        review: invoice(flightId, 'payg', 4700).review,
+        prepaidBalance: { contactId: flightId, availableCents: 0 },
+      } });
+      errors.push(action);
+      return route.abort();
+    });
+    await page.goto(origin + '/tests/fixtures/flight-invoice-preview.html');
+    const button = name => page.getByRole('button', { name, exact: true });
+    const select = id => button('Review ' + id + ' flight on VH-TST')[width < 600 ? 'tap' : 'click']();
+    await button('Review Partial flight on VH-TST').waitFor();
+    assert.deepEqual(calls.map(call => call.action), ['list-manual-flight-invoices']);
+    page.setDefaultTimeout(5000);
+    await select('Partial');
+    assert.equal(await button('Review account credit').count(), 0);
+    await button('Apply $73.00 prepaid credit').waitFor();
+    await page.getByText('Remaining invoice balance $47.00').waitFor();
+    assert.ok(!calls.some(call => call.action.startsWith('apply-')));
+    await button('Apply $73.00 prepaid credit').click();
+    await page.getByText('Applied account credit in Xero.').waitFor();
+    await page.locator('#flight-invoice-balance-Partial').getByText('$47.00').waitFor();
+    await select('Full');
+    await button('Apply $120.00 prepaid credit').waitFor();
+    await page.getByLabel('Credit to apply').fill('50');
+    await button('Apply $50.00 prepaid credit').waitFor();
+    await select('Notes');
+    await button('Apply $20.00 account credit').waitFor();
+    await select('Empty');
+    await page.getByText('There is no eligible account credit available.').waitFor();
+    await select('Paid');
+    await page.getByText('Xero INV-Paid').waitFor();
+    assert.equal(await page.getByRole('region', { name: 'Review account credit' }).count(), 0);
+    await select('Prepaid');
+    await button('Apply $120.00 prepaid credit').waitFor();
+    await select('New');
+    await button('Preview charge').click();
+    await page.getByLabel(/I checked the rate/).check();
+    assert.ok(!calls.some(c => c.flightId === 'New' && c.action === 'get-manual-flight-prepaid-balance'));
+    await button('Approve and create Xero invoice').click();
+    await button('Apply $120.00 prepaid credit').waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.deepEqual(calls.filter(c => c.action === 'get-manual-flight-prepaid-balance').map(c => c.flightId),
+      ['Partial', 'Full', 'Notes', 'Empty', 'Prepaid', 'New']);
+    assert.deepEqual(calls.filter(c => c.action.startsWith('apply-')), [{
+      action: 'apply-manual-flight-credit', flightId: 'Partial', confirm: true, expectedDueCents: 12000,
+      amountCents: 7300, creditNoteCents: 0, prepaidCents: 7300,
+    }]);
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log('Flight credit passed at ' + width + 'px');
+  }
+} finally {
+  await browser?.close();
+  await server.close();
+}
