@@ -109,6 +109,30 @@ export default async (page, origin) => {
   await go('case=former');
   await see('Rejoin the club');
   await go('case=admin');
+  const requests = [];
+  page.on('request', (request) => {
+    if (request.method() !== 'GET' || request.url().includes('/functions/v1/')) requests.push(request.method());
+  });
+  await click('Preview member experience');
+  await see('Member preview · Sample data');
+  await page.getByLabel('Bank transfer').check();
+  await click('Create invoice for bank transfer');
+  await see('BFC-EXAMPLE');
+  await click('Check payment status');
+  await see('Invoice EXAMPLE');
+  await click('Reset preview');
+  await cancel();
+  await page.getByLabel('Request a refund').check();
+  if (await page.getByLabel('Account holder name').isEditable()) {
+    throw Error('Preview requested banking details');
+  }
+  await click('Confirm cancellation');
+  await see('Refund requested · $70.00');
+  await page.getByLabel('Sample prepaid credit').selectOption('20000');
+  await click('Renew using $150.00 credit');
+  await see('Invoice EXAMPLE');
+  await click('Close preview');
+  if (requests.length) throw Error('Unexpected preview requests');
   await click('Preview renewals');
   await see('Guardian needed');
   await see('Check payment history');

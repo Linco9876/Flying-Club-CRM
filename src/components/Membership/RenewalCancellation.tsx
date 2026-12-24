@@ -44,7 +44,8 @@ export function CancellationReceipt({ result }: { result: Exit }) {
   );
 }
 export function RenewalCancellation(
-  { offer, request, back, done }: {
+  { offer, request, back, done, preview = false }: {
+    preview?: boolean;
     offer: Offer;
     request: RequestFn;
     back: () => void;
@@ -56,7 +57,11 @@ export function RenewalCancellation(
   const [choice, setChoice] = useState('');
   const [gift, setGift] = useState('');
   const [feedback, setFeedback] = useState('');
-  const [bank, setBank] = useState({ name: '', bsb: '', account: '', confirm: '' });
+  const [bank, setBank] = useState(
+    preview
+      ? { name: 'Sample only', bsb: '000000', account: '00000000', confirm: '00000000' }
+      : { name: '', bsb: '', account: '', confirm: '' },
+  );
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -238,6 +243,7 @@ export function RenewalCancellation(
                         })[key]}
                         <input
                           required
+                          readOnly={preview}
                           autoComplete='off'
                           className={inputClass}
                           inputMode={key === 'name' ? 'text' : 'numeric'}

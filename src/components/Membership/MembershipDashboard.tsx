@@ -1880,7 +1880,10 @@ const MembershipSettingsPanel = ({ membershipApi }: { membershipApi: ReturnType<
 
 export const MembershipDashboard: React.FC = () => {
   const membershipApi = useMembership();
-  const [tab, setTab] = useState<MembershipTab>(() => membershipApi.isAdmin ? 'dashboard' : 'mine');
+  const [tab, setTab] = useState<MembershipTab>(() => {
+    if (!membershipApi.isAdmin) return 'mine';
+    return new URLSearchParams(window.location.search).get('tab') === 'settings' ? 'settings' : 'dashboard';
+  });
   const [registerFocus, setRegisterFocus] = useState<MembershipRegisterFocus>('current');
   if (membershipApi.loading) return <PortalSectionLoader message="Loading club membership" detail="Checking membership records and applications." />;
   if (membershipApi.error) {

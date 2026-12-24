@@ -1,3 +1,4 @@
+import RenewalWalkthrough from './RenewalWalkthrough';
 import React, { useState } from 'react';
 import { ChevronRight, Mail, ShieldCheck, Users } from 'lucide-react';
 import {
@@ -137,6 +138,7 @@ export function MembershipRenewalAdmin({ api = requestRenewal }: { api?: Request
             Preview eligibility, fees and messages without sending anything or issuing invoices.
           </p>
         </div>
+        <RenewalWalkthrough />
         <button type='button' className={secondary} disabled={busy} onClick={() => run()}>
           {busy ? 'Checking…' : report ? 'Refresh' : 'Preview renewals'}
         </button>
@@ -246,7 +248,8 @@ export function MembershipRenewalAdmin({ api = requestRenewal }: { api?: Request
                   <span className='block text-xs'>{statuses[r.state]} {r.invoice}</span>
                   {attention(r) && (
                     <span className='block text-amber-800 dark:text-amber-200'>
-                      {r.issues.join(' · ') || (r.exit ? 'Credit request · ' + r.exit.status : 'Check payment history')}
+                      {r.issues.join(' · ') ||
+                        (r.exit ? 'Credit request · ' + r.exit.status : 'Check payment history')}
                     </span>
                   )}
                 </span>

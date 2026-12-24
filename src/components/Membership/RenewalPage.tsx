@@ -70,7 +70,8 @@ function Line({ label, value }: { label: string; value: string }) {
   );
 }
 function Checkout(
-  { offer: o, busy, submit, refresh, error }: {
+  { offer: o, busy, submit, refresh, error, preview }: {
+    preview: boolean;
     offer: Offer;
     busy: boolean;
     submit: (values: Record<string, unknown>) => void;
@@ -355,18 +356,23 @@ function Checkout(
             ? 'Your transfer reference will appear next.'
             : 'We’ll confirm your renewal once payment is verified.'}
         </p>
-        <a
-          className='inline-flex min-h-11 items-center text-sm font-semibold underline'
-          href='/membership#change-membership'
-        >
-          Change membership type
-        </a>
+        {!preview && (
+          <a
+            className='inline-flex min-h-11 items-center text-sm font-semibold underline'
+            href='/membership#change-membership'
+          >
+            Change membership type
+          </a>
+        )}
       </aside>
     </form>
   );
 }
 
-export default function RenewalPage({ api = requestRenewal }: { api?: RequestFn }) {
+export default function RenewalPage(
+  props: { api?: RequestFn; preview?: false } | { api: RequestFn; preview: true },
+) {
+  const { preview = false, api = requestRenewal } = props;
   const id = new URLSearchParams(window.location.search).get('renewal') || 'mine';
   const request = useCallback<RequestFn>((action, fields) => api(action, { ...fields, periodId: id }), [
     api,
@@ -387,7 +393,7 @@ export default function RenewalPage({ api = requestRenewal }: { api?: RequestFn 
     setMessage('');
     try {
       const result = await request(action, fields);
-      if (result.redirect) {
+      if (result.redirect && !preview) {
         window.location.assign(result.redirect);
         return;
       }
@@ -409,7 +415,7 @@ export default function RenewalPage({ api = requestRenewal }: { api?: RequestFn 
       setBusy(false);
       lock.current = false;
     }
-  }, [request]);
+  }, [request, preview]);
   useEffect(() => {
     void run('offer');
   }, [run]);
@@ -417,25 +423,28 @@ export default function RenewalPage({ api = requestRenewal }: { api?: RequestFn 
   const pending = !!o?.state &&
     ['checkout', 'processing', 'starting', 'received', 'posting', 'review', 'transfer'].includes(o.state);
   useEffect(() => {
-    if (!pending || !location.search.includes('payment=return')) return;
+    if (preview || !pending || !location.search.includes('payment=return')) return;
     const timer = setTimeout(() => void run('refresh-payment'), 1200);
     return () => clearTimeout(timer);
-  }, [pending, run]);
+  }, [pending, run, preview]);
   const toggle = (v: boolean) => {
     setCancel(v);
     setError('');
     title.current?.focus();
-    window.scrollTo(0, 0);
+    if (preview) title.current?.closest('dialog')?.scrollTo(0, 0);
+    else window.scrollTo(0, 0);
   };
   return (
     <main className='min-h-screen bg-slate-50 pb-12 text-slate-950 dark:bg-slate-950 dark:text-white'>
       <div className='mx-auto max-w-5xl space-y-5 px-4 sm:px-7'>
-        <nav className='flex min-h-16 items-center justify-between gap-4 text-sm print:hidden'>
-          <a href='/membership' className='flex items-center gap-2 font-semibold'>
-            <ArrowLeft size={18} />My membership
-          </a>
-          <a href='tel:+61497977974' className='font-semibold underline'>0497 977 974</a>
-        </nav>
+        {!preview && (
+          <nav className='flex min-h-16 items-center justify-between gap-4 text-sm print:hidden'>
+            <a href='/membership' className='flex items-center gap-2 font-semibold'>
+              <ArrowLeft size={18} />My membership
+            </a>
+            <a href='tel:+61497977974' className='font-semibold underline'>0497 977 974</a>
+          </nav>
+        )}
         <header className='relative isolate overflow-hidden rounded-2xl bg-slate-950 p-6 text-white sm:p-9 print:hidden'>
           <img
             alt=''
@@ -449,7 +458,7 @@ export default function RenewalPage({ api = requestRenewal }: { api?: RequestFn 
           <h1
             ref={title}
             tabIndex={-1}
-            className='mt-4 max-w-xl text-3xl font-bold tracking-tight focus:outline-none sm:text-4xl'
+            className='mt-4 scroll-mt-48 max-w-xl text-3xl font-bold tracking-tight focus:outline-none sm:text-4xl'
           >
             {cancel
               ? 'Manage membership'
@@ -504,6 +513,7 @@ export default function RenewalPage({ api = requestRenewal }: { api?: RequestFn 
           : cancel
           ? (
             <RenewalCancellation
+              preview={preview}
               offer={o}
               request={request}
               back={() => toggle(false)}
@@ -587,6 +597,7 @@ export default function RenewalPage({ api = requestRenewal }: { api?: RequestFn 
                 : o.open
                 ? (
                   <Checkout
+                    preview={preview}
                     offer={o}
                     busy={busy}
                     submit={(fields) => run('pay', fields)}
@@ -620,11 +631,13 @@ export default function RenewalPage({ api = requestRenewal }: { api?: RequestFn 
               </div>
             </>
           ))}
-        <footer className={muted + ' text-center print:hidden'}>
-          Need a hand? <a className='underline' href='mailto:bfc@bendigoflyingclub.com.au'>Email the club</a>
-          {' '}
-          or call <a href='tel:+61497977974' className='underline'>0497 977 974</a>.
-        </footer>
+        {!preview && (
+          <footer className={muted + ' text-center print:hidden'}>
+            Need a hand? <a className='underline' href='mailto:bfc@bendigoflyingclub.com.au'>Email the club</a>
+            {' '}
+            or call <a href='tel:+61497977974' className='underline'>0497 977 974</a>.
+          </footer>
+        )}
       </div>
     </main>
   );
