@@ -113,7 +113,11 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
         gte: (field: string, v: string) => { if (table === 'aircraft_levies') filters.push(r => r[field] >= v); return chain; },
         lte: (field: string, v: string) => { if (table === 'aircraft_levies') filters.push(r => r[field] <= v); return chain; },
         or: () => chain, limit: () => chain, not: () => chain,
-        eq: (field: string, v: unknown) => { if (!(table === 'aircraft_rates' && field === 'aircraft_id') && field !== 'active') filters.push(r => r[field] === v); return chain; },
+        eq: (field: string, v: unknown) => {
+          if (field === 'details->>creditRequestId') filters.push(r => r.details?.creditRequestId === v);
+          else if (!(table === 'aircraft_rates' && field === 'aircraft_id') && field !== 'active') filters.push(r => r[field] === v);
+          return chain;
+        },
         neq: (field: string, v: unknown) => { filters.push(r => r[field] !== v); return chain; },
         in: (field: string, v: unknown[]) => { filters.push(r => v.includes(r[field])); return chain; },
         maybeSingle: () => { single = true; return chain; },
@@ -328,7 +332,8 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     },
     setCredit: (amount: number) => { availableCredit = amount; },
     setInvoiceContact: (contactId: string) => { xeroInvoice.Contact.ContactID = contactId; },
-    list: () => listManualFlightInvoices(db, {}), setInvoiceDue: (amount: number) => {
+    list: (body: Record<string, unknown> = {}, actor = id(6)) => listManualFlightInvoices(db, body, actor),
+    setInvoiceDue: (amount: number) => {
       xeroInvoice.AmountDue = amount;
       xeroInvoice.Status = amount === 0 ? 'PAID' : 'AUTHORISED';
     } };
@@ -614,6 +619,35 @@ Deno.test('an approved flight can apply its reviewed prepaid amount without a se
   assertEquals(payment.review.amountDueCents, 0);
   assertEquals(payment.review.prepaidAllocationCents, null);
   assertEquals(payment.prepaidBalance.availableCents, 5500);
+});
+
+Deno.test('lost credit responses can only be confirmed for the same verified request, admin and current invoice without calling Xero', async () => {
+  const f = fixture();
+  f.setCredit(125);
+  await f.approve((await f.preview() as any).fingerprint);
+  const target = { flightId: id(1), creditRequestId: id(88) };
+  const paid = await f.run('apply-manual-flight-credit', {
+    ...target, confirm: true, amountCents: 7300, expectedDueCents: 34500,
+  }) as any;
+  const before = [...f.calls];
+  const [review] = f.rows.manual_flight_invoice_reviews;
+  f.rows.flight_logs[0].review = review;
+  const receipt = (await f.list(target)).creditReceipt;
+  assertEquals(receipt?.requestId, target.creditRequestId);
+  assertEquals(receipt?.appliedCents, 7300);
+  assertEquals(receipt?.invoiceId, paid.review.invoiceId);
+  assertEquals(receipt?.prepaidBalance?.availableCents, 5200);
+  assertEquals((await f.list()).creditReceipt, undefined);
+  assertEquals((await f.list(target, id(7))).creditReceipt, null);
+  assertEquals((await f.list({ ...target, creditRequestId: id(89) })).creditReceipt, null);
+  for (const invalid of [{ credit_review_required: true }, { xero_amount_due_cents: 0 },
+      { xero_invoice_id: id(90) }, { quote: { ...review.quote, contactId: id(91) } },
+      { quote: { ...review.quote, tenantId: id(92) } }, { last_error: 'Reconcile this payment' }]) {
+    f.rows.flight_logs[0].review = { ...review, ...invalid };
+    assertEquals((await f.list(target)).creditReceipt, null);
+  }
+  assertEquals(f.calls, before);
+  assertEquals(f.calls.filter(call => call === 'allocate prepaid').length, 1);
 });
 
 Deno.test('an administrator can apply part or all of the payer’s credit to a PAYG invoice', async () => {

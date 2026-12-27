@@ -90,7 +90,10 @@ type Preview = {
 };
 type PrepaidBalance = { checkedAt?: string; availableCents: number; contactId: string; creditNoteCents?: number } | { checkedAt?: never; availableCents: null; contactId: null; creditNoteCents?: never };
 
-type FlightPage = { flights: Flight[]; total: number; pageSize: number };
+type FlightPage = {
+  flights: Flight[]; total: number; pageSize: number;
+  creditReceipt?: { requestId: string; invoiceId: string; appliedCents: number; prepaidBalance?: PrepaidBalance } | null;
+};
 const invoiceStatuses = [
   ['awaiting', 'Awaiting approval'],
   ['attention', 'Needs attention'],
@@ -136,12 +139,48 @@ const readCents = (text: string, fieldName: string) => {
   return cents;
 };
 const localDate = new Intl.DateTimeFormat('en-AU', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Australia/Melbourne' });
+class InvoiceResponseLost extends Error {}
 const request = async <T,>(action: string, body: Record<string, unknown> = {}) => {
-  const { data, error } = await supabase.functions.invoke('xero-sync', { body: { action, ...body } });
+  const { data, error } = await supabase.functions.invoke('xero-sync', {
+    body: { action, ...body },
+    ...(action === 'list-manual-flight-invoices' && body.creditRequestId ? { timeout: 5000 } : {}),
+  });
+  if (error && (['FunctionsFetchError', 'FunctionsRelayError', 'AbortError'].includes(error.name) || error instanceof TypeError || error instanceof SyntaxError)) {
+    throw new InvoiceResponseLost('Connection interrupted. Check the invoice status before trying again.');
+  }
   if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'The invoice action could not be confirmed.'));
   if (data?.error) throw new Error(data.error);
   return data as T;
 };
+function matchesAppliedCredit(flight: Flight, review: Review | undefined, amountCents: number): review is Review {
+  const before = flight.review;
+  return Boolean(before?.invoiceId && before.amountDueCents != null && before.quote?.contactId &&
+    review?.invoiceId === before.invoiceId && review.quote?.contactId === before.quote.contactId &&
+    review.status === 'invoiced' && !review.creditReviewRequired && !review.lastError &&
+    review.amountDueCents === before.amountDueCents - amountCents);
+}
+
+// Read the portal's verified allocation record. Never repeat a payment after a lost response.
+async function recoverFlightCredit(flight: Flight, creditRequestId: string, amountCents: number,
+  updateFlight: (id: string, patch: Partial<Flight>) => void) {
+  let latest: Flight | undefined;
+  for (const delay of [0, 1000, 2500]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    const page = await request<FlightPage>('list-manual-flight-invoices', {
+      flightId: flight.id, creditRequestId,
+    }).catch(() => undefined);
+    const receipt = page?.creditReceipt;
+    const updated = page?.flights?.[0];
+    if (updated?.id !== flight.id) continue;
+    latest = updated;
+    const review = updated.review;
+    if (receipt && receipt.requestId === creditRequestId && receipt.appliedCents === amountCents &&
+        matchesAppliedCredit(flight, review, amountCents) && receipt.invoiceId === review.invoiceId) {
+      return { review, prepaidBalance: receipt.prepaidBalance };
+    }
+  }
+  if (latest) updateFlight(flight.id, latest);
+}
 const field = 'w-full rounded-md border border-slate-300 px-3 py-2 dark:border-slate-600 dark:bg-slate-900';
 const actionClass = 'inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-blue-200 dark:hover:bg-slate-800';
 const primaryAction = 'inline-flex min-h-10 items-center rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50';
@@ -279,6 +318,7 @@ function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; ini
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState(flightId);
   const [tasks, setTasks] = useState<Record<string, FlightTask>>({});
+  const [unconfirmedCredits, setUnconfirmedCredits] = useState<Record<string, string>>({});
   const [recentCredits, setRecentCredits] = useState<Record<string, PilotCredit>>({});
   const [balanceVersions, setBalanceVersions] = useState<Record<string, number>>({});
   const writeTail = useRef(Promise.resolve());
@@ -366,7 +406,35 @@ function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; ini
       show({ state: 'working', message: localReview ? 'Saving review…' : 'Processing in Xero…' });
       const key = balanceKey(flight);
       try {
-        const result = await request<ActionResult>(action, { flightId: id, confirm: true, ...payload });
+        const creditRequestId = action === 'apply-manual-flight-credit' ? crypto.randomUUID() : undefined;
+        let result: ActionResult;
+        let confirmation = success;
+        try {
+          result = await request<ActionResult>(action, { flightId: id, confirm: true, ...payload, creditRequestId });
+          if (creditRequestId && typeof payload.amountCents === 'number' &&
+              !matchesAppliedCredit(flight, result?.review, payload.amountCents)) throw new InvoiceResponseLost();
+        } catch (error) {
+          if (!(error instanceof InvoiceResponseLost) || !creditRequestId || typeof payload.amountCents !== 'number') throw error;
+          show({ state: 'working', message: 'Checking credit payment…' });
+          const recovered = await recoverFlightCredit(flight, creditRequestId, payload.amountCents, updateFlight);
+          if (!recovered) {
+            const invoiceId = flight.review?.invoiceId;
+            if (invoiceId) setUnconfirmedCredits(current => ({ ...current, [id]: invoiceId }));
+            show({ state: 'error', message: 'Credit payment unconfirmed. Select Refresh from Xero and check the balance before applying more credit.' });
+            return false;
+          }
+          result = recovered;
+          confirmation = `Xero confirmed ${money(payload.amountCents)} in credit. ${money(recovered.review.amountDueCents)} remaining.`;
+        }
+        if (action === 'refresh-manual-flight-invoice' && result.review?.invoiceId === flight.review?.invoiceId &&
+            result.review?.amountDueCents != null && !result.review.creditReviewRequired && !result.review.lastError) {
+          setUnconfirmedCredits(current => {
+            if (!current[id]) return current;
+            const next = { ...current };
+            delete next[id];
+            return next;
+          });
+        }
         if (result.review) updateFlight(id, { review: result.review });
         else await refreshFlight(id);
         const updatedKey = result.review ? balanceKey({ ...flight, review: result.review }) : key;
@@ -376,7 +444,7 @@ function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; ini
         else if (['apply-manual-flight-credit', 'apply-flight-overpayment', 'resume-flight-overpayment',
           'confirm-manual-flight-credit-review', 'refresh-manual-flight-invoice',
           'submit-flight-invoice-edit', 'approve-flight-invoice-edit', 'resume-flight-invoice-edit'].includes(action)) refreshBalance(key);
-        show({ state: 'complete', message: success });
+        show({ state: 'complete', message: confirmation });
         return true;
       } catch (error) {
         // A timeout can occur after Xero has accepted an action. Reload only its flight record.
@@ -504,6 +572,7 @@ function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; ini
               </div>
             </div>}
             {open && !flight.sharedCharge && !flight.review?.historicalInvoice && <FlightApproval flight={flight} processing={processing} credit={credit}
+              creditUnconfirmed={Boolean(review?.invoiceId && unconfirmedCredits[flight.id] === review.invoiceId)}
               balanceVersion={balanceVersions[balanceKey(flight)] ?? 0} readBalance={readBalance}
               onRefreshBalance={() => refreshBalance(balanceKey(flight))}
               onAction={(action, payload, success) => runAction(flight, action, payload, success)}
@@ -652,10 +721,11 @@ function OverpaymentAmounts({ change }: { change: OverpaymentChange }) {
   </dl>;
 }
 
-function FlightApproval({ flight, processing, credit, balanceVersion, readBalance, onRefreshBalance, onAction, onChanged }: {
+function FlightApproval({ flight, processing, credit, creditUnconfirmed, balanceVersion, readBalance, onRefreshBalance, onAction, onChanged }: {
   flight: Flight;
   processing: boolean;
   credit: PilotCredit | null;
+  creditUnconfirmed: boolean;
   balanceVersion: number;
   readBalance: (id: string, key: string, signal: AbortSignal) => Promise<PrepaidBalance>;
   onRefreshBalance: () => void;
@@ -733,7 +803,7 @@ function FlightApproval({ flight, processing, credit, balanceVersion, readBalanc
     ? preview.hourlyHireHours : undefined;
   const allocationCents = flight.review?.prepaidAllocationCents ?? 0;
   const allocationDue = flight.review?.amountDueCents;
-  const canAllocateCredit = allocationCents > 0 && allocationDue != null && allocationDue > 0 && !overpaymentOperation;
+  const canAllocateCredit = !creditUnconfirmed && allocationCents > 0 && allocationDue != null && allocationDue > 0 && !overpaymentOperation;
   const invoiceMode = flight.review?.quote?.mode;
   const quote = preview?.quote;
   const correctionDifference = quote ? quote.totalCents - (flight.review?.approvedTotalCents ?? 0) : 0;
@@ -1060,7 +1130,7 @@ function FlightApproval({ flight, processing, credit, balanceVersion, readBalanc
       {canEditCharge && !showChargeEditor && <button type="button" className={actionClass} disabled={busy}
         onClick={() => { setOverpaymentPreview(undefined); setShowAllocation(false); setShowChargeEditor(true); }}>{savedChargeCorrection ? 'Edit proposed charge' : 'Edit invoice'}</button>}
 
-      {status === 'invoiced' && canPreviewOverpayment && !showAllocation && !showChargeEditor &&
+      {status === 'invoiced' && !creditUnconfirmed && canPreviewOverpayment && !showAllocation && !showChargeEditor &&
         <button type="button" className={actionClass} disabled={busy} onClick={() => {
           setAllocationAmount(dollarInput(Math.max(0, (flight.review?.approvedTotalCents ?? 0) - (flight.review?.amountDueCents ?? 0))));
           setShowAllocation(true);
@@ -1154,7 +1224,7 @@ function FlightApproval({ flight, processing, credit, balanceVersion, readBalanc
         </details>
       </>}
     </section>}
-    {status === 'invoiced' && !deliveryPaused && flight.review?.quote?.mode === 'payg' && !flight.review.quote.alternatePayer && !flight.review.creditReviewRequired && (flight.review.amountDueCents ?? 0) > 0 && (
+    {status === 'invoiced' && !creditUnconfirmed && !deliveryPaused && flight.review?.quote?.mode === 'payg' && !flight.review.quote.alternatePayer && !flight.review.creditReviewRequired && (flight.review.amountDueCents ?? 0) > 0 && (
       flight.review.deliveryStatus === 'sent' ? <p>{flight.review.deliveryMode === 'stripe_link' ? 'Stripe payment link emailed.' : 'Xero invoice emailed.'}</p>
         : flight.review.deliveryStatus ? <p>Check the previous email attempt before sending again.</p>
           : <div className="flex flex-wrap gap-2">
