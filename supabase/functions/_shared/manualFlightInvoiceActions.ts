@@ -217,7 +217,30 @@ async function flightPageCredits(db: any, flights: any[]) {
   return credits;
 }
 
-export async function listManualFlightInvoices(db: any, body: any) {
+// Only a targeted read after an interrupted response can request a receipt.
+// A matching balance alone cannot identify who paid or which credit was used.
+async function creditReceipt(db: any, flight: any, actor: string, requestId: string) {
+  const review = one(flight?.review);
+  if (review?.status !== 'invoiced' || !review.xero_invoice_id || review.credit_review_required ||
+      review.last_error || !review.quote?.tenantId || !review.quote.contactId ||
+      !Number.isSafeInteger(review.xero_amount_due_cents) || review.xero_amount_due_cents < 0 ||
+      review.xero_invoice_status !== (review.xero_amount_due_cents === 0 ? 'PAID' : 'AUTHORISED')) return null;
+  const event = dataOf<any>(await db.from('manual_flight_invoice_events').select('details,created_at')
+    .eq('flight_log_id', flight.id).eq('actor_id', actor).eq('action', 'credit_allocation_result')
+    .eq('details->>creditRequestId', requestId).maybeSingle());
+  const result = event?.details;
+  if (!result || result.invoiceId !== review.xero_invoice_id || result.contactId !== review.quote?.contactId ||
+      result.tenantId !== review.quote?.tenantId || result.amountDueCents !== review.xero_amount_due_cents) return null;
+  return {
+    requestId, invoiceId: result.invoiceId, appliedCents: cents(result.applied),
+    ...(result.availableCreditAfter != null && { prepaidBalance: {
+      contactId: result.contactId, checkedAt: event.created_at,
+      availableCents: cents(result.availableCreditAfter), creditNoteCents: cents(result.creditNoteCreditAfter ?? 0),
+    } }),
+  };
+}
+
+export async function listManualFlightInvoices(db: any, body: any, actor?: string) {
   const page = Number(body.page ?? 0);
   if (!Number.isSafeInteger(page) || page < 0 || page > 1000) throw new ManualFlightReviewError('Invalid page.');
   const pageSize = 50;
@@ -280,6 +303,9 @@ export async function listManualFlightInvoices(db: any, body: any) {
   const sharedStatusByFlight = new Map(sharedStatuses.map(row => [row.flight_log_id, row.status]));
   return {
     total: selection?.total ?? result.count ?? 0, pageSize,
+    ...(actor && flightId && typeof body.creditRequestId === 'string' && uuid(body.creditRequestId) && flights[0]?.id === flightId && {
+      creditReceipt: await creditReceipt(db, flights[0], actor, body.creditRequestId),
+    }),
     flights: flights.map(flight => {
       const booking = one(flight.booking);
       const review = one(flight.review);
@@ -1661,15 +1687,22 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         await record('credit_source_allocated', { ...source, invoiceId: current.invoice.InvoiceID, attemptId: token });
       });
       const refreshed = await readQuotedInvoice(locked.quote, current.invoice.InvoiceID, locked.xero_invoice_number);
-      await record('credit_allocation_result', { ...applied, amountDueCents: refreshed.dueCents, attemptId: token });
       const readSourceCents = (kind: 'credit_note' | 'prepaid') => applied.allocations.reduce((sum, source) => {
         const matches = kind === 'credit_note' ? source.kind === 'credit_note'
           : source.kind === 'overpayment' || source.kind === 'prepayment';
         return matches ? sum + cents(source.amount) : sum;
       }, 0);
-      if (cents(applied.applied) !== body.amountCents || refreshed.totalCents !== approvedTotal ||
-          refreshed.dueCents !== current.dueCents - body.amountCents ||
-          readSourceCents('credit_note') !== creditNoteCents || readSourceCents('prepaid') !== prepaidCents) {
+      const verified = cents(applied.applied) === body.amountCents && refreshed.totalCents === approvedTotal &&
+        refreshed.dueCents === current.dueCents - body.amountCents &&
+        readSourceCents('credit_note') === creditNoteCents && readSourceCents('prepaid') === prepaidCents;
+      await record('credit_allocation_result', {
+        ...applied, amountDueCents: refreshed.dueCents, attemptId: token,
+        ...(verified && typeof body.creditRequestId === 'string' && uuid(body.creditRequestId) && {
+          creditRequestId: body.creditRequestId, invoiceId: current.invoice.InvoiceID,
+          contactId: locked.quote.contactId, tenantId,
+        }),
+      });
+      if (!verified) {
         throw new ManualFlightReviewError('The credit allocation needs reconciliation in Xero before trying again.');
       }
       await attachInvoice(locked, refreshed.invoice, refreshed.dueCents);

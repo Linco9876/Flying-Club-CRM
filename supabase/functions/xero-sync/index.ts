@@ -69,19 +69,6 @@ import { assertTenantBoundQueueItem, isConnectionIndependentXeroAction } from ".
 
 type SupabaseAdminClient = any;
 
-let corsHeaders: Record<string, string> = {
-  "Access-Control-Allow-Origin": "https://portal.bendigoflyingclub.com.au",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers":
-    "Content-Type, Authorization, X-Client-Info, Apikey",
-};
-
-const json = (body: Record<string, unknown>, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
-
 const clean = (value: unknown) => String(value || "").trim();
 const money = (value: unknown) =>
   Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
@@ -6501,7 +6488,13 @@ const sharedFlightBillingDependencies = (adminClient: SupabaseAdminClient, ctx: 
 });
 
 Deno.serve(async (req: Request) => {
-  corsHeaders = corsHeadersForRequest(req, "POST, OPTIONS");
+  // Concurrent browser and scheduled requests must never share response headers.
+  const corsHeaders = corsHeadersForRequest(req, "POST, OPTIONS");
+  const json = (body: Record<string, unknown>, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
@@ -6577,7 +6570,7 @@ Deno.serve(async (req: Request) => {
     }
     if (MANUAL_FLIGHT_ACTIONS.has(action)) {
       if (auth.actorType === 'worker' || !auth.userId) return json({ error: 'Administrator login required.' }, 403);
-      if (action === 'list-manual-flight-invoices') return json(await listManualFlightInvoices(adminClient, body));
+      if (action === 'list-manual-flight-invoices') return json(await listManualFlightInvoices(adminClient, body, auth.userId));
       const ctx: any = action === 'exclude-manual-flight-invoice' ? null
         : await getConnectionAndSettings(adminClient, { allowInventory: true });
       const requestFlight = (args: Pick<Parameters<typeof xeroRequest>[0], 'path' | 'method' | 'body' | 'idempotencyKey'>) =>

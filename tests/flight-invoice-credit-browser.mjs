@@ -15,7 +15,7 @@ function invoice(id, mode, due = 12000) {
 }
 
 const flights = [invoice('Partial', 'payg'), invoice('Full', 'payg'), invoice('Notes', 'payg'),
-  invoice('Empty', 'payg'), invoice('Paid', 'payg', 0), invoice('Prepaid', 'prepaid'),
+  invoice('Empty', 'payg'), invoice('Paid', 'payg', 0), invoice('Prepaid', 'prepaid'), invoice('Unknown', 'payg'), invoice('Rejected', 'payg'),
   { ...invoice('New', 'payg'), review: null, suggestedRate: { id: 'payg', name: 'PAYG' } }];
 const server = await createServer({
   configFile: false, envDir: false, server: { host: '127.0.0.1', hmr: false },
@@ -41,6 +41,22 @@ try {
       const body = request.postDataJSON();
       calls.push(body);
       const { action, flightId } = body;
+      if (action === 'list-manual-flight-invoices' && flightId) {
+        const sent = calls.find(c => c.flightId === flightId && c.action === 'apply-manual-flight-credit');
+        const reads = calls.filter(c => c.flightId === flightId && c.creditRequestId && c.action === action);
+        const completed = sent && body.creditRequestId && (flightId !== 'Full' || reads.length > 1);
+        const updated = invoice(flightId, flightId === 'Prepaid' ? 'prepaid' : 'payg', completed ? 12000 - sent.amountCents : 12000);
+        return route.fulfill({ json: { flights: [updated], total: 1, pageSize: 50,
+          creditReceipt: completed ? {
+            requestId: flightId === 'Unknown' ? 'different-payment' : sent.creditRequestId,
+            invoiceId: flightId, appliedCents: sent.amountCents,
+            prepaidBalance: { contactId: flightId, availableCents: 20000 - sent.amountCents, creditNoteCents: 0 },
+          } : null,
+        } });
+      }
+      if (action === 'refresh-manual-flight-invoice') return route.fulfill({ json: {
+        review: invoice(flightId, 'payg', 7000).review,
+      } });
       if (action === 'list-manual-flight-invoices') return route.fulfill({ json: { flights, total: flights.length, pageSize: 50 } });
       if (action === 'preview-manual-flight-invoice') return route.fulfill({ json: {
         options: [{ id: 'payg', label: 'PAYG' }],
@@ -56,6 +72,10 @@ try {
         contactId: flightId, availableCents: ({ Partial: 7300, Empty: 0, Notes: 2000 })[flightId] ?? 20000,
         creditNoteCents: flightId === 'Notes' ? 2000 : 0,
       } });
+      if (action === 'apply-manual-flight-credit' && ['Prepaid', 'Full', 'Unknown'].includes(flightId)) return route.abort('failed');
+      if (action === 'apply-manual-flight-credit' && flightId === 'Rejected') return route.fulfill({
+        status: 409, json: { error: 'Available Xero credit changed.' },
+      });
       if (action === 'apply-manual-flight-credit') return route.fulfill({ json: {
         review: invoice(flightId, 'payg', 4700).review,
         prepaidBalance: { contactId: flightId, availableCents: 0 },
@@ -99,10 +119,48 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.deepEqual(calls.filter(c => c.action === 'get-manual-flight-prepaid-balance').map(c => c.flightId),
       ['Partial', 'Full', 'Notes', 'Empty', 'Prepaid', 'New']);
+    const { creditRequestId } = calls.find(c => c.action === 'apply-manual-flight-credit');
+    assert.match(creditRequestId, /^[a-f0-9-]{36}$/);
     assert.deepEqual(calls.filter(c => c.action.startsWith('apply-')), [{
       action: 'apply-manual-flight-credit', flightId: 'Partial', confirm: true, expectedDueCents: 12000,
-      amountCents: 7300, creditNoteCents: 0, prepaidCents: 7300,
+      amountCents: 7300, creditNoteCents: 0, prepaidCents: 7300, creditRequestId,
     }]);
+    const checkCalls = (id, count) => {
+      const writes = calls.filter(c => c.flightId === id && c.action === 'apply-manual-flight-credit');
+      const reads = calls.filter(c => c.flightId === id && c.action === 'list-manual-flight-invoices' && c.creditRequestId);
+      assert.equal(writes.length, 1);
+      assert.notEqual(writes[0].creditRequestId, creditRequestId);
+      assert.equal(reads.length, count);
+      for (const read of reads) assert.equal(read.creditRequestId, writes[0].creditRequestId);
+    };
+    await select('Prepaid');
+    await button('Apply $120.00 prepaid credit').click();
+    await page.getByText('Xero confirmed $120.00 in credit. $0.00 remaining.').waitFor();
+    await page.locator('#flight-invoice-balance-Prepaid').getByText('$0.00').waitFor();
+    checkCalls('Prepaid', 1);
+
+    await select('Full');
+    await page.getByLabel('Credit to apply').fill('50');
+    await button('Apply $50.00 prepaid credit').click();
+    await page.getByText('Xero confirmed $50.00 in credit. $70.00 remaining.').waitFor();
+    await button('Apply $70.00 prepaid credit').waitFor();
+    checkCalls('Full', 2);
+
+    if (width === 1280) {
+      await select('Unknown');
+      await page.getByLabel('Credit to apply').fill('50');
+      await button('Apply $50.00 prepaid credit').click();
+      await page.getByText(/Credit payment unconfirmed/).waitFor({ timeout: 9000 });
+      assert.equal(await page.getByRole('region', { name: 'Review account credit' }).count(), 0);
+      assert.equal(await button('Email invoice').count(), 0);
+      await button('Refresh from Xero').click();
+      await button('Apply $70.00 prepaid credit').waitFor();
+      checkCalls('Unknown', 3);
+      await select('Rejected');
+      await button('Apply $120.00 prepaid credit').click();
+      await page.getByText('Available Xero credit changed.').waitFor();
+      checkCalls('Rejected', 0);
+    }
     assert.deepEqual(errors, []);
     await page.close();
     console.log('Flight credit passed at ' + width + 'px');
