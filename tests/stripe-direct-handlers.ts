@@ -15,6 +15,7 @@ let handler: any;
   handler = callback;
 };
 const account = {
+  object: "account",
   id: "acct_demo",
   business_profile: { name: "Example" },
   default_currency: "aud",
@@ -41,10 +42,27 @@ globalThis.fetch = async (input: any, init: any) => {
   const path = target.pathname;
   if (target.hostname === "api.stripe.com") {
     if (request.method !== "GET") externalWrite = true;
-    if (path === "/v1/account") return Response.json(account);
+    if (path === "/v1/account") {
+      return Response.json({
+        error: {
+          type: "invalid_request_error",
+          message:
+            "The provided key does not have the required permissions for this endpoint.",
+        },
+      }, { status: 403 });
+    }
+    if (path === "/v1/webhook_endpoints/we_club") {
+      return Response.json({
+        id: "we_club",
+        livemode: true,
+        application: null,
+        status: webhookStatus,
+      });
+    }
     if (path === "/v1/webhook_endpoints") {
       return Response.json({
         data: [{
+          id: "we_club",
           url: env.SUPABASE_URL + "/functions/v1/trial-voucher-stripe-webhook",
           livemode: true,
           enabled_events: ["*"],
@@ -52,7 +70,20 @@ globalThis.fetch = async (input: any, init: any) => {
         }],
       });
     }
-    if (path === "/v1/events") return Response.json({ data: [] });
+    if (path === "/v1/events") {
+      assertEquals(target.searchParams.get("type"), "account.updated");
+      return Response.json({
+        data: [{
+          id: "evt_update",
+          object: "event",
+          type: "account.updated",
+          context: account.id,
+          created: Math.floor(Date.now() / 1000),
+          livemode: true,
+          data: { object: account },
+        }],
+      });
+    }
     if (path === "/v1/events/evt_demo") return Response.json(event);
   } else if (target.hostname === "club.invalid") {
     if (path === "/auth/v1/user") {
@@ -167,6 +198,7 @@ assertEquals(await call({ ...confirm, confirm: false }), 409);
 assertEquals(writes, 0);
 assertEquals(await call(confirm), 200);
 assertEquals(db.stripe_user_id, account.id);
+assertEquals(db.direct_webhook_endpoint_id, "we_club");
 assertEquals(db.voucher_checkout_enabled, false);
 assertEquals(await call(confirm), 409);
 assertEquals(await call({ action: "set-mode", mode: "test" }), 409);
@@ -192,6 +224,7 @@ await import("../supabase/functions/trial-voucher-stripe-webhook/index.ts");
 async function webhook(session: any, valid = true) {
   event = {
     id: "evt_demo",
+    context: account.id,
     livemode: true,
     type: "checkout.session.completed",
     data: { object: session },

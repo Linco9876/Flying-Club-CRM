@@ -6,7 +6,7 @@ export const isStripeAccountId = (value: string) => /^acct_[A-Za-z0-9_]+$/.test(
 export const getConnectedStripeAccountId = async (adminClient: any, operation: "payment" | "reconcile" = "payment", expectedDirect?: boolean) => {
   const { data, error } = await adminClient
     .from("stripe_connect_settings")
-    .select("stripe_user_id,scope,stripe_mode,livemode")
+    .select("stripe_user_id,scope,stripe_mode,livemode,direct_webhook_endpoint_id")
     .eq("id", true)
     .maybeSingle();
 
@@ -17,7 +17,7 @@ export const getConnectedStripeAccountId = async (adminClient: any, operation: "
   if (expectedDirect !== undefined && expectedDirect !== (data.scope === "direct")) return null;
   if (data.scope === "direct") {
     if (data.stripe_mode !== "live" || !data.livemode || !validDirectSigningSecret()) return null;
-    const verified = await checkDirectAccount(undefined, operation === "payment");
+    const verified = await checkDirectAccount(undefined, operation === "payment", { accountId, endpointId: data.direct_webhook_endpoint_id });
     if (verified.id !== accountId) throw new Error("The Stripe key belongs to a different club account. Check Integrations.");
   } else if (data.stripe_mode === "live" && directConfigured()) {
     return null;

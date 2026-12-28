@@ -19,8 +19,10 @@ try {
     const page = await browser.newPage({ viewport: { width, height: 860 }, isMobile: width < 600, hasTouch: width < 600 });
     page.setDefaultTimeout(5000);
     const calls = [];
+    let failVerification = true;
+    const denied = 'Stripe denied access to events (403). Check the restricted key’s read permissions and IP restrictions in Stripe Workbench.';
     const errors = [];
-    const account = { id: 'acct_demo', name: 'Test club' };
+    const account = { id: 'acct_demo', name: 'Test club', verifiedUpdate: Math.floor(Date.now() / 1000) };
     const status = { configured: false, direct: true, connected: false, stripeMode: 'live',
       callbackUrl: 'https://stripe.invalid/functions/v1/stripe-connect', voucherCheckoutEnabled: false };
     page.on('pageerror', error => errors.push(error.message));
@@ -30,13 +32,16 @@ try {
       if (request.url() !== 'https://stripe.invalid/functions/v1/stripe-connect') return route.abort();
       const body = request.postDataJSON();
       calls.push(body);
+      if (body.action === 'check-direct' && failVerification) {
+        return route.fulfill({ status: 409, json: { error: denied } });
+      }
       if (body.action === 'check-direct') return route.fulfill({ json: { account } });
       if (body.action === 'connect-direct') Object.assign(status, { connected: true, accountId: account.id, livemode: true });
       return route.fulfill({ json: status });
     });
     const url = origin + '/tests/fixtures/stripe-settings-preview.html';
     const connect = page.getByRole('button', { name: 'Verify and connect Stripe' });
-    await page.goto(url);
+    await page.goto(url, { timeout: 30000 });
     await connect.waitFor();
     assert(await connect.isDisabled());
     await page.getByText('Setup instructions').click();
@@ -45,12 +50,20 @@ try {
     Object.assign(status, { configured: true, activeModeConfigured: true, activeWebhookConfigured: true, paymentsConfigured: true });
     await page.reload();
     await connect.waitFor();
+    await connect.click();
+    await page.getByRole('alert').waitFor();
+    assert.equal(await page.getByRole('alert').innerText(), denied);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    assert(!calls.some(c => c.action === 'connect-direct'));
+    failVerification = false;
     for (const accept of [false, true]) {
       page.once('dialog', async dialog => {
         assert(dialog.message().includes('Test club (acct_demo)'));
+        assert(dialog.message().includes('last 30 days'));
         await (accept ? dialog.accept() : dialog.dismiss());
       });
       await connect.click();
+      await page.getByRole('alert').waitFor({ state: 'detached' });
       if (!accept) {
         await page.waitForFunction(() => [...document.querySelectorAll('button')].some(b => !b.disabled && b.innerText.includes('Verify and connect Stripe')));
         assert(!calls.some(c => c.action === 'connect-direct'));
@@ -59,7 +72,7 @@ try {
     await page.getByText('Stripe is connected', { exact: true }).waitFor();
     assert(!(await page.getByLabel('Enable voucher checkout').isChecked()));
     assert.deepEqual(calls.filter(c => c.action !== 'status'), [
-      { action: 'check-direct' }, { action: 'check-direct' },
+      { action: 'check-direct' }, { action: 'check-direct' }, { action: 'check-direct' },
       { action: 'connect-direct', expectedAccountId: account.id, confirm: true },
     ]);
     Object.assign(status, { direct: false, connected: false, hasClientId: true, stripeMode: 'test' });

@@ -38,11 +38,13 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
   const [stripeLoading, setStripeLoading] = useState(true);
   const [stripeLoaded, setStripeLoaded] = useState(false);
   const [statusLoadError, setStatusLoadError] = useState<string | null>(null);
+  const [verificationError, setVerificationError] = useState<string | null>(null);
   const [savingMode, setSavingMode] = useState(false);
   const [savingVoucherCheckout, setSavingVoucherCheckout] = useState(false);
 
   const loadStripeStatus = useCallback(async () => {
     setStripeLoading(true);
+    setVerificationError(null);
     setStatusLoadError(null);
     try {
       const { data, error } = await supabase.functions.invoke<StripeConnectStatus>('stripe-connect', {
@@ -89,15 +91,19 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
   const connectStripe = async () => {
     if (!canEdit) return;
     setStripeLoading(true);
+    setVerificationError(null);
     try {
       if (stripeStatus?.direct) {
-        const check = await supabase.functions.invoke<{ account?: { id: string; name: string } }>('stripe-connect', {
+        const check = await supabase.functions.invoke<{ account?: { id: string; name: string; verifiedUpdate?: number } }>('stripe-connect', {
           body: { action: 'check-direct' },
         });
         if (check.error) throw new Error(await getSupabaseFunctionErrorMessage(check.error, 'Check the club Stripe account.'));
         const account = check.data?.account;
         if (!account) throw new Error('Stripe could not confirm the club account.');
-        if (!window.confirm(`Link ${account.name} (${account.id}) for live AUD payments? Voucher sales will stay paused. No payment will be taken.`)) return;
+        const evidence = account.verifiedUpdate
+          ? `\n\nStripe verified the account through its ${new Date(account.verifiedUpdate * 1000).toLocaleDateString('en-AU')} update. Without direct account access, new payments need an update from the last 30 days.`
+          : '';
+        if (!window.confirm(`Link ${account.name} (${account.id}) for live AUD payments? Voucher sales will stay paused. No payment will be taken.${evidence}`)) return;
         const link = await supabase.functions.invoke<StripeConnectStatus>('stripe-connect', {
           body: { action: 'connect-direct', expectedAccountId: account.id, confirm: true },
         });
@@ -115,8 +121,9 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
       if (!data?.url) throw new Error(data?.error || 'Stripe did not return a link URL');
       window.location.href = data.url;
     } catch (error: any) {
-      console.error('Error starting Stripe connection:', error);
-      toast.error(error?.message || 'Failed to start Stripe connection');
+      const message = error?.message || 'Failed to start Stripe connection';
+      if (stripeStatus?.direct) setVerificationError(message);
+      else toast.error(message);
     } finally {
       setStripeLoading(false);
     }
@@ -328,11 +335,16 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
             {[['Restricted API key', stripeStatus.activeModeConfigured], ['Signing secret', stripeStatus.activeWebhookConfigured]].map(([label, ready]) =>
               <span key={String(label)} className="rounded-lg border border-current px-2 py-1 text-xs">{label} {ready ? 'saved' : 'needed'}</span>)}
           </div>
+          {verificationError && (
+            <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100">
+              {verificationError}
+            </p>
+          )}
           <p className="mt-3">Connecting keeps voucher sales paused. Check payments and refunds before accepting money.</p>
           <details className="mt-3">
             <summary className="cursor-pointer font-medium">Setup instructions</summary>
             <ol className="mt-2 list-decimal space-y-2 pl-5">
-              <li>Save a restricted live key as <code className="break-all">STRIPE_LIVE_DIRECT_KEY</code> in Supabase Edge Function Secrets. Allow Checkout Sessions write and read access to account details, events, webhook endpoints, products, prices, payments, payment intents, refunds and disputes.</li>
+              <li>Save a restricted live key as <code className="break-all">STRIPE_LIVE_DIRECT_KEY</code> in Supabase Edge Function Secrets. Give Events and Webhook Endpoints read access for verification. For vouchers, give Checkout Sessions write access and allow reading products, prices, payments, payment intents, refunds and disputes.</li>
               <li>In Stripe, select events from your account. Use one live snapshot webhook at
                 <code className="mt-1 block break-all text-xs">{stripeStatus.callbackUrl.replace(/stripe-connect$/, 'trial-voucher-stripe-webhook')}</code>
                 <p className="mt-1 break-words text-xs">{stripeStatus.directEvents?.join(', ')}</p>
