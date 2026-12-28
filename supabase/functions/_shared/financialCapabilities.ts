@@ -21,6 +21,7 @@ export type FinancialProviderCapabilities = {
   stripe: ProviderAvailability & {
     paymentsAvailable: boolean;
     voucherCheckoutAvailable: boolean;
+    direct?: boolean;
     mode: "test" | "live";
   };
   xero: ProviderAvailability & {
@@ -39,6 +40,8 @@ type CapabilityEvidence = {
   billingActionsEnabled?: boolean;
   stripeAccountId?: unknown;
   stripeConfigured?: boolean;
+  directStripe?: boolean;
+  cardPaymentsEnabled?: boolean;
   voucherCheckoutEnabled?: boolean | null;
   stripeMode?: "test" | "live";
   xeroTenantId?: unknown;
@@ -111,6 +114,7 @@ export const deriveFinancialProviderCapabilities = (
     billingActionsEnabled: actionsEnabled,
     stripe: {
       linked: stripeLinked,
+      ...(evidence.directStripe && { direct: true }),
       configured: stripeConfigured,
       connected: stripeConnected,
       status: stripeStatus,
@@ -119,7 +123,7 @@ export const deriveFinancialProviderCapabilities = (
         : stripeLinked
         ? "Stripe is linked, but the active Stripe credentials are not configured."
         : "Stripe is not connected.",
-      paymentsAvailable: stripeConnected && actionsEnabled,
+      paymentsAvailable: stripeConnected && actionsEnabled && (!evidence.directStripe || evidence.cardPaymentsEnabled === true),
       voucherCheckoutAvailable: stripeConnected && (evidence.voucherCheckoutEnabled ?? actionsEnabled),
       mode: evidence.stripeMode === "live" ? "live" : "test",
     },

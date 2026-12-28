@@ -1,3 +1,4 @@
+import { verifiedDirectEvent, matchesDirectVoucher, portalCheckout } from "../_shared/directStripe.ts";
 import { renewalWebhook } from '../_shared/renewalStripe.ts';
 import { waitForXeroSlot, xeroWorkload } from '../_shared/xeroApiSlot.ts';
 import { visitorInvoiceCanAcceptPayment, visitorPaymentMatchesCheckout } from '../_shared/visitorFlightInvoice.ts';
@@ -123,7 +124,7 @@ const fetchStripeObject = async ({
   stripeSecretKey: string;
   path: string;
 }) => {
-  const connectedAccountId = await getConnectedStripeAccountId(adminClient);
+  const connectedAccountId = await getConnectedStripeAccountId(adminClient, "reconcile");
   if (!connectedAccountId) {
     throw new Error("Stripe is not connected for this club");
   }
@@ -2528,14 +2529,31 @@ Deno.serve(async (req: Request) => {
   });
   xeroRateLimitAdminClient = adminClient;
 
-  const session = event.data?.object || {};
-  const sessionId = asString(session.id);
+  const direct = stripeSecretKey.startsWith("rk_live_");
   let voucherId: string | null = null;
+  let session = event.data?.object || {};
+  let sessionId = asString(session.id);
 
   try {
-    assertStripeEventAccount(event, await getConnectedStripeAccountId(adminClient));
+    const accountId = await getConnectedStripeAccountId(adminClient, "reconcile", direct);
+    if (direct) {
+      if (!accountId) return json({ error: "Direct Stripe account is not linked." }, 409);
+      event = await verifiedDirectEvent(event, accountId);
+      session = event.data.object;
+      sessionId = asString(session.id);
+      if (event.type.startsWith("checkout.session.") && !portalCheckout(session)) {
+        return json({ received: true, ignored: true });
+      }
+    }
+    assertStripeEventAccount(event, accountId);
+  } catch {
+    return json({ error: "Could not verify the Stripe event on the linked account." }, 503);
+  }
+
+  try {
     if (isReversalEvent(event.type)) {
-      await ingestStripeReversal(adminClient, event, webhookMode, stripeSecretKey);
+      const recorded = await ingestStripeReversal(adminClient, event, webhookMode, stripeSecretKey);
+      if (!recorded) return json({ received: true, ignored: true });
       return json({ received: true, reconciliationRequired: true });
     }
     if (webhookMode === 'live' && session.metadata?.renewal_order && await renewalWebhook(adminClient,session,event.account)) {
@@ -2650,6 +2668,9 @@ Deno.serve(async (req: Request) => {
     }
 
     const voucher = await getVoucherForSession(adminClient, session);
+    if (direct && !matchesDirectVoucher(voucher, session)) {
+      return json({ error: "Check the voucher session, amount and currency before fulfilment." }, 409);
+    }
     voucherId = voucher?.id || null;
 
     const eventState = await recordStripeEvent({
@@ -2734,7 +2755,7 @@ Deno.serve(async (req: Request) => {
           updated_at: new Date().toISOString(),
           ...stripeModeColumns(stripeModeFromEvent(event)),
         })
-        .eq("id", voucher.id);
+        .eq("id", voucher.id).neq("payment_status", "paid");
 
       await markEventProcessed(adminClient, event.id);
       return json({ received: true, voucherId: voucher.id, pending: true });

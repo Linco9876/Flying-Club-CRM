@@ -1,3 +1,4 @@
+import { validVoucherCheckout, voucherPriceFields } from "../_shared/directStripe.ts";
 import { assertBillingActionsEnabled } from '../_shared/billingActions.ts';
 import { assertVoucherCheckoutEnabled } from "../_shared/voucherCheckout.ts";
 import { authenticateAal2AdminOrWorker } from "../_shared/edgeSecurity.ts";
@@ -218,7 +219,7 @@ Deno.serve(async (req: Request) => {
 
     if (action === "send-payment-link") {
       await assertVoucherCheckoutEnabled(adminClient);
-      const stripeMode = await getActiveStripeMode(adminClient);
+      const stripeMode = await getActiveStripeMode(adminClient, "voucher");
       const stripeSecretKey = stripeMode.secretKey;
 
       const connectedAccountId = await getConnectedStripeAccountId(adminClient);
@@ -273,8 +274,8 @@ Deno.serve(async (req: Request) => {
 
       if (productError) return json({ error: productError.message }, 500);
       if (!product?.is_active) return json({ error: "This voucher product is not active." }, 410);
-      const stripePriceId = stripePriceIdForMode(product, stripeMode.mode);
-      if (!stripePriceId) return json({ error: `Create the Stripe ${stripeMode.mode} checkout price for this voucher product first.` }, 409);
+      const linePrice = voucherPriceFields(product, stripePriceIdForMode(product, stripeMode.mode), stripeSecretKey.startsWith("rk_live_"));
+      if (!linePrice) return json({ error: `Create the Stripe ${stripeMode.mode} checkout price for this voucher product first.` }, 409);
 
       const price = Number(product.price || 0);
       if (!Number.isFinite(price) || price <= 0) return json({ error: "This voucher product needs a valid sale price." }, 409);
@@ -341,7 +342,7 @@ Deno.serve(async (req: Request) => {
 
       const form = new URLSearchParams();
       form.set("mode", "payment");
-      form.set("line_items[0][price]", stripePriceId);
+      for (const [field, value] of Object.entries(linePrice)) form.set(field, value);
       form.set("line_items[0][quantity]", "1");
       form.set("success_url", `${successUrl}${successUrl.includes("?") ? "&" : "?"}session_id={CHECKOUT_SESSION_ID}`);
       form.set("cancel_url", cancelUrl);
@@ -365,28 +366,28 @@ Deno.serve(async (req: Request) => {
       });
 
       const session = await stripeResponse.json();
-      if (!stripeResponse.ok) {
+      if (!stripeResponse.ok || (stripeSecretKey.startsWith("rk_live_") && !validVoucherCheckout(session, voucher.id, product.id, price))) {
         await adminClient
           .from("trial_flight_vouchers")
           .update({
             payment_status: "failed",
-            notes: `${notes ? `${notes}\n` : ""}Stripe payment link failed: ${session?.error?.message || stripeResponse.status}`,
+            notes: `${notes ? `${notes}\n` : ""}Stripe payment link failed: ${stripeResponse.status}`,
             updated_at: new Date().toISOString(),
           })
           .eq("id", voucher.id);
-        return json({ error: session?.error?.message || "Stripe checkout could not be created." }, 502);
+        return json({ error: "Stripe checkout could not be created." }, 502);
       }
 
-      const { error: updateError } = await adminClient
+      const {data: saved, error: updateError} = await adminClient
         .from("trial_flight_vouchers")
         .update({
           stripe_checkout_session_id: session.id,
           updated_at: new Date().toISOString(),
           ...stripeModeColumns(stripeMode.mode),
         })
-        .eq("id", voucher.id);
+        .eq("id", voucher.id).select("id").maybeSingle();
 
-      if (updateError) return json({ error: updateError.message }, 500);
+      if (updateError || !saved) return json({error: "Could not save the voucher payment link."}, 500);
 
       const emailHtml = buildPaymentLinkEmail({
         purchaserName,
@@ -425,7 +426,7 @@ Deno.serve(async (req: Request) => {
       let stripeSecretKey = "";
       let activeStripeMode: "test" | "live" = "live";
       try {
-        const stripeMode = await getActiveStripeMode(adminClient);
+        const stripeMode = await getActiveStripeMode(adminClient, "voucher");
         stripeSecretKey = stripeMode.secretKey;
         activeStripeMode = stripeMode.mode;
       } catch (error) {
@@ -505,7 +506,7 @@ Deno.serve(async (req: Request) => {
       let stripeSecretKey = "";
       let stripeMode = null as null | Awaited<ReturnType<typeof getActiveStripeMode>>;
       try {
-        stripeMode = await getActiveStripeMode(adminClient);
+        stripeMode = await getActiveStripeMode(adminClient, "voucher");
         stripeSecretKey = stripeMode.secretKey;
       } catch (error) {
         return json({

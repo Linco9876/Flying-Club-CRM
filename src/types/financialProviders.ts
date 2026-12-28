@@ -26,6 +26,7 @@ export interface FinancialProviderCapabilities {
   stripe: ProviderAvailability & {
     paymentsAvailable: boolean;
     voucherCheckoutAvailable?: boolean;
+    direct?: boolean;
     mode: 'test' | 'live';
   };
   xero: ProviderAvailability & {

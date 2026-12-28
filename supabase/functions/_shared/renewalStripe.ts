@@ -3,10 +3,9 @@ import { getConnectedStripeAccountId, stripeHeaders } from './stripeConnectAccou
 import { check, renewalUrl, requireMember } from './renewalPolicy.ts';
 
 export async function stripeAvailable(db: any) {
-  const account = await getConnectedStripeAccountId(db);
-  if (!account) return null;
   try {
-    return (await getActiveStripeMode(db)).mode === 'live' ? account : null;
+    if ((await getActiveStripeMode(db)).mode !== 'live') return null;
+    return await getConnectedStripeAccountId(db);
   } catch {
     return null;
   }
@@ -44,9 +43,12 @@ export function paymentState(o: any, intent: any) {
   return intent.status === 'processing' ? 'processing' : 'review';
 }
 async function call(db: any, o: any, endpoint: string, fields?: URLSearchParams) {
-  const { mode, secretKey } = await getActiveStripeMode(db);
+  // Pausing new charges must still allow pending BECS payments to settle and open links to expire.
+  const creating = Boolean(fields) && !endpoint.endsWith('/expire');
+  const { mode, secretKey } = await getActiveStripeMode(db, creating ? 'card' : 'reconcile');
   requireMember(
-    mode === 'live' && o.stripe_account && o.stripe_account === await getConnectedStripeAccountId(db),
+    mode === 'live' && o.stripe_account &&
+      o.stripe_account === await getConnectedStripeAccountId(db, creating ? 'payment' : 'reconcile'),
     'Payment provider unavailable.',
   );
   const response = await fetch('https://api.stripe.com/v1/' + endpoint, {

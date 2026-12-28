@@ -1,0 +1,10 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<div id="root"></div>
+<script type="module">
+  import { createElement } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { StripeIntegrationCard } from '../../src/components/Settings/StripeIntegrationCard';
+  import '../../src/index.css';
+  createRoot(document.querySelector('#root')).render(createElement(StripeIntegrationCard, { canEdit: true }));
+</script>

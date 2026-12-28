@@ -8,7 +8,7 @@ export function reversalSnapshot(event: any, object: any, paymentIntent: any, mo
  return {eventId:event.id,account:event.account || '',mode,objectId:object.id,kind:event.type.startsWith('refund.')?'refund':'dispute',paymentIntentId:id(object.payment_intent)||id(paymentIntent),invoiceId:paymentIntent?.metadata?.xero_invoice_id || '',amountCents:object.amount,currency:object.currency,status:object.status,created:event.created};
 }
 export async function ingestStripeReversal(client:any,event:any,mode:string,key:string) {
- const account = await getConnectedStripeAccountId(client);
+ const account = await getConnectedStripeAccountId(client, "reconcile", key.startsWith('rk_live_'));
  if ((event.account || null) !== account) throw new Error('Stripe reversal belongs to a different connected account.');
  const get = async(path:string) => {
   const response=await fetch(`https://api.stripe.com/v1/${path}`,{headers:stripeHeaders(key,account)});
@@ -20,6 +20,8 @@ export async function ingestStripeReversal(client:any,event:any,mode:string,key:
  let intentId=id(object.payment_intent);
  if(!intentId && id(object.charge)) intentId=id((await get(`charges/${encodeURIComponent(id(object.charge))}`)).payment_intent);
  const intent=intentId ? await get(`payment_intents/${encodeURIComponent(intentId)}`) : null;
+ // A direct account can also take unrelated payments outside the portal.
+ if (key.startsWith('rk_live_') && !isPortalIntent(intent)) return false;
  const snapshot=reversalSnapshot(event,object,intent,mode);
  // Checkout metadata is not automatically copied to the PaymentIntent.
  if(!snapshot.invoiceId && intentId) {
@@ -29,6 +31,12 @@ export async function ingestStripeReversal(client:any,event:any,mode:string,key:
  }
  const {error}=await client.rpc('record_payment_reversal',{p_event:snapshot});
  if(error) throw error;
+ return true;
+}
+export function isPortalIntent(intent:any) {
+ const meta = intent?.metadata;
+ return Boolean(meta?.bfc_portal === "1" || meta?.renewal_order ||
+   ["flight_log_off_session", "xero_invoice_payment", "membership_invoice_auto_payment", "membership_direct_payment"].includes(meta?.crm_payment_type));
 }
 export async function assertNoPaymentReconciliationHold(client:any,filter:{flightId?:string;invoiceId?:string}) {
  let {mode}=await getStripeModeSettings(client);

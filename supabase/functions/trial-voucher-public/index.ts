@@ -1,3 +1,4 @@
+import { matchesDirectVoucher, directConfigured, voucherPriceFields } from "../_shared/directStripe.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
@@ -768,7 +769,7 @@ const toPublicProduct = (
     durationMinutes: product.duration_minutes,
     bookingBlockMinutes: Number(product.duration_minutes || 0) + 30,
     price: Number(product.price || 0),
-    checkoutAvailable: stripeConnected && Boolean(stripePriceIdForMode(product, stripeMode)) && Number(product.price || 0) > 0 && setup.bookingAvailable,
+    checkoutAvailable: stripeConnected && Boolean(voucherPriceFields(product, stripePriceIdForMode(product, stripeMode), stripeMode === "live" && directConfigured())) && Number(product.price || 0) > 0 && setup.bookingAvailable,
     bookingAvailable: setup.bookingAvailable,
     bookingSetupMessage: setup.issue,
     bookingInstructions: product.booking_instructions,
@@ -819,9 +820,9 @@ const sendVoucherEmailFromCheckoutStatus = async ({
 };
 
 const retrieveStripeCheckoutSession = async (adminClient: SupabaseAdminClient, sessionId: string) => {
-  const stripeMode = await getActiveStripeMode(adminClient);
+  const stripeMode = await getActiveStripeMode(adminClient, "voucher");
   const stripeSecretKey = stripeMode.secretKey;
-  const connectedAccountId = await getConnectedStripeAccountId(adminClient);
+  const connectedAccountId = await getConnectedStripeAccountId(adminClient, "reconcile");
   if (!connectedAccountId) return null;
 
   const response = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
@@ -830,11 +831,12 @@ const retrieveStripeCheckoutSession = async (adminClient: SupabaseAdminClient, s
   });
 
   if (!response.ok) {
-    const body = await response.text();
-    throw new Error(body || `Stripe checkout lookup failed with ${response.status}`);
+    throw new Error(`Stripe checkout lookup failed with ${response.status}`);
   }
 
-  return await response.json();
+  const session = await response.json();
+  if (session.livemode !== (stripeMode.mode === "live")) throw new Error("Unexpected Stripe checkout mode.");
+  return session;
 };
 
 const reconcileCheckoutSession = async ({
@@ -854,6 +856,9 @@ const reconcileCheckoutSession = async ({
 
   const stripeSession = await retrieveStripeCheckoutSession(adminClient, sessionId);
   if (!stripeSession) return { reconciled: false, email: null };
+  if (directConfigured() && stripeSession.livemode && !matchesDirectVoucher(voucher, stripeSession)) {
+    throw new Error("Stripe checkout does not match the voucher and its original AUD total.");
+  }
   if (stripeSession.id !== sessionId) throw new Error("Stripe checkout session mismatch");
   if (stripeSession.client_reference_id && stripeSession.client_reference_id !== voucher.id) {
     throw new Error("Stripe checkout session does not match this voucher");
@@ -886,7 +891,7 @@ const reconcileCheckoutSession = async ({
         ...stripePaymentFields(stripeSession),
         updated_at: new Date().toISOString(),
       })
-      .eq("id", voucher.id);
+      .eq("id", voucher.id).neq("payment_status", "paid");
     return { reconciled: true, email: null };
   }
 
@@ -1255,13 +1260,13 @@ Deno.serve(async (req: Request) => {
       let activeStripeMode: StripeMode = "live";
       let activeStripeConfigured = false;
       try {
-        const stripeMode = await getActiveStripeMode(adminClient);
+        const stripeMode = await getActiveStripeMode(adminClient, "voucher");
         activeStripeMode = stripeMode.mode;
         activeStripeConfigured = true;
       } catch {
         activeStripeConfigured = false;
       }
-      const stripeConnected = activeStripeConfigured && Boolean(await getConnectedStripeAccountId(adminClient));
+      const stripeConnected = activeStripeConfigured && Boolean(await getConnectedStripeAccountId(adminClient).catch(() => null));
       const checkoutEnabled = stripeConnected && await voucherCheckoutEnabled(adminClient);
       const addonById = new Map((addonRows || []).map((addon: any) => [addon.id, addon]));
       const addonsByProduct = new Map<string, any[]>();
@@ -1325,7 +1330,7 @@ Deno.serve(async (req: Request) => {
           checkout_intent,
           purchaser_confirmation_sent_at,
           recipient_confirmation_sent_at,
-          stripe_checkout_session_id,
+          stripe_checkout_session_id, product_id, stripe_mode, is_test_mode, payment_source, payment_amount,
           trial_flight_voucher_products(name)
         `)
         .eq("stripe_checkout_session_id", sessionId)

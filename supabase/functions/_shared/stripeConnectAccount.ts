@@ -1,29 +1,43 @@
+import { checkDirectAccount, directConfigured, validDirectSigningSecret } from "./directStripe.ts";
 export const cleanStripeAccountId = (value: unknown) => String(value || "").trim();
 
 export const isStripeAccountId = (value: string) => /^acct_[A-Za-z0-9_]+$/.test(value);
 
-export const getConnectedStripeAccountId = async (adminClient: any) => {
+export const getConnectedStripeAccountId = async (adminClient: any, operation: "payment" | "reconcile" = "payment", expectedDirect?: boolean) => {
   const { data, error } = await adminClient
     .from("stripe_connect_settings")
-    .select("stripe_user_id")
+    .select("stripe_user_id,scope,stripe_mode,livemode")
     .eq("id", true)
     .maybeSingle();
 
   if (error) throw error;
 
   const accountId = cleanStripeAccountId(data?.stripe_user_id);
-  return isStripeAccountId(accountId) ? accountId : null;
+  if (!isStripeAccountId(accountId)) return null;
+  if (expectedDirect !== undefined && expectedDirect !== (data.scope === "direct")) return null;
+  if (data.scope === "direct") {
+    if (data.stripe_mode !== "live" || !data.livemode || !validDirectSigningSecret()) return null;
+    const verified = await checkDirectAccount(undefined, operation === "payment");
+    if (verified.id !== accountId) throw new Error("The Stripe key belongs to a different club account. Check Integrations.");
+  } else if (data.stripe_mode === "live" && directConfigured()) {
+    return null;
+  }
+  return accountId;
 };
 
 export const stripeHeaders = (
   secretKey: string,
   accountId?: string | null,
   extraHeaders: Record<string, string> = {},
-) => ({
-  Authorization: `Bearer ${secretKey}`,
-  ...(accountId ? { "Stripe-Account": accountId } : {}),
-  ...extraHeaders,
-});
+) => {
+  const direct = secretKey.startsWith("rk_live_");
+  if (direct && (!accountId || !isStripeAccountId(accountId))) throw new Error("Link the club Stripe account first.");
+  return {
+    ...extraHeaders,
+    Authorization: `Bearer ${secretKey}`,
+    ...(accountId && !direct ? { "Stripe-Account": accountId } : {}),
+  };
+};
 
 export const stripeIdempotencyKey = (...parts: Array<string | number | null | undefined>) => {
   const raw = parts
