@@ -1,3 +1,4 @@
+import { validVoucherCheckout, voucherPriceFields } from "../_shared/directStripe.ts";
 import { assertVoucherCheckoutEnabled } from '../_shared/voucherCheckout.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -62,7 +63,7 @@ Deno.serve(async (req: Request) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
     await assertVoucherCheckoutEnabled(adminClient);
-    const stripeMode = await getActiveStripeMode(adminClient);
+    const stripeMode = await getActiveStripeMode(adminClient, "voucher");
     const stripeSecretKey = stripeMode.secretKey;
     const connectedAccountId = await getConnectedStripeAccountId(adminClient);
     if (!connectedAccountId) {
@@ -149,8 +150,8 @@ Deno.serve(async (req: Request) => {
         error: `Online checkout is temporarily unavailable: ${setup.issue || "this voucher does not currently have both a serviceable eligible aircraft and a qualified eligible instructor configured"}.`,
       }, 409);
     }
-    const stripePriceId = stripePriceIdForMode(product, stripeMode.mode);
-    if (!stripePriceId) {
+    const linePrice = voucherPriceFields(product, stripePriceIdForMode(product, stripeMode.mode), stripeSecretKey.startsWith("rk_live_"));
+    if (!linePrice) {
       return json({ error: `Online checkout is not configured for Stripe ${stripeMode.mode} mode yet. Please contact Bendigo Flying Club.` }, 409);
     }
     if (Number(product.price || 0) <= 0) {
@@ -298,7 +299,7 @@ Deno.serve(async (req: Request) => {
       // A direct debit may complete after the aircraft and instructor hold expires.
       form.append("excluded_payment_method_types[]", "au_becs_debit");
     }
-    form.set("line_items[0][price]", stripePriceId);
+    for (const [field, value] of Object.entries(linePrice)) form.set(field, value);
     form.set("line_items[0][quantity]", "1");
     selectedAddons.forEach((addon, index) => {
       const lineIndex = index + 1;
@@ -331,15 +332,15 @@ Deno.serve(async (req: Request) => {
     });
 
     const session = await stripeResponse.json();
-    if (!stripeResponse.ok) {
+    if (!stripeResponse.ok || (stripeSecretKey.startsWith("rk_live_") && !validVoucherCheckout(session, voucher.id, product.id, totalAmount))) {
       await adminClient
         .from("trial_flight_vouchers")
-        .update({ payment_status: "failed", notes: `Stripe checkout failed: ${session?.error?.message || stripeResponse.status}` })
+        .update({ payment_status: "failed", notes: `Stripe checkout failed: ${stripeResponse.status}` })
         .eq("id", voucher.id);
-      return json({ error: session?.error?.message || "Stripe checkout could not be created" }, 502);
+      return json({ error: "Stripe checkout could not be created" }, 502);
     }
 
-    await adminClient
+    const {data: saved, error: saveError} = await adminClient
       .from("trial_flight_vouchers")
       .update({
         stripe_checkout_session_id: session.id,
@@ -347,7 +348,8 @@ Deno.serve(async (req: Request) => {
         updated_at: new Date().toISOString(),
         ...stripeModeColumns(stripeMode.mode),
       })
-      .eq("id", voucher.id);
+      .eq("id", voucher.id).select("id").maybeSingle();
+    if (saveError || !saved) return json({ error: "Could not save the voucher checkout." }, 500);
 
     return json({
       checkoutUrl: session.url,

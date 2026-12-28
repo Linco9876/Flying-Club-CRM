@@ -51,12 +51,8 @@ Set these in the Supabase project Edge Function secrets before enabling live vou
 - `BREVO_SENDER_NAME`
 - `TRIAL_VOUCHER_INTERNAL_SECRET`
 - `TRIAL_VOUCHER_CRON_SECRET`
-- `STRIPE_TEST_SECRET_KEY`
-- `STRIPE_LIVE_SECRET_KEY`
-- `STRIPE_TEST_PUBLISHABLE_KEY`
-- `STRIPE_LIVE_PUBLISHABLE_KEY`
-- `STRIPE_TEST_WEBHOOK_SECRET`
-- `STRIPE_LIVE_WEBHOOK_SECRET`
+
+Use the Stripe credentials for the chosen deployment below.
 
 `TRIAL_VOUCHER_INTERNAL_SECRET` is used when one voucher function calls another internally.
 `TRIAL_VOUCHER_CRON_SECRET` protects scheduled recipient email delivery.
@@ -72,20 +68,17 @@ Set these repository secrets:
 
 The voucher function deployment workflow runs Deno checks before deploying. The due-email workflow calls `send-trial-voucher-email` every 10 minutes to send scheduled recipient voucher emails.
 
-## Stripe Setup
+## Direct Stripe setup for BFC
 
-- Use **Connect Stripe** in `/gift-vouchers` to open the Stripe API key screen.
-- Store all Stripe keys only as Supabase Edge Function secrets. Do not paste secret keys into the browser UI or database.
-- After a voucher product has been saved with a real AUD price, use **Create checkout price** in the product editor. The CRM creates and stores a separate Price ID for the active Test or Live mode.
-- Test mode must never reuse or fall back to a Live Price ID. Switch modes and create the matching price before enabling checkout in that mode.
-- Set the Stripe webhook endpoint to:
+1. Use the club’s live Stripe account. Give a restricted key Checkout Sessions write access and read access for account details, webhook endpoints, events, products, prices, payments, payment intents, charges, refunds and disputes. Save it only in Supabase Edge Function Secrets as `STRIPE_LIVE_DIRECT_KEY`. Other features such as saving a payment method or charging off-session require separate permission review before enabling them.
+2. Open **Settings → Integrations → Stripe payments → Setup instructions**. Use one live snapshot event destination for **your account** at `https://<project-ref>.supabase.co/functions/v1/trial-voucher-stripe-webhook`. Subscribe to the events listed there. Store that endpoint’s signing secret as `STRIPE_LIVE_DIRECT_WEBHOOK_SECRET` in Supabase. Keep both values out of Git, browser variables, portal forms and the database.
+3. Once the functions and both secrets are deployed, enable the destination. Sign in as an admin with MFA, refresh the integration, choose **Verify and connect Stripe** and verify the club name and account ID. The portal checks Australian AUD card and payout capability, event read access and the endpoint configuration. Stripe only reveals the signing secret in its dashboard. Verify actual signed delivery separately before rollout.
+4. Linking leaves voucher checkout paused. The billing payment method, Xero clearing account, voucher posting and renewal automation are separate controls. Check the accounting configuration before opening any sales. The direct flow uses the active portal price and selected extras in AUD, including GST. Existing vouchers retain their original totals.
+5. For a key change, pause sales first. Keep the account and signing secret in place for pending payments. Rotating to another account blocks checkout and event processing. Reconcile pending payments before disconnecting.
 
-```text
-https://<supabase-project-url>/functions/v1/trial-voucher-stripe-webhook
-```
+### Platform deployments and test mode
 
-- Configure the Test and Live webhook signing secrets separately.
-- At minimum, send checkout session completion/expiry related events to the webhook.
+Stripe Connect still uses the mode-specific platform secret, publishable key, webhook signing secret and Connect client ID. Keep the direct secrets unset for a platform deployment. Test mode always uses the separate test credentials. Use **Create checkout price** in the voucher product editor to create the relevant mode’s price. Never reuse live prices in test mode.
 
 ## Verification Before Live Sales
 

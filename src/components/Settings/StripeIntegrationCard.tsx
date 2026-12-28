@@ -11,6 +11,8 @@ interface StripeIntegrationCardProps {
 
 interface StripeConnectStatus {
   connected: boolean;
+  direct?: boolean;
+  directEvents?: string[];
   voucherCheckoutEnabled?: boolean;
   accountId: string | null;
   scope: string | null;
@@ -88,6 +90,24 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
     if (!canEdit) return;
     setStripeLoading(true);
     try {
+      if (stripeStatus?.direct) {
+        const check = await supabase.functions.invoke<{ account?: { id: string; name: string } }>('stripe-connect', {
+          body: { action: 'check-direct' },
+        });
+        if (check.error) throw new Error(await getSupabaseFunctionErrorMessage(check.error, 'Check the club Stripe account.'));
+        const account = check.data?.account;
+        if (!account) throw new Error('Stripe could not confirm the club account.');
+        if (!window.confirm(`Link ${account.name} (${account.id}) for live AUD payments? Voucher sales will stay paused. No payment will be taken.`)) return;
+        const link = await supabase.functions.invoke<StripeConnectStatus>('stripe-connect', {
+          body: { action: 'connect-direct', expectedAccountId: account.id, confirm: true },
+        });
+        if (link.error) throw new Error(await getSupabaseFunctionErrorMessage(link.error, 'Stripe could not be linked.'));
+        if (!link.data?.connected || link.data.accountId !== account.id) throw new Error('Refresh to check the saved Stripe account.');
+        setStripeStatus(link.data);
+        requestFinancialProviderRefresh();
+        toast.success('Club Stripe account connected. Voucher checkout is paused.');
+        return;
+      }
       const { data, error } = await supabase.functions.invoke<{ url?: string; error?: string; callbackUrl?: string }>('stripe-connect', {
         body: { action: 'start' },
       });
@@ -203,6 +223,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
   const connected = Boolean(stripeStatus?.connected);
   const configured = Boolean(stripeStatus?.configured);
   const stripeMode = stripeStatus?.stripeMode || 'test';
+  const direct = stripeStatus?.direct || (!connected && stripeMode === 'live' && !stripeStatus?.hasClientId);
   const activeModeMissing = Boolean(connected && !stripeStatus?.paymentsConfigured);
   const statusLabel = statusLoadError
     ? 'Could not confirm status'
@@ -213,6 +234,10 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
         : 'Setup needed';
   const statusDetail = statusLoadError
     ? 'The CRM could not confirm whether Stripe is connected. Refresh the status before changing this integration.'
+    : direct
+      ? connected
+        ? 'Linked directly to the club’s live Stripe account. Review payment options in Billing & Rates.'
+        : configured ? 'Verify the account and webhook, then confirm the club name before linking.' : 'Save the two club credentials in Supabase, then refresh the status.'
     : connected
     ? 'The club account is linked. Connecting Stripe does not enable billing or automatic charges.'
     : configured
@@ -280,7 +305,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
                   className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {stripeLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
-                  Connect Stripe
+                  {direct ? 'Verify and connect Stripe' : 'Connect Stripe'}
                 </button>
               )
             )}
@@ -297,7 +322,26 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
           </div>
         )}
 
-        {!statusLoadError && <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-950">
+        {!statusLoadError && direct && stripeStatus && <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-950 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-100">
+          <p className="font-semibold">Direct club account · Live AUD</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {[['Restricted API key', stripeStatus.activeModeConfigured], ['Signing secret', stripeStatus.activeWebhookConfigured]].map(([label, ready]) =>
+              <span key={String(label)} className="rounded-lg border border-current px-2 py-1 text-xs">{label} {ready ? 'saved' : 'needed'}</span>)}
+          </div>
+          <p className="mt-3">Connecting keeps voucher sales paused. Check payments and refunds before accepting money.</p>
+          <details className="mt-3">
+            <summary className="cursor-pointer font-medium">Setup instructions</summary>
+            <ol className="mt-2 list-decimal space-y-2 pl-5">
+              <li>Save a restricted live key as <code className="break-all">STRIPE_LIVE_DIRECT_KEY</code> in Supabase Edge Function Secrets. Allow Checkout Sessions write and read access to account details, events, webhook endpoints, products, prices, payments, payment intents, refunds and disputes.</li>
+              <li>In Stripe, select events from your account. Use one live snapshot webhook at
+                <code className="mt-1 block break-all text-xs">{stripeStatus.callbackUrl.replace(/stripe-connect$/, 'trial-voucher-stripe-webhook')}</code>
+                <p className="mt-1 break-words text-xs">{stripeStatus.directEvents?.join(', ')}</p>
+              </li>
+              <li>Save the signing secret as <code className="break-all">STRIPE_LIVE_DIRECT_WEBHOOK_SECRET</code> in Supabase. Enable the webhook, refresh status and verify the club name.</li>
+            </ol>
+          </details>
+        </div>}
+        {!statusLoadError && !direct && <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-950">
           <p className="font-semibold">Set up safely in three steps</p>
           <ol className="mt-2 list-decimal space-y-1 pl-5">
             <li>Start in test mode and connect the club’s existing Stripe account.</li>
@@ -367,7 +411,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
                 <button
                   type="button"
                   onClick={() => updateStripeMode('test')}
-                  disabled={savingMode}
+                  disabled={savingMode || (connected && direct)}
                   className={`rounded-md px-3 py-2 text-sm font-semibold ${stripeMode === 'test' ? 'bg-amber-100 text-amber-900' : 'text-gray-600 hover:bg-gray-50'} disabled:opacity-60`}
                 >
                   Test mode
@@ -375,7 +419,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
                 <button
                   type="button"
                   onClick={() => updateStripeMode('live')}
-                  disabled={savingMode}
+                  disabled={savingMode || (connected && direct)}
                   className={`rounded-md px-3 py-2 text-sm font-semibold ${stripeMode === 'live' ? 'bg-blue-100 text-blue-900' : 'text-gray-600 hover:bg-gray-50'} disabled:opacity-60`}
                 >
                   Live mode
@@ -427,7 +471,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
           )}
         </div>}
 
-        {stripeStatus && !statusLoadError && !configured && (
+        {stripeStatus && !statusLoadError && !configured && !direct && (
           <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             <p className="font-semibold">Stripe is not ready yet.</p>
             <p className="mt-1">The Stripe Connect client ID, secret key and payment confirmation webhook must be configured for the selected mode before connecting.</p>
@@ -440,7 +484,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
               ? 'No connection changes are available until the live status can be confirmed.'
               : connected
                 ? 'Payments are linked to this club Stripe account.'
-                : 'You will be sent to Stripe to finish setup.'}
+                : direct ? 'No separate Stripe Connect platform is needed.' : 'You will be sent to Stripe to finish setup.'}
           </p>
           <button
             type="button"

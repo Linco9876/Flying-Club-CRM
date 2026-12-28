@@ -1,3 +1,4 @@
+import { directConfigured } from "../_shared/directStripe.ts";
 import { readFlightInvoicePolicy } from '../_shared/manualFlightInvoicePolicy.ts';
 import { billingActionsEnabled } from '../_shared/billingActions.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -10,6 +11,7 @@ import {
   deriveFinancialProviderCapabilities,
 } from "../_shared/financialCapabilities.ts";
 import {
+  directCardPaymentsEnabled,
   getStripeModeSettings,
   getStripeSecretStatus,
 } from "../_shared/stripeMode.ts";
@@ -52,7 +54,7 @@ Deno.serve(async (req: Request) => {
     ] = await Promise.all([
       adminClient
         .from("stripe_connect_settings")
-        .select("stripe_user_id,voucher_checkout_enabled")
+        .select("stripe_user_id,scope,livemode,voucher_checkout_enabled")
         .eq("id", true)
         .maybeSingle(),
       adminClient
@@ -68,6 +70,9 @@ Deno.serve(async (req: Request) => {
     if (voucherSyncError) throw voucherSyncError;
 
     const stripeSecrets = getStripeSecretStatus();
+    const direct = stripeMode.mode === "live" && directConfigured();
+    const compatible = direct ? stripeConnection?.scope === "direct" && stripeConnection.livemode === true
+      : stripeConnection?.scope !== "direct";
     const activeStripeSecrets = stripeSecrets[stripeMode.mode];
     const xeroConfigured = Boolean(
       Deno.env.get("XERO_CLIENT_ID") &&
@@ -80,9 +85,11 @@ Deno.serve(async (req: Request) => {
     return json({ ...deriveFinancialProviderCapabilities({
       billingActionsEnabled: await billingActionsEnabled(adminClient),
       stripeAccountId: stripeConnection?.stripe_user_id,
+      directStripe: direct && compatible,
+      cardPaymentsEnabled: !direct || !compatible || await directCardPaymentsEnabled(adminClient),
       voucherCheckoutEnabled: stripeConnection?.voucher_checkout_enabled,
       stripeConfigured: Boolean(
-        activeStripeSecrets.secretKey &&
+        compatible && activeStripeSecrets.secretKey &&
           activeStripeSecrets.webhookSecret,
       ),
       stripeMode: stripeMode.mode,

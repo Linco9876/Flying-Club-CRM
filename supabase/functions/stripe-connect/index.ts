@@ -1,3 +1,4 @@
+import { directConfigured, directStripeEvents, inspectDirectStripe, voucherPriceFields } from "../_shared/directStripe.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
@@ -117,13 +118,15 @@ const getStatus = async (adminClient: SupabaseAdminClient, supabaseUrl: string) 
   const linked = /^acct_[A-Za-z0-9_]+$/.test(
     String(data?.stripe_user_id || "").trim(),
   );
-  const configured = Boolean(
-    activeSecrets.secretKey && activeSecrets.webhookSecret && Boolean(getStripeConnectClientIdForMode(modeSettings.mode)),
-  );
+  const direct = data?.scope === "direct" || (!linked && modeSettings.mode === "live" && directConfigured());
+  const compatible = direct === (modeSettings.mode === "live" && directConfigured());
+  const ready = compatible && activeSecrets.secretKey && activeSecrets.webhookSecret;
+  const configured = ready && (direct || Boolean(getStripeConnectClientIdForMode(modeSettings.mode)));
   return {
     connected: linked,
-    voucherCheckoutEnabled: await voucherCheckoutEnabled(adminClient),
-    paymentsConfigured: activeSecrets.secretKey && activeSecrets.webhookSecret,
+    direct, directEvents: directStripeEvents,
+    voucherCheckoutEnabled: linked && await voucherCheckoutEnabled(adminClient),
+    paymentsConfigured: ready,
     accountId: data?.stripe_user_id || null,
     scope: data?.scope || null,
     livemode: Boolean(data?.livemode),
@@ -194,6 +197,7 @@ Deno.serve(async (req: Request) => {
         if (!requestedMode || requestedMode !== (await getStripeModeSettings(adminClient)).mode) {
           throw new Error("Stripe mode changed during connection. Start again from Settings.");
         }
+        if (requestedMode === "live" && directConfigured()) throw new Error("Use direct Stripe setup in Integrations.");
         stripeSecretKey = getStripeSecretKeyForMode(requestedMode);
       } catch (error) {
         return redirect(settingsUrl({
@@ -260,6 +264,32 @@ Deno.serve(async (req: Request) => {
       return json(await getStatus(adminClient, supabaseUrl));
     }
 
+    if (action === "check-direct" || action === "connect-direct") {
+      const admin = await authenticateAal2AdminOrWorker({
+        req, supabaseUrl, anonKey, adminClient, mfaPurpose: "direct Stripe connection",
+      });
+      if (!admin.ok) return json({ error: admin.error }, admin.status);
+      const status = await getStatus(adminClient, supabaseUrl);
+      if (status.stripeMode !== "live" || status.connected || !status.direct || !status.configured) {
+        return json({ error: "Refresh Stripe settings and check the two direct account secrets." }, 409);
+      }
+      const account = await inspectDirectStripe(supabaseUrl).catch(error => ({ error: error.message }));
+      if ("error" in account) return json(account, 409);
+      if (action === "check-direct") return json({ account });
+      if (body.expectedAccountId !== account.id || body.confirm !== true) {
+        return json({ error: "Check and confirm the Stripe account before linking." }, 409);
+      }
+      const now = new Date().toISOString();
+      const { data, error } = await adminClient.from("stripe_connect_settings").update({
+        stripe_user_id: account.id, scope: "direct", livemode: true, stripe_publishable_key: null,
+        connected_by: admin.userId, connected_at: now, updated_at: now,
+        allow_test_mode_xero_sync: false, voucher_checkout_enabled: false,
+      }).eq("id", true).eq("stripe_mode", "live").is("stripe_user_id", null).select("id").maybeSingle();
+      if (error) throw error;
+      if (!data) return json({ error: "Stripe settings changed. Refresh and try again." }, 409);
+      return json(await getStatus(adminClient, supabaseUrl));
+    }
+
     if (action === "set-voucher-checkout") {
       const admin = await authenticateAal2AdminOrWorker({
         req, supabaseUrl, anonKey, adminClient, mfaPurpose: "voucher checkout settings",
@@ -268,7 +298,7 @@ Deno.serve(async (req: Request) => {
 
       if (typeof body.enabled !== "boolean") return json({ error: "Choose whether to enable voucher checkout." }, 400);
       const mode = await getStripeModeSettings(adminClient);
-      const accountId = await getConnectedStripeAccountId(adminClient);
+      const accountId = body.enabled ? await getConnectedStripeAccountId(adminClient) : null;
 
       if (body.enabled) {
         if (!accountId || body.expectedAccountId !== accountId || body.expectedMode !== mode.mode) {
@@ -280,7 +310,7 @@ Deno.serve(async (req: Request) => {
 
         let activeMode: Awaited<ReturnType<typeof getActiveStripeMode>>;
         try {
-          activeMode = await getActiveStripeMode(adminClient);
+          activeMode = await getActiveStripeMode(adminClient, "setup");
         } catch (error) {
           return json({ error: error instanceof Error ? error.message : "Stripe is missing checkout credentials." }, 409);
         }
@@ -294,13 +324,21 @@ Deno.serve(async (req: Request) => {
         }
 
         const { data: products, error: productError } = await adminClient.from("trial_flight_voucher_products")
-          .select("name,duration_minutes,price,stripe_live_price_id,stripe_test_price_id").eq("is_active", true);
+          .select("name,duration_minutes,price,stripe_live_price_id,stripe_test_price_id,is_active").eq("is_active", true);
         if (productError) throw productError;
 
         const saleProducts = (products || []).filter((product: any) => Number(product.price) > 0);
         if (!saleProducts.length) return json({ error: "Add an active voucher for sale before enabling checkout." }, 409);
 
+        const direct = activeMode.mode === "live" && directConfigured();
+        if (direct && (await inspectDirectStripe(supabaseUrl)).id !== accountId) {
+          return json({ error: "Check the club account before enabling checkout." }, 409);
+        }
         for (const product of saleProducts) {
+          if (direct) {
+            if (!voucherPriceFields(product, "", true)) return json({ error: "Check the voucher name, duration and price." }, 409);
+            continue;
+          }
           const priceId = stripePriceIdForMode(product, mode.mode);
           const response = /^price_[A-Za-z0-9_]+$/.test(priceId)
             ? await fetch(`https://api.stripe.com/v1/prices/${priceId}`, { headers })
@@ -326,8 +364,10 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "start") {
+      const status = await getStatus(adminClient, supabaseUrl);
+      if (status.connected || status.direct) return json({ error: "Refresh Stripe settings before linking." }, 409);
       try {
-        await getActiveStripeMode(adminClient);
+        await getActiveStripeMode(adminClient, "setup");
       } catch (error) {
         return json({
           error: error instanceof Error ? error.message : "Stripe Connect is not configured yet.",
@@ -354,11 +394,12 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "disconnect") {
-      const { data: existing } = await adminClient
+      const { data: existing, error: existingError } = await adminClient
         .from("stripe_connect_settings")
-        .select("stripe_user_id")
+        .select("stripe_user_id,scope")
         .eq("id", true)
         .maybeSingle();
+      if (existingError) throw existingError;
 
       const activeMode = await getStripeModeSettings(adminClient);
       const clientId = getStripeConnectClientIdForMode(activeMode.mode);
@@ -370,7 +411,11 @@ Deno.serve(async (req: Request) => {
       }
       let deauthorized = false;
 
-      if (existing?.stripe_user_id && clientId && stripeSecretKey) {
+      if (existing?.scope === "direct") {
+        const admin = await authenticateAal2AdminOrWorker({ req, supabaseUrl, anonKey, adminClient, mfaPurpose: "Stripe disconnection" });
+        if (!admin.ok) return json({error: admin.error}, admin.status);
+      }
+      if (existing?.scope !== "direct" && existing?.stripe_user_id && clientId && stripeSecretKey.startsWith("sk_")) {
         try {
           const form = new URLSearchParams();
           form.set("client_id", clientId);
@@ -390,7 +435,7 @@ Deno.serve(async (req: Request) => {
           stripe_publishable_key: null,
           scope: null,
           livemode: false,
-          stripe_mode: "test",
+          stripe_mode: existing?.scope === "direct" ? "live" : "test",
           connected_by: null,
           connected_at: null,
           updated_at: new Date().toISOString(),
@@ -405,6 +450,10 @@ Deno.serve(async (req: Request) => {
       if (!requestedMode) return json({ error: "Stripe mode must be test or live." }, 400);
 
       const currentMode = await getStripeModeSettings(adminClient);
+      const status = await getStatus(adminClient, supabaseUrl);
+      if (status.connected && (status.direct || requestedMode === "live" && directConfigured())) {
+        return json({ error: "Disconnect the current Stripe account before changing connection type." }, 409);
+      }
       if (currentMode.mode === "test" && requestedMode === "live" && body.confirmLiveSwitch !== true) {
         return json({ error: "Admin confirmation is required before switching Stripe back to Live mode." }, 409);
       }

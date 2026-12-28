@@ -308,7 +308,7 @@ export const BillingRatesSettings: React.FC<BillingRatesSettingsProps> = ({ canE
   const activeFlightTypes = draftFlightTypes.filter(type => type.active);
   const stripeMethod = draftPaymentMethods.find(method => method.systemKey === 'stripe_card');
   const pilotAccountMethod = draftPaymentMethods.find(method => method.systemKey === 'pilot_account');
-  const stripeConnected = capabilities.stripe.paymentsAvailable;
+  const stripeConnected = capabilities.stripe.connected && capabilities.billingActionsEnabled;
   const xeroConnected = capabilities.xero.accountingAvailable;
   const stripeLoading = providersLoading;
   const xeroLoading = providersLoading;

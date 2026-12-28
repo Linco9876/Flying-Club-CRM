@@ -1,3 +1,4 @@
+import { directConfigured, directKey, directSigningSecret, validDirectKey, validDirectSigningSecret } from "./directStripe.ts";
 export type StripeMode = "test" | "live";
 
 export interface StripeModeSettings {
@@ -30,6 +31,10 @@ export const getStripeModeSettings = async (adminClient: any): Promise<StripeMod
 };
 
 export const getStripeSecretKeyForMode = (mode: StripeMode) => {
+  if (mode === "live" && directConfigured()) {
+    if (!validDirectKey()) throw Object.assign(new Error("The restricted club Stripe key is missing or invalid."), { status: 503 });
+    return directKey();
+  }
   const key = Deno.env.get(mode === "test" ? "STRIPE_TEST_SECRET_KEY" : "STRIPE_LIVE_SECRET_KEY");
   if (!key || !key.startsWith(`sk_${mode}_`)) {
     throw Object.assign(
@@ -51,13 +56,14 @@ export const getStripePublishableKeyForMode = (mode: StripeMode) =>
   Deno.env.get(mode === "test" ? "STRIPE_TEST_PUBLISHABLE_KEY" : "STRIPE_LIVE_PUBLISHABLE_KEY") || null;
 
 export const getStripeWebhookSecretForMode = (mode: StripeMode) =>
+  mode === "live" && directConfigured() ? (validDirectSigningSecret() ? directSigningSecret() : null) :
   Deno.env.get(mode === "test" ? "STRIPE_TEST_WEBHOOK_SECRET" : "STRIPE_LIVE_WEBHOOK_SECRET") || null;
 
 export const getStripeSecretStatus = () => {
   const testSecret = Boolean(Deno.env.get("STRIPE_TEST_SECRET_KEY")?.startsWith("sk_test_"));
-  const liveSecret = Boolean(Deno.env.get("STRIPE_LIVE_SECRET_KEY")?.startsWith("sk_live_"));
+  const liveSecret = directConfigured() ? validDirectKey() : Boolean(Deno.env.get("STRIPE_LIVE_SECRET_KEY")?.startsWith("sk_live_"));
   const testWebhook = Boolean(Deno.env.get("STRIPE_TEST_WEBHOOK_SECRET"));
-  const liveWebhook = Boolean(Deno.env.get("STRIPE_LIVE_WEBHOOK_SECRET"));
+  const liveWebhook = Boolean(getStripeWebhookSecretForMode("live"));
   const testPublishable = Boolean(Deno.env.get("STRIPE_TEST_PUBLISHABLE_KEY"));
   const livePublishable = Boolean(Deno.env.get("STRIPE_LIVE_PUBLISHABLE_KEY"));
 
@@ -72,19 +78,31 @@ export const getStripeSecretStatus = () => {
       secretKey: liveSecret,
       webhookSecret: liveWebhook,
       publishableKey: livePublishable,
-      configured: liveSecret && liveWebhook && livePublishable,
+      configured: liveSecret && liveWebhook && (directConfigured() || livePublishable),
     },
   };
 };
 
-export const getActiveStripeMode = async (adminClient: any) => {
+export const getActiveStripeMode = async (adminClient: any, purpose: "card" | "voucher" | "setup" = "card") => {
   const settings = await getStripeModeSettings(adminClient);
   const secretKey = getStripeSecretKeyForMode(settings.mode);
   if (!getStripeWebhookSecretForMode(settings.mode)) throw Object.assign(new Error("Stripe payment confirmations are not configured for this mode. Configure the webhook before taking payments."), { status: 503 });
+  if (purpose === "card" && secretKey.startsWith("rk_live_") && !await directCardPaymentsEnabled(adminClient)) {
+    throw Object.assign(new Error("Enable Stripe Card Payment in Billing & Rates first."), { status: 409 });
+  }
   return { ...settings, secretKey, isTestMode: settings.mode === "test" };
 };
 
+export async function directCardPaymentsEnabled(adminClient: any) {
+  const { data, error } = await adminClient.from("payment_methods").select("active").eq("system_key", "stripe_card").maybeSingle();
+  if (error) throw error;
+  return data?.active === true;
+}
+
 export const addStripeModeMetadata = (form: URLSearchParams, mode: StripeMode) => {
+  if (mode === "live" && directConfigured() && form.get("mode") === "payment") {
+    form.set("payment_intent_data[metadata][bfc_portal]", "1");
+  }
   form.set("metadata[stripe_mode]", mode);
   form.set("metadata[test_mode]", mode === "test" ? "true" : "false");
 };

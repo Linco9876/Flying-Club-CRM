@@ -193,13 +193,14 @@ export const TrialFlightVouchersPage: React.FC = () => {
   const selectedProduct = products.find(product => product.id === issueForm.productId);
   const minimumRecipientDeliveryAt = useMemo(() => toDateTimeLocalValue(new Date(Date.now() + 5 * 60_000)), []);
   const stripeConnected = capabilities.stripe.connected;
+  const directStripe = capabilities.stripe.direct === true;
   const voucherCheckoutAvailable = capabilities.stripe.voucherCheckoutAvailable ?? capabilities.stripe.paymentsAvailable;
   const activeStripeMode = capabilities.stripe.mode;
   const productStripePriceId = (product: TrialFlightVoucherProduct) =>
     activeStripeMode === 'test' ? product.stripeTestPriceId : product.stripeLivePriceId;
   const stripeReadyLabel = stripeStatusLoading ? 'Checking' : stripeConnected ? 'Connected' : 'Needs setup';
   const productCheckoutReady = (product: TrialFlightVoucherProduct) =>
-    stripeConnected && Boolean(productStripePriceId(product)?.trim()) && Number(product.price || 0) > 0;
+    stripeConnected && (directStripe || Boolean(productStripePriceId(product)?.trim())) && Number(product.price || 0) > 0;
   const checkoutReadyProducts = activeProducts.filter(productCheckoutReady);
   const checkoutSetupComplete = voucherCheckoutAvailable && activeProducts.length > 0 && checkoutReadyProducts.length === activeProducts.length;
   const onlineRevenueReadyValue = checkoutReadyProducts.reduce((total, product) => total + Number(product.price || 0), 0);
@@ -449,15 +450,15 @@ export const TrialFlightVouchersPage: React.FC = () => {
       toast.error('Booking instructions are required');
       return;
     }
-    if (!isValidStripePriceId(productForm.stripePriceId)) {
+    if (!directStripe && !isValidStripePriceId(productForm.stripePriceId)) {
       toast.error('This product has an invalid Stripe checkout link. Create a new Stripe price from the voucher setup.');
       return;
     }
-    if (!priceChanged && productForm.stripePriceId?.trim() && Number(productForm.price || 0) <= 0) {
+    if (!directStripe && !priceChanged && productForm.stripePriceId?.trim() && Number(productForm.price || 0) <= 0) {
       toast.error('Enter the CRM sale price before enabling online checkout');
       return;
     }
-    if (productForm.isActive && Number(productForm.price || 0) > 0 && (priceChanged || !productForm.stripePriceId?.trim())) {
+    if (!directStripe && productForm.isActive && Number(productForm.price || 0) > 0 && (priceChanged || !productForm.stripePriceId?.trim())) {
       toast('Product will be saved for manual issue only. Create the Stripe checkout price when online sales are ready.');
     }
 
@@ -628,7 +629,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
         toast.error('Enable voucher checkout in Settings → Integrations before sending a payment link.');
         return;
       }
-      if (!selectedProduct || !productStripePriceId(selectedProduct)) {
+      if (!selectedProduct || !productCheckoutReady(selectedProduct)) {
         toast.error(`Create the Stripe ${activeStripeMode} checkout price for this voucher product first.`);
         return;
       }
@@ -1067,12 +1068,12 @@ export const TrialFlightVouchersPage: React.FC = () => {
   };
   const productFormStripeId = productForm.stripePriceId?.trim() || '';
   const productFormPrice = Number(productForm.price || 0);
-  const productFormCheckoutReady = stripeConnected && productForm.isActive && productFormPrice > 0 && isValidStripePriceId(productFormStripeId) && Boolean(productFormStripeId);
+  const productFormCheckoutReady = stripeConnected && productForm.isActive && productFormPrice > 0 && (directStripe || (isValidStripePriceId(productFormStripeId) && Boolean(productFormStripeId)));
   const productFormStripeIssues = [
     ...(!stripeConnected ? ['Connect Stripe in Settings > Integrations.'] : []),
     ...(productFormPrice <= 0 ? ['Enter the public AUD sale price.'] : []),
-    ...(!productFormStripeId ? ['Save the product, then create its Stripe checkout price here.'] : []),
-    ...(productFormStripeId && !isValidStripePriceId(productFormStripeId) ? ['Stripe checkout price needs to be recreated.'] : []),
+    ...(!directStripe && !productFormStripeId ? ['Save the product, then create its Stripe checkout price here.'] : []),
+    ...(!directStripe && productFormStripeId && !isValidStripePriceId(productFormStripeId) ? ['Stripe checkout price needs to be recreated.'] : []),
     ...(!productForm.isActive ? ['Activate the product when it is ready to sell or issue.'] : []),
   ];
   const copyStripeSetupSummary = async () => {
@@ -1162,7 +1163,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
         : []),
       ...(!stripeConnected ? ['Connect Stripe in Settings > Integrations before online sales can open.'] : []),
       ...(Number(product.price || 0) <= 0 ? ['Enter the real AUD sale price before online checkout is enabled.'] : []),
-      ...(!productStripePriceId(product)?.trim() ? [`Create the Stripe ${activeStripeMode} checkout price from this voucher product.`] : []),
+      ...(!directStripe && !productStripePriceId(product)?.trim() ? [`Create the Stripe ${activeStripeMode} checkout price from this voucher product.`] : []),
     ];
     return actions;
   };
@@ -1177,7 +1178,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
       ...(product && !product.isActive ? ['Product exists but is inactive.'] : []),
       ...(readiness?.issues ?? []),
       ...(product && !stripeConnected ? ['Connect this club Stripe account before online sales can open.'] : []),
-      ...(product && stripeConnected && !productCheckoutReady(product) ? ['Add a real price and create the Stripe checkout price before online sales can open.'] : []),
+      ...(product && stripeConnected && !productCheckoutReady(product) ? ['Check the sale price and Stripe setup before opening online sales.'] : []),
     ];
 
     return {
@@ -1468,7 +1469,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                     <p className="text-gray-500 dark:text-gray-400">Instructors</p>
                   </div>
                   <div className="rounded-xl bg-white/80 p-2 ring-1 ring-black/5 dark:bg-[#111827] dark:ring-white/10">
-                    <p className="text-base font-bold text-gray-950 dark:text-gray-100">{productStripePriceId(product) ? 'Yes' : 'No'}</p>
+                    <p className="text-base font-bold text-gray-950 dark:text-gray-100">{productCheckoutReady(product) ? 'Yes' : 'No'}</p>
                     <p className="text-gray-500 dark:text-gray-400">Stripe</p>
                   </div>
                 </div>
@@ -1592,7 +1593,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                     <p className="text-gray-500 dark:text-gray-400">Qualified</p>
                   </div>
                   <div className="rounded-xl border border-white/70 bg-white/70 p-2 dark:border-[#2c2f36] dark:bg-[#111827]">
-                    <p className="text-lg font-bold text-gray-950 dark:text-gray-100">{product && productStripePriceId(product) ? 'Yes' : 'No'}</p>
+                    <p className="text-lg font-bold text-gray-950 dark:text-gray-100">{product && productCheckoutReady(product) ? 'Yes' : 'No'}</p>
                     <p className="text-gray-500 dark:text-gray-400">Stripe</p>
                   </div>
                 </div>
@@ -1703,7 +1704,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
         <div className="mt-4 grid gap-3 text-xs leading-5 text-gray-700 dark:text-gray-300 lg:grid-cols-3">
           <div className="rounded-xl border border-white/70 bg-white/70 p-3 dark:border-[#2c2f36] dark:bg-[#111827]">
             <p className="font-bold text-gray-950 dark:text-gray-100">Products</p>
-            <p className="mt-1">Keep Tecnam and PA-28 Archer products active, priced, and linked to eligible aircraft and instructors. Create a Stripe product/price from this page when the product should sell online.</p>
+            <p className="mt-1">Keep Tecnam and PA-28 Archer products active, priced, and linked to eligible aircraft and instructors.</p>
           </div>
           <div className="rounded-xl border border-white/70 bg-white/70 p-3 dark:border-[#2c2f36] dark:bg-[#111827]">
             <p className="font-bold text-gray-950 dark:text-gray-100">Stripe connection</p>
@@ -1997,19 +1998,19 @@ export const TrialFlightVouchersPage: React.FC = () => {
             <label>
               <span className="text-xs font-semibold uppercase text-gray-500">Price (incl. GST)</span>
               <input type="number" min={0} step="0.01" value={productForm.price} onChange={e => setProductForm(f => ({ ...f, price: Number(e.target.value) }))} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 dark:border-[#2c2f36] dark:bg-[#111827] dark:text-gray-100" />
-              {productFormStripeId && products.some(product => product.id === editingProductId && product.price !== productForm.price) && (
+              {!directStripe && productFormStripeId && products.some(product => product.id === editingProductId && product.price !== productForm.price) && (
                 <span className="mt-1 block text-xs text-amber-800 dark:text-amber-200">After saving a new amount, use Create checkout price to resume online sales for this voucher.</span>
               )}
             </label>
             <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm dark:border-[#2c2f36] dark:bg-[#111827]">
               <span className="text-xs font-semibold uppercase text-gray-500 dark:text-gray-400">Stripe checkout</span>
               <p className={`mt-1 font-bold ${productFormStripeId ? 'text-emerald-700 dark:text-emerald-300' : 'text-gray-900 dark:text-gray-100'}`}>
-                {productFormStripeId ? 'Connected' : 'Not created yet'}
+                {directStripe ? 'Portal price in AUD' : productFormStripeId ? 'Connected' : 'Not created yet'}
               </p>
               <p className="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
-                The CRM creates and stores the Stripe price automatically. Staff do not need to enter a Stripe ID.
+                {directStripe ? 'New checkouts use the saved voucher price, including GST.' : 'Create the checkout price here after saving the voucher.'}
               </p>
-              {productFormStripeId && (
+              {!directStripe && productFormStripeId && (
                 <details className="mt-2 text-xs text-gray-500 dark:text-gray-400">
                   <summary className="cursor-pointer font-semibold text-gray-700 dark:text-gray-200">Technical detail</summary>
                   <div className="mt-2 flex flex-col gap-2 rounded-lg bg-white/80 p-2 dark:bg-[#0b1120]">
@@ -2037,7 +2038,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                     {productFormCheckoutReady ? 'Online checkout ready for this product' : 'Online checkout setup'}
                   </p>
                   <p className="mt-1 text-xs leading-5 opacity-85">
-                    Manual vouchers can still be issued without Stripe. Public online purchase buttons only appear after Stripe is connected, the product is active, has a real AUD price, and the CRM has created the Stripe checkout price.
+                    Manual vouchers can still be issued without Stripe. Enable voucher checkout separately in Settings → Integrations.
                   </p>
                   {!productFormCheckoutReady && (
                     <ul className="mt-2 space-y-1 text-xs leading-5">
@@ -2047,7 +2048,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                     </ul>
                   )}
                 </div>
-                <div className="flex shrink-0 flex-col gap-2 sm:flex-row lg:flex-col">
+                {!directStripe && <div className="flex shrink-0 flex-col gap-2 sm:flex-row lg:flex-col">
                   <button
                     type="button"
                     onClick={handleCreateStripePrice}
@@ -2075,7 +2076,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                     <ExternalLink className="h-3.5 w-3.5" />
                     Open Stripe products
                   </a>
-                </div>
+                </div>}
               </div>
             </div>
             <label className="sm:col-span-2">
@@ -2383,7 +2384,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                         <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                           {modeLabel(product.aircraftMode)} - {product.durationMinutes} min flight, {product.durationMinutes + 30} min booking block - {formatMoney(product.price)}
                         </p>
-                        {productStripePriceId(product) && (
+                        {productCheckoutReady(product) && (
                           <p className="mt-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                             Stripe checkout connected
                           </p>
@@ -2494,7 +2495,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                   <p className="mt-1 text-xs font-semibold">
                     Sale price: ${selectedProduct.price.toFixed(2)} AUD
                   </p>
-                  {productStripePriceId(selectedProduct) && (
+                  {productCheckoutReady(selectedProduct) && (
                     <span className="mt-1 block text-xs font-semibold text-blue-700 dark:text-blue-200">Stripe checkout connected</span>
                   )}
                   {!selectedProductIsIssueable && selectedProductReadiness && (

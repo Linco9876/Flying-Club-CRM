@@ -1,0 +1,388 @@
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertThrows,
+} from "jsr:@std/assert@1";
+import {
+  checkDirectAccount,
+  directStripeEvents,
+  inspectDirectStripe,
+  matchesDirectVoucher,
+  portalCheckout,
+  validVoucherCheckout,
+  verifiedDirectEvent,
+  voucherPriceFields,
+} from "./directStripe.ts";
+import {
+  addStripeModeMetadata,
+  getActiveStripeMode,
+  getStripeSecretKeyForMode,
+  getStripeWebhookSecretForMode,
+} from "./stripeMode.ts";
+import {
+  assertStripeEventAccount,
+  getConnectedStripeAccountId,
+  stripeHeaders,
+} from "./stripeConnectAccount.ts";
+import { deriveFinancialProviderCapabilities } from "./financialCapabilities.ts";
+import { isPortalIntent } from "./paymentReconciliation.ts";
+
+const key = "STRIPE_LIVE_DIRECT_KEY";
+const hook = "STRIPE_LIVE_DIRECT_WEBHOOK_SECRET";
+const fixture = "rk_live_fixture";
+const account = {
+  id: "acct_club",
+  country: "AU",
+  default_currency: "aud",
+  charges_enabled: true,
+  payouts_enabled: true,
+  capabilities: { card_payments: "active" },
+  business_profile: { name: "Test club" },
+};
+const url = "https://club.invalid";
+const endpoint = {
+  url: url + "/functions/v1/trial-voucher-stripe-webhook",
+  livemode: true,
+  status: "enabled",
+  enabled_events: directStripeEvents,
+};
+const db = (data: any) => ({
+  from: () => ({
+    select: () => ({ eq: () => ({ maybeSingle: async () => ({ data }) }) }),
+  }),
+});
+async function withDirect(run: () => Promise<void>) {
+  const saved = [
+    key,
+    hook,
+    "STRIPE_LIVE_SECRET_KEY",
+    "STRIPE_LIVE_WEBHOOK_SECRET",
+    "STRIPE_TEST_SECRET_KEY",
+  ].map((name) => [name, Deno.env.get(name)] as const);
+  const originalFetch = globalThis.fetch;
+  try {
+    Deno.env.set(key, fixture);
+    Deno.env.set(hook, "whsec_fixture");
+    await run();
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [name, value] of saved) {
+      if (value === undefined) Deno.env.delete(name);
+      else Deno.env.set(name, value);
+    }
+  }
+}
+
+Deno.test("club credentials are paired, isolated from test, and never mixed with OAuth credentials", () =>
+  withDirect(async () => {
+    Deno.env.set("STRIPE_TEST_SECRET_KEY", "sk_test_fixture");
+    Deno.env.set("STRIPE_LIVE_SECRET_KEY", "sk_live_fixture");
+    Deno.env.set("STRIPE_LIVE_WEBHOOK_SECRET", "whsec_platform");
+    assertEquals(getStripeSecretKeyForMode("test"), "sk_test_fixture");
+    assertEquals(getStripeSecretKeyForMode("live"), fixture);
+    assertEquals(getStripeWebhookSecretForMode("live"), "whsec_fixture");
+    Deno.env.delete(hook);
+    assertEquals(getStripeWebhookSecretForMode("live"), null);
+    await assertRejects(() =>
+      getActiveStripeMode(db({ stripe_mode: "live" }), "voucher")
+    );
+    Deno.env.set(hook, "whsec_fixture");
+    for (
+      const value of [
+        "",
+        "rk_test_example",
+        "sk_live_example",
+        "sk_test_example",
+      ]
+    ) {
+      Deno.env.set(key, value);
+      assertThrows(() => getStripeSecretKeyForMode("live"));
+    }
+    Deno.env.delete(key);
+    Deno.env.delete(hook);
+    assertEquals(getStripeSecretKeyForMode("live"), "sk_live_fixture");
+  }));
+
+Deno.test("direct connection reads Stripe using its restricted key and checks identity before use", () =>
+  withDirect(async () => {
+    const paths: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const target = new URL(request.url);
+      assertEquals(target.origin, "https://api.stripe.com");
+      assertEquals(request.method, "GET");
+      assertEquals(request.headers.get("authorization"), "Bearer " + fixture);
+      assert(!request.headers.has("stripe-account"));
+      paths.push(target.pathname);
+      return Response.json(
+        target.pathname === "/v1/account" ? account : {
+          data: target.pathname === "/v1/webhook_endpoints" ? [endpoint] : [],
+        },
+      );
+    };
+    assertEquals(await inspectDirectStripe(url), {
+      id: account.id,
+      name: "Test club",
+    });
+    assertEquals(paths, ["/v1/account", "/v1/webhook_endpoints", "/v1/events"]);
+    const linked = {
+      stripe_mode: "live",
+      scope: "direct",
+      livemode: true,
+      stripe_user_id: account.id,
+    };
+    assertEquals(await getConnectedStripeAccountId(db(linked)), account.id);
+    await assertRejects(() =>
+      getConnectedStripeAccountId(
+        db({ ...linked, stripe_user_id: "acct_wrong" }),
+      )
+    );
+    assertEquals(
+      await getConnectedStripeAccountId(db({ ...linked, scope: "read_write" })),
+      null,
+    );
+    assertEquals(
+      await getConnectedStripeAccountId(db({ ...linked, stripe_mode: "test" })),
+      null,
+    );
+    assertEquals(stripeHeaders(fixture, account.id), {
+      Authorization: "Bearer " + fixture,
+    });
+    assertThrows(() => stripeHeaders(fixture, null));
+    assertEquals(
+      stripeHeaders("sk_test_example", account.id)["Stripe-Account"],
+      account.id,
+    );
+  }));
+
+Deno.test("activation blocks unavailable accounts and disabled, incomplete or ambiguous webhooks", () =>
+  withDirect(async () => {
+    for (
+      const patch of [
+        { country: "US" },
+        { default_currency: "usd" },
+        { charges_enabled: false },
+        { payouts_enabled: false },
+        { capabilities: {} },
+      ]
+    ) {
+      await assertRejects(() =>
+        checkDirectAccount(
+          {
+            accounts: {
+              retrieveCurrent: async () => ({ ...account, ...patch }),
+            },
+          } as any,
+        )
+      );
+    }
+    for (
+      const data of [
+        [],
+        [endpoint, endpoint],
+        ...[
+          { status: "disabled" },
+          { url: "https://other.invalid" },
+          { application: "ca_other" },
+          { livemode: false },
+          { enabled_events: ["checkout.session.completed"] },
+        ].map((patch) => [{ ...endpoint, ...patch }]),
+      ]
+    ) {
+      await assertRejects(
+        () =>
+          inspectDirectStripe(url, {
+            accounts: { retrieveCurrent: async () => account },
+            webhookEndpoints: { list: async () => ({ data }) },
+            events: { list: async () => ({}) },
+          } as any),
+        Error,
+        "webhook",
+      );
+    }
+  }));
+
+Deno.test("only live, own-account events confirmed by Stripe can reach existing handlers", async () => {
+  const event = {
+    id: "evt_demo",
+    type: "checkout.session.completed",
+    livemode: true,
+    data: { object: { id: "cs_1", amount_total: 1 } },
+  };
+  const client = (
+    result: any,
+  ) => ({ events: { retrieve: async () => result } } as any);
+  const confirmed = await verifiedDirectEvent(
+    event,
+    account.id,
+    client({ ...event, data: { object: { id: "cs_1", amount_total: 24000 } } }),
+  );
+  assertStripeEventAccount(confirmed, account.id);
+  assertEquals((confirmed.data.object as any).amount_total, 24000);
+  for (
+    const patch of [
+      { account: "acct_other" },
+      { context: "ctx_other" },
+      { livemode: false },
+      { type: "refund.failed" },
+      { id: "evt_foreign" },
+      { data: { object: { id: "cs_other" } } },
+    ]
+  ) {
+    await assertRejects(() =>
+      verifiedDirectEvent(event, account.id, client({ ...event, ...patch }))
+    );
+  }
+  await assertRejects(() =>
+    verifiedDirectEvent(
+      { ...event, account: account.id },
+      account.id,
+      client(event),
+    )
+  );
+  await assertRejects(() =>
+    verifiedDirectEvent(event, account.id, client(null))
+  );
+});
+
+Deno.test("only portal payments on a shared club account are processed, including reversals", () =>
+  withDirect(async () => {
+    const unrelated = { metadata: { event: "website_tickets" } };
+    assert(!portalCheckout(unrelated));
+    assert(!isPortalIntent(unrelated));
+    for (
+      const metadata of [
+        { voucher_id: "v" },
+        { flight_log_id: "f" },
+        { renewal_order: "r" },
+        { crm_payment_type: "xero_invoice_payment" },
+        { crm_payment_type: "member_topup" },
+      ]
+    ) {
+      assert(portalCheckout({ metadata }));
+    }
+    const form = new URLSearchParams({ mode: "payment" });
+    addStripeModeMetadata(form, "live");
+    assert(
+      isPortalIntent({
+        metadata: {
+          bfc_portal: form.get("payment_intent_data[metadata][bfc_portal]"),
+        },
+      }),
+    );
+    assert(
+      isPortalIntent({
+        metadata: { crm_payment_type: "xero_invoice_payment" },
+      }),
+    );
+    const setup = new URLSearchParams({ mode: "setup" });
+    addStripeModeMetadata(setup, "live");
+    assert(!setup.has("payment_intent_data[metadata][bfc_portal]"));
+  }));
+
+Deno.test("connecting cannot open member checkout or voucher sales", () =>
+  withDirect(async () => {
+    const evidence = {
+      billingActionsEnabled: true,
+      directStripe: true,
+      stripeConfigured: true,
+      stripeAccountId: account.id,
+      voucherCheckoutEnabled: false,
+    };
+    const capabilities = deriveFinancialProviderCapabilities(evidence);
+    assert(
+      capabilities.stripe.connected && !capabilities.stripe.paymentsAvailable &&
+        !capabilities.stripe.voucherCheckoutAvailable,
+    );
+    assert(
+      deriveFinancialProviderCapabilities({
+        ...evidence,
+        cardPaymentsEnabled: true,
+      }).stripe.paymentsAvailable,
+    );
+    await assertRejects(
+      () => getActiveStripeMode(db({ stripe_mode: "live", active: false })),
+      Error,
+      "Billing & Rates",
+    );
+    assertEquals(
+      (await getActiveStripeMode(db({ stripe_mode: "live", active: true })))
+        .mode,
+      "live",
+    );
+  }));
+
+Deno.test("direct AUD voucher totals use active portal rates, with separate Connect prices preserved", () => {
+  for (const [i, price] of [180, 250, 300, 240, 335, 400].entries()) {
+    const product = {
+      is_active: true,
+      name: i < 3 ? "Tecnam" : "Archer",
+      duration_minutes: [20, 40, 60][i % 3],
+      price,
+    };
+    const fields = voucherPriceFields(product, "price_obsolete", true)!;
+    assertEquals(
+      fields["line_items[0][price_data][unit_amount]"],
+      String(price * 100),
+    );
+    assertEquals(fields["line_items[0][price_data][currency]"], "aud");
+    assertEquals(voucherPriceFields(product, "price_test", false), {
+      "line_items[0][price]": "price_test",
+    });
+    assertEquals(voucherPriceFields(product, "", false), null);
+    for (
+      const patch of [
+        { is_active: false },
+        { price: 0 },
+        { price: NaN },
+        { price: 10000000 },
+        { name: "" },
+        { duration_minutes: 0 },
+      ]
+    ) {
+      assertEquals(
+        voucherPriceFields({ ...product, ...patch }, "", true),
+        null,
+      );
+    }
+  }
+});
+
+Deno.test("voucher fulfilment and the return page require the exact stored session, product and total including extras", () => {
+  const voucher = {
+    id: "v",
+    stripe_mode: "live",
+    product_id: "p",
+    stripe_checkout_session_id: "cs_1",
+    payment_source: "stripe",
+    payment_amount: "265.00",
+  };
+  const session = {
+    id: "cs_1",
+    status: "open",
+    mode: "payment",
+    livemode: true,
+    url: "https://checkout.stripe.com/example",
+    currency: "aud",
+    amount_total: 26500,
+    client_reference_id: "v",
+    metadata: { voucher_id: "v", product_id: "p" },
+  };
+  assert(validVoucherCheckout(session, "v", "p", 265));
+  assert(matchesDirectVoucher(voucher, session));
+  for (
+    const patch of [
+      { id: "cs_other" },
+      { livemode: false },
+      { currency: "usd" },
+      { amount_total: 25000 },
+      { client_reference_id: "other" },
+      { metadata: { voucher_id: "v", product_id: "other" } },
+    ]
+  ) {
+    assert(!matchesDirectVoucher(voucher, { ...session, ...patch }));
+  }
+  assert(!validVoucherCheckout({ ...session, url: null }, "v", "p", 265));
+  assert(!matchesDirectVoucher({ ...voucher, is_test_mode: true }, session));
+});
