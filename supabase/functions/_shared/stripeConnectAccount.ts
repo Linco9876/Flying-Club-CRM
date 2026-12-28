@@ -3,7 +3,7 @@ export const cleanStripeAccountId = (value: unknown) => String(value || "").trim
 
 export const isStripeAccountId = (value: string) => /^acct_[A-Za-z0-9_]+$/.test(value);
 
-export const getConnectedStripeAccountId = async (adminClient: any, operation: "payment" | "event" = "payment", expectedDirect?: boolean) => {
+export const getConnectedStripeAccountId = async (adminClient: any, operation: "payment" | "reconcile" = "payment", expectedDirect?: boolean) => {
   const { data, error } = await adminClient
     .from("stripe_connect_settings")
     .select("stripe_user_id,scope,stripe_mode,livemode")

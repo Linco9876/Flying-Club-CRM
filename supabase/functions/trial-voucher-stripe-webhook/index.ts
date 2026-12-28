@@ -124,7 +124,7 @@ const fetchStripeObject = async ({
   stripeSecretKey: string;
   path: string;
 }) => {
-  const connectedAccountId = await getConnectedStripeAccountId(adminClient);
+  const connectedAccountId = await getConnectedStripeAccountId(adminClient, "reconcile");
   if (!connectedAccountId) {
     throw new Error("Stripe is not connected for this club");
   }
@@ -2535,7 +2535,7 @@ Deno.serve(async (req: Request) => {
   let sessionId = asString(session.id);
 
   try {
-    const accountId = await getConnectedStripeAccountId(adminClient, "event", direct);
+    const accountId = await getConnectedStripeAccountId(adminClient, "reconcile", direct);
     if (direct) {
       if (!accountId) return json({ error: "Direct Stripe account is not linked." }, 409);
       event = await verifiedDirectEvent(event, accountId);

@@ -83,7 +83,7 @@ export const getStripeSecretStatus = () => {
   };
 };
 
-export const getActiveStripeMode = async (adminClient: any, purpose: "card" | "voucher" | "setup" = "card") => {
+export const getActiveStripeMode = async (adminClient: any, purpose: "card" | "voucher" | "setup" | "reconcile" = "card") => {
   const settings = await getStripeModeSettings(adminClient);
   const secretKey = getStripeSecretKeyForMode(settings.mode);
   if (!getStripeWebhookSecretForMode(settings.mode)) throw Object.assign(new Error("Stripe payment confirmations are not configured for this mode. Configure the webhook before taking payments."), { status: 503 });

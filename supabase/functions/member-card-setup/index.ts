@@ -144,16 +144,16 @@ Deno.serve(async (req: Request) => {
     const adminClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
-    const stripeMode = await getActiveStripeMode(adminClient);
-    const stripeSecretKey = stripeMode.secretKey;
-
     const user = await getAuthUser(adminClient, req);
     const body = await req.json();
     const action = cleanText(body.action || "status");
+    const existing = action === "status" || action === "remove";
+    const stripeMode = await getActiveStripeMode(adminClient, existing ? "reconcile" : "card");
+    const stripeSecretKey = stripeMode.secretKey;
     if(action!=='status') await assertBillingActionsEnabled(adminClient);
 
     if (action === "status") {
-      const connectedAccountId = await getConnectedStripeAccountId(adminClient);
+      const connectedAccountId = await getConnectedStripeAccountId(adminClient, "reconcile");
       let card = await getDefaultCard(adminClient, user.id, stripeMode.mode);
 
       const cardMetadataMissing = card && (
@@ -222,7 +222,7 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const connectedAccountId = await getConnectedStripeAccountId(adminClient);
+    const connectedAccountId = await getConnectedStripeAccountId(adminClient, existing ? "reconcile" : "payment");
     if (!connectedAccountId) return json({ error: "Stripe is not connected for this club." }, 503);
 
     if (action === "remove") {

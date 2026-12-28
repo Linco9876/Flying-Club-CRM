@@ -822,7 +822,7 @@ const sendVoucherEmailFromCheckoutStatus = async ({
 const retrieveStripeCheckoutSession = async (adminClient: SupabaseAdminClient, sessionId: string) => {
   const stripeMode = await getActiveStripeMode(adminClient, "voucher");
   const stripeSecretKey = stripeMode.secretKey;
-  const connectedAccountId = await getConnectedStripeAccountId(adminClient);
+  const connectedAccountId = await getConnectedStripeAccountId(adminClient, "reconcile");
   if (!connectedAccountId) return null;
 
   const response = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {

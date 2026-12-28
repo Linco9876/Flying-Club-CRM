@@ -8,7 +8,7 @@ export function reversalSnapshot(event: any, object: any, paymentIntent: any, mo
  return {eventId:event.id,account:event.account || '',mode,objectId:object.id,kind:event.type.startsWith('refund.')?'refund':'dispute',paymentIntentId:id(object.payment_intent)||id(paymentIntent),invoiceId:paymentIntent?.metadata?.xero_invoice_id || '',amountCents:object.amount,currency:object.currency,status:object.status,created:event.created};
 }
 export async function ingestStripeReversal(client:any,event:any,mode:string,key:string) {
- const account = await getConnectedStripeAccountId(client, "event", key.startsWith('rk_live_'));
+ const account = await getConnectedStripeAccountId(client, "reconcile", key.startsWith('rk_live_'));
  if ((event.account || null) !== account) throw new Error('Stripe reversal belongs to a different connected account.');
  const get = async(path:string) => {
   const response=await fetch(`https://api.stripe.com/v1/${path}`,{headers:stripeHeaders(key,account)});

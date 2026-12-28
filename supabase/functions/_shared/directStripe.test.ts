@@ -1,4 +1,11 @@
 import {
+  closeCheckout,
+  renewalWebhook,
+  stripeAvailable,
+  stripeRefresh,
+  stripeStart,
+} from "./renewalStripe.ts";
+import {
   assert,
   assertEquals,
   assertRejects,
@@ -386,3 +393,102 @@ Deno.test("voucher fulfilment and the return page require the exact stored sessi
   assert(!validVoucherCheckout({ ...session, url: null }, "v", "p", 265));
   assert(!matchesDirectVoucher({ ...voucher, is_test_mode: true }, session));
 });
+
+Deno.test("disabling new payments still allows membership Checkout and delayed BECS reconciliation", () =>
+  withDirect(async () => {
+    let order: any = {
+      id: "renewal",
+      period_id: "period",
+      state: "processing",
+      method: "becs",
+      fee: 25000,
+      credit: 0,
+      gift: 0,
+      intent_id: "pi_demo",
+      stripe_account: account.id,
+      created_at: new Date().toISOString(),
+    };
+    const intent = {
+      id: order.intent_id,
+      livemode: true,
+      currency: "aud",
+      status: "succeeded",
+      amount_received: 25000,
+      amount: 25000,
+      metadata: { renewal_order: order.id },
+    };
+    const settings = {
+      stripe_mode: "live",
+      stripe_user_id: account.id,
+      livemode: true,
+      scope: "direct",
+    };
+    const client = {
+      from(table: string) {
+        if (table === "stripe_connect_settings") return db(settings).from();
+        if (table === "payment_methods") return db({ active: false }).from();
+        assertEquals(table, "renewal_orders");
+        const query: any = {
+          select: () => query,
+          eq: () => query,
+          single: async () => ({ data: order }),
+          maybeSingle: async () => ({ data: order }),
+          update: (data: any) => {
+            order = { ...order, ...data };
+            return query;
+          },
+        };
+        return query;
+      },
+    };
+    const sent: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      const req = new Request(input, init);
+      const path = new URL(req.url).pathname;
+      if (path === "/v1/account") {
+        return Response.json({ ...account, charges_enabled: false });
+      }
+      sent.push(req.method + " " + path);
+      if (path === "/v1/payment_intents/pi_demo") return Response.json(intent);
+      if (path === "/v1/checkout/sessions/cs_demo/expire") {
+        return Response.json({
+          id: "cs_demo",
+          client_reference_id: order.id,
+          status: "expired",
+        });
+      }
+      if (path === "/v1/checkout/sessions/cs_demo") {
+        return Response.json({
+          id: "cs_demo",
+          client_reference_id: order.id,
+          status: "complete",
+          payment_intent: intent,
+        });
+      }
+      throw new Error("Unexpected Stripe request");
+    };
+    assertEquals(await stripeAvailable(client), null);
+    await assertRejects(
+      () => stripeStart(client, order),
+      Error,
+      "Billing & Rates",
+    );
+    assert(await renewalWebhook(client, intent, account.id));
+    assertEquals(order.state, "received");
+    order = {
+      ...order,
+      state: "checkout",
+      session_id: "cs_demo",
+      intent_id: null,
+    };
+    await stripeRefresh(client, order);
+    assertEquals(order.state, "received");
+    order = { ...order, state: "checkout", intent_id: null };
+    await closeCheckout(client, order);
+    assertEquals(order.state, "failed");
+    assertEquals(sent, [
+      "GET /v1/payment_intents/pi_demo",
+      "GET /v1/checkout/sessions/cs_demo",
+      "POST /v1/checkout/sessions/cs_demo/expire",
+    ]);
+  }));
