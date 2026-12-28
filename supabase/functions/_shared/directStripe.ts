@@ -40,21 +40,128 @@ export const directClient = () => {
   });
 };
 
+type StripeRead = "account" | "events" | "webhook endpoints";
+type LinkedEndpoint = { accountId: string; endpointId: string };
+
+// Stripe errors can include part of the API key. Never forward provider text to the UI.
+function readFailure(resource: StripeRead, error: unknown): Error {
+  const { statusCode, type } =
+    error as { statusCode?: number; type?: string } ?? {};
+  console.warn(
+    "Stripe verification failed",
+    resource,
+    Number.isInteger(statusCode) ? statusCode : "network",
+  );
+  if (statusCode === 401) {
+    return new Error(
+      "Stripe rejected the restricted key (401). Check the current live key in Supabase.",
+    );
+  }
+  if (statusCode === 403) {
+    return new Error(
+      `Stripe denied access to ${resource} (403). Check the restricted key’s read permissions and IP restrictions in Stripe Workbench.`,
+    );
+  }
+  if (statusCode === 429) {
+    return new Error(
+      "Stripe is rate limiting requests (429). Wait a minute and try again.",
+    );
+  }
+  if (type === "StripeConnectionError" || (statusCode && statusCode >= 500)) {
+    return new Error(
+      `Stripe is temporarily unavailable while checking ${resource}. Try again shortly.`,
+    );
+  }
+  const code = Number.isInteger(statusCode) ? ` (${statusCode})` : "";
+  return new Error(
+    `Stripe could not read ${resource}${code}. Check the request in Stripe Workbench.`,
+  );
+}
+
+function accountPermissionDenied(error: unknown) {
+  if (
+    !(error instanceof Stripe.errors.StripePermissionError) ||
+    error.statusCode !== 403
+  ) return false;
+  // Only a missing read permission can use the alternate identity check.
+  return /limited_account_retrieve|insufficient permissions|(?:do|does) not have (?:the )?(?:required )?permissions?|missing permissions?|permission(?:s)? (?:is |are )?required/i
+    .test(error.message) &&
+    !/ip address|ip restriction|allowlist|forbidden ip/i.test(error.message);
+}
+
+// The Events API authenticates with the same live key. Only Stripe's most recent
+// own-account snapshot can prove readiness. Never search backwards for an older
+// enabled account or infer an account ID from an error, a user or a webhook body.
+async function latestAccountUpdate(client: Stripe) {
+  const events = await client.events.list({ type: "account.updated", limit: 1 })
+    .catch((error) => {
+      throw readFailure("events", error);
+    });
+  const event = events.data?.[0];
+  const now = Math.floor(Date.now() / 1000);
+  if (
+    event?.object !== "event" || event.type !== "account.updated" ||
+    !/^evt_[A-Za-z0-9]+$/.test(event.id) ||
+    event.account != null || event.livemode !== true ||
+    !Number.isSafeInteger(event.created) || event.created > now + 60 ||
+    event.created <= now - 30 * 86400 ||
+    event.data?.object?.object !== "account" || !event.context ||
+    event.context !== event.data.object.id
+  ) {
+    throw new Error(
+      "Stripe denied the account lookup (403) and no verified account update was available in the last 30 days. Check account access in Stripe Workbench.",
+    );
+  }
+  return { account: event.data.object, updatedAt: event.created };
+}
+
+async function verifyLinkedEndpoint(
+  client: Stripe,
+  linked: LinkedEndpoint,
+  acceptingPayments: boolean,
+) {
+  const endpoint = await client.webhookEndpoints.retrieve(linked.endpointId)
+    .catch((cause) => {
+      throw readFailure("webhook endpoints", cause);
+    });
+  if (
+    endpoint.id !== linked.endpointId || endpoint.livemode !== true ||
+    endpoint.application != null ||
+    (acceptingPayments && endpoint.status !== "enabled")
+  ) {
+    throw new Error("Stripe could not verify the linked club webhook.");
+  }
+}
+
 export async function checkDirectAccount(
   client = directClient(),
   requireReady = true,
+  linked?: LinkedEndpoint,
 ) {
-  const account = await client.accounts.retrieveCurrent().catch(() => null);
+  let account: Stripe.Account;
+  let updatedAt: number | null = null;
+  try {
+    account = await client.accounts.retrieveCurrent();
+  } catch (error) {
+    if (!accountPermissionDenied(error)) throw readFailure("account", error);
+    // Existing payments must remain reconcilable even after Stripe's 30-day
+    // event history expires. The endpoint ID was bound during MFA confirmation.
+    if (linked && /^we_[A-Za-z0-9]+$/.test(linked.endpointId)) {
+      await verifyLinkedEndpoint(client, linked, requireReady);
+      if (!requireReady) {
+        return { id: linked.accountId, name: linked.accountId, updatedAt };
+      }
+    }
+    ({ account, updatedAt } = await latestAccountUpdate(client));
+  }
   if (!account?.id || !/^acct_[a-zA-Z0-9]+$/.test(account.id)) {
-    throw new Error(
-      "Stripe could not verify the account. Check the restricted key and account read access.",
-    );
+    throw new Error("Stripe did not return a valid club account ID.");
   }
   if (
     requireReady &&
     (account.country !== "AU" || account.default_currency !== "aud" ||
-      !account.charges_enabled ||
-      !account.payouts_enabled ||
+      account.charges_enabled !== true ||
+      account.payouts_enabled !== true ||
       account.capabilities?.card_payments !== "active")
   ) {
     throw new Error(
@@ -65,6 +172,7 @@ export async function checkDirectAccount(
     id: account.id,
     name: account.business_profile?.name ||
       account.settings?.dashboard?.display_name || account.email || account.id,
+    updatedAt,
   };
 }
 
@@ -78,19 +186,18 @@ export async function inspectDirectStripe(
   const account = await checkDirectAccount(client);
   const target = supabaseUrl.replace(/\/$/, "") +
     "/functions/v1/trial-voucher-stripe-webhook";
-  const endpoints = await client.webhookEndpoints.list({ limit: 100 }).catch(
-    () => null,
-  );
-  if (!endpoints) {
-    throw new Error(
-      "Give the restricted Stripe key read access to webhook endpoints.",
-    );
-  }
+  const endpoints = await client.webhookEndpoints.list({ limit: 100 })
+    .catch((error) => {
+      throw readFailure("webhook endpoints", error);
+    });
   const matching = endpoints.data.filter((endpoint) =>
-    endpoint.livemode && endpoint.status === "enabled" &&
-    !endpoint.application && endpoint.url === target
+    endpoint.livemode === true && endpoint.status === "enabled" &&
+    endpoint.application == null && endpoint.url === target
   );
-  if (matching.length !== 1) {
+  if (
+    matching.length !== 1 || !/^we_[A-Za-z0-9]+$/.test(matching[0].id) ||
+    endpoints.has_more
+  ) {
     throw new Error(
       "Set up one enabled live webhook for this account at the portal URL.",
     );
@@ -104,12 +211,22 @@ export async function inspectDirectStripe(
       "The Stripe webhook is missing events. Check the list in the setup instructions.",
     );
   }
-  if (!await client.events.list({ limit: 1 }).catch(() => null)) {
-    throw new Error(
-      "Give the restricted Stripe key read access to events for payment verification.",
-    );
+  if (!account.updatedAt) {
+    await client.events.list({ limit: 1 }).catch((error) => {
+      throw readFailure("events", error);
+    });
   }
-  return account;
+  return {
+    id: account.id,
+    name: account.name,
+    endpointId: matching[0].id,
+    updatedAt: account.updatedAt,
+  };
+}
+
+function ownContext(context: unknown, accountId: string) {
+  return /^acct_[A-Za-z0-9]+$/.test(accountId) &&
+    (context == null || context === accountId);
 }
 
 // Own-account events have no Connect account field. After signature validation,
@@ -120,14 +237,15 @@ export async function verifiedDirectEvent(
   client = directClient(),
 ) {
   if (
-    event?.account != null || event?.context || event?.livemode !== true ||
+    event?.account != null || !ownContext(event?.context, accountId) ||
+    event?.livemode !== true ||
     !/^evt_[a-zA-Z0-9]+$/.test(event?.id) ||
     !event?.data?.object?.id
   ) throw new Error("Expected an own-account live Stripe event.");
   const confirmed = await client.events.retrieve(event.id).catch(() => null);
   if (
     !confirmed || confirmed.id !== event.id || confirmed.account != null ||
-    confirmed.context ||
+    !ownContext(confirmed.context, accountId) ||
     !confirmed.livemode || confirmed.type !== event.type ||
     (confirmed.data.object as any)?.id !== event.data.object.id
   ) {

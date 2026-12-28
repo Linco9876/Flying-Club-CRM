@@ -236,6 +236,7 @@ Deno.serve(async (req: Request) => {
         .upsert({
           id: true,
           stripe_user_id: stripeUserId,
+          direct_webhook_endpoint_id: null,
           stripe_publishable_key: cleanStripeId(token?.stripe_publishable_key) || null,
           scope: cleanStripeId(token?.scope) || null,
           livemode: Boolean(token?.livemode),
@@ -275,12 +276,13 @@ Deno.serve(async (req: Request) => {
       }
       const account = await inspectDirectStripe(supabaseUrl).catch(error => ({ error: error.message }));
       if ("error" in account) return json(account, 409);
-      if (action === "check-direct") return json({ account });
+      if (action === "check-direct") return json({ account: { id: account.id, name: account.name, verifiedUpdate: account.updatedAt } });
       if (body.expectedAccountId !== account.id || body.confirm !== true) {
         return json({ error: "Check and confirm the Stripe account before linking." }, 409);
       }
       const now = new Date().toISOString();
       const { data, error } = await adminClient.from("stripe_connect_settings").update({
+        direct_webhook_endpoint_id: account.endpointId,
         stripe_user_id: account.id, scope: "direct", livemode: true, stripe_publishable_key: null,
         connected_by: admin.userId, connected_at: now, updated_at: now,
         allow_test_mode_xero_sync: false, voucher_checkout_enabled: false,
@@ -317,10 +319,17 @@ Deno.serve(async (req: Request) => {
         if (activeMode.mode !== mode.mode) return json({ error: "Stripe mode changed. Refresh its status and try again." }, 409);
 
         const headers = stripeHeaders(activeMode.secretKey, accountId);
-        const accountResponse = await fetch("https://api.stripe.com/v1/account", { headers });
-        const account = await accountResponse.json().catch(() => null);
-        if (!accountResponse.ok || account?.id !== accountId || account?.charges_enabled !== true) {
-          return json({ error: "Stripe could not confirm that the linked club account can take payments." }, 409);
+        const direct = activeMode.mode === "live" && directConfigured();
+        if (direct) {
+          const verified = await inspectDirectStripe(supabaseUrl).catch(error => ({ error: error.message }));
+          if ("error" in verified) return json(verified, 409);
+          if (verified.id !== accountId) return json({ error: "Check the club account before enabling checkout." }, 409);
+        } else {
+          const accountResponse = await fetch("https://api.stripe.com/v1/account", { headers });
+          const account = await accountResponse.json().catch(() => null);
+          if (!accountResponse.ok || account?.id !== accountId || account?.charges_enabled !== true) {
+            return json({ error: "Stripe could not confirm that the linked club account can take payments." }, 409);
+          }
         }
 
         const { data: products, error: productError } = await adminClient.from("trial_flight_voucher_products")
@@ -330,10 +339,6 @@ Deno.serve(async (req: Request) => {
         const saleProducts = (products || []).filter((product: any) => Number(product.price) > 0);
         if (!saleProducts.length) return json({ error: "Add an active voucher for sale before enabling checkout." }, 409);
 
-        const direct = activeMode.mode === "live" && directConfigured();
-        if (direct && (await inspectDirectStripe(supabaseUrl)).id !== accountId) {
-          return json({ error: "Check the club account before enabling checkout." }, 409);
-        }
         for (const product of saleProducts) {
           if (direct) {
             if (!voucherPriceFields(product, "", true)) return json({ error: "Check the voucher name, duration and price." }, 409);
@@ -432,6 +437,7 @@ Deno.serve(async (req: Request) => {
         .upsert({
           id: true,
           stripe_user_id: null,
+          direct_webhook_endpoint_id: null,
           stripe_publishable_key: null,
           scope: null,
           livemode: false,

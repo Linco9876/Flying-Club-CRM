@@ -49,6 +49,7 @@ const account = {
 };
 const url = "https://club.invalid";
 const endpoint = {
+  id: "we_verified",
   url: url + "/functions/v1/trial-voucher-stripe-webhook",
   livemode: true,
   status: "enabled",
@@ -131,6 +132,8 @@ Deno.test("direct connection reads Stripe using its restricted key and checks id
     assertEquals(await inspectDirectStripe(url), {
       id: account.id,
       name: "Test club",
+      endpointId: endpoint.id,
+      updatedAt: null,
     });
     assertEquals(paths, ["/v1/account", "/v1/webhook_endpoints", "/v1/events"]);
     const linked = {
@@ -161,6 +164,164 @@ Deno.test("direct connection reads Stripe using its restricted key and checks id
       stripeHeaders("sk_test_example", account.id)["Stripe-Account"],
       account.id,
     );
+  }));
+
+const denial = (
+  status = 403,
+  message = "Missing permission limited_account_retrieve",
+) =>
+  Response.json({
+    error: { type: "invalid_request_error", message: fixture + " " + message },
+  }, { status });
+const snapshot = () => ({
+  id: "evt_update",
+  type: "account.updated",
+  created: Math.floor(Date.now() / 1000),
+  context: account.id,
+  livemode: true,
+  object: "event",
+  data: { object: { ...account, object: "account" } },
+});
+
+Deno.test("restricted account linking reads the latest self-owned update and verifies the live endpoint", () =>
+  withDirect(async () => {
+    const paths: string[] = [];
+    const current = snapshot();
+    globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      assertEquals(request.method, "GET");
+      assertEquals(request.headers.get("authorization"), "Bearer " + fixture);
+      assert(!request.headers.has("stripe-account"));
+      const target = new URL(request.url);
+      paths.push(target.pathname);
+      if (target.pathname === "/v1/account") return denial();
+      if (target.pathname === "/v1/events") {
+        assertEquals(target.searchParams.get("type"), "account.updated");
+        assertEquals(target.searchParams.get("limit"), "1");
+        return Response.json({ data: [current] });
+      }
+      return Response.json({ data: [endpoint] });
+    };
+    assertEquals(await inspectDirectStripe(url), {
+      id: account.id,
+      name: "Test club",
+      endpointId: endpoint.id,
+      updatedAt: current.created,
+    });
+    assertEquals(paths, ["/v1/account", "/v1/events", "/v1/webhook_endpoints"]);
+    await assertRejects(
+      () =>
+        getConnectedStripeAccountId(db({
+          stripe_user_id: "acct_elsewhere",
+          stripe_mode: "live",
+          scope: "direct",
+          livemode: true,
+        })),
+      Error,
+      "different club",
+    );
+  }));
+
+Deno.test("untrusted, missing, stale and disabled account updates cannot authorise payment", () =>
+  withDirect(async () => {
+    const own = snapshot();
+    for (
+      const patch of [
+        null,
+        { object: "other" },
+        { type: "customer.updated" },
+        { context: null },
+        { account: account.id },
+        { context: "acct_elsewhere" },
+        { livemode: false },
+        { created: own.created - 30 * 86400 },
+        { created: own.created + 600 },
+        { data: { object: { ...own.data.object, charges_enabled: false } } },
+        { data: { object: { ...own.data.object, payouts_enabled: false } } },
+        { data: { object: { ...own.data.object, country: "US" } } },
+        { data: { object: { ...own.data.object, capabilities: {} } } },
+        { data: { object: { ...own.data.object, object: "customer" } } },
+      ]
+    ) {
+      globalThis.fetch = async (input, init) =>
+        new URL(new Request(input, init).url).pathname === "/v1/account"
+          ? denial()
+          : Response.json({ data: patch ? [{ ...own, ...patch }, own] : [] });
+      await assertRejects(() => checkDirectAccount());
+    }
+  }));
+
+Deno.test("Stripe read errors identify the failing step, omit provider text and never mask auth or IP failures", () =>
+  withDirect(async () => {
+    for (
+      const [status, message, expected] of [
+        [401, "Invalid API key", "(401)"],
+        [403, "IP address missing permissions", "(403)"],
+        [403, "Forbidden", "(403)"],
+        [400, "Unknown", "(400)"],
+        [429, "Limit", "(429)"],
+        [503, "Down", "temporarily unavailable"],
+      ] as const
+    ) {
+      const paths: string[] = [];
+      globalThis.fetch = async (input, init) => {
+        paths.push(new URL(new Request(input, init).url).pathname);
+        return denial(status, message);
+      };
+      const failure = await assertRejects(
+        () => inspectDirectStripe(url),
+        Error,
+        expected,
+      );
+      assert(!failure.message.includes(fixture));
+      assert(paths.every((path) => path === "/v1/account"));
+    }
+    for (const resource of ["events", "webhook endpoints"]) {
+      globalThis.fetch = async (input, init) => {
+        const path = new URL(new Request(input, init).url).pathname;
+        if (path === "/v1/account" || resource === "events") return denial();
+        return path === "/v1/events"
+          ? Response.json({ data: [snapshot()] })
+          : denial();
+      };
+      const failure = await assertRejects(
+        () => inspectDirectStripe(url),
+        Error,
+        resource + " (403)",
+      );
+      assert(!failure.message.includes(fixture));
+    }
+  }));
+
+Deno.test("a pinned live endpoint preserves reconciliation only, never readiness or a different account", () =>
+  withDirect(async () => {
+    const linked = { accountId: account.id, endpointId: endpoint.id };
+    for (
+      const patch of [{ id: "we_wrong" }, { livemode: false }, {
+        application: "ca_other",
+      }, null]
+    ) {
+      globalThis.fetch = async (input, init) => {
+        const path = new URL(new Request(input, init).url).pathname;
+        if (path === "/v1/account") return denial();
+        if (path === "/v1/events") return Response.json({ data: [] });
+        assertEquals(path, "/v1/webhook_endpoints/" + endpoint.id);
+        return Response.json({ ...endpoint, ...patch });
+      };
+      if (patch) {
+        await assertRejects(() => checkDirectAccount(undefined, false, linked));
+      } else {
+        assertEquals(
+          (await checkDirectAccount(undefined, false, linked)).id,
+          account.id,
+        );
+      }
+      await assertRejects(
+        () => checkDirectAccount(undefined, true, linked),
+        Error,
+        patch ? "webhook" : "30 days",
+      );
+    }
   }));
 
 Deno.test("activation blocks unavailable accounts and disabled, incomplete or ambiguous webhooks", () =>
@@ -226,6 +387,19 @@ Deno.test("only live, own-account events confirmed by Stripe can reach existing 
     client({ ...event, data: { object: { id: "cs_1", amount_total: 24000 } } }),
   );
   assertStripeEventAccount(confirmed, account.id);
+  const scoped = { ...event, context: account.id };
+  assertStripeEventAccount(
+    await verifiedDirectEvent(scoped, account.id, client(scoped)),
+    account.id,
+  );
+  for (const context of ["", "acct_other", "acct_club/other"]) {
+    await assertRejects(() =>
+      verifiedDirectEvent({ ...event, context }, account.id, client(scoped))
+    );
+    await assertRejects(() =>
+      verifiedDirectEvent(scoped, account.id, client({ ...event, context }))
+    );
+  }
   assertEquals((confirmed.data.object as any).amount_total, 24000);
   for (
     const patch of [

@@ -72,11 +72,17 @@ Quality gates check the Edge Functions before the protected production release. 
 
 ## Direct Stripe setup for BFC
 
-1. Use the club’s live Stripe account. Give a restricted key Checkout Sessions write access and read access for account details, webhook endpoints, events, products, prices, payments, payment intents, charges, refunds and disputes. Save it only in Supabase Edge Function Secrets as `STRIPE_LIVE_DIRECT_KEY`. Other features such as saving a payment method or charging off-session require separate permission review before enabling them.
+1. Use the club’s live Stripe account. Give a restricted key Checkout Sessions write access and read access for webhook endpoints, events, products, prices, payments, payment intents, charges, refunds and disputes. Save it only in Supabase Edge Function Secrets as `STRIPE_LIVE_DIRECT_KEY`. Other features such as saving a payment method or charging off-session require separate permission review before enabling them.
 2. Open **Settings → Integrations → Stripe payments → Setup instructions**. Use one live snapshot event destination for **your account** at `https://<project-ref>.supabase.co/functions/v1/trial-voucher-stripe-webhook`. Subscribe to the events listed there. Store that endpoint’s signing secret as `STRIPE_LIVE_DIRECT_WEBHOOK_SECRET` in Supabase. Keep both values out of Git, browser variables, portal forms and the database.
 3. Once the functions and both secrets are deployed, enable the destination. Sign in as an admin with MFA, refresh the integration, choose **Verify and connect Stripe** and verify the club name and account ID. The portal checks Australian AUD card and payout capability, event read access and the endpoint configuration. Stripe only reveals the signing secret in its dashboard. Verify actual signed delivery separately before rollout.
 4. Linking leaves voucher checkout paused. The billing payment method, Xero clearing account, voucher posting and renewal automation are separate controls. Check the accounting configuration before opening any sales. The direct flow uses the active portal price and selected extras in AUD, including GST. Existing vouchers retain their original totals.
 5. For a key change, pause sales first. Keep the account and signing secret in place for pending payments. Rotating to another account blocks checkout and event processing. Reconcile pending payments before disconnecting.
+
+### Restricted keys and verification
+
+The portal first requests the current account from Stripe. If Stripe specifically denies account read permission, it uses the latest live `account.updated` snapshot from the Events API under that same key. The account ID must equal the event context. The portal checks the same Australian card, payout and currency requirements and verifies the webhook configuration on both verification and confirmation. It never switches to a full secret key.
+
+Stripe retains events for 30 days. When the account lookup is denied and the latest update is unavailable or unverified, linking and new payments are blocked. Review the failed request in Stripe Workbench and resolve account read access with Stripe before relying on this route for sales. A pinned webhook endpoint ID allows the same club to reconcile existing payments after an update ages out. Do not delete that endpoint while payments are pending. Signed notifications are also fetched again from Stripe. Any supplied context must match the linked club and Connect events are rejected.
 
 ### Platform deployments and test mode
 
