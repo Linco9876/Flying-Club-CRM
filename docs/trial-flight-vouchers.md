@@ -15,7 +15,7 @@ This checklist covers the Bendigo Flying Club trial instructional flight voucher
 - Create one product per voucher type, for example Tecnam and PA-28 Archer.
 - Configure:
   - voucher duration in minutes
-  - price and mode-specific Stripe checkout prices created by the CRM
+  - price in AUD including GST and, for Stripe Connect only, mode-specific Stripe prices
   - eligible aircraft mode or selected aircraft
   - instructors allowed to fly that voucher
   - email subject/body and booking instructions
@@ -62,11 +62,13 @@ Use the Stripe credentials for the chosen deployment below.
 Set these repository secrets:
 
 - `SUPABASE_ACCESS_TOKEN`
-- `SUPABASE_DB_URL`
-- `SUPABASE_URL`
+- `SUPABASE_AU_DB_URL`
+- `SUPABASE_AU_URL`
+- `SUPABASE_AU_PROJECT_REF`
+- `SUPABASE_AU_ANON_KEY`
 - `TRIAL_VOUCHER_CRON_SECRET`
 
-The voucher function deployment workflow runs Deno checks before deploying. The due-email workflow calls `send-trial-voucher-email` every 10 minutes to send scheduled recipient voucher emails.
+Quality gates check the Edge Functions before the protected production release. The due-email workflow calls `send-trial-voucher-email` every 10 minutes to send scheduled recipient voucher emails.
 
 ## Direct Stripe setup for BFC
 
@@ -87,6 +89,7 @@ Run these repo checks:
 ```bash
 npm run check:vouchers
 npm run test:vouchers
+npx --yes deno run --node-modules-dir=false tests/stripe-direct-handlers.ts
 npx --yes deno check --node-modules-dir=false supabase/functions/trial-voucher-public/index.ts
 npx --yes deno check --node-modules-dir=false supabase/functions/trial-voucher-admin/index.ts
 npx --yes deno check --node-modules-dir=false supabase/functions/create-trial-voucher-checkout/index.ts

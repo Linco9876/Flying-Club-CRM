@@ -4,8 +4,13 @@ import { join } from 'node:path';
 const root = process.cwd();
 
 const requiredFiles = [
-  '.github/workflows/deploy-supabase-voucher-functions.yml',
-  '.github/workflows/deploy-supabase-migrations.yml',
+  '.github/workflows/quality-gates.yml',
+  '.github/workflows/deploy-production.yml',
+  'supabase/config.toml',
+  'supabase/functions/stripe-connect/index.ts',
+  'supabase/functions/_shared/directStripe.ts',
+  'supabase/functions/_shared/directStripe.test.ts',
+  'tests/stripe-direct-handlers.ts',
   '.github/workflows/send-due-trial-voucher-emails.yml',
   'scripts/smoke-voucher-live.mjs',
   'supabase/functions/_shared/trialVoucherReadiness.ts',
@@ -32,31 +37,37 @@ const supabaseFunctionSecrets = [
   'BREVO_SENDER_NAME',
   'TRIAL_VOUCHER_INTERNAL_SECRET',
   'TRIAL_VOUCHER_CRON_SECRET',
-  'STRIPE_TEST_SECRET_KEY',
-  'STRIPE_LIVE_SECRET_KEY',
-  'STRIPE_TEST_PUBLISHABLE_KEY',
-  'STRIPE_LIVE_PUBLISHABLE_KEY',
-  'STRIPE_TEST_WEBHOOK_SECRET',
-  'STRIPE_LIVE_WEBHOOK_SECRET',
+  'STRIPE_LIVE_DIRECT_KEY',
+  'STRIPE_LIVE_DIRECT_WEBHOOK_SECRET',
 ];
 
 const githubSecrets = [
   'SUPABASE_ACCESS_TOKEN',
-  'SUPABASE_DB_URL',
-  'SUPABASE_URL',
+  'SUPABASE_AU_DB_URL',
+  'SUPABASE_AU_URL',
+  'SUPABASE_AU_ANON_KEY',
+  'SUPABASE_AU_PROJECT_REF',
   'TRIAL_VOUCHER_CRON_SECRET',
 ];
 
 const workflowExpectations = [
   {
-    file: '.github/workflows/deploy-supabase-voucher-functions.yml',
+    file: '.github/workflows/quality-gates.yml',
     contains: [
-      'supabase/functions/_shared/**',
-      'deno check --node-modules-dir=false supabase/functions/trial-voucher-public/index.ts',
-      'deno test --node-modules-dir=false supabase/functions/_shared/trialVoucherReadiness.test.ts',
-      'deno test --node-modules-dir=false supabase/functions/_shared/stripeMode.test.ts',
-      'trial-voucher-stripe-webhook',
-      '--no-verify-jwt',
+      'deno check --node-modules-dir=false "$file"',
+      "find supabase/functions -mindepth 2 -maxdepth 2 -name index.ts",
+      "find supabase/functions -name '*.test.ts'",
+      'deno test --allow-read',
+      'deno run --node-modules-dir=false tests/stripe-direct-handlers.ts',
+    ],
+  },
+  {
+    file: '.github/workflows/deploy-production.yml',
+    contains: [
+      'workflows: [Quality gates]',
+      'name: production',
+      'db push --workdir',
+      'functions deploy --project-ref "$SUPABASE_PROJECT_REF"',
     ],
   },
   {
@@ -160,6 +171,16 @@ const readRequiredFile = (file) => {
   return existsSync(path) ? readFileSync(path, 'utf8') : '';
 };
 
+const config = readRequiredFile('supabase/config.toml');
+const webhook = readRequiredFile('supabase/functions/trial-voucher-stripe-webhook/index.ts');
+const checkout = readRequiredFile('supabase/functions/create-trial-voucher-checkout/index.ts');
+addCheck('Stripe webhook accepts signed callbacks without a Supabase JWT',
+  /\[functions\.trial-voucher-stripe-webhook\]\s+verify_jwt\s*=\s*false/.test(config) &&
+  webhook.includes('await verifyStripeSignature(') && webhook.includes('await verifiedDirectEvent('));
+addCheck('Direct voucher amounts are checked at checkout, webhook and return',
+  checkout.includes('validVoucherCheckout(') && adminFunction.includes('validVoucherCheckout(') &&
+  webhook.includes('matchesDirectVoucher(') && publicFunction.includes('matchesDirectVoucher('));
+
 const schemaBaseline = readRequiredFile('supabase/migrations/20260714024330_remote_schema_baseline.sql');
 const stripePriceMigration = readRequiredFile('supabase/migrations/20260714223822_add_mode_specific_voucher_stripe_prices.sql');
 const voucherXeroMigration = readRequiredFile('supabase/migrations/20260715105356_fix_voucher_xero_sale_accounting.sql');
@@ -248,7 +269,8 @@ addCheck(
   'Voucher Xero mutations use idempotency keys',
   xeroSyncFunction.includes('Idempotency-Key') &&
     xeroSyncFunction.includes('voucher-sale-${voucherId}') &&
-    xeroSyncFunction.includes('voucher-sale-${voucher.id}') &&
+    xeroSyncFunction.includes('voucherId: voucher.id,') &&
+    xeroSyncFunction.includes('idempotencyKey: `voucher-contact-${clean(voucher?.id)}`') &&
     xeroSyncFunction.includes('voucher-redemption-${voucher.id}'),
 );
 addCheck(
@@ -267,7 +289,7 @@ for (const check of checks) {
 }
 
 console.log('');
-console.log('Live Supabase Edge Function secrets required:');
+console.log('Supabase Edge Function secrets for the direct BFC connection');
 for (const name of supabaseFunctionSecrets) {
   console.log(`- ${name}${process.env[name] ? ' (present locally)' : ''}`);
 }
