@@ -1,0 +1,59 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<div id="root"></div>
+<script type="module">
+  import { createElement as h } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { MemoryRouter } from 'react-router-dom';
+  import { IntegrationsSettings } from '../../src/components/Settings/IntegrationsSettings';
+  import { FinancialProviderContext } from '../../src/context/financialProviderState';
+  import '../../src/index.css';
+  const params = new URLSearchParams(location.search);
+  const connected = !params.has('offline');
+  document.documentElement.dataset.portalTheme = params.has('dark') ? 'dark' : 'light';
+  const finance = {
+    loading: false,
+    ensureLoaded() {},
+    refresh() {},
+    capabilities: {
+      mode: connected ? 'combined' : 'disabled',
+      financeEnabled: connected,
+      flightInvoicingEnabled: connected,
+      stripe: { connected, linked: connected, mode: 'live', voucherCheckoutAvailable: false },
+      xero: { connected, linked: connected, connectionMode: connected ? 'posting' : 'disconnected' },
+      combined: {},
+    },
+  };
+  const root = createRoot(document.querySelector('#root'));
+  root.render(
+    h(
+      MemoryRouter,
+      { initialEntries: ['/settings' + location.search + location.hash] },
+      h(
+        FinancialProviderContext.Provider,
+        { value: finance },
+        h(
+          'main',
+          { className: 'portal-main bg-gray-50 min-h-screen p-2 sm:p-5 dark:bg-slate-950' },
+          h(
+            'div',
+            { className: 'settings-page mx-auto max-w-6xl' },
+            h(
+              'div',
+              {
+                className: 'rounded-2xl border border-gray-200 bg-white shadow-sm dark:bg-slate-900',
+                'data-active-settings-section': 'integrations',
+              },
+              h(IntegrationsSettings, {
+                canEdit: !params.has('readonly'),
+                onFormChange: () => {
+                  window.formEdited = true;
+                },
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+</script>

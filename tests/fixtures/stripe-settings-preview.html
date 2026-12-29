@@ -4,14 +4,18 @@
 <script type="module">
   import { createElement } from 'react';
   import { createRoot } from 'react-dom/client';
-  import { StripeIntegrationCard } from '../../src/components/Settings/StripeIntegrationCard';
+  import { useStripeIntegration } from '../../src/components/Settings/StripeIntegrationCard';
   import '../../src/index.css';
   const root = createRoot(document.querySelector('#root'));
+  function Provider({useIntegration}) {
+    const {status, details} = useIntegration({canEdit:true, onFormChange() {}});
+    return createElement('div', {}, createElement('span', {}, status), details);
+  }
   if (location.search === '?xero') {
     const { MemoryRouter } = await import('react-router-dom');
-    const { XeroIntegrationCard } = await import('../../src/components/Settings/XeroIntegrationCard');
-    root.render(createElement(MemoryRouter, {}, createElement(XeroIntegrationCard, { canEdit: true, onFormChange() {} })));
+    const { useXeroIntegration } = await import('../../src/components/Settings/XeroIntegrationCard');
+    root.render(createElement(MemoryRouter, {}, createElement(Provider, { useIntegration: useXeroIntegration })));
   } else {
-    root.render(createElement(StripeIntegrationCard, { canEdit: true }));
+    root.render(createElement(Provider, { useIntegration: useStripeIntegration }));
   }
 </script>

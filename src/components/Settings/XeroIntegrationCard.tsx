@@ -1,10 +1,11 @@
+import { IntegrationGroup } from './IntegrationGroup';
 import { portalMessage } from '../../utils/portalMessage';
 import { XeroSettingHelp } from './XeroSetupHelp';
 import { clearXeroReadCache, readXeroReference } from '../../lib/xeroReadCache';
 import { Link, useLocation } from 'react-router-dom';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, FileText, Loader2, RefreshCw, Sparkles, Unlink, X } from 'lucide-react';
+import { ExternalLink, Loader2, RefreshCw, Sparkles, Unlink, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
@@ -181,18 +182,19 @@ const missingRequiredScopes = (scope?: string | null) => {
   return requiredXeroScopes.filter(required => !granted.has(required));
 };
 
-export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdit, onFormChange }) => {
+export const useXeroIntegration = ({ canEdit, onFormChange }: XeroIntegrationCardProps) => {
   const { search, hash } = useLocation();
   const reviewKey = new URLSearchParams(search).get('accountingReview');
   const accountingReviewSection = useRef<HTMLDivElement>(null);
-  const queueSection = useRef<HTMLDetailsElement>(null);
-  const queueSummary = useRef<HTMLElement>(null);
-  const [queueOpened, setQueueOpened] = useState(false);
+  const reviewLinked = hash === '#xero-accounting-review' || Boolean(reviewKey);
+  const queueLinked = hash === `#${XERO_SYNC_QUEUE_ID}`;
+  const [accountsRequested, setAccountsRequested] = useState(reviewLinked);
+  const [queueOpened, setQueueOpened] = useState(queueLinked);
   const [xeroStatus, setXeroStatus] = useState<XeroStatus | null>(null);
   const [xeroLoading, setXeroLoading] = useState(true);
   const [xeroLoaded, setXeroLoaded] = useState(false);
   const [statusLoadError, setStatusLoadError] = useState<string | null>(null);
-  const [, setSaving] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [accountsLoading, setAccountsLoading] = useState(false);
   const [accounts, setAccounts] = useState<XeroAccountOption[]>([]);
   const [creatingStripeAccount, setCreatingStripeAccount] = useState(false);
@@ -221,19 +223,18 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
   const targetedReview = accountingReview.find(row => row.key === reviewKey);
 
   useEffect(() => {
-    if (hash === '#xero-accounting-review' && connected && (accountingReview.length || reviewError)) {
+    if (reviewLinked && connected && (accountingReview.length || reviewError)) {
       accountingReviewSection.current?.focus({ preventScroll: true });
       accountingReviewSection.current?.scrollIntoView({ block: 'start' });
     }
-  }, [hash, reviewKey, connected, accountingReview.length, reviewError]);
+  }, [reviewLinked, reviewKey, connected, accountingReview.length, reviewError]);
 
   useEffect(() => {
-    const section = queueSection.current;
-    if (hash !== `#${XERO_SYNC_QUEUE_ID}` || !section) return;
-    section.open = true;
-    queueSummary.current?.focus({ preventScroll: true });
-    section.scrollIntoView({ block: 'start' });
-  }, [hash, xeroLoaded]);
+    if (!xeroLoaded || !queueLinked) return;
+    const section = document.getElementById(XERO_SYNC_QUEUE_ID);
+    section?.querySelector('summary')?.focus({ preventScroll: true });
+    section?.scrollIntoView({ block: 'start' });
+  }, [queueLinked, xeroLoaded]);
 
   const loadXeroStatus = useCallback(async () => {
     setXeroLoading(true);
@@ -249,6 +250,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       console.error('Error loading Xero connection:', error);
       setStatusLoadError(portalMessage(error?.message || '', 'Try again or contact support if this continues.'));
       setXeroStatus(null);
+      setForm(fromStatus(null));
     } finally {
       setXeroLoading(false);
       setXeroLoaded(true);
@@ -266,11 +268,9 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
 
     if (result === 'success') {
       toast.success('Xero organisation linked');
-      loadXeroStatus();
       requestFinancialProviderRefresh();
     } else if (result === 'select') {
       toast('Select and confirm the exact Xero organisation below. Posting will remain disabled.');
-      loadXeroStatus();
     } else {
       toast.error('Xero could not be linked. Check your access to the club’s Xero organisation and try again.');
     }
@@ -305,8 +305,8 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       setAccounts([]);
       return;
     }
-    loadAccounts();
-  }, [connected, loadAccounts]);
+    if (accountsRequested) void loadAccounts();
+  }, [accountsRequested, connected, loadAccounts]);
 
   const loadMappingVersions = useCallback(async () => {
     if (!connected) return;
@@ -323,8 +323,11 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       loadMappingVersions().catch(error => console.error('Error loading Xero mappings:', error));
     } else {
       setMappingVersions([]);
+      setAccountingReview([]);
+      setHeldApplications(0);
+      setReviewError('');
     }
-  }, [connected, loadMappingVersions]);
+  }, [connected, loadMappingVersions, xeroStatus]);
 
   const toggleVoucherSync = async (enabled: boolean) => {
     if (!canEdit || statusLoadError) return;
@@ -681,10 +684,12 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
     () => [...accounts].sort((left, right) => left.name.localeCompare(right.name)),
     [accounts],
   );
-  const statusLabel = reconnectRequired
+  const saved = fromStatus(xeroStatus);
+  const dirty = (Object.keys(saved) as (keyof XeroSettingsForm)[]).some(key => form[key] !== saved[key]);
+  const statusLabel = pendingConnection ? 'Confirm organisation' : reconnectRequired
     ? 'Reconnect required'
     : connected
-    ? 'Xero is connected'
+    ? 'Connected'
     : statusLoadError
       ? 'Could not confirm'
       : configured
@@ -700,228 +705,183 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
           ? 'Link the club’s Xero organisation to view invoices and credit. Automatic billing will stay off.'
           : 'Xero is unavailable. Contact support if you need to link the club’s account.';
 
-  if (!xeroLoaded) {
-    return (
-      <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <div className="flex items-center gap-3 p-5 text-gray-600">
-          <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
-          <div>
-            <h3 className="text-lg font-semibold text-gray-900">Xero accounting</h3>
-            <p className="text-sm text-gray-500">Loading integration status...</p>
-          </div>
-        </div>
-      </section>
-    );
-  }
-
-  return (
-    <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-      <div className="p-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div className="flex items-start gap-4">
-            <div className={`flex h-12 w-12 flex-none items-center justify-center rounded-xl ${reconnectRequired ? 'bg-amber-100 text-amber-700' : connected ? 'bg-green-100 text-green-700' : 'bg-sky-100 text-sky-700'}`}>
-              <FileText className="h-6 w-6" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-lg font-semibold text-gray-900">Xero accounting</h3>
-                <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
-                  reconnectRequired
-                    ? 'bg-amber-100 text-amber-800'
-                    : connected
-                    ? 'bg-green-100 text-green-800'
-                    : statusLoadError
-                      ? 'bg-rose-100 text-rose-800'
-                      : configured
-                        ? 'bg-blue-100 text-blue-800'
-                        : 'bg-amber-100 text-amber-800'
-                }`}>
-                  {statusLabel}
-                </span>
-              </div>
-              <p className="mt-1 max-w-2xl text-sm text-gray-600">{statusDetail}</p>
-              {connected && (
-                <div className="mt-2 space-y-1 text-xs text-gray-500">
-                  {xeroStatus?.connectedAt && <p>Connected {new Date(xeroStatus.connectedAt).toLocaleDateString()}.</p>}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            {connected ? (
-              canEdit && reconnectRequired ? (
-                <button
-                  type="button"
-                  onClick={connectXero}
-                  disabled={xeroLoading || Boolean(statusLoadError) || Boolean(xeroStatus) && !configured}
-                  className="inline-flex items-center gap-2 rounded-md bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {xeroLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
-                  Reconnect Xero
-                </button>
-              ) : canEdit && (
-                <button
-                  type="button"
-                  onClick={disconnectXero}
-                  disabled={xeroLoading}
-                  className="inline-flex items-center gap-2 rounded-md border border-red-200 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-60"
-                >
-                  <Unlink className="h-4 w-4" />
-                  Disconnect
-                </button>
-              )
-            ) : (
-              canEdit && (
-                <button
-                  type="button"
-                  onClick={connectXero}
-                  disabled={xeroLoading || Boolean(statusLoadError) || Boolean(xeroStatus) && !configured}
-                  className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {xeroLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
-                  Connect Xero
-                </button>
-              )
-            )}
-          </div>
-        </div>
-
-        <details
-          id={XERO_SYNC_QUEUE_ID}
-          ref={queueSection}
-          onToggle={event => { if (event.currentTarget.open) setQueueOpened(true); }}
-          className="mt-5 min-w-0 scroll-mt-32 rounded-lg border border-gray-200 bg-gray-50"
-        >
-          <summary ref={queueSummary} className="cursor-pointer rounded-lg px-4 py-3 text-sm font-semibold text-gray-900 focus-visible:outline-blue-600">
-            Xero sync queue
-          </summary>
-          {queueOpened && (
-            <div className="p-2 pt-0 sm:p-3 sm:pt-0">
-              <Suspense fallback={<PortalSectionLoader message="Opening Xero sync queue" />}>
-                <XeroSyncQueueCard />
-              </Suspense>
-            </div>
-          )}
-        </details>
-
-        {statusLoadError && (
-          <div className="mt-5 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
-            <p className="font-semibold">Xero status could not be confirmed.</p>
-            <p className="mt-1">{statusLoadError}</p>
-          </div>
+  const connection = (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-0 flex-1 basis-60 break-words text-sm text-gray-600 dark:text-gray-300">
+        <p>{statusDetail}</p>
+        {connected && xeroStatus?.connectedAt && (
+          <p className="mt-1">Connected {new Date(xeroStatus.connectedAt).toLocaleDateString('en-AU')}</p>
         )}
-
-        {pendingConnection && (
-          <div className="mt-5 rounded-xl border-2 border-blue-300 bg-blue-50 p-4 text-sm text-blue-950">
-            <p className="font-semibold">Choose the exact Xero organisation</p>
-            <p className="mt-1 text-blue-800">
-              Nothing is connected until you select an organisation and type its full confirmation phrase.
-              Automatic posting stays off after connection.
-            </p>
-            <label className="mt-4 block font-medium" htmlFor="xero-tenant-selection">
-              Xero organisation
-            </label>
-            <SearchableSelect
-              id="xero-tenant-selection"
-              value={selectedTenantId}
-              onChange={event => {
-                setSelectedTenantId(event.target.value);
-                setTenantConfirmation('');
-              }}
-              className="mt-1 w-full rounded-md border border-blue-300 bg-white px-3 py-2 text-gray-950"
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {connected ? (
+          canEdit && reconnectRequired ? (
+            <button
+              type="button"
+              onClick={connectXero}
+              disabled={dirty || xeroLoading || Boolean(statusLoadError) || Boolean(xeroStatus) && !configured}
+              className="inline-flex items-center gap-2 rounded-md bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <option value="">Select an organisation</option>
-              {pendingConnection.organisations.map(organisation => (
-                <option key={organisation.tenantId} value={organisation.tenantId}>
-                  {organisation.tenantName} ({organisation.tenantType})
-                </option>
-              ))}
-            </SearchableSelect>
-            {selectedOrganisation && (
-              <>
-                <label className="mt-3 block font-medium" htmlFor="xero-tenant-confirmation">
-                  Type <span className="font-mono">{requiredTenantConfirmation}</span>
-                </label>
-                <input
-                  id="xero-tenant-confirmation"
-                  value={tenantConfirmation}
-                  onChange={event => setTenantConfirmation(event.target.value)}
-                  autoComplete="off"
-                  className="mt-1 w-full rounded-md border border-blue-300 bg-white px-3 py-2 text-gray-950"
-                />
-                <button
-                  type="button"
-                  onClick={confirmXeroOrganisation}
-                  disabled={confirmingTenant || tenantConfirmation.toUpperCase() !== requiredTenantConfirmation}
-                  className="mt-3 inline-flex items-center gap-2 rounded-md bg-blue-700 px-4 py-2 font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {confirmingTenant && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Confirm organisation
-                </button>
-              </>
-            )}
-          </div>
+              {xeroLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
+              Reconnect Xero
+            </button>
+          ) : canEdit && (
+            <button
+              type="button"
+              onClick={disconnectXero}
+              disabled={dirty || xeroLoading}
+              className="inline-flex items-center gap-2 rounded-md border border-red-200 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-60"
+            >
+              <Unlink className="h-4 w-4" />
+              Disconnect
+            </button>
+          )
+        ) : (
+          canEdit && (
+            <button
+              type="button"
+              onClick={connectXero}
+              disabled={dirty || xeroLoading || Boolean(statusLoadError) || Boolean(xeroStatus) && !configured}
+              className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {xeroLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
+              Connect Xero
+            </button>
+          )
         )}
+      </div>
+    </div>
+  );
+  const showConnection = !connected || reconnectRequired;
+  const reviewNotice = reviewError ? 'Refresh needed'
+    : heldApplications ? 'Invoices on hold'
+    : latestDraftMapping ? 'Draft awaiting approval'
+    : accountingReview.some(row => (row.required || row === targetedReview) && row.state !== 'Approved') ? 'Needs review'
+    : undefined;
 
-        {connected && xeroStatus?.contained && (
-          <div className="mt-5 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-            <p className="font-semibold">Automatic sending to Xero is restricted</p>
-            <p className="mt-1">
-              You can check existing Xero information while automatic financial posting is restricted.
-              Separately authorised admin actions, such as linking or updating a contact, may still be available. Connecting or saving account choices here does not enable automatic billing.
-            </p>
-          </div>
-        )}
+  const details = !xeroLoaded ? <PortalSectionLoader message="Checking Xero" compact /> : (
+    <div className="min-w-0 space-y-3">
+      {showConnection && !pendingConnection && connection}
+      {statusLoadError && (
+        <div role="alert" className="mt-5 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
+          <p className="font-semibold">Xero status could not be confirmed.</p>
+          <p className="mt-1">{statusLoadError}</p>
+        </div>
+      )}
 
-        {reconnectRequired && (
-          <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            <p className="font-semibold">Xero needs to be re-authorised.</p>
-            <p className="mt-1">
-              Some features, including access to member credit, may be unavailable.
-              Choose <span className="font-semibold">Reconnect Xero</span> with an authorised Xero login. Voucher journals require Reports access.
-            </p>
-          </div>
-        )}
-
-        <section aria-labelledby="xero-flight-policy" className="mt-6 space-y-4 rounded-xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-900 dark:bg-slate-900">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h4 id="xero-flight-policy" className="font-semibold">Flight invoice controls</h4>
-              <p className="mt-1 text-sm">An administrator approves each flight charge. The pilot’s rate selection is a proposal.</p>
-            </div>
-            <Link className="text-sm font-semibold text-blue-700 underline dark:text-blue-300" to="/financial-dashboard?view=flight-invoices">Open Flight invoices</Link>
-          </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            {([
-              ['manualFlightPostingEnabled', 'Allow approved flight invoices', 'Lets admins create a Xero invoice after checking the charge. When paused, reviews and existing invoice checks are still available.'],
-              ['manualFlightCreditEnabled', 'Allow flight credit allocation', 'Lets admins apply verified prepaid funds or credit notes to issued PAYG and Pre-Paid flight invoices after review.'],
-              ['manualFlightDeliveryEnabled', 'Allow emailing PAYG invoices', 'Lets admins email an approved PAYG invoice or its Stripe payment link when live Stripe and its clearing account are configured.'],
-              ['flightInvoiceStatusSyncEnabled', 'Check flight invoice status automatically', 'Reads Xero balances for linked flight invoices so payments recorded in Xero appear in the portal. Corrections and payments on hold still need review.'],
-            ] as const).map(([key, label, help]) => (
-              <label key={key} className="flex items-start gap-3 rounded-lg border border-blue-100 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
-                <input type="checkbox" className="mt-1 h-4 w-4" checked={form[key]} disabled={!canEdit}
-                  onChange={event => updateForm(key, event.target.checked)} />
-                <span><span className="block text-sm font-semibold">{label}</span><span className="block text-xs">{help}</span></span>
-              </label>
+      {pendingConnection && (
+        <div className="mt-5 rounded-xl border-2 border-blue-300 bg-blue-50 p-4 text-sm text-blue-950">
+          <p className="font-semibold">Choose the exact Xero organisation</p>
+          <p className="mt-1 text-blue-800">
+            Nothing is connected until you select an organisation and type its full confirmation phrase.
+            Automatic posting stays off after connection.
+          </p>
+          <label className="mt-4 block font-medium" htmlFor="xero-tenant-selection">
+            Xero organisation
+          </label>
+          <SearchableSelect
+            id="xero-tenant-selection"
+            value={selectedTenantId}
+            onChange={event => {
+              setSelectedTenantId(event.target.value);
+              setTenantConfirmation('');
+            }}
+            className="mt-1 w-full rounded-md border border-blue-300 bg-white px-3 py-2 text-gray-950"
+          >
+            <option value="">Select an organisation</option>
+            {pendingConnection.organisations.map(organisation => (
+              <option key={organisation.tenantId} value={organisation.tenantId}>
+                {organisation.tenantName} ({organisation.tenantType})
+              </option>
             ))}
-            <label className="rounded-lg border border-blue-100 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
-              <span className="block text-sm font-semibold">Flight invoice payment terms</span>
-              <span className="block text-xs">Calendar days from issue for new flight invoices. 0 means due on issue.</span>
-              <input type="number" min="0" max="90" step="1" className="mt-2 w-24 rounded-md border border-gray-300 bg-white px-2 py-1 dark:border-slate-600 dark:bg-slate-900"
-                value={form.flightInvoiceDueDays} disabled={!canEdit}
-                onChange={event => updateForm('flightInvoiceDueDays', event.target.value)} />
-            </label>
-          </div>
-          <p className="text-xs">Ordinary flight invoices require Xero posting mode. Aircraft rates and levies are managed in the aircraft’s pricing settings. Revenue accounts and GST treatment are reviewed below.</p>
-          <p className="text-xs"><strong>One-off visitor flights.</strong> Use one active Xero contact named BFC Visitor Flights. Leave its billing email and invoice recipients blank, and keep Xero reminders off for this contact. Each approved PAYG invoice carries the visitor’s name and aircraft in its reference. Staff can match clubhouse EFTPOS by invoice number or email an individual link when live Stripe is ready.</p>
-        </section>
+          </SearchableSelect>
+          {selectedOrganisation && (
+            <>
+              <label className="mt-3 block font-medium" htmlFor="xero-tenant-confirmation">
+                Type <span className="font-mono">{requiredTenantConfirmation}</span>
+              </label>
+              <input
+                id="xero-tenant-confirmation"
+                value={tenantConfirmation}
+                onChange={event => setTenantConfirmation(event.target.value)}
+                autoComplete="off"
+                className="mt-1 w-full rounded-md border border-blue-300 bg-white px-3 py-2 text-gray-950"
+              />
+              <button
+                type="button"
+                onClick={confirmXeroOrganisation}
+                disabled={!canEdit || confirmingTenant || tenantConfirmation.toUpperCase() !== requiredTenantConfirmation}
+                className="mt-3 inline-flex items-center gap-2 rounded-md bg-blue-700 px-4 py-2 font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {confirmingTenant && <Loader2 className="h-4 w-4 animate-spin" />}
+                Confirm organisation
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
-        <div className="mt-6 rounded-xl border border-gray-200 bg-gray-50 p-4">
-          <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+      {connected && xeroStatus?.contained && (
+        <div className="mt-5 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          <p className="font-semibold">Automatic sending to Xero is restricted</p>
+          <p className="mt-1">
+            You can check existing Xero information while automatic financial posting is restricted.
+            Separately authorised admin actions, such as linking or updating a contact, may still be available. Connecting or saving account choices here does not enable automatic billing.
+          </p>
+        </div>
+      )}
+
+      {reconnectRequired && (
+        <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <p className="font-semibold">Xero needs to be re-authorised.</p>
+          <p className="mt-1">
+            Some features, including access to member credit, may be unavailable.
+            Choose <span className="font-semibold">Reconnect Xero</span> with an authorised Xero login. Voucher journals require Reports access.
+          </p>
+        </div>
+      )}
+
+      <fieldset aria-label="Xero settings" disabled={xeroLoading || saving || Boolean(statusLoadError)} className="min-w-0 divide-y divide-gray-200 rounded-xl border border-gray-200 dark:divide-slate-700 dark:border-slate-700">
+        <IntegrationGroup id="xero-flight-policy" title="Flight invoices" initialOpen={hash === '#xero-flight-policy'}
+          description="Approvals, prepaid credit, email delivery and payment terms">
+          <div className="space-y-4 text-gray-800 dark:text-gray-100">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="mt-1 text-sm">An administrator approves each flight charge. The pilot’s rate selection is a proposal.</p>
+              </div>
+              <Link className="text-sm font-semibold text-blue-700 underline dark:text-blue-300" to="/financial-dashboard?view=flight-invoices">Open Flight invoices</Link>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              {([
+                ['manualFlightPostingEnabled', 'Allow approved flight invoices', 'Lets admins create a Xero invoice after checking the charge. When paused, reviews and existing invoice checks are still available.'],
+                ['manualFlightCreditEnabled', 'Allow flight credit allocation', 'Lets admins apply verified prepaid funds or credit notes to issued PAYG and Pre-Paid flight invoices after review.'],
+                ['manualFlightDeliveryEnabled', 'Allow emailing PAYG invoices', 'Lets admins email an approved PAYG invoice or its Stripe payment link when live Stripe and its clearing account are configured.'],
+                ['flightInvoiceStatusSyncEnabled', 'Check flight invoice status automatically', 'Reads Xero balances for linked flight invoices so payments recorded in Xero appear in the portal. Corrections and payments on hold still need review.'],
+              ] as const).map(([key, label, help]) => (
+                <label key={key} className="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
+                  <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" checked={form[key]} disabled={!canEdit}
+                    onChange={event => updateForm(key, event.target.checked)} />
+                  <span><span className="block text-sm font-semibold">{label}</span><span className="mt-1 block text-sm text-gray-600 dark:text-gray-300">{help}</span></span>
+                </label>
+              ))}
+              <label className="rounded-lg border border-gray-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
+                <span className="block text-sm font-semibold">Flight invoice payment terms</span>
+                <span className="mt-1 block text-sm text-gray-600 dark:text-gray-300">Calendar days from issue for new flight invoices. 0 means due on issue.</span>
+                <input type="number" min="0" max="90" step="1" className="mt-2 w-24 rounded-md border border-gray-300 bg-white px-2 py-1 dark:border-slate-600 dark:bg-slate-900"
+                  value={form.flightInvoiceDueDays} disabled={!canEdit}
+                  onChange={event => updateForm('flightInvoiceDueDays', event.target.value)} />
+              </label>
+            </div>
+            <p className="text-sm text-gray-600 dark:text-gray-300">Ordinary flight invoices require Xero posting mode. Aircraft rates and levies are managed in the aircraft’s pricing settings. Review income accounts under Accounts & GST.</p>
+            <p className="text-sm text-gray-600 dark:text-gray-300"><strong>One-off visitor flights.</strong> Use one active Xero contact named BFC Visitor Flights. Leave its billing email and invoice recipients blank, and keep Xero reminders off for this contact. Each approved PAYG invoice carries the visitor’s name and aircraft in its reference. Staff can match clubhouse EFTPOS by invoice number or email an individual link when live Stripe is ready.</p>
+          </div>
+        </IntegrationGroup>
+
+        <IntegrationGroup title="Accounts & GST" description="Contacts, top-ups, vouchers, income and payment accounts"
+          onOpen={() => setAccountsRequested(true)}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h4 className="text-sm font-semibold text-gray-900">Accounts and connected workflows</h4>
-              <p className="text-xs text-gray-500">Configure the accounts and GST treatment used to prepare transactions. Updated mappings require accounting approval before affected charges can be posted.</p>
+              <p className="text-sm text-gray-600">Save account changes, then approve them under Accounting review before posting affected charges.</p>
             </div>
             <div className="mt-3 flex flex-wrap gap-2 sm:mt-0">
               <button
@@ -1143,162 +1103,165 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
               </SearchableSelect>
             </div>
           </div>
-        </div>
+        </IntegrationGroup>
 
         {connected && (
-          <div id="xero-accounting-review" ref={accountingReviewSection} tabIndex={-1} className="mt-6 scroll-mt-24 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-              <div>
-                <h4 className="text-sm font-semibold text-gray-950">Review and approve accounting settings</h4>
-                <p className="mt-1 max-w-2xl text-xs text-gray-600">
-                  Review the saved accounts, item codes and GST used by the portal. Edit them in the source settings, then refresh here.
-                  Changed settings hold affected new transactions until approved. Approval does not enable billing or alter existing invoices.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => loadMappingVersions().catch(error => toast.error(error.message))}
-                disabled={mappingBusy}
-                className="inline-flex items-center gap-2 rounded-md border border-indigo-200 bg-white px-3 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
-              >
-                <RefreshCw className={`h-4 w-4 ${mappingBusy ? 'animate-spin' : ''}`} />
-                Refresh review
-              </button>
-            </div>
-
-            {reviewError && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{reviewError}</p>}
-            <p className="mt-3 text-xs text-gray-600">Configured ground-session rates are included. Previously approved mappings that still match the saved settings carry forward into new drafts.</p>
-            <label className="mt-3 flex items-center gap-2 text-xs text-gray-700"><input type="checkbox" checked={includeOptionalReview} onChange={event=>setIncludeOptionalReview(event.target.checked)} />Show and include optional workflows in this review</label>
-            <div className="mt-4 grid gap-3 md:grid-cols-2">
-              {accountingReview.filter(row => row.required || row === targetedReview || includeOptionalReview)
-                .sort((a, b) => Number(b === targetedReview) - Number(a === targetedReview) || Number(b.required) - Number(a.required)).map(row=>(
-                <div key={row.key} className={`min-w-0 rounded-lg border bg-white p-3 text-sm ${row === targetedReview ? 'border-indigo-500' : 'border-gray-200'}`}>
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <h5 className="font-semibold text-gray-900">{row.label}</h5>
-                    <span className={`rounded-full px-2 py-1 text-xs font-medium ${row.state==='Approved'?'bg-green-50 text-green-800':'bg-amber-50 text-amber-900'}`}>{row.state}</span>
-                  </div>
-                  <p className="mt-1 text-xs text-gray-500">{row.required?'Required for an enabled workflow':'Optional / used only when this workflow runs'}</p>
-                  <dl className="mt-3 space-y-1 break-words text-xs text-gray-700">
-                    <div><dt className="inline font-semibold">Account: </dt><dd className="inline">{row.config.accountCode||'Not configured'} · {accounts.find(a=>a.accountId===row.config.accountId)?.name||row.config.accountType||'Unknown'}</dd></div>
-                    <div><dt className="inline font-semibold">Item: </dt><dd className="inline">{row.config.itemCode||'No item code used'}</dd></div>
-                    <div><dt className="inline font-semibold">GST: </dt><dd className="inline">{({OUTPUT:'GST on income (OUTPUT)',BASEXCLUDED:'BAS excluded (BASEXCLUDED)',NONE:'No GST (NONE)',EXEMPTOUTPUT:'GST-free income (EXEMPTOUTPUT)'} as Record<string,string>)[row.config.taxType]||row.config.taxType||'Not configured'}</dd></div>
-                    {row.key === 'voucher' && row.config.voucherRevenueAccountCode && (
-                      <>
-                        <div><dt className="inline font-semibold">Stripe clearing: </dt><dd className="inline">{row.config.stripe_payment_account_code || 'Choose a clearing bank account'}</dd></div>
-                        <div><dt className="inline font-semibold">Redemption income: </dt><dd className="inline">{row.config.voucherRevenueAccountCode}</dd></div>
-                        <div><dt className="inline font-semibold">Journal treatment: </dt><dd className="inline">No GST on the receipt or redemption journal.</dd></div>
-                      </>
-                    )}
-                    <div><dt className="inline font-semibold">Change in: </dt><dd className="inline">{row.source}</dd></div>
-                  </dl>
-                  {row.issues.map(issue=><p key={issue} className="mt-2 text-xs text-amber-900">{issue}</p>)}
+          <IntegrationGroup title="Accounting review" description="Check mappings, approve changes and view past versions"
+            initialOpen={reviewLinked} notice={reviewNotice} onOpen={() => setAccountsRequested(true)}>
+            <div id="xero-accounting-review" ref={accountingReviewSection} tabIndex={-1} className="min-w-0 scroll-mt-48">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <p className="mt-1 max-w-2xl text-xs text-gray-600">
+                    Review the saved accounts, item codes and GST used by the portal. Edit them in the source settings, then refresh here.
+                    Changed settings hold affected new transactions until approved. Approval does not enable billing or alter existing invoices.
+                  </p>
                 </div>
-              ))}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => loadMappingVersions().catch(error => toast.error(error.message))}
+                  disabled={mappingBusy}
+                  className="inline-flex items-center gap-2 rounded-md border border-indigo-200 bg-white px-3 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-4 w-4 ${mappingBusy ? 'animate-spin' : ''}`} />
+                  Refresh review
+                </button>
+              </div>
 
-            {canEdit && (
-              <button
-                type="button"
-                onClick={saveMappingDraft}
-                disabled={mappingBusy || Boolean(reviewError) || !accountingReview.length ||
-                  accountingReview.some(row => (row.required || row === targetedReview) && row.issues.length > 0)}
-                className="mt-3 inline-flex items-center gap-2 rounded-md bg-indigo-700 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {mappingBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-                Save these settings for review
-              </button>
-            )}
-
-            {heldApplications>0 && <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
-              <p>{heldApplications} membership application invoice(s) are held for accounting review. Approve the relevant settings, then retry. Other holds are not released by this button.</p>
-              {canEdit&&<button type="button" onClick={()=>void retryReviewedApplications()} disabled={mappingBusy} className="mt-2 rounded-lg border border-amber-400 bg-white px-3 py-2 font-semibold disabled:opacity-50">Retry reviewed membership invoices</button>}
-            </div>}
-
-            {mappingVersions.length > 0 && (
-              <div className="mt-4 space-y-2">
-                {mappingVersions.map(version => (
-                  <div key={version.id} className="rounded-lg border border-gray-200 bg-white p-3 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-semibold text-gray-900">Mapping version {version.version}</p>
-                      <span className={`rounded-full px-2 py-1 font-semibold ${
-                        version.status === 'approved'
-                          ? 'bg-green-100 text-green-800'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}>
-                        {version.status}
-                      </span>
+              {reviewError && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{reviewError}</p>}
+              <p className="mt-3 text-xs text-gray-600">Configured ground-session rates are included. Previously approved mappings that still match the saved settings carry forward into new drafts.</p>
+              <label className="mt-3 flex items-center gap-2 text-xs text-gray-700"><input type="checkbox" checked={includeOptionalReview} onChange={event=>setIncludeOptionalReview(event.target.checked)} />Show and include optional workflows in this review</label>
+              <div className="mt-4 grid gap-3 md:grid-cols-2">
+                {accountingReview.filter(row => row.required || row === targetedReview || includeOptionalReview)
+                  .sort((a, b) => Number(b === targetedReview) - Number(a === targetedReview) || Number(b.required) - Number(a.required)).map(row=>(
+                  <div key={row.key} className={`min-w-0 rounded-lg border bg-white p-3 text-sm ${row === targetedReview ? 'border-indigo-500' : 'border-gray-200'}`}>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <h5 className="font-semibold text-gray-900">{row.label}</h5>
+                      <span className={`rounded-full px-2 py-1 text-xs font-medium ${row.state==='Approved'?'bg-green-50 text-green-800':'bg-amber-50 text-amber-900'}`}>{row.state}</span>
                     </div>
-                    <details className="mt-2"><summary className="cursor-pointer font-medium text-indigo-700">View saved settings and approval history</summary>
-                      <p className="mt-2 text-gray-600">{version.approval_note||'No approval recorded'}</p>
-                      <ul className="mt-2 space-y-2">{version.xero_mapping_entries?.map((entry,index)=><li key={index} className="break-words border-t pt-2">{entry.xero_name||entry.purpose}: account {entry.xero_code||'—'} · GST {entry.tax_type||'—'} · item {entry.metadata?.config?.itemCode||'None'}<span className="block text-gray-500">{entry.metadata?.source||'Legacy review — not verified against actual settings'}</span></li>)}</ul>
-                    </details>
-                    <p className="mt-1 text-gray-600">
-                      {version.xero_mapping_entries?.length || 0} saved transaction types
-                      {version.effective_from ? ` · effective ${new Date(version.effective_from).toLocaleDateString()}` : ''}
-                    </p>
+                    <p className="mt-1 text-xs text-gray-500">{row.required?'Required for an enabled workflow':'Optional / used only when this workflow runs'}</p>
+                    <dl className="mt-3 space-y-1 break-words text-xs text-gray-700">
+                      <div><dt className="inline font-semibold">Account: </dt><dd className="inline">{row.config.accountCode||'Not configured'} · {accounts.find(a=>a.accountId===row.config.accountId)?.name||row.config.accountType||'Unknown'}</dd></div>
+                      <div><dt className="inline font-semibold">Item: </dt><dd className="inline">{row.config.itemCode||'No item code used'}</dd></div>
+                      <div><dt className="inline font-semibold">GST: </dt><dd className="inline">{({OUTPUT:'GST on income (OUTPUT)',BASEXCLUDED:'BAS excluded (BASEXCLUDED)',NONE:'No GST (NONE)',EXEMPTOUTPUT:'GST-free income (EXEMPTOUTPUT)'} as Record<string,string>)[row.config.taxType]||row.config.taxType||'Not configured'}</dd></div>
+                      {row.key === 'voucher' && row.config.voucherRevenueAccountCode && (
+                        <>
+                          <div><dt className="inline font-semibold">Stripe clearing: </dt><dd className="inline">{row.config.stripe_payment_account_code || 'Choose a clearing bank account'}</dd></div>
+                          <div><dt className="inline font-semibold">Redemption income: </dt><dd className="inline">{row.config.voucherRevenueAccountCode}</dd></div>
+                          <div><dt className="inline font-semibold">Journal treatment: </dt><dd className="inline">No GST on the receipt or redemption journal.</dd></div>
+                        </>
+                      )}
+                      <div><dt className="inline font-semibold">Change in: </dt><dd className="inline">{row.source}</dd></div>
+                    </dl>
+                    {row.issues.map(issue=><p key={issue} className="mt-2 text-xs text-amber-900">{issue}</p>)}
                   </div>
                 ))}
               </div>
-            )}
 
-            {latestDraftMapping && canEdit && (
-              <div className="mt-4 rounded-lg border-2 border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
-                <p className="font-semibold">Approve version {latestDraftMapping.version}</p>
-                <p className="mt-1">
-                  Review the saved settings above with your bookkeeper or authorised administrator.
-                  Approval locks this snapshot. The server checks that the saved settings still match before accepting approval.
-                  After approval, retry held transactions from their review queue; they are not released automatically.
-                </p>
-                <label className="mt-3 block font-semibold">
-                  Written approval record
-                  <textarea
-                    value={mappingApprovalNote}
-                    onChange={event => setMappingApprovalNote(event.target.value)}
-                    rows={2}
-                    placeholder="Name, date and approval reference"
-                    className="mt-1 w-full rounded-md border border-amber-300 bg-white px-3 py-2 font-normal text-gray-950"
-                  />
-                </label>
-                <label className="mt-3 block font-semibold">
-                  Type APPROVE XERO MAPPING {latestDraftMapping.version}
-                  <input
-                    value={mappingConfirmation}
-                    onChange={event => setMappingConfirmation(event.target.value)}
-                    className="mt-1 w-full rounded-md border border-amber-300 bg-white px-3 py-2 font-normal text-gray-950"
-                  />
-                </label>
+              {canEdit && (
                 <button
                   type="button"
-                  onClick={approveMapping}
-                  disabled={
-                    mappingBusy ||
-                    mappingApprovalNote.trim().length < 10 ||
-                    mappingConfirmation.toUpperCase() !== `APPROVE XERO MAPPING ${latestDraftMapping.version}`
-                  }
-                  className="mt-3 rounded-md bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  onClick={saveMappingDraft}
+                  disabled={dirty || mappingBusy || Boolean(reviewError) || !accountingReview.length ||
+                    accountingReview.some(row => (row.required || row === targetedReview) && row.issues.length > 0)}
+                  className="mt-3 inline-flex items-center gap-2 rounded-md bg-indigo-700 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Approve and lock this version
+                  {mappingBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Save these settings for review
                 </button>
-              </div>
-            )}
-          </div>
+              )}
+
+              {heldApplications>0 && <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                <p>{heldApplications} membership application invoice(s) are held for accounting review. Approve the relevant settings, then retry. Other holds are not released by this button.</p>
+                {canEdit&&<button type="button" onClick={()=>void retryReviewedApplications()} disabled={mappingBusy} className="mt-2 rounded-lg border border-amber-400 bg-white px-3 py-2 font-semibold disabled:opacity-50">Retry reviewed membership invoices</button>}
+              </div>}
+
+              {mappingVersions.length > 0 && (
+                <div className="mt-4 space-y-2">
+                  {mappingVersions.map(version => (
+                    <div key={version.id} className="rounded-lg border border-gray-200 bg-white p-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-semibold text-gray-900">Mapping version {version.version}</p>
+                        <span className={`rounded-full px-2 py-1 font-semibold ${
+                          version.status === 'approved'
+                            ? 'bg-green-100 text-green-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}>
+                          {version.status}
+                        </span>
+                      </div>
+                      <details className="mt-2"><summary className="cursor-pointer font-medium text-indigo-700">View saved settings and approval history</summary>
+                        <p className="mt-2 text-gray-600">{version.approval_note||'No approval recorded'}</p>
+                        <ul className="mt-2 space-y-2">{version.xero_mapping_entries?.map((entry,index)=><li key={index} className="break-words border-t pt-2">{entry.xero_name||entry.purpose}: account {entry.xero_code||'—'} · GST {entry.tax_type||'—'} · item {entry.metadata?.config?.itemCode||'None'}<span className="block text-gray-500">{entry.metadata?.source||'Legacy review — not verified against actual settings'}</span></li>)}</ul>
+                      </details>
+                      <p className="mt-1 text-gray-600">
+                        {version.xero_mapping_entries?.length || 0} saved transaction types
+                        {version.effective_from ? ` · effective ${new Date(version.effective_from).toLocaleDateString()}` : ''}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {latestDraftMapping && canEdit && (
+                <div className="mt-4 rounded-lg border-2 border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                  <p className="font-semibold">Approve version {latestDraftMapping.version}</p>
+                  <p className="mt-1">
+                    Review the saved settings above with your bookkeeper or authorised administrator.
+                    Approval locks this snapshot. The saved settings must still match at approval.
+                    After approval, retry held transactions from their review queue; they are not released automatically.
+                  </p>
+                  <label className="mt-3 block font-semibold">
+                    Written approval record
+                    <textarea
+                      value={mappingApprovalNote}
+                      onChange={event => setMappingApprovalNote(event.target.value)}
+                      rows={2}
+                      placeholder="Name, date and approval reference"
+                      className="mt-1 w-full rounded-md border border-amber-300 bg-white px-3 py-2 font-normal text-gray-950"
+                    />
+                  </label>
+                  <label className="mt-3 block font-semibold">
+                    Type APPROVE XERO MAPPING {latestDraftMapping.version}
+                    <input
+                      value={mappingConfirmation}
+                      onChange={event => setMappingConfirmation(event.target.value)}
+                      className="mt-1 w-full rounded-md border border-amber-300 bg-white px-3 py-2 font-normal text-gray-950"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={approveMapping}
+                    disabled={
+                      dirty || mappingBusy || Boolean(reviewError) ||
+                      mappingApprovalNote.trim().length < 10 ||
+                      mappingConfirmation.toUpperCase() !== `APPROVE XERO MAPPING ${latestDraftMapping.version}`
+                    }
+                    className="mt-3 rounded-md bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Approve and lock this version
+                  </button>
+                </div>
+              )}
+            </div>
+          </IntegrationGroup>
         )}
 
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-4">
-          <p className="text-xs text-gray-500">
-            {connected ? 'Xero is linked. Sending invoices and payments still depends on the separate billing and posting controls.' : 'Connect Xero opens Xero’s own sign-in page. Choose the club organisation and return here to confirm it.'}
-          </p>
-          <button
-            type="button"
-            onClick={loadXeroStatus}
-            disabled={xeroLoading}
-            className="inline-flex items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-2 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-60"
-          >
-            <RefreshCw className={`h-4 w-4 ${xeroLoading ? 'animate-spin' : ''}`} />
-            Refresh status
-          </button>
-        </div>
-      </div>
+        <IntegrationGroup id={XERO_SYNC_QUEUE_ID} title="Xero sync queue" description="Check pending transfers and retry failed items"
+          initialOpen={queueLinked} onOpen={() => setQueueOpened(true)}>
+          {queueOpened && (
+            <Suspense fallback={<PortalSectionLoader message="Opening Xero sync queue" />}>
+              <fieldset className="min-w-0" disabled={!canEdit}>
+                <XeroSyncQueueCard />
+              </fieldset>
+            </Suspense>
+          )}
+        </IntegrationGroup>
+        {!showConnection && (
+          <IntegrationGroup title="Connection" description="Linked organisation and disconnect options">
+            {connection}
+          </IntegrationGroup>
+        )}
+      </fieldset>
 
       {showAccountTools && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
@@ -1380,6 +1343,21 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
           </div>
         </div>
       )}
-    </section>
+    </div>
   );
+  const connectionMode = xeroStatus?.connectionMode === 'inventory_only' ? 'View only'
+    : xeroStatus?.connectionMode === 'draft_only' ? 'Drafts only'
+    : xeroStatus?.postingEnabled ? 'Posting enabled' : 'Posting paused';
+  return {
+    status: xeroLoading ? 'Checking…' : statusLabel,
+    description: connected ? `Accounting · ${xeroStatus?.tenantName || 'Club account'} · ${connectionMode}` : 'Accounting, invoices and prepaid credit',
+    ready: connected && !xeroLoading && !reconnectRequired && !pendingConnection,
+    attention: Boolean(statusLoadError || reconnectRequired || pendingConnection || (xeroLoaded && !connected && !configured)),
+    busy: xeroLoading || saving || savingVoucherSync || confirmingTenant || mappingBusy ||
+      creatingStripeAccount || creatingPrepaidAccount || creatingVoucherLiabilityAccount ||
+      creatingPrepaidLiabilityAccount || creatingStripeFeeAccount,
+    refresh: loadXeroStatus,
+    dirty,
+    details,
+  };
 };
