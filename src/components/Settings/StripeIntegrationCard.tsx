@@ -1,3 +1,4 @@
+import { ConnectionDetails, IntegrationSwitch } from './IntegrationControls';
 import { IntegrationGroup } from './IntegrationGroup';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { portalMessage } from '../../utils/portalMessage';
@@ -235,15 +236,11 @@ export const useStripeIntegration = ({ canEdit }: StripeIntegrationCardProps) =>
     : 'Choose the club account in Stripe. Connecting it won’t turn on billing.';
 
   const connection = (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="min-w-0 flex-1 basis-60 text-sm text-gray-600 dark:text-gray-300">
-        <p>{statusDetail}</p>
-        {connected && stripeStatus?.connectedAt && (
-          <p className="mt-1">Connected {new Date(stripeStatus.connectedAt).toLocaleDateString('en-AU')}
-            {stripeStatus.accountId && ` · Account ending in ${stripeStatus.accountId.slice(-4)}`}
-          </p>
-        )}
-      </div>
+    <ConnectionDetails
+      account={connected && stripeStatus?.accountId ? `Stripe account ending in ${stripeStatus.accountId.slice(-4)}` : 'Stripe account'}
+      connectedAt={connected ? stripeStatus?.connectedAt : null}
+      description={statusDetail}
+    >
       <div className="flex flex-wrap gap-2">
         {connected ? (
           canEdit && (
@@ -251,7 +248,7 @@ export const useStripeIntegration = ({ canEdit }: StripeIntegrationCardProps) =>
               type="button"
               onClick={disconnectStripe}
               disabled={stripeLoading || savingMode || savingVoucherCheckout}
-              className="inline-flex items-center gap-2 rounded-md border border-red-200 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-60"
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-60 dark:text-red-300"
             >
               <Unlink className="h-4 w-4" />
               Disconnect
@@ -271,7 +268,7 @@ export const useStripeIntegration = ({ canEdit }: StripeIntegrationCardProps) =>
           )
         )}
       </div>
-    </div>
+    </ConnectionDetails>
   );
   const details = !stripeLoaded ? <PortalSectionLoader message="Checking Stripe" compact /> : (
     <div className="space-y-3">
@@ -285,78 +282,59 @@ export const useStripeIntegration = ({ canEdit }: StripeIntegrationCardProps) =>
 
       {!statusLoadError && <div className="divide-y divide-gray-200 rounded-xl border border-gray-200 dark:divide-slate-700 dark:border-slate-700">
         {connected && stripeStatus && (
-          <div className="p-4 sm:p-5">
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={stripeStatus.voucherCheckoutEnabled === true}
-                disabled={!canEdit || savingVoucherCheckout || stripeLoading || savingMode ||
-                  (!stripeStatus.voucherCheckoutEnabled && !stripeStatus.paymentsConfigured)}
-                onChange={event => void setVoucherCheckout(event.target.checked)}
-                className="mt-0.5 h-5 w-5 shrink-0 rounded border-gray-300 text-blue-600 disabled:opacity-50"
-              />
-              <span>
-                <span className="block text-sm font-semibold text-gray-900">Enable voucher checkout</span>
-                <span className="mt-1 block text-xs text-gray-600">
-                  {!stripeStatus.voucherCheckoutEnabled ? 'Online voucher sales are paused. Staff can still issue vouchers manually.'
-                    : activeModeMissing ? 'Online voucher payments are currently unavailable.'
-                    : stripeMode === 'test' ? 'Voucher checkout is in test mode. No money changes hands.'
-                    : 'Customers can pay online for eligible trial flight vouchers.'}
-                </span>
-              </span>
-            </label>
+          <div className="px-4 sm:px-5">
+            <IntegrationSwitch title="Enable voucher checkout"
+              checked={stripeStatus.voucherCheckoutEnabled === true}
+              disabled={!canEdit || savingVoucherCheckout || stripeLoading || savingMode ||
+                (!stripeStatus.voucherCheckoutEnabled && !stripeStatus.paymentsConfigured)}
+              onChange={enabled => void setVoucherCheckout(enabled)}>
+              {!stripeStatus.voucherCheckoutEnabled ? 'Online voucher sales are paused. Staff can still issue vouchers manually.'
+                : activeModeMissing ? 'Online voucher payments are currently unavailable.'
+                : stripeMode === 'test' ? 'Voucher checkout is in test mode. No money changes hands.'
+                : 'Customers can pay online for eligible trial flight vouchers.'}
+            </IntegrationSwitch>
           </div>
         )}
-
-        <div className={`rounded-xl p-4 sm:p-5 ${stripeMode === 'test' ? 'border-amber-200 bg-amber-50' : ''}`}>
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div>
-              <p className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-                <TestTube2 className={`h-4 w-4 ${stripeMode === 'test' ? 'text-amber-700' : 'text-gray-600'}`} />
-                Stripe mode
-              </p>
-              <p className="mt-1 text-sm text-gray-600">
+        <div className="px-4 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm">
+            <div className="min-w-0 flex-1 basis-56">
+              <p className="font-semibold text-gray-900 dark:text-gray-100">Stripe mode</p>
+              <p className="mt-1 leading-relaxed text-gray-600 dark:text-gray-300">
                 {stripeMode === 'test'
-                  ? 'Test mode is on. No money changes hands.'
-                  : 'Live mode is selected. Enabled payment options can take real payments.'}
+                  ? 'Test payments use simulated money.'
+                  : 'Enabled payment options can take real payments.'}
               </p>
             </div>
-            {canEdit && !(connected && direct) && (
-              <div className="inline-flex rounded-lg border border-gray-200 bg-white p-1 shadow-sm">
-                <button
-                  type="button"
-                  onClick={() => updateStripeMode('test')}
-                  disabled={savingMode || savingVoucherCheckout || stripeLoading}
-                  className={`rounded-md px-3 py-2 text-sm font-semibold ${stripeMode === 'test' ? 'bg-amber-100 text-amber-900' : 'text-gray-600 hover:bg-gray-50'} disabled:opacity-60`}
-                >
-                  Test mode
-                </button>
-                <button
-                  type="button"
-                  onClick={() => updateStripeMode('live')}
-                  disabled={savingMode || savingVoucherCheckout || stripeLoading}
-                  className={`rounded-md px-3 py-2 text-sm font-semibold ${stripeMode === 'live' ? 'bg-blue-100 text-blue-900' : 'text-gray-600 hover:bg-gray-50'} disabled:opacity-60`}
-                >
-                  Live mode
-                </button>
+            {canEdit && !(connected && direct) ? (
+              <div role="group" aria-label="Stripe mode" className="inline-flex rounded-lg border border-gray-200 p-1 dark:border-slate-700">
+                {(['test', 'live'] as const).map(mode => (
+                  <button key={mode} type="button" aria-pressed={stripeMode === mode}
+                    onClick={() => updateStripeMode(mode)}
+                    disabled={savingMode || savingVoucherCheckout || stripeLoading}
+                    className={`min-h-11 rounded-md px-3 font-semibold focus-visible:outline-blue-600 disabled:opacity-60 ${stripeMode === mode
+                      ? mode === 'test' ? 'bg-amber-100 text-amber-900' : 'bg-blue-100 text-blue-900'
+                      : 'text-gray-600 hover:bg-gray-50 dark:text-gray-300'}`}>
+                    {mode === 'test' ? 'Test mode' : 'Live mode'}
+                  </button>
+                ))}
               </div>
+            ) : (
+              <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1 font-semibold ${stripeMode === 'test'
+                ? 'bg-amber-100 text-amber-900' : 'bg-emerald-50 text-emerald-800'}`}>
+                {stripeMode === 'test' ? <TestTube2 className="h-4 w-4" aria-hidden="true" /> : <span className="h-2 w-2 rounded-full bg-current" />}
+                {stripeMode === 'test' ? 'Test mode' : 'Live mode'}
+              </span>
             )}
           </div>
-
           {stripeMode === 'test' && (
-            <label className="mt-4 flex items-start gap-3 rounded-lg border border-amber-200 bg-white/80 p-3 text-sm text-gray-700">
-              <input
-                type="checkbox"
+            <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3">
+              <IntegrationSwitch title="Allow test payments to sync into Xero"
                 checked={stripeStatus?.allowTestModeXeroSync === true}
-                onChange={(event) => updateTestXeroSync(event.target.checked)}
-                disabled={!canEdit || savingMode || stripeLoading || savingVoucherCheckout}
-                className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600"
-              />
-              <span>
-                <span className="block font-semibold text-gray-900">Allow test payments to sync into Xero</span>
+                onChange={updateTestXeroSync}
+                disabled={!canEdit || savingMode || stripeLoading || savingVoucherCheckout}>
                 Test payments can create accounting entries. Only use this with a separate test organisation.
-              </span>
-            </label>
+              </IntegrationSwitch>
+            </div>
           )}
         </div>
 

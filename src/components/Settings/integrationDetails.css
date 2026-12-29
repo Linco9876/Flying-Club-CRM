@@ -1,0 +1,41 @@
+/* The sidebar and portal scale both affect the width available to an open section. */
+.integration-body {
+  container: integration / inline-size;
+}
+.integration-review-heading {
+  display: none;
+}
+.integration-review-row {
+  display: grid;
+  gap: 0.65rem;
+  overflow-wrap: anywhere;
+}
+.integration-review-value {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: 0.5rem;
+}
+@container integration (min-width: 35rem) {
+  .integration-account-fields {
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  }
+}
+@container integration (min-width: 47rem) {
+  .integration-review-heading,
+  .integration-review-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.85fr);
+    align-items: start;
+    gap: 1rem;
+  }
+  .integration-review-value {
+    display: block;
+  }
+  .integration-review-value dt {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

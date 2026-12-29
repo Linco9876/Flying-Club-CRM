@@ -70,6 +70,34 @@ try {
         config: { accountId: 'sales', accountCode: '280', taxType: 'OUTPUT', itemCode: 'Flight training' },
       }),
     );
+    // Longer lists normally contain many approved accounts and one changed item.
+    for (let i = 0; i < 6; i++) review.push({ ...review[0], key: 'other:' + i, label: 'Other income ' + i });
+    review.push({ ...review[3], key: 'optional', label: 'Optional workflow' });
+    const versions = [
+      {
+        id: 'draft',
+        version: 12,
+        status: 'draft',
+        xero_mapping_entries: [
+          {
+            xero_name: 'Example service',
+            xero_code: '280',
+            tax_type: 'OUTPUT',
+            metadata: { source: 'Billing & Rates', config: { itemCode: 'Training' } },
+          },
+        ],
+      },
+    ];
+    const jobs = ['pending', 'failed', 'synced'].map((status) => ({
+      id: status,
+      entityLabel: 'Test ' + status,
+      status,
+      entity_type: 'flight',
+      action: 'create_invoice',
+      created_at: '2026-12-01T00:00:00Z',
+      attempts: 1,
+      last_error: status === 'failed' ? 'Check this invoice.' : null,
+    }));
     await page.route('**/*', async (route) => {
       const req = route.request();
       const uri = new URL(req.url());
@@ -85,12 +113,12 @@ try {
         return route.fulfill({ json: xero });
       }
       if (body.action === 'status') return route.fulfill({ json: status });
-      if (body.action === 'list-mapping-versions') return route.fulfill({ json: { review, versions: [] } });
+      if (body.action === 'list-mapping-versions') return route.fulfill({ json: { review, versions } });
       if (body.action === 'list-queue')
         return route.fulfill({
           json: {
-            items: [],
-            counts: { pending: 0, processing: 0, synced: 0, needs_review: 0, failed: 0, cancelled: 0 },
+            items: jobs.filter((job) => body.status === 'all' || body.status === job.status),
+            counts: { all: 3, pending: 1, processing: 0, synced: 1, needs_review: 0, failed: 1, cancelled: 0 },
           },
         });
       errors.push('Unexpected action ' + body.action);
@@ -130,23 +158,55 @@ try {
     const terms = page.getByRole('spinbutton');
     assert.equal(await terms.inputValue(), '7');
     await capture('invoices');
+    const allocation = page.getByRole('checkbox', { name: 'Allow flight credit allocation' });
+    await allocation.uncheck();
+    await page.getByText('Rates, levies and visitor flights').click();
+    await page.getByText(/For one-off visitors/).waitFor();
     await terms.fill('14');
     await stripeButton.click();
     assert(await page.getByRole('button', { name: 'Refresh', exact: true }).isDisabled());
     await xeroButton.click();
     assert.equal(await terms.inputValue(), '14');
+    assert(!(await allocation.isChecked()));
     await page.evaluate(() => window.__integrationsSettingsCancel());
     await page.waitForFunction(() => document.querySelector('input[type=number]').value === '7');
+    assert(await allocation.isChecked());
     await terms.fill('10');
     await page.evaluate(() => window.__integrationsSettingsSave());
     assert.equal(xero.syncSettings.flight_invoice_due_days, 10);
     await page.getByText('Accounts & GST', { exact: true }).click();
     await page.getByText('Refresh Xero accounts').waitFor();
+    const help = page.getByRole('button', { name: 'Help: Flight income account' });
+    await help.click();
+    await page.getByText(/Where flight and ground-session earnings/).waitFor();
+    await help.press('Escape');
+    assert.equal(await help.getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.locator('#xero-gst-code-bookkeeper-setting').inputValue(), 'OUTPUT');
+    await page.getByRole('button', { name: 'Create accounts' }).click();
+    await page.getByRole('dialog', { name: 'Create Xero accounts' }).waitFor();
+    await page.getByRole('button', { name: 'Close account options' }).click();
     await assertFit();
     await page.goto(url + '&accountingReview=ground%3Atest#xero-accounting-review');
     await page.getByText('Ground instruction', { exact: true }).waitFor();
     await assertFit();
     assert.equal(await page.locator('#xero-accounting-review h5').first().innerText(), 'Ground instruction');
+    const approved = page.locator('summary').filter({ hasText: 'Approved mappings' });
+    await approved.click();
+    await page.getByRole('heading', { name: 'Other income 5' }).waitFor();
+    await page.getByRole('checkbox', { name: 'Include optional workflows' }).check();
+    await page.getByRole('heading', { name: 'Optional workflow' }).waitFor();
+    await page.getByText('Mapping version 12').click();
+    await page.getByText('Example service').waitFor();
+    const approve = page.getByRole('button', { name: 'Approve and lock this version' });
+    assert(await approve.isDisabled());
+    await page.getByLabel(/Written approval record/).fill('Fictional approval');
+    assert(await approve.isDisabled());
+    await page.getByLabel('Type APPROVE XERO MAPPING 12').fill('APPROVE XERO MAPPING 12');
+    assert(await approve.isEnabled());
+    await assertFit();
+    await page.goto(url + '&accountingReview=flight%3A0#xero-accounting-review');
+    await page.getByRole('heading', { name: 'PAYG flight income' }).waitFor();
+    assert.equal(await page.locator('#xero-accounting-review h5').first().innerText(), 'PAYG flight income');
     await Promise.all([
       page.waitForResponse(
         (res) => res.url().endsWith('xero-sync') && res.request().postDataJSON().action === 'list-queue',
@@ -155,6 +215,15 @@ try {
     ]);
     await page.locator('details#xero-sync-queue[open]').waitFor();
     assert(calls.some((c) => c.action === 'list-queue'));
+    await page.getByText('Test pending', { exact: true }).waitFor();
+    const failed = page.getByRole('button', { name: 'Failed 1' });
+    await failed.click();
+    await page.getByText('Test pending', { exact: true }).waitFor({ state: 'hidden' });
+    await page.getByText('Test failed', { exact: true }).waitFor();
+    assert.equal(await failed.getAttribute('aria-pressed'), 'true');
+    assert(await page.getByRole('button', { name: 'Retry', exact: true }).isDisabled());
+    await page.getByRole('button', { name: 'Cancelled 0' }).click();
+    await page.getByText('No Xero sync items match this filter.').waitFor();
     await assertFit();
     await page.goto(url + '&dark');
     await page.getByText('Connected', { exact: true }).nth(1).waitFor();
