@@ -1,3 +1,4 @@
+import { flightUpgradeCents } from '../../../supabase/functions/_shared/trialVoucherUpgrades.ts';
 import { PhoneInput } from '../common/PhoneNumber';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Ticket } from 'lucide-react';
@@ -43,6 +44,7 @@ interface PublicVoucherProduct {
     model: string;
     iconKey?: string;
   }>;
+  upgradeProductIds?: string[];
   addons?: Array<{
     id: string;
     name: string;
@@ -154,7 +156,10 @@ export const TrialVoucherSalesPage: React.FC = () => {
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutStatus, setCheckoutStatus] = useState<CheckoutStatus | null>(null);
   const [checkoutStatusLoading, setCheckoutStatusLoading] = useState(false);
-  const [selectedProduct, setSelectedProduct] = useState<PublicVoucherProduct | null>(null);
+  const [originalFlight, setOriginalFlight] = useState<PublicVoucherProduct | null>(null);
+  const [upgradeId, setUpgradeId] = useState('');
+  const [removedExtras, setRemovedExtras] = useState('');
+  const [timeCleared, setTimeCleared] = useState(false);
   const [selectedCatalogProductId, setSelectedCatalogProductId] = useState('');
   const [selectedAircraftKey, setSelectedAircraftKey] = useState('');
   const [checkoutError, setCheckoutError] = useState('');
@@ -190,9 +195,23 @@ export const TrialVoucherSalesPage: React.FC = () => {
     tecnam: { photo: shop.tecnamPhoto, alt: shop.tecnamPhotoAlt, width: 1200, height: 900, icon: shop.tecnamIcon },
     archer: { photo: shop.archerPhoto, alt: shop.archerPhotoAlt, width: 500, height: 500, icon: shop.archerIcon },
   };
-  const selectedMedia = media[selectedAircraft?.family || 'tecnam'];
+  const upgrades = originalFlight && purchaseMode !== 'manual'
+    ? products.filter(flight => originalFlight.upgradeProductIds?.includes(flight.id) &&
+        flight.checkoutAvailable && flight.bookingAvailable && flightUpgradeCents(originalFlight, flight) > 0)
+      .sort((a, b) => a.price - b.price || a.durationMinutes - b.durationMinutes)
+    : [];
+  const upgrade = upgrades.find(flight => flight.id === upgradeId);
+  const selectedProduct = upgrade ?? originalFlight;
+  const upgradeCents = originalFlight && upgrade ? flightUpgradeCents(originalFlight, upgrade) : 0;
+  const aircraftFor = (flight: PublicVoucherProduct) => aircraftGroups.find(group => group.products.some(item => item.id === flight.id));
+  const selectedMedia = media[(upgrade && aircraftFor(upgrade)?.family) || selectedAircraft?.family || 'tecnam'];
   const publicAircraftLabel = (group: VoucherAircraftGroup) =>
     (group.family === 'archer' ? shop.archerLabel : group.family === 'tecnam' ? shop.tecnamLabel : '') || group.label;
+  const flightLabel = (flight: PublicVoucherProduct) => {
+    const group = aircraftFor(flight);
+    return group?.family && group.products.filter(item => item.durationMinutes === flight.durationMinutes).length === 1
+      ? publicAircraftLabel(group) : flight.name;
+  };
   const selectedCatalogProduct = selectedAircraft?.products.find(product => product.id === selectedCatalogProductId)
     ?? selectedAircraft?.products.find(product => product.durationMinutes === DEFAULT_FLIGHT_MINUTES)
     ?? selectedAircraft?.products[0];
@@ -388,7 +407,10 @@ export const TrialVoucherSalesPage: React.FC = () => {
     mode: 'checkout' | 'manual' | 'book-now' = 'checkout'
   ) => {
     bookNowRequest.current += 1;
-    setSelectedProduct(product);
+    setOriginalFlight(product);
+    setUpgradeId('');
+    setRemovedExtras('');
+    setTimeCleared(false);
     if (product) {
       setSelectedAddonIds(ids => ids.filter(id => product.addons?.some(addon => addon.id === id)));
     }
@@ -404,6 +426,21 @@ export const TrialVoucherSalesPage: React.FC = () => {
     setBookNowCalendarMonthKey('');
     if (mode === 'book-now' && product) void loadBookNowSlots(product.id);
     focusStep();
+  };
+
+  const chooseFlight = (flight: PublicVoucherProduct) => {
+    if (!originalFlight || flight.id === selectedProduct?.id || checkoutInProgress.current) return;
+    const compatible = new Set(flight.addons?.map(addon => addon.id));
+    const removed = selectedAddons.filter(addon => !compatible.has(addon.id));
+    setSelectedAddonIds(ids => ids.filter(id => compatible.has(id)));
+    setUpgradeId(flight.id === originalFlight.id ? '' : flight.id);
+    setRemovedExtras(removed.map(addon => addon.name).join(', '));
+    setTimeCleared(isBookNow && !!selectedBookNowSlot);
+    setCheckoutError('');
+    setShowImmediateRecipientWarning(false);
+    // A longer flight or a different aircraft has its own availability and
+    // instructor order. Keep the date but clear the previous time immediately.
+    if (isBookNow) void loadBookNowSlots(flight.id, selectedBookNowSlotDate || undefined);
   };
 
   const loadBookNowSlots = async (productId: string, date?: string) => {
@@ -598,7 +635,13 @@ export const TrialVoucherSalesPage: React.FC = () => {
       const { data, error } = await supabase.functions.invoke('create-trial-voucher-checkout', {
         body: {
           productId: selectedProduct.id,
-          addonIds: selectedAddonIds,
+          ...(upgrade && originalFlight ? {
+            upgradeFromProductId: originalFlight.id,
+            expectedUpgradeCents: upgradeCents,
+            originalFlightMinutes: originalFlight.durationMinutes,
+            expectedFlightMinutes: upgrade.durationMinutes,
+          } : {}),
+          addonIds: selectedAddons.map(addon => addon.id),
           expectedTotalCents: Math.round(selectedCheckoutTotal * 100),
           ...purchaseForm,
           recipientName: purchaseForm.sendToRecipient ? purchaseForm.recipientName : undefined,
@@ -825,11 +868,51 @@ export const TrialVoucherSalesPage: React.FC = () => {
                   else void startCheckout();
                 }}
               >
-                <p className="text-sm leading-6 text-slate-700">
-                  <strong>{selectedProduct.name}</strong> · {selectedProduct.durationMinutes} min
-                  {purchaseMode === 'manual' && <span className="mt-1 block">{shop.manualCheckoutHelp}</span>}
-                </p>
-                <fieldset className="space-y-6" disabled={checkoutLoading}>
+                <div className="text-sm leading-6 text-slate-700" aria-live="polite">
+                  <p><strong>{selectedProduct.name}</strong> · {selectedProduct.durationMinutes} min</p>
+                  <p>Allow {selectedProduct.bookingBlockMinutes} minutes including briefing.</p>
+                  {purchaseMode === 'manual' && <p className="mt-1">{shop.manualCheckoutHelp}</p>}
+                </div>
+                <fieldset className="min-w-0 space-y-6" disabled={checkoutLoading}>
+                  {originalFlight && upgrades.length > 0 && (
+                    <fieldset className="min-w-0">
+                      <legend className="mb-2 font-bold text-slate-950">
+                        {shop.upgradeHeading} <span className="ml-1 text-sm font-normal text-slate-500">Optional</span>
+                      </legend>
+                      <div className="grid gap-2">
+                        {[originalFlight, ...upgrades].map(flight => {
+                          const original = flight.id === originalFlight.id;
+                          const chosen = flight.id === selectedProduct.id;
+                          const minutes = flight.durationMinutes - originalFlight.durationMinutes;
+                          const extra = flightUpgradeCents(originalFlight, flight) / 100;
+                          return (
+                            <label key={flight.id} className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border p-3 transition focus-within:ring-2 focus-within:ring-blue-500 ${chosen
+                              ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600'
+                              : 'border-slate-200 bg-white hover:border-blue-400'}`}>
+                              <input type="radio" name="flight-option" checked={chosen}
+                                onChange={() => chooseFlight(flight)}
+                                className="h-4 w-4 shrink-0 accent-blue-700" />
+                              <span className="min-w-0 flex-1">
+                                <span className="block break-words text-sm font-bold text-slate-950">
+                                  {original ? 'Keep ' : ''}{flight.durationMinutes} min · {flightLabel(flight)}
+                                </span>
+                                {!original && <span className="mt-0.5 block text-sm text-blue-800">
+                                  {minutes ? `${minutes} more minutes in the air` : 'Same flight time'}
+                                </span>}
+                              </span>
+                              <span className="shrink-0 text-right text-sm font-bold tabular-nums text-slate-900">
+                                {original ? formatPrice(flight.price) : '+' + formatPrice(extra)}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                      <div role="status" className="space-y-1 text-sm text-amber-900">
+                        {removedExtras && <p className="mt-2">We removed {removedExtras} from your order. This flight has different extras.</p>}
+                        {timeCleared && <p className="mt-2">Choose a new time for this flight below.</p>}
+                      </div>
+                    </fieldset>
+                  )}
               {isBookNow && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                   <div className="mb-3 flex items-start justify-between gap-3">
@@ -944,7 +1027,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
                               <button
                                 key={`${slot.startTime}-${slot.aircraftId}-${slot.instructorId}`}
                                 type="button"
-                                onClick={() => { setSelectedBookNowSlot(slot); setCheckoutError(''); }}
+                                onClick={() => { setSelectedBookNowSlot(slot); setTimeCleared(false); setCheckoutError(''); }}
                                 aria-pressed={active}
                                 className={`w-full rounded-xl border p-3 text-left transition ${
                                   active
@@ -1045,8 +1128,12 @@ export const TrialVoucherSalesPage: React.FC = () => {
                   )}
 
                   <div className="space-y-3 border-t border-slate-200 pt-4">
-                    {selectedAddons.length > 0 && <dl className="space-y-1 text-sm text-slate-700">
-                      <div className="flex justify-between gap-3"><dt>Trial flight</dt><dd>{formatPrice(selectedProduct.price)}</dd></div>
+                    {originalFlight && (upgrade || selectedAddons.length > 0) && <dl className="space-y-1 text-sm text-slate-700">
+                      <div className="flex justify-between gap-3"><dt>Trial flight · {originalFlight.durationMinutes} min</dt><dd>{formatPrice(originalFlight.price)}</dd></div>
+                      {upgrade && <div className="flex justify-between gap-3">
+                        <dt>Upgrade to {upgrade.durationMinutes} min · {flightLabel(upgrade)}</dt>
+                        <dd className="shrink-0">+{formatPrice(upgradeCents / 100)}</dd>
+                      </div>}
                       {selectedAddons.map(addon => <div key={addon.id} className="flex justify-between gap-3"><dt>{addon.name}</dt><dd>{formatPrice(addon.price)}</dd></div>)}
                     </dl>}
                     <div className="flex items-start justify-between gap-3" aria-live="polite">
