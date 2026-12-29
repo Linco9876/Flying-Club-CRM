@@ -48,7 +48,7 @@ const bookings = [];
 const users = [{ id: ids.instructor, name: "Fixture Instructor", is_active: true }];
 const vouchers = [];
 const events = [];
-const captured = { checkouts: [], emails: [] };
+const captured = { checkouts: [], emails: [], setupLinks: [] };
 let failNextEmail = false, failNextMove = false;
 const stripeEvents = new Map();
 const sessionsByToken = new Map();
@@ -74,6 +74,7 @@ const ds = {
   students: [],
   user_roles: [],
   trial_flight_vouchers: vouchers,
+  trial_voucher_setup_reservations: [],
   trial_flight_voucher_stripe_events: events,
   trial_flight_voucher_product_addons: [],
   trial_flight_voucher_addons: [],
@@ -238,6 +239,7 @@ globalThis.fetch = async (input, init) => {
       return json({ id: crypto.randomUUID(), email, aud: "authenticated" });
     }
     if (path === "admin" && rpc === "generate_link") {
+      captured.setupLinks.push(url.searchParams.get("redirect_to"));
       return json({ action_link: "https://voucher-fixture.invalid/recovery", email: "fixture@example.test" });
     }
     if (path === "user") {
@@ -276,6 +278,9 @@ globalThis.fetch = async (input, init) => {
     const input = await req.json();
     const rows = Array.isArray(input) ? input : [input];
     for (const row of rows) {
+      if (path === "trial_voucher_setup_reservations" && list.some((r) => r.user_id === row.user_id)) {
+        return json({ code: "23505", message: "Reservation exists" }, 409);
+      }
       row.id ||= crypto.randomUUID();
       if (path === "trial_flight_voucher_stripe_events" && list.some((r) => r.id === row.id)) {
         return json({ code: "23505", message: "Duplicate fixture event" }, 409);
@@ -440,8 +445,22 @@ assert.equal(
   (await pub({ action: "availability", code: vouchers[0].code, date }, auth)).json.passwordSetupRequired,
   true,
 );
+const sendAgain = (code) => pub({ action: "resend-setup", code });
+const initialCount = captured.emails.length;
+assert.equal(captured.setupLinks.length, 1);
+assert.equal(
+  captured.setupLinks[0],
+  values.PUBLIC_SITE_URL + "/reset-password?voucherCode=" + vouchers[0].code,
+);
+const burst = await Promise.all(Array.from({ length: 12 }, () => sendAgain(vouchers[0].code)));
+assert.ok(burst.every((r) => r.code === 200 && !r.json.setupEmailSent && r.json.retryAfterSeconds > 0));
+assert.equal(captured.setupLinks.length, 1);
+assert.equal(captured.emails.length, initialCount);
 const completedPassword = await pub({ action: "complete-password-setup" }, auth);
 assert.equal(completedPassword.json.passwordSetupComplete, true, JSON.stringify(completedPassword.json));
+assert.equal((await sendAgain(vouchers[0].code)).json.setupComplete, true);
+assert.equal(captured.setupLinks.length, 1);
+console.log("PASS 13 setup requests → one link, one email, no resend after password setup");
 const availability = await pub({ action: "availability", code: vouchers[0].code, date }, auth);
 assert.equal(availability.code, 200, JSON.stringify(availability.json));
 assert.ok(availability.json.slots.length > 4);
@@ -516,8 +535,33 @@ assert.equal(vouchers[1].status, "booked");
 assert.equal((await signedEvent(nowStripe)).json.duplicate, true);
 assert.equal(bookings.length, 2);
 assert.equal(nowStripe.form.get("excluded_payment_method_types[]"), "au_becs_debit");
-const bookedAccess = await pub({ action: "resend-setup", code: vouchers[1].code });
-assert.deepEqual(bookedAccess.json, { setupEmailSent: true });
+const replay = () => Promise.all(Array.from({ length: 13 }, () => sendAgain(vouchers[1].code)));
+const beforeSetup = captured.emails.length;
+assert.equal((await replay()).filter((r) => r.json.setupEmailSent).length, 1);
+assert.equal(captured.emails.length, beforeSetup + 1);
+assert.equal(captured.setupLinks.length, 2);
+const reservation = ds.trial_voucher_setup_reservations.find((row) =>
+  row.user_id === vouchers[1].redeemed_by_user_id
+);
+const ageReservation = () => {
+  reservation.reserved_at = new Date(Date.now() - 16 * 60_000).toISOString();
+};
+ageReservation();
+assert.equal((await replay()).filter((r) => r.json.setupEmailSent).length, 1);
+assert.equal(captured.setupLinks.length, 3);
+ageReservation();
+failNextEmail = true;
+assert.equal((await sendAgain(vouchers[1].code)).json.setupEmailSent, false);
+assert.equal((await sendAgain(vouchers[1].code)).json.setupEmailSent, true);
+ageReservation();
+assert.equal((await sendAgain(vouchers[1].code)).json.setupEmailSent, true);
+ageReservation();
+const limit = await sendAgain(vouchers[1].code);
+assert.equal(limit.json.setupEmailSent, false);
+assert.ok(limit.json.retryAfterSeconds > 3600);
+reservation.window_started_at = new Date(Date.now() - 25 * 3600_000).toISOString();
+assert.equal((await sendAgain(vouchers[1].code)).json.setupEmailSent, true);
+console.log("PASS simultaneous first requests and retries, delivery failure, daily limit and reset");
 assert.equal(captured.emails.at(-1).to[0].email, "direct@example.test");
 console.log("PASS Book now checkout expiry → slot hold → verified payment → one booking");
 const recipientEmail = "flyer@example.test";

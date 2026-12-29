@@ -1,3 +1,4 @@
+import { sendVoucherSetupOnce } from "../_shared/trialVoucherSetup.ts";
 import { trialVoucherSlotMinutes, voucherExpired, VOUCHER_SELF_BOOKING_MIN_LEAD_DAYS, VOUCHER_SELF_BOOKING_LOOKAHEAD_DAYS } from "../_shared/trialVoucherTerms.ts";
 import { matchesDirectVoucher, directConfigured, voucherPriceFields } from "../_shared/directStripe.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -201,27 +202,6 @@ const rescheduleInfoFor = (start: Date | string) => ({
 });
 
 const siteOrigin = () => (Deno.env.get("PUBLIC_SITE_URL") || "https://portal.bendigoflyingclub.com.au").replace(/\/$/, "");
-const isDevelopmentOrigin = (origin: string) =>
-  /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(origin) ||
-  /^https?:\/\/192\.168\.\d{1,3}\.\d{1,3}(?::\d+)?$/i.test(origin);
-const isAllowedRedirectOrigin = (origin: string) => origin === siteOrigin() || isDevelopmentOrigin(origin);
-const safeVoucherRedirectTo = (value: unknown, code: string) => {
-  const fallback = `${siteOrigin()}/trial-flight-voucher?voucherCode=${encodeURIComponent(code)}`;
-  const raw = String(value || "").trim();
-  if (!raw) return fallback;
-
-  try {
-    const url = new URL(raw, siteOrigin());
-    if (!isAllowedRedirectOrigin(url.origin)) return fallback;
-    url.pathname = "/trial-flight-voucher";
-    url.searchParams.set("voucherCode", code);
-    url.hash = "";
-    return url.toString();
-  } catch {
-    return fallback;
-  }
-};
-
 const json = (body: Record<string, unknown>, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -989,6 +969,31 @@ const assertVoucherPasswordSet = (voucherAccount: { user?: any }) => {
   return { ok: true };
 };
 
+const requestVoucherSetup = async (
+  adminClient: SupabaseAdminClient, userId: string, voucher: any, product: any,
+) => {
+  const account = await assertVoucherAccount(adminClient, userId);
+  const holder = account.user;
+  if (!account.ok || !holder?.email) return { setupEmailSent: false };
+  if (holder.trial_voucher_password_set_at) return { setupComplete: true, setupEmailSent: false };
+
+  // Use the password screen even if the auth client has already consumed the
+  // URL fragment. It routes the holder back to this specific gift after setup.
+  const redirectTo = `${siteOrigin()}/reset-password?voucherCode=${encodeURIComponent(voucher.code)}`;
+  return await sendVoucherSetupOnce(adminClient, userId, async () => {
+    const { data, error } = await adminClient.auth.admin.generateLink({
+      type: "recovery", email: holder.email, options: { redirectTo },
+    });
+    const setupLink = data?.properties?.action_link;
+    if (error || !setupLink) return false;
+    const result = await sendVoucherAccountSetupEmail({
+      email: holder.email, fullName: holder.name || "there", productName: product.name,
+      setupLink, isTestMode: voucher.stripe_mode === "test" || voucher.is_test_mode === true,
+    });
+    return result.sent;
+  });
+};
+
 const getActiveBookingForReschedule = async (adminClient: SupabaseAdminClient, bookingId?: string | null) => {
   if (!bookingId) return null;
 
@@ -1646,38 +1651,7 @@ Deno.serve(async (req: Request) => {
         return json({ error: "Redeem this voucher before requesting a setup link" }, 409);
       }
 
-      const { data: linkedUser, error: linkedUserError } = await adminClient
-        .from("users")
-        .select("email,name,portal_access_scope")
-        .eq("id", voucher.redeemed_by_user_id)
-        .maybeSingle();
-
-      if (linkedUserError) return json({ error: linkedUserError.message }, 500);
-      if (!linkedUser?.email || linkedUser.portal_access_scope !== "trial_voucher") {
-        return json({ error: "The linked voucher account could not be found. Contact Bendigo Flying Club for help." }, 409);
-      }
-
-      const redirectTo = safeVoucherRedirectTo(body.redirectTo, voucher.code);
-      const { data: linkData, error: linkError } = await adminClient.auth.admin.generateLink({
-        type: "recovery",
-        email: linkedUser.email,
-        options: { redirectTo },
-      });
-
-      if (linkError) return json({ error: linkError.message }, 500);
-
-      const setupLink = linkData?.properties?.action_link || null;
-      const setupEmail = setupLink
-        ? await sendVoucherAccountSetupEmail({
-            email: linkedUser.email,
-            fullName: linkedUser.name || "there",
-            productName: product.name,
-            setupLink,
-            isTestMode: voucher?.stripe_mode === "test" || voucher?.is_test_mode === true,
-          })
-        : { sent: false, error: "No setup link was generated" };
-
-      return json({ setupEmailSent: setupEmail.sent });
+      return json(await requestVoucherSetup(adminClient, voucher.redeemed_by_user_id, voucher, product));
     }
 
     if (action === "availability") {
@@ -1998,29 +1972,10 @@ Deno.serve(async (req: Request) => {
     if (redeemError) throw redeemError;
     if (!claimed) return json({ error: "This voucher has already been claimed. Check your voucher again." }, 409);
 
-    const redirectTo = safeVoucherRedirectTo(body.redirectTo, voucher.code);
-    const { data: linkData, error: linkError } = await adminClient.auth.admin.generateLink({
-      type: "recovery",
-      email,
-      options: { redirectTo },
-    });
-
-    if (linkError) return json({ voucher: { ...publicVoucher, status: "redeemed" }, setupEmailSent: false });
-
-    const setupLink = linkData?.properties?.action_link || null;
-    const setupEmail = setupLink
-      ? await sendVoucherAccountSetupEmail({
-          email,
-          fullName,
-          productName: product.name,
-          setupLink,
-          isTestMode: voucher?.stripe_mode === "test" || voucher?.is_test_mode === true,
-        })
-      : { sent: false, error: "No setup link was generated" };
-
+    const setup = await requestVoucherSetup(adminClient, userId, voucher, product);
     return json({
       voucher: { ...publicVoucher, status: "redeemed" },
-      setupEmailSent: setupEmail.sent,
+      ...setup,
     });
   } catch (error) {
     console.error("trial-voucher-public error:", error);
