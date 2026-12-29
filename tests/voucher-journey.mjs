@@ -46,7 +46,7 @@ const aircraft = {
 };
 const bookings = [];
 const users = [
-  { id: ids.instructor, name: "Fixture Instructor", is_active: true },
+  { id: ids.instructor, name: "Fixture Instructor", role: "instructor", is_active: true },
   { id: "guest-placeholder", email: "guest-booking-placeholder@membersflight.local", is_active:false, portal_access_scope:"guest_placeholder" },
 ];
 const vouchers = [];
@@ -451,11 +451,77 @@ assert.equal(vouchers[0].booking_guest_email, "recipient@example.test");
 assert.equal(captured.emails.length,1);
 assert.deepEqual(captured.authCalls,[]);
 console.log("PASS guest claim, 13 repeat lookups, no setup requests or contact changes");
+// Directory and roster order deliberately disagree with the product's priority.
+const preferred = { id: crypto.randomUUID(), name: "Zoe Preferred", role: "senior_instructor", is_active: true };
+users.push(preferred);
+product.instructor_ids = [crypto.randomUUID(), preferred.id, ids.instructor];
+const preferredRoster = ds.instructor_weekly_schedules.map(row => ({ ...row, user_id: preferred.id }));
+ds.instructor_weekly_schedules.push(...preferredRoster);
+const listTimes = async () => {
+  const result = await pub({ action: "book-now-availability", productId: ids.product, date });
+  assert.equal(result.code, 200, JSON.stringify(result.json));
+  return result.json.slots;
+};
+const ranked = await listTimes();
+assert.ok(ranked.length > 4);
+assert.equal(new Set(ranked.map(slot => slot.startTime)).size, ranked.length);
+assert.ok(ranked.every(slot => slot.instructorId === preferred.id));
+const { startTime, endTime } = ranked[0];
+function expectFallback(slots) {
+  assert.equal(slots[0].startTime, startTime);
+  assert.equal(slots[0].instructorId, ids.instructor);
+  assert.equal(slots.at(-1).instructorId, preferred.id);
+}
+preferredRoster.forEach(row => row.start_time = "09:15");
+const staggered = await listTimes();
+assert.equal(staggered[0].instructorId, ids.instructor);
+assert.equal(staggered.find(slot => slot.startTime === ranked[1].startTime).instructorId, preferred.id);
+preferredRoster.forEach(row => row.start_time = "10:00");
+expectFallback(await listTimes());
+preferredRoster.forEach(row => row.start_time = "09:00");
+ds.instructor_absences.push({ instructor_id: preferred.id, start_date: date, end_date: date, start_time: "10:00", end_time: "10:30" });
+expectFallback(await listTimes()); // Blocks the last 15 minutes of the first slot.
+ds.instructor_absences.length = 0;
+bookings.push({ instructor_id: preferred.id, status: "confirmed", start_time: startTime, end_time: endTime });
+expectFallback(await listTimes());
+bookings.pop();
+vouchers.push({
+  checkout_intent: "book_now", payment_status: "pending", held_instructor_id: preferred.id,
+  held_start_time: startTime, held_end_time: endTime, hold_expires_at: new Date(Date.now() + 120000).toISOString(),
+});
+expectFallback(await listTimes());
+vouchers.pop();
+preferred.is_active = false;
+assert.equal((await listTimes())[0].instructorId, ids.instructor);
+preferred.is_active = true;
+preferred.role = "admin";
+assert.equal((await listTimes())[0].instructorId, ids.instructor);
+ds.user_roles.push({ user_id: preferred.id, role: "instructor" });
+assert.equal((await listTimes())[0].instructorId, preferred.id);
+ds.user_roles.pop();
+preferred.role = "senior_instructor";
+aircraft.required_endorsement_type = "test-endorsement";
+assert.deepEqual(await listTimes(), []);
+ds.endorsements.push(
+  { student_id: ids.instructor, type: "test-endorsement", is_active: true },
+  { student_id: preferred.id, type: "test-endorsement", is_active: true, expiry_date: new Date(Date.parse(date) - 86400000).toISOString().slice(0, 10) },
+);
+assert.equal((await listTimes())[0].instructorId, ids.instructor);
+ds.endorsements[1].expiry_date = date;
+assert.equal((await listTimes())[0].instructorId, preferred.id);
+ds.endorsements.length = 0;
+delete aircraft.required_endorsement_type;
+console.log("PASS instructor priority, fallback, schedule, absence, conflicts, holds, roles and flight-date endorsement");
+
 const availability = await pub({ action: "availability", code: vouchers[0].code, date });
 assert.equal(availability.code, 200, JSON.stringify(availability.json));
 assert.ok(availability.json.slots.length > 4);
 const firstSlot = availability.json.slots[0];
-const book = await pub({ action: "book", code: vouchers[0].code, ...firstSlot });
+assert.equal(firstSlot.instructorId, preferred.id);
+// A client cannot bypass the ranked assignment by passing another instructor.
+const book = await pub({ action: "book", code: vouchers[0].code, ...firstSlot, instructorId: ids.instructor });
+assert.equal(book.json.booking?.instructorId, preferred.id);
+assert.equal(bookings[0].instructor_id, preferred.id);
 assert.equal(book.code, 200, JSON.stringify(book.json));
 assert.equal(book.json.confirmationEmailSent, true, JSON.stringify(book.json));
 assert.equal(bookings.length, 1);
@@ -469,6 +535,9 @@ const change = await pub({ action: "reschedule-availability", code, date });
 assert.equal(change.code, 200, JSON.stringify(change.json));
 const nextSlot = change.json.slots[0];
 assert.ok(nextSlot && nextSlot.startTime !== firstSlot.startTime);
+assert.equal(nextSlot.instructorId, preferred.id);
+product.instructor_ids = [ids.instructor, preferred.id];
+assert.equal(bookings[0].instructor_id, preferred.id); // Priority changes never move a confirmed flight.
 const move = { action: "reschedule", code, ...nextSlot };
 const initialBooking = structuredClone(bookings[0]);
 failNextMove = true;
@@ -483,6 +552,8 @@ ds.guest_booking_email_deliveries.push({
 const moved = await pub(move);
 assert.equal(moved.code, 200, JSON.stringify(moved.json));
 assert.equal(moved.json.bookingId, initialBooking.id);
+assert.equal(bookings[0].instructor_id, ids.instructor);
+assert.equal(moved.json.booking.instructorId, ids.instructor);
 assert.equal(ds.guest_booking_email_deliveries.find(row => row.id === "scheduled-confirmation").status, "sent");
 assert.equal(bookings[0].start_time, nextSlot.startTime);
 assert.equal(captured.emails.at(-1).to[0].email, "recipient@example.test");
@@ -520,12 +591,16 @@ ds.aircraft_downtime.push({
 });
 assert.equal((await checkout(timedBuy)).code, 409);
 ds.aircraft_downtime.length = 0;
+assert.equal(nowSlot.instructorId, ids.instructor);
+product.instructor_ids = [preferred.id, ids.instructor];
 const nowCheckout = await checkout({
   checkoutIntent: "book_now",
   purchaserEmail: "direct@example.test",
   slot: nowSlot,
 });
 assert.equal(nowCheckout.code, 200, JSON.stringify(nowCheckout.json));
+assert.equal(vouchers[1].held_instructor_id, preferred.id);
+product.instructor_ids = [ids.instructor, preferred.id]; // Honour an existing hold through payment.
 const nowStripe = captured.checkouts.at(-1);
 assert.equal(
   Number(nowStripe.form.get("expires_at")),
@@ -537,6 +612,7 @@ assert.equal(settled.code, 200, JSON.stringify(settled.json));
 assert.ok(settled.json.email.bookingId);
 assert.equal(bookings.length, 2);
 assert.equal(vouchers[1].status, "booked");
+assert.equal(bookings[1].instructor_id, preferred.id);
 assert.equal((await signedEvent(nowStripe)).json.duplicate, true);
 assert.equal(bookings.length, 2);
 assert.equal(nowStripe.form.get("excluded_payment_method_types[]"), "au_becs_debit");

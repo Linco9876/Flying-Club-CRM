@@ -1,4 +1,5 @@
-import { generateVoucherCode, trialVoucherSlotMinutes, voucherCheckoutDateAllowed } from "../_shared/trialVoucherTerms.ts";
+import { resolveVoucherSlot } from "../_shared/trialVoucherAvailability.ts";
+import { generateVoucherCode, voucherCheckoutDateAllowed } from "../_shared/trialVoucherTerms.ts";
 import { validVoucherCheckout, voucherPriceFields } from "../_shared/directStripe.ts";
 import { assertVoucherCheckoutEnabled } from '../_shared/voucherCheckout.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -25,8 +26,6 @@ const cleanEmail = (value: unknown) => String(value || "").trim().toLowerCase();
 const cleanText = (value: unknown) => String(value || "").trim();
 const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 const addMinutes = (date: Date, minutes: number) => new Date(date.getTime() + minutes * 60_000);
-const overlaps = (aStart: Date | string, aEnd: Date | string, bStart: Date | string, bEnd: Date | string) =>
-  new Date(aStart) < new Date(bEnd) && new Date(aEnd) > new Date(bStart);
 const siteOrigin = () => (Deno.env.get("PUBLIC_SITE_URL") || "https://portal.bendigoflyingclub.com.au").replace(/\/$/, "");
 const isDevelopmentOrigin = (origin: string) =>
   /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(origin) ||
@@ -74,8 +73,6 @@ Deno.serve(async (req: Request) => {
     const sendToRecipient = Boolean(body.sendToRecipient);
     const recipientDeliveryAt = cleanText(body.recipientDeliveryAt);
     const checkoutIntent = cleanText(body.checkoutIntent) === "book_now" ? "book_now" : "gift_certificate";
-    const heldAircraftId = cleanText(body.slot?.aircraftId);
-    const heldInstructorId = cleanText(body.slot?.instructorId);
     const heldStartTime = body.slot?.startTime ? new Date(String(body.slot.startTime)) : null;
     const selectedAddonIds = Array.isArray(body.addonIds)
       ? Array.from(new Set(body.addonIds.map((value: unknown) => cleanText(value)).filter(Boolean)))
@@ -96,8 +93,6 @@ Deno.serve(async (req: Request) => {
       return json({ error: "Enter a valid recipient email address" }, 400);
     }
     if (checkoutIntent === "book_now" && (
-      !heldAircraftId ||
-      !heldInstructorId ||
       !heldStartTime ||
       !Number.isFinite(heldStartTime.getTime())
     )) {
@@ -155,76 +150,32 @@ Deno.serve(async (req: Request) => {
     let holdFields: Record<string, unknown> = {};
     let checkoutExpiresAt: Date | undefined;
     if (checkoutIntent === "book_now") {
-      const heldEndTime = addMinutes(heldStartTime!, trialVoucherSlotMinutes(Number(product.duration_minutes)));
       if (!voucherCheckoutDateAllowed(heldStartTime!)) {
         return json({ error: "Choose a date within the available booking window." }, 409);
       }
       // Stripe requires a session expiry at least 30 minutes in the future.
       checkoutExpiresAt = addMinutes(new Date(), 35);
-      const productAircraftIds = new Set<string>(product.aircraft_ids || []);
-      const productInstructorIds = new Set<string>(product.instructor_ids || []);
-      const aircraft = (aircraftRows || []).find((row: any) => row.id === heldAircraftId);
-
-      if (!aircraft || aircraft.status !== "serviceable" || aircraft.is_archived === true) {
-        return json({ error: "Selected aircraft is not available for this voucher" }, 409);
-      }
-      if (!productAircraftIds.has(heldAircraftId)) {
-        return json({ error: "Selected aircraft is not eligible for this voucher" }, 409);
-      }
-      if (!productInstructorIds.has(heldInstructorId)) {
-        return json({ error: "Selected instructor is not eligible for this voucher" }, 409);
-      }
+      const slot = await resolveVoucherSlot(adminClient, product, heldStartTime!, {
+        aircraft: aircraftRows || [], endorsements: endorsementRows || [],
+      });
+      if (!slot) return json({ error: "That time is no longer available. Please choose another time." }, 409);
 
       const { data: instructorAvailable, error: instructorAvailabilityError } = await adminClient.rpc("trial_voucher_instructor_available_for_slot", {
-        p_instructor_id: heldInstructorId,
-        p_start_time: heldStartTime!.toISOString(),
-        p_end_time: heldEndTime.toISOString(),
+        p_instructor_id: slot.instructorId,
+        p_start_time: slot.startTime,
+        p_end_time: slot.endTime,
       });
       if (instructorAvailabilityError) return json({ error: instructorAvailabilityError.message }, 500);
       if (!instructorAvailable) {
         return json({ error: "Selected instructor is no longer available for that time" }, 409);
       }
 
-      const { data: downtime, error: downtimeError } = await adminClient.from("aircraft_downtime")
-        .select("id").eq("aircraft_id", heldAircraftId).is("cancelled_at", null).lt("starts_at", heldEndTime.toISOString())
-        .gt("ends_at", heldStartTime!.toISOString()).limit(1);
-      if (downtimeError) throw downtimeError;
-      if (downtime?.length) return json({ error: "That aircraft is no longer available. Choose another time." }, 409);
-
-      const { data: conflictingBookings, error: bookingConflictError } = await adminClient
-        .from("bookings")
-        .select("id,start_time,end_time,aircraft_id,instructor_id")
-        .is("deleted_at", null)
-        .in("status", ["confirmed", "pending_approval"])
-        .lt("start_time", heldEndTime.toISOString()).gt("end_time", heldStartTime!.toISOString())
-        .or(`aircraft_id.eq.${heldAircraftId},instructor_id.eq.${heldInstructorId}`);
-      if (bookingConflictError) return json({ error: bookingConflictError.message }, 500);
-      if ((conflictingBookings || []).some((booking: any) =>
-        overlaps(heldStartTime!, heldEndTime, booking.start_time, booking.end_time)
-      )) {
-        return json({ error: "That time is no longer available. Please choose another time." }, 409);
-      }
-
-      const { data: activeHolds, error: holdsError } = await adminClient
-        .from("trial_flight_vouchers")
-        .select("id,held_start_time,held_end_time,held_aircraft_id,held_instructor_id")
-        .eq("checkout_intent", "book_now")
-        .eq("payment_status", "pending")
-        .gt("hold_expires_at", new Date().toISOString())
-        .or(`held_aircraft_id.eq.${heldAircraftId},held_instructor_id.eq.${heldInstructorId}`);
-      if (holdsError) return json({ error: holdsError.message }, 500);
-      if ((activeHolds || []).some((hold: any) =>
-        overlaps(heldStartTime!, heldEndTime, hold.held_start_time, hold.held_end_time)
-      )) {
-        return json({ error: "That time is being held for another checkout. Please choose another time." }, 409);
-      }
-
       holdFields = {
         checkout_intent: "book_now",
-        held_aircraft_id: heldAircraftId,
-        held_instructor_id: heldInstructorId,
-        held_start_time: heldStartTime!.toISOString(),
-        held_end_time: heldEndTime.toISOString(),
+        held_aircraft_id: slot.aircraftId,
+        held_instructor_id: slot.instructorId,
+        held_start_time: slot.startTime,
+        held_end_time: slot.endTime,
         hold_expires_at: checkoutExpiresAt.toISOString(),
       };
     }
