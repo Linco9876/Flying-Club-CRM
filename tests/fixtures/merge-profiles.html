@@ -1,0 +1,11 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<div id="root"></div>
+<script type="module">
+  import { createElement as h } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { MergeProfilesModal } from '../../src/components/Students/MergeProfilesModal';
+  import '../../src/index.css';
+  const root = createRoot(document.getElementById('root'));
+  root.render(h(MergeProfilesModal, { onClose: () => root.unmount(), onMerged: () => { window.merged = true } }));
+</script>
