@@ -24,8 +24,7 @@ export function PortalSearch() {
   const trigger = useRef<HTMLButtonElement>(null);
   const allowed = useMemo(() => new Set(getAuthorizedMenuItems(user).map(item => item.id)), [user]);
   const items = useMemo(() => portalSearchItems.filter(item => allowed.has(item.permission)
-    && (!['billing', 'gift-vouchers'].includes(item.permission) || capabilities.financeEnabled)
-    && (item.permission !== 'gift-vouchers' || capabilities.stripe.paymentsAvailable)), [allowed, capabilities.financeEnabled, capabilities.stripe.paymentsAvailable]);
+    && (item.permission !== 'billing' || capabilities.financeEnabled)), [allowed, capabilities.financeEnabled]);
   const results = useMemo(() => {
     if (query.trim()) return [...searchPortalItems(items, query), ...live];
     const recentItems = recent.flatMap(id => items.filter(item => item.id === id));

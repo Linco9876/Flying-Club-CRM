@@ -1,0 +1,29 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<div id="root"></div>
+<script type="module">
+  import { createElement as h } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { BrowserRouter } from 'react-router-dom';
+  import { Sidebar } from '../../src/components/Layout/Sidebar';
+  import { PortalSearch } from '../../src/components/Layout/PortalSearch';
+  import { FinancialProviderContext } from '../../src/context/financialProviderState';
+  import '../../src/index.css';
+
+  const mode = new URLSearchParams(location.search).get('mode');
+  const provider = {
+    loading: mode === 'loading',
+    error: mode === 'offline' ? 'Unavailable' : null,
+    ensureLoaded() {},
+    capabilities: {
+      financeEnabled: ['cards', 'vouchers', 'xero'].includes(mode),
+      stripe: { paymentsAvailable: mode === 'cards', voucherCheckoutAvailable: mode === 'vouchers' },
+    },
+  };
+  createRoot(document.querySelector('#root')).render(
+    h(BrowserRouter, null, h(FinancialProviderContext.Provider, { value: provider },
+      h(PortalSearch),
+      h(Sidebar, { activeView: 'dashboard', onViewChange: id => { window.selected = id; } }),
+    )),
+  );
+</script>
