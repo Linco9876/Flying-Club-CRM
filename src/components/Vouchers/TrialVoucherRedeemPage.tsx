@@ -2,7 +2,9 @@ import { PhoneInput } from '../common/PhoneNumber';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, CheckCircle, ChevronLeft, ChevronRight, Gift, Loader2, Ticket } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from '../../lib/supabase';
+import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
 import { useAuth } from '../../context/AuthContext';
 import { useVoucherShopContent } from '../../hooks/useVoucherShopContent';
 import {
@@ -56,6 +58,17 @@ interface VoucherSlot {
 const VOUCHER_TIME_ZONE = 'Australia/Sydney';
 const CALENDAR_WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
+// The SDK wraps voucher validation messages in the HTTP response. Keep server
+// failures and non-JSON gateway responses off the public page.
+const voucherErrorMessage = async (error: unknown, fallback: string) => {
+  if (error instanceof FunctionsHttpError) {
+    const response = error.context as Response;
+    if (![400, 403, 404, 409, 410].includes(response.status) ||
+        !response.headers.get('content-type')?.includes('application/json')) return fallback;
+  }
+  return getSupabaseFunctionErrorMessage(error, fallback);
+};
+
 const getInitialCode = () => {
   const params = new URLSearchParams(window.location.search);
   return (params.get('voucherCode') || params.get('code') || '').trim().toUpperCase();
@@ -65,6 +78,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
   const { user, logout } = useAuth();
   const shop = useVoucherShopContent();
   const [code, setCode] = useState(getInitialCode);
+  const [verificationError, setVerificationError] = useState('');
   const [voucher, setVoucher] = useState<PublicVoucher | null>(null);
   const [loading, setLoading] = useState(false);
   const [redeemed, setRedeemed] = useState<{ setupLink?: string | null; setupEmailSent?: boolean } | null>(null);
@@ -104,7 +118,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
       setSlots(linkedSlots);
     } catch (error) {
       if (!code) setVoucher(null);
-      toast.error(error instanceof Error ? error.message : 'Could not load your voucher');
+      toast.error(await voucherErrorMessage(error, 'Could not load your voucher'));
     } finally {
       setLoading(false);
     }
@@ -112,9 +126,10 @@ export const TrialVoucherRedeemPage: React.FC = () => {
 
   const verifyVoucher = async (nextCode = code) => {
     if (!nextCode.trim()) {
-      toast.error('Enter your voucher code');
+      setVerificationError('Enter your voucher code.');
       return;
     }
+    setVerificationError('');
     setLoading(true);
     setRedeemed(null);
     try {
@@ -136,7 +151,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
       }
     } catch (error) {
       setVoucher(null);
-      toast.error(error instanceof Error ? error.message : 'Could not verify voucher');
+      setVerificationError(await voucherErrorMessage(error, 'We couldn’t check this voucher. Try again later or contact Bendigo Flying Club.'));
     } finally {
       setLoading(false);
     }
@@ -181,7 +196,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
       toast.success('Voucher linked. Opening password setup...');
       window.location.assign(data.setupLink);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not redeem voucher');
+      toast.error(await voucherErrorMessage(error, 'Could not redeem voucher'));
       setLoading(false);
     }
   };
@@ -203,7 +218,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
       toast.success('Opening password setup...');
       window.location.assign(data.setupLink);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not open password setup');
+      toast.error(await voucherErrorMessage(error, 'Could not open password setup'));
       setLoading(false);
     }
   };
@@ -251,7 +266,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
         setRescheduling(true);
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not load available times');
+      toast.error(await voucherErrorMessage(error, 'Could not load available times'));
     } finally {
       setAvailabilityHydrating(false);
     }
@@ -292,7 +307,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
           ? 'Trial flight booked and confirmation emailed'
           : 'Trial flight booked');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : rescheduling ? 'Could not reschedule this booking' : 'Could not book this time');
+      toast.error(await voucherErrorMessage(error, rescheduling ? 'Could not reschedule this booking' : 'Could not book this time'));
       await loadAvailability(code, rescheduling ? 'reschedule' : 'booking', selectedSlotDate || undefined);
     } finally {
       setLoading(false);
@@ -500,7 +515,16 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                 autoComplete="off"
                 spellCheck={false}
                 value={code}
-                onChange={event => setCode(event.target.value.toUpperCase())}
+                readOnly={loading}
+                aria-describedby={verificationError ? 'voucher-check-error' : undefined}
+                onChange={event => {
+                  setVerificationError('');
+                  if (voucher && !isVoucherAccountUser) {
+                    setVoucher(null);
+                    setForm({ fullName: '', email: '', phone: '' });
+                  }
+                  setCode(event.target.value.toUpperCase());
+                }}
                 placeholder="BFC-XXXX-XXXX-XXXX"
                 className={`${voucherPageFieldClass} font-mono`}
               />
@@ -510,6 +534,11 @@ export const TrialVoucherRedeemPage: React.FC = () => {
               Check voucher
             </button>
           </form>
+          {verificationError && (
+            <p id="voucher-check-error" role="alert" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950">
+              {verificationError}
+            </p>
+          )}
 
             {voucher && (
               <div className="mt-6 space-y-5">

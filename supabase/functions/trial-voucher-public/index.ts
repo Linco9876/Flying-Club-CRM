@@ -1618,6 +1618,11 @@ Deno.serve(async (req: Request) => {
       return json({ error: "This voucher has expired" }, 410);
     }
     if (!["issued", "redeemed", "booked"].includes(voucher.status)) {
+      if (voucher.payment_status === "pending" && voucher.payment_source === "stripe") {
+        return json({
+          error: "This voucher is waiting for payment confirmation. If the purchaser has already paid, please contact Bendigo Flying Club with the receipt. Don’t pay again.",
+        }, 409);
+      }
       return json({
         error: "This voucher is not ready to redeem yet. If it was purchased online, wait for payment confirmation or contact Bendigo Flying Club.",
       }, 409);
