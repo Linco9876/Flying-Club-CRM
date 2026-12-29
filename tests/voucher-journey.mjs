@@ -45,13 +45,15 @@ const aircraft = {
   status: "serviceable",
 };
 const bookings = [];
-const users = [{ id: ids.instructor, name: "Fixture Instructor", is_active: true }];
+const users = [
+  { id: ids.instructor, name: "Fixture Instructor", is_active: true },
+  { id: "guest-placeholder", email: "guest-booking-placeholder@membersflight.local", is_active:false, portal_access_scope:"guest_placeholder" },
+];
 const vouchers = [];
 const events = [];
-const captured = { checkouts: [], emails: [], setupLinks: [] };
-let failNextEmail = false, failNextMove = false;
+const captured = { checkouts: [], emails: [], authCalls: [] };
+let failNextEmail = false, failNextMove = false, prepareInternalPlaceholder = false;
 const stripeEvents = new Map();
-const sessionsByToken = new Map();
 const ds = {
   stripe_connect_settings: [stripe],
   financial_operation_controls: [{ id: true, billing_actions_enabled: false }],
@@ -74,7 +76,6 @@ const ds = {
   students: [],
   user_roles: [],
   trial_flight_vouchers: vouchers,
-  trial_voucher_setup_reservations: [],
   trial_flight_voucher_stripe_events: events,
   trial_flight_voucher_product_addons: [],
   trial_flight_voucher_addons: [],
@@ -96,7 +97,9 @@ Deno.serve = (opts) => {
 async function bookingRpc(body) {
   const voucher = vouchers.find((v) => v.id === body.p_voucher_id);
   assert.equal(voucher.status, "redeemed");
-  assert.equal(voucher.redeemed_by_user_id, body.p_student_id);
+  assert.equal(body.p_student_id, null);
+  assert.ok(!voucher.redeemed_by_user_id && voucher.booking_guest_email && voucher.booking_guest_name);
+  assert.ok(!body.p_notes.includes(voucher.code));
   assert.equal(
     Date.parse(body.p_end_time) - Date.parse(body.p_start_time),
     trialVoucherSlotMinutes(product.duration_minutes) * 60000,
@@ -105,7 +108,11 @@ async function bookingRpc(body) {
   bookings.push({
     id,
     trial_flight_voucher_id: voucher.id,
-    student_id: body.p_student_id,
+    student_id: "guest-placeholder",
+    is_guest_booking: true,
+    guest_name: voucher.booking_guest_name,
+    guest_email: voucher.booking_guest_email,
+    guest_phone: voucher.booking_guest_phone,
     status: "confirmed",
     aircraft_id: body.p_aircraft_id,
     instructor_id: body.p_instructor_id,
@@ -114,6 +121,11 @@ async function bookingRpc(body) {
     start_time: body.p_start_time,
     end_time: body.p_end_time,
     payment_type: "Gift Voucher",
+  });
+  ds.guest_booking_email_deliveries.push({
+    id:crypto.randomUUID(),booking_id:id, delivery_kind:"confirmation",status:"pending",
+    source:"trial_voucher_confirmation_fallback",recipient_email:voucher.booking_guest_email,
+    booking_start_time:body.p_start_time,booking_end_time:body.p_end_time,
   });
   Object.assign(voucher, { status: "booked", booked_booking_id: id });
   return json(id);
@@ -234,22 +246,14 @@ globalThis.fetch = async (input, init) => {
   const [, surface, , path, rpc] = url.pathname.split("/");
   if (surface === "functions") return handlers.get(path)(req);
   if (surface === "auth") {
-    if (path === "admin" && rpc === "users" && method === "POST") {
+    if (prepareInternalPlaceholder && path === "admin" && rpc === "users" && method === "POST") {
       const { email } = await req.json();
+      assert.equal(email, "guest-booking-placeholder@membersflight.local");
+      captured.authCalls.push("shared disabled placeholder");
       return json({ id: crypto.randomUUID(), email, aud: "authenticated" });
     }
-    if (path === "admin" && rpc === "generate_link") {
-      captured.setupLinks.push(url.searchParams.get("redirect_to"));
-      return json({ action_link: "https://voucher-fixture.invalid/recovery", email: "fixture@example.test" });
-    }
-    if (path === "user") {
-      const userId = sessionsByToken.get(req.headers.get("authorization"));
-      const user = users.find((x) => x.id === userId);
-      return user
-        ? json({ ...user, aud: "authenticated" })
-        : json({ message: "Fixture sign-in required" }, 401);
-    }
-    throw new Error("Unexpected auth fixture path: " + url.pathname);
+    captured.authCalls.push(path);
+    throw new Error("Voucher booking must never use portal authentication");
   }
   if (surface !== "rest") throw new Error("Unexpected fixture path: " + url.pathname);
   if (path === "rpc") {
@@ -278,9 +282,6 @@ globalThis.fetch = async (input, init) => {
     const input = await req.json();
     const rows = Array.isArray(input) ? input : [input];
     for (const row of rows) {
-      if (path === "trial_voucher_setup_reservations" && list.some((r) => r.user_id === row.user_id)) {
-        return json({ code: "23505", message: "Reservation exists" }, 409);
-      }
       row.id ||= crypto.randomUUID();
       if (path === "trial_flight_voucher_stripe_events" && list.some((r) => r.id === row.id)) {
         return json({ code: "23505", message: "Duplicate fixture event" }, 409);
@@ -425,6 +426,9 @@ assert.equal((await signedEvent(giftStripe, "unpaid", "late", "checkout.session.
 assert.equal(vouchers[0].paid_at, paidAt);
 assert.equal(vouchers[0].payment_status, "paid");
 assert.equal(captured.emails.length, 1);
+const usersBeforeClaim = structuredClone(users);
+assert.equal((await pub({action:"availability",code:vouchers[0].code,date})).code,409);
+assert.equal((await pub({action:"redeem",code:vouchers[0].code,fullName:"Guest",email:"bad",phone:"123"})).code,400);
 const redeem = await pub({
   action: "redeem",
   code: vouchers[0].code,
@@ -433,77 +437,78 @@ const redeem = await pub({
   phone: "0400000000",
 });
 assert.equal(redeem.code, 200, JSON.stringify(redeem.json));
-assert.equal(redeem.json.setupEmailSent, true, JSON.stringify(redeem.json));
-const auth = { authorization: "Bearer fixture-recipient" };
-assert.equal(redeem.json.setupLink, undefined);
-sessionsByToken.set(auth.authorization, vouchers[0].redeemed_by_user_id);
-assert.equal(captured.emails.at(-1).to[0].email, "recipient@example.test");
-assert.ok(captured.emails.at(-1).htmlContent.includes("/recovery"));
-assert.equal((await pub({ action: "redeem", code: vouchers[0].code })).code, 409);
-assert.equal((await pub({ action: "availability", code: vouchers[0].code, date })).code, 401);
-assert.equal(
-  (await pub({ action: "availability", code: vouchers[0].code, date }, auth)).json.passwordSetupRequired,
-  true,
-);
-const sendAgain = (code) => pub({ action: "resend-setup", code });
-const initialCount = captured.emails.length;
-assert.equal(captured.setupLinks.length, 1);
-assert.equal(
-  captured.setupLinks[0],
-  values.PUBLIC_SITE_URL + "/reset-password?voucherCode=" + vouchers[0].code,
-);
-const burst = await Promise.all(Array.from({ length: 12 }, () => sendAgain(vouchers[0].code)));
-assert.ok(burst.every((r) => r.code === 200 && !r.json.setupEmailSent && r.json.retryAfterSeconds > 0));
-assert.equal(captured.setupLinks.length, 1);
-assert.equal(captured.emails.length, initialCount);
-const completedPassword = await pub({ action: "complete-password-setup" }, auth);
-assert.equal(completedPassword.json.passwordSetupComplete, true, JSON.stringify(completedPassword.json));
-assert.equal((await sendAgain(vouchers[0].code)).json.setupComplete, true);
-assert.equal(captured.setupLinks.length, 1);
-console.log("PASS 13 setup requests → one link, one email, no resend after password setup");
-const availability = await pub({ action: "availability", code: vouchers[0].code, date }, auth);
+assert.equal(redeem.json.voucher.guestDetailsRequired, false);
+assert.ok(redeem.json.availabilityWindow);
+assert.deepEqual(users, usersBeforeClaim);
+assert.equal(ds.students.length, 0);
+assert.equal(ds.user_roles.length, 0);
+assert.equal(captured.emails.length, 1);
+const burst = await Promise.all(Array.from({length:13}, () => pub({action:"verify",code:vouchers[0].code})));
+assert.ok(burst.every(x => x.code === 200 && x.json.voucher.status === "redeemed" && !JSON.stringify(x.json).includes("@")));
+assert.equal((await pub({action:"resend-setup",code:vouchers[0].code})).code,400);
+assert.equal((await pub({ action: "redeem", code: vouchers[0].code, email:"other@example.test",fullName:"Other",phone:"0400000000" })).code, 409);
+assert.equal(vouchers[0].booking_guest_email, "recipient@example.test");
+assert.equal(captured.emails.length,1);
+assert.deepEqual(captured.authCalls,[]);
+console.log("PASS guest claim, 13 repeat lookups, no setup requests or contact changes");
+const availability = await pub({ action: "availability", code: vouchers[0].code, date });
 assert.equal(availability.code, 200, JSON.stringify(availability.json));
 assert.ok(availability.json.slots.length > 4);
 const firstSlot = availability.json.slots[0];
-const book = await pub({ action: "book", code: vouchers[0].code, ...firstSlot }, auth);
+const book = await pub({ action: "book", code: vouchers[0].code, ...firstSlot });
 assert.equal(book.code, 200, JSON.stringify(book.json));
 assert.equal(book.json.confirmationEmailSent, true, JSON.stringify(book.json));
 assert.equal(bookings.length, 1);
 assert.equal(bookings[0].payment_type, "Gift Voucher");
+assert.equal(ds.guest_booking_email_deliveries[0].status, "sent");
 assert.equal((Date.parse(bookings[0].end_time) - Date.parse(bookings[0].start_time)) / 60000, 75);
-assert.equal((await pub({ action: "book", code: vouchers[0].code, ...firstSlot }, auth)).code, 409);
+assert.equal((await pub({ action: "book", code: vouchers[0].code, ...firstSlot })).code, 409);
 assert.equal(captured.emails.at(-1).to[0].email, "recipient@example.test");
 const code = vouchers[0].code;
-const change = await pub({ action: "reschedule-availability", code, date }, auth);
+const change = await pub({ action: "reschedule-availability", code, date });
 assert.equal(change.code, 200, JSON.stringify(change.json));
 const nextSlot = change.json.slots[0];
 assert.ok(nextSlot && nextSlot.startTime !== firstSlot.startTime);
 const move = { action: "reschedule", code, ...nextSlot };
 const initialBooking = structuredClone(bookings[0]);
 failNextMove = true;
-assert.equal((await pub(move, auth)).code, 409);
+assert.equal((await pub(move)).code, 409);
 assert.deepEqual(bookings[0], initialBooking);
 assert.equal(vouchers[0].booked_booking_id, initialBooking.id);
-const moved = await pub(move, auth);
+// The booking-change trigger also queues a fallback email for the new slot.
+ds.guest_booking_email_deliveries.push({
+  id:"scheduled-confirmation",booking_id:initialBooking.id,delivery_kind:"confirmation",status:"pending",
+  booking_start_time:nextSlot.startTime,booking_end_time:nextSlot.endTime,recipient_email:"recipient@example.test",
+});
+const moved = await pub(move);
 assert.equal(moved.code, 200, JSON.stringify(moved.json));
 assert.equal(moved.json.bookingId, initialBooking.id);
+assert.equal(ds.guest_booking_email_deliveries.find(row => row.id === "scheduled-confirmation").status, "sent");
 assert.equal(bookings[0].start_time, nextSlot.startTime);
 assert.equal(captured.emails.at(-1).to[0].email, "recipient@example.test");
-assert.equal((await pub({ action: "my-voucher", code }, auth)).json.booking.bookingId, initialBooking.id);
+const reopened = await pub({ action: "verify", code });
+assert.equal(reopened.json.booking.bookingId, initialBooking.id);
+assert.ok(!JSON.stringify(reopened.json).includes("@"));
+assert.equal(bookings[0].is_guest_booking,true);
+assert.equal((await pub({...move, code:"BFC-NOT-A-VOUCHER"})).code,404);
+bookings[0].is_guest_booking = false;
+assert.equal((await pub({action:"verify",code})).json.booking,null);
+assert.equal((await pub(move)).code,409);
+bookings[0].is_guest_booking = true;
 const savedStart = bookings[0].start_time;
 bookings[0].start_time = new Date(Date.now() + 86400000).toISOString();
-assert.equal((await pub(move, auth)).code, 409);
+assert.equal((await pub(move)).code, 409);
 bookings[0].start_time = savedStart;
 console.log(
-  "PASS protected claim, account setup, booking owner email, conflict rollback, reschedule and cutoff",
+  "PASS guest lookup, promotion protection, booking owner email, conflict rollback, reschedule and cutoff",
 );
-console.log("PASS gift checkout → verified payment → voucher delivery → setup → booking");
+console.log("PASS gift checkout → verified payment → voucher delivery → guest details → booking");
 
 const lastSlots = await pub({ action: "book-now-availability", productId: ids.product, date });
 const nowSlot = lastSlots.json.slots.at(-1);
 const timedBuy = { checkoutIntent: "book_now", slot: nowSlot };
-users.push({ email: "member@example.test", portal_access_scope: "full", is_active: true });
-assert.equal((await checkout({ ...timedBuy, purchaserEmail: "member@example.test" })).code, 409);
+users.push({ id:"existing-member",name:"Existing member",email:"direct@example.test",portal_access_scope:"full",is_active:true });
+const beforeDirect = structuredClone(users);
 assert.equal(
   (await checkout({ ...timedBuy, slot: { ...nowSlot, startTime: new Date().toISOString() } })).code,
   409,
@@ -535,35 +540,39 @@ assert.equal(vouchers[1].status, "booked");
 assert.equal((await signedEvent(nowStripe)).json.duplicate, true);
 assert.equal(bookings.length, 2);
 assert.equal(nowStripe.form.get("excluded_payment_method_types[]"), "au_becs_debit");
-const replay = () => Promise.all(Array.from({ length: 13 }, () => sendAgain(vouchers[1].code)));
-const beforeSetup = captured.emails.length;
-assert.equal((await replay()).filter((r) => r.json.setupEmailSent).length, 1);
-assert.equal(captured.emails.length, beforeSetup + 1);
-assert.equal(captured.setupLinks.length, 2);
-const reservation = ds.trial_voucher_setup_reservations.find((row) =>
-  row.user_id === vouchers[1].redeemed_by_user_id
-);
-const ageReservation = () => {
-  reservation.reserved_at = new Date(Date.now() - 16 * 60_000).toISOString();
-};
-ageReservation();
-assert.equal((await replay()).filter((r) => r.json.setupEmailSent).length, 1);
-assert.equal(captured.setupLinks.length, 3);
-ageReservation();
-failNextEmail = true;
-assert.equal((await sendAgain(vouchers[1].code)).json.setupEmailSent, false);
-assert.equal((await sendAgain(vouchers[1].code)).json.setupEmailSent, true);
-ageReservation();
-assert.equal((await sendAgain(vouchers[1].code)).json.setupEmailSent, true);
-ageReservation();
-const limit = await sendAgain(vouchers[1].code);
-assert.equal(limit.json.setupEmailSent, false);
-assert.ok(limit.json.retryAfterSeconds > 3600);
-reservation.window_started_at = new Date(Date.now() - 25 * 3600_000).toISOString();
-assert.equal((await sendAgain(vouchers[1].code)).json.setupEmailSent, true);
-console.log("PASS simultaneous first requests and retries, delivery failure, daily limit and reset");
+assert.deepEqual(users,beforeDirect);
+assert.deepEqual(captured.authCalls,[]);
+assert.equal(bookings[1].guest_email,"direct@example.test");
+assert.equal(bookings[1].is_guest_booking,true);
+const fallback = ds.guest_booking_email_deliveries.filter(row=>row.booking_id === bookings[1].id);
+assert.equal(fallback.length,1);
+assert.equal(fallback[0].status,"sent");
+assert.equal(ds.students.length,0);
+assert.equal(ds.user_roles.length,0);
 assert.equal(captured.emails.at(-1).to[0].email, "direct@example.test");
 console.log("PASS Book now checkout expiry → slot hold → verified payment → one booking");
+// A fresh club may not have made its first staff-entered visitor booking.
+users.splice(users.findIndex(u => u.portal_access_scope === "guest_placeholder"), 1);
+prepareInternalPlaceholder = true;
+for (const separateRecipient of [false, true]) {
+  const slots = await pub({ action:"book-now-availability", productId: ids.product, date });
+  const result = await checkout({
+    checkoutIntent:"book_now", slot:slots.json.slots.at(-1),
+    purchaserEmail:"parent@example.test", recipientName:"Guest Flyer",
+    sendToRecipient:separateRecipient, recipientEmail:"guest@example.test",
+  });
+  assert.equal(result.code,200,JSON.stringify(result.json));
+  failNextEmail = true;
+  const paid = await signedEvent(captured.checkouts.at(-1));
+  assert.equal(paid.code,200,JSON.stringify(paid.json));
+  const receipt = ds.guest_booking_email_deliveries.find(row => row.booking_id === paid.json.email.bookingId);
+  assert.equal(receipt.recipient_email,separateRecipient ? "guest@example.test" : "parent@example.test");
+  assert.equal(receipt.status,separateRecipient ? "sent" : "pending");
+  assert.equal(users.filter(u=>u.portal_access_scope==="guest_placeholder" && u.is_active===false).length,1);
+  assert.deepEqual(captured.authCalls,["shared disabled placeholder"]);
+}
+prepareInternalPlaceholder = false;
+console.log("PASS first visitor setup, successful guest delivery deduplication and failed confirmation fallback");
 const recipientEmail = "flyer@example.test";
 const future = new Date(Date.now() + 86400000).toISOString();
 const due = () =>

@@ -1070,6 +1070,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
           status,
 
+          booking_guest_name, booking_guest_email, booking_guest_phone,
           recipient_name,
 
           recipient_email,
@@ -1138,11 +1139,11 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
           redeemedByUserId: voucher.redeemed_by_user_id || null,
 
-          displayName: voucher.recipient_name || voucher.purchaser_name || 'Voucher holder',
+          displayName: voucher.booking_guest_name || voucher.recipient_name || voucher.purchaser_name || 'Voucher holder',
 
-          displayEmail: voucher.recipient_email || voucher.purchaser_email || '',
+          displayEmail: voucher.booking_guest_email || voucher.recipient_email || voucher.purchaser_email || '',
 
-          displayPhone: formatPhoneNumber(voucher.purchaser_phone),
+          displayPhone: formatPhoneNumber(voucher.booking_guest_phone || voucher.purchaser_phone),
 
           durationMinutes: voucher.trial_flight_voucher_products?.duration_minutes,
           productName: voucher.trial_flight_voucher_products?.name || 'Trial flight voucher',

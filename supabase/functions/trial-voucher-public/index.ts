@@ -1,4 +1,5 @@
-import { sendVoucherSetupOnce } from "../_shared/trialVoucherSetup.ts";
+import { ensureGuestBookingPlaceholder } from "../_shared/guestBookingPlaceholder.ts";
+import { recordTrialBookingConfirmationDelivery } from "../_shared/trialBookingConfirmation.ts";
 import { trialVoucherSlotMinutes, voucherExpired, VOUCHER_SELF_BOOKING_MIN_LEAD_DAYS, VOUCHER_SELF_BOOKING_LOOKAHEAD_DAYS } from "../_shared/trialVoucherTerms.ts";
 import { matchesDirectVoucher, directConfigured, voucherPriceFields } from "../_shared/directStripe.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -216,118 +217,7 @@ const escapeHtml = (value: unknown) =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
 
-const sendVoucherAccountSetupEmail = async ({
-  email,
-  fullName,
-  productName,
-  setupLink,
-  isTestMode,
-}: {
-  email: string;
-  fullName: string;
-  productName: string;
-  setupLink: string;
-  isTestMode?: boolean;
-}) => {
-  const apiKey = Deno.env.get("BREVO_API_KEY");
-  if (!apiKey) return { sent: false, error: "BREVO_API_KEY is not configured" };
-
-  const senderEmail = Deno.env.get("BREVO_SENDER_EMAIL") || "no-reply@bendigoflyingclub.com.au";
-  const senderName = Deno.env.get("BREVO_SENDER_NAME") || "Bendigo Flying Club";
-  const html = `<!doctype html>
-<html>
-  <body style="margin:0;background:#eef4fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef4fb;padding:28px 12px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#ffffff;border-radius:22px;overflow:hidden;box-shadow:0 18px 45px rgba(15,23,42,.14);">
-            <tr>
-              <td style="background:linear-gradient(135deg,#06152f,#0d3b78);padding:30px;color:#ffffff;">
-                <p style="margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:2px;color:#bfdbfe;font-weight:700;">Bendigo Flying Club</p>
-                <h1 style="margin:0;font-size:28px;line-height:1.2;">Finish setting up your trial flight booking account</h1>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:28px 30px;">
-                <p style="margin:0 0 16px;font-size:16px;line-height:1.6;">Hi ${escapeHtml(fullName || "there")},</p>
-                <p style="margin:0 0 16px;line-height:1.65;color:#334155;">Your ${escapeHtml(productName || "trial flight voucher")} has been linked to a restricted Bendigo Flying Club booking account.</p>
-                <p style="margin:0 0 22px;line-height:1.65;color:#334155;">Use the button below to set your password and choose from the available trial flight times. This account only allows you to book the voucher flight.</p>
-                <p style="margin:26px 0;">
-                  <a href="${escapeHtml(setupLink)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;border-radius:14px;padding:14px 22px;">Set password and book</a>
-                </p>
-                <p style="margin:0;color:#64748b;font-size:13px;line-height:1.6;">If the button does not work, copy and paste this link into your browser: ${escapeHtml(setupLink)}</p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`;
-
-  const response = await fetch("https://api.brevo.com/v3/smtp/email", {
-    method: "POST",
-    headers: {
-      "api-key": apiKey,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      sender: { email: senderEmail, name: senderName },
-      to: [{ email, name: fullName || email }],
-      replyTo: { email: CLUB_CONTACT_EMAIL, name: "Bendigo Flying Club" },
-      subject: testModeSubject(isTestMode ? "test" : "live", "Set up your Bendigo Flying Club trial flight booking account"),
-      htmlContent: await brandPortalEmailHtml(html),
-    }),
-  });
-
-  if (!response.ok) {
-    const body = await response.text();
-    return { sent: false, error: body || `Brevo email failed with ${response.status}` };
-  }
-
-  return { sent: true, error: null };
-};
-
-const recordTrialBookingConfirmationDelivery = async ({
-  adminClient,
-  booking,
-  recipientEmail,
-  recipientName,
-}: {
-  adminClient: SupabaseAdminClient;
-  booking: any;
-  recipientEmail: string;
-  recipientName: string;
-}) => {
-  if (!booking?.bookingId || !booking?.startTime || !recipientEmail) return;
-  const sentAt = new Date().toISOString();
-  const startEpoch = Math.floor(new Date(booking.startTime).getTime() / 1000);
-  const { error } = await adminClient.from("guest_booking_email_deliveries").upsert({
-    booking_id: booking.bookingId,
-    delivery_kind: "confirmation",
-    recipient_email: recipientEmail.trim().toLowerCase(),
-    recipient_name: recipientName || null,
-    booking_start_time: booking.startTime,
-    booking_end_time: booking.endTime || null,
-    scheduled_for: sentAt,
-    status: "sent",
-    source: "trial_voucher_confirmation",
-    dedupe_key: `confirmation:${booking.bookingId}:${recipientEmail.trim().toLowerCase()}:${startEpoch}`,
-    attempt_count: 1,
-    next_attempt_at: sentAt,
-    processing_started_at: null,
-    sent_at: sentAt,
-    last_error: null,
-    updated_at: sentAt,
-  }, { onConflict: "dedupe_key" });
-  if (error) {
-    // The tailored confirmation has already been delivered. Recording failure
-    // must not tell the guest that their successful email failed.
-    console.error("Could not record trial booking confirmation delivery", error);
-  }
-};
-
-const sendTrialBookingConfirmationEmail = async ({
+const deliverTrialBookingConfirmation = async ({
   adminClient,
   voucher,
   product,
@@ -347,10 +237,10 @@ const sendTrialBookingConfirmationEmail = async ({
   const apiKey = Deno.env.get("BREVO_API_KEY");
   if (!apiKey) return { sent: false, error: "BREVO_API_KEY is not configured" };
 
-  const to = booking?.guestEmail || voucher.recipient_email || voucher.purchaser_email;
+  const to = booking?.guestEmail || voucher.booking_guest_email || voucher.recipient_email || voucher.purchaser_email;
   if (!to) return { sent: false, error: "Voucher has no confirmation email address" };
 
-  const toName = booking?.guestName || voucher.recipient_name || voucher.purchaser_name || to;
+  const toName = booking?.guestName || voucher.booking_guest_name || voucher.recipient_name || voucher.purchaser_name || to;
   const senderEmail = Deno.env.get("BREVO_SENDER_EMAIL") || "no-reply@bendigoflyingclub.com.au";
   const senderName = Deno.env.get("BREVO_SENDER_NAME") || "Bendigo Flying Club";
   const timeZone = "Australia/Sydney";
@@ -604,6 +494,16 @@ const sendTrialBookingConfirmationEmail = async ({
   return { sent: true, error: null };
 };
 
+// A confirmed slot remains booked even if the email service is unavailable.
+const sendTrialBookingConfirmationEmail = async (details: Parameters<typeof deliverTrialBookingConfirmation>[0]) => {
+  try {
+    return await deliverTrialBookingConfirmation(details);
+  } catch {
+    console.error("Could not deliver the voucher booking confirmation");
+    return { sent: false, error: "The booking was saved but the confirmation could not be emailed." };
+  }
+};
+
 const getAuthenticatedUser = async (req: Request, supabaseUrl: string) => {
   const authHeader = req.headers.get("Authorization");
   if (!authHeader) return { user: null, error: "missing_authorization" };
@@ -711,8 +611,10 @@ const toPublicVoucher = (voucher: any, product: any) => ({
   status: voucher.status,
   expiresAt: voucher.expires_at,
   isTest: voucher.is_test_mode === true || voucher.stripe_mode === "test",
-  recipientName: voucher.recipient_name,
-  recipientEmail: voucher.status === "issued" ? voucher.recipient_email : undefined,
+  recipientName: voucher.status === "issued" ? voucher.recipient_name : undefined,
+  linkedToMember: Boolean(voucher.redeemed_by_user_id),
+  guestDetailsRequired: voucher.status === "issued" || (voucher.status === "redeemed" &&
+    (!voucher.booking_guest_name || !voucher.booking_guest_email)),
   product: {
     name: product.name,
     description: product.description,
@@ -901,17 +803,20 @@ const reconcileCheckoutSession = async ({
   return { reconciled: true, email };
 };
 
-const getBookingSummary = async (adminClient: SupabaseAdminClient, bookingId?: string | null) => {
+const getBookingSummary = async (adminClient: SupabaseAdminClient, bookingId?: string | null, guestVoucherId?: string) => {
   if (!bookingId) return null;
 
   const { data: booking, error: bookingError } = await adminClient
     .from("bookings")
-    .select("id,start_time,end_time,aircraft_id,instructor_id,status,deleted_at,guest_name,guest_email")
+    .select("id,start_time,end_time,aircraft_id,instructor_id,status,deleted_at,guest_name,guest_email,is_guest_booking,trial_flight_voucher_id,flight_logged")
     .eq("id", bookingId)
     .maybeSingle();
 
   if (bookingError) throw bookingError;
   if (!booking || booking.deleted_at || booking.status === "cancelled") return null;
+
+  if (guestVoucherId && (booking.trial_flight_voucher_id !== guestVoucherId || !booking.is_guest_booking ||
+    booking.flight_logged || booking.status !== "confirmed")) return null;
 
   const [{ data: aircraft }, { data: instructor }] = await Promise.all([
     booking.aircraft_id
@@ -934,73 +839,19 @@ const getBookingSummary = async (adminClient: SupabaseAdminClient, bookingId?: s
       : "Aircraft",
     instructorId: booking.instructor_id,
     instructorName: instructor?.name || "Instructor",
-    guestName: booking.guest_name || "",
-    guestEmail: booking.guest_email || "",
+    ...(guestVoucherId ? {} : { guestName: booking.guest_name || "", guestEmail: booking.guest_email || "" }),
   };
 };
 
-const assertVoucherAccount = async (adminClient: SupabaseAdminClient, userId: string) => {
-  const { data: linkedUser, error } = await adminClient
-    .from("users")
-    .select("id,email,name,portal_access_scope,is_active,trial_voucher_password_set_at")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (error) throw error;
-  if (!linkedUser || linkedUser.portal_access_scope !== "trial_voucher" || linkedUser.is_active === false) {
-    return {
-      ok: false,
-      error: "Sign in with the restricted voucher booking account linked to this voucher.",
-    };
-  }
-
-  return { ok: true, user: linkedUser };
-};
-
-const assertVoucherPasswordSet = (voucherAccount: { user?: any }) => {
-  if (!voucherAccount.user?.trial_voucher_password_set_at) {
-    return {
-      ok: false,
-      error: "Set your voucher account password before viewing available times.",
-      passwordSetupRequired: true,
-    };
-  }
-
-  return { ok: true };
-};
-
-const requestVoucherSetup = async (
-  adminClient: SupabaseAdminClient, userId: string, voucher: any, product: any,
-) => {
-  const account = await assertVoucherAccount(adminClient, userId);
-  const holder = account.user;
-  if (!account.ok || !holder?.email) return { setupEmailSent: false };
-  if (holder.trial_voucher_password_set_at) return { setupComplete: true, setupEmailSent: false };
-
-  // Use the password screen even if the auth client has already consumed the
-  // URL fragment. It routes the holder back to this specific gift after setup.
-  const redirectTo = `${siteOrigin()}/reset-password?voucherCode=${encodeURIComponent(voucher.code)}`;
-  return await sendVoucherSetupOnce(adminClient, userId, async () => {
-    const { data, error } = await adminClient.auth.admin.generateLink({
-      type: "recovery", email: holder.email, options: { redirectTo },
-    });
-    const setupLink = data?.properties?.action_link;
-    if (error || !setupLink) return false;
-    const result = await sendVoucherAccountSetupEmail({
-      email: holder.email, fullName: holder.name || "there", productName: product.name,
-      setupLink, isTestMode: voucher.stripe_mode === "test" || voucher.is_test_mode === true,
-    });
-    return result.sent;
-  });
-};
-
-const getActiveBookingForReschedule = async (adminClient: SupabaseAdminClient, bookingId?: string | null) => {
+const getActiveBookingForReschedule = async (adminClient: SupabaseAdminClient, bookingId: string, voucherId: string) => {
   if (!bookingId) return null;
 
   const { data: booking, error } = await adminClient
     .from("bookings")
-    .select("id,start_time,end_time,aircraft_id,instructor_id,status,deleted_at,flight_logged")
+    .select("id,start_time,end_time,aircraft_id,instructor_id,status,deleted_at,flight_logged,guest_email,guest_name")
     .eq("id", bookingId)
+    .eq("trial_flight_voucher_id", voucherId)
+    .eq("is_guest_booking", true)
     .maybeSingle();
 
   if (error) throw error;
@@ -1440,90 +1291,6 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    if (action === "my-voucher") {
-      const { user } = await getAuthenticatedUser(req, supabaseUrl);
-      if (!user) return json({ error: "You need to sign in to view your voucher" }, 401);
-
-      const requestedCode = String(body.code || "").trim().toUpperCase();
-      const linked = adminClient
-        .from("trial_flight_vouchers")
-        .select(`
-          *,
-          trial_flight_voucher_products(
-            id,
-            name,
-            description,
-            aircraft_mode,
-            aircraft_ids,
-            instructor_ids,
-            duration_minutes,
-            booking_instructions,
-            is_active
-          )
-        `)
-        .eq("redeemed_by_user_id", user.id)
-        .in("status", ["redeemed", "booked"]);
-      if (requestedCode) linked.eq("code", requestedCode);
-      const { data: voucher, error: voucherError } = await linked
-        .order("redeemed_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (voucherError) return json({ error: voucherError.message }, 500);
-      if (!voucher) return json({ error: "No linked trial flight voucher was found for this account" }, 404);
-      if (["pending", "failed", "refunded"].includes(voucher.payment_status)) return json({ error: "This voucher is unavailable. Contact Bendigo Flying Club." }, 409);
-      if (voucher.status !== "booked" && voucherExpired(voucher)) return json({ error: "This voucher has expired" }, 410);
-
-      const product = voucher.trial_flight_voucher_products;
-      if (!product?.is_active) return json({ error: "This voucher product is not currently available" }, 410);
-
-      const voucherAccount = await assertVoucherAccount(adminClient, user.id);
-      if (!voucherAccount.ok) return json({ error: voucherAccount.error }, 403);
-
-      const publicVoucher = toPublicVoucher(voucher, product);
-      const passwordStatus = assertVoucherPasswordSet(voucherAccount);
-      if (!passwordStatus.ok) {
-        const booking = voucher.status === "booked" ? await getBookingSummary(adminClient, voucher.booked_booking_id) : null;
-        return json({
-          voucher: publicVoucher,
-          slots: [],
-          booking,
-          passwordSetupRequired: true,
-          error: passwordStatus.error,
-        });
-      }
-
-      const booking = voucher.status === "booked" ? await getBookingSummary(adminClient, voucher.booked_booking_id) : null;
-      return json({
-        voucher: publicVoucher,
-        slots: [],
-        booking,
-        availabilityWindow: voucher.status === "redeemed" ? voucherAvailabilityWindow() : null,
-      });
-    }
-
-    if (action === "complete-password-setup") {
-      const { user } = await getAuthenticatedUser(req, supabaseUrl);
-      if (!user) return json({ error: "You need to sign in to complete voucher account setup" }, 401);
-
-      const voucherAccount = await assertVoucherAccount(adminClient, user.id);
-      if (!voucherAccount.ok) return json({ voucherAccount: false });
-
-      const completedAt = new Date().toISOString();
-      const { error: updateError } = await adminClient
-        .from("users")
-        .update({ trial_voucher_password_set_at: completedAt })
-        .eq("id", user.id);
-
-      if (updateError) return json({ error: updateError.message }, 500);
-
-      return json({
-        voucherAccount: true,
-        passwordSetupComplete: true,
-        completedAt,
-      });
-    }
-
     if (action === "staff-booking-update-email") {
       const { user } = await getAuthenticatedUser(req, supabaseUrl);
       if (!user) return json({ error: "Sign in as staff to send booking updates" }, 401);
@@ -1594,7 +1361,7 @@ Deno.serve(async (req: Request) => {
 
       return json({
         sent: true,
-        emailTo: booking.guestEmail || voucher.recipient_email || voucher.purchaser_email,
+        emailTo: booking.guestEmail || voucher.booking_guest_email || voucher.recipient_email || voucher.purchaser_email,
       });
     }
 
@@ -1642,108 +1409,46 @@ Deno.serve(async (req: Request) => {
 
     const publicVoucher = toPublicVoucher(voucher, product);
 
+    // This code authorises only this gift. Never expose a visitor profile,
+    // use a portal session as the holder, or edit a promoted member booking.
     if (action === "verify") {
-      return json({ voucher: publicVoucher });
+      const booking = voucher.status === "booked" && !voucher.redeemed_by_user_id
+        ? await getBookingSummary(adminClient, voucher.booked_booking_id, voucher.id)
+        : null;
+      if (booking && voucherExpired(voucher)) booking.rescheduleAllowed = false;
+      return json({
+        voucher: publicVoucher, booking,
+        availabilityWindow: voucher.status === "redeemed" && !publicVoucher.guestDetailsRequired
+          ? voucherAvailabilityWindow() : null,
+      });
     }
 
-    if (action === "resend-setup") {
-      if (!["redeemed", "booked"].includes(voucher.status) || !voucher.redeemed_by_user_id) {
-        return json({ error: "Redeem this voucher before requesting a setup link" }, 409);
+    if (voucher.redeemed_by_user_id) {
+      return json({ error: "This flight is linked to a member. Please contact the club to make changes." }, 409);
+    }
+    if (action === "availability" || action === "book") {
+      if (voucher.status !== "redeemed" || voucher.booked_booking_id || publicVoucher.guestDetailsRequired) {
+        return json({ error: "Check your voucher and enter your contact details before choosing a time." }, 409);
       }
-
-      return json(await requestVoucherSetup(adminClient, voucher.redeemed_by_user_id, voucher, product));
     }
 
     if (action === "availability") {
-      if (voucher.status === "booked" || voucher.booked_booking_id) {
-        return json({ error: "This voucher has already been booked" }, 409);
-      }
-      if (voucher.status !== "redeemed" || !voucher.redeemed_by_user_id) {
-        return json({ error: "Redeem this voucher and sign in before viewing available times" }, 409);
-      }
-
-      const { user } = await getAuthenticatedUser(req, supabaseUrl);
-      if (!user) return json({ error: "Sign in to your voucher account before viewing available times" }, 401);
-      if (user.id !== voucher.redeemed_by_user_id) {
-        return json({ error: "This voucher is linked to a different account" }, 403);
-      }
-      const voucherAccount = await assertVoucherAccount(adminClient, user.id);
-      if (!voucherAccount.ok) return json({ error: voucherAccount.error }, 403);
-      const passwordStatus = assertVoucherPasswordSet(voucherAccount);
-      if (!passwordStatus.ok) return json({ ...passwordStatus, voucher: publicVoucher, slots: [] });
-
-      if (!["redeemed"].includes(voucher.status)) {
-        return json({ error: "This voucher is not available for booking" }, 409);
-      }
-
       const slots = await buildAvailableSlots(adminClient, product, body.date);
       return json({ voucher: publicVoucher, slots, availabilityWindow: voucherAvailabilityWindow() });
     }
 
-    if (action === "reschedule-availability") {
-      if (!voucher.redeemed_by_user_id) {
-        return json({ error: "Redeem this voucher before changing a booking" }, 409);
-      }
+    if (action === "reschedule-availability" || action === "reschedule") {
       if (voucher.status !== "booked" || !voucher.booked_booking_id) {
         return json({ error: "This voucher does not have a booking to reschedule" }, 409);
       }
-
-      const { user } = await getAuthenticatedUser(req, supabaseUrl);
-      if (!user) return json({ error: "Sign in to your voucher account before changing this booking" }, 401);
-      if (user.id !== voucher.redeemed_by_user_id) {
-        return json({ error: "This voucher is linked to a different account" }, 403);
-      }
-      const voucherAccount = await assertVoucherAccount(adminClient, user.id);
-      if (!voucherAccount.ok) return json({ error: voucherAccount.error }, 403);
-      const passwordStatus = assertVoucherPasswordSet(voucherAccount);
-      if (!passwordStatus.ok) {
-        const currentBooking = await getActiveBookingForReschedule(adminClient, voucher.booked_booking_id);
-        return json({
-          ...passwordStatus,
-          voucher: publicVoucher,
-          slots: [],
-          booking: currentBooking ? await getBookingSummary(adminClient, currentBooking.id) : null,
-        });
-      }
-
-      const currentBooking = await getActiveBookingForReschedule(adminClient, voucher.booked_booking_id);
-      if (!currentBooking) return json({ error: "The current booking could not be found. Contact Bendigo Flying Club for help." }, 404);
-      if (!canRescheduleBooking(currentBooking.start_time)) {
-        return json({
-          error: "Online rescheduling closes 3 days before the booking. Please contact Bendigo Flying Club.",
-          booking: await getBookingSummary(adminClient, currentBooking.id),
-        }, 409);
-      }
-
-      const [slots, booking] = await Promise.all([
-        buildAvailableSlots(adminClient, product, body.date),
-        getBookingSummary(adminClient, currentBooking.id),
-      ]);
-      return json({ voucher: publicVoucher, slots, booking, availabilityWindow: voucherAvailabilityWindow() });
-    }
-
-    if (action === "reschedule") {
-      if (!voucher.redeemed_by_user_id) {
-        return json({ error: "Redeem this voucher before changing a booking" }, 409);
-      }
-      if (voucher.status !== "booked" || !voucher.booked_booking_id) {
-        return json({ error: "This voucher does not have a booking to reschedule" }, 409);
-      }
-
-      const { user } = await getAuthenticatedUser(req, supabaseUrl);
-      if (!user) return json({ error: "Sign in to your voucher account before changing this booking" }, 401);
-      if (user.id !== voucher.redeemed_by_user_id) {
-        return json({ error: "This voucher is linked to a different account" }, 403);
-      }
-      const voucherAccount = await assertVoucherAccount(adminClient, user.id);
-      if (!voucherAccount.ok) return json({ error: voucherAccount.error }, 403);
-      const passwordStatus = assertVoucherPasswordSet(voucherAccount);
-      if (!passwordStatus.ok) return json({ ...passwordStatus, voucher: publicVoucher });
-
-      const currentBooking = await getActiveBookingForReschedule(adminClient, voucher.booked_booking_id);
-      if (!currentBooking) return json({ error: "The current booking could not be found. Contact Bendigo Flying Club for help." }, 404);
+      const currentBooking = await getActiveBookingForReschedule(adminClient, voucher.booked_booking_id, voucher.id);
+      if (!currentBooking) return json({ error: "Contact the club to change this booking." }, 409);
       if (!canRescheduleBooking(currentBooking.start_time)) {
         return json({ error: "Online rescheduling closes 3 days before the booking. Please contact Bendigo Flying Club." }, 409);
+      }
+      if (action === "reschedule-availability") {
+        const slots = await buildAvailableSlots(adminClient, product, body.date);
+        return json({ voucher: publicVoucher, slots, availabilityWindow: voucherAvailabilityWindow() });
       }
 
       const startTime = new Date(String(body.startTime || ""));
@@ -1778,7 +1483,7 @@ Deno.serve(async (req: Request) => {
         })
         .eq("id", currentBooking.id)
         .eq("trial_flight_voucher_id", voucher.id)
-        .eq("student_id", user.id)
+        .eq("is_guest_booking", true)
         .eq("start_time", currentBooking.start_time)
         .eq("end_time", currentBooking.end_time)
         .eq("aircraft_id", currentBooking.aircraft_id)
@@ -1800,7 +1505,7 @@ Deno.serve(async (req: Request) => {
         adminClient,
         voucher,
         product,
-        booking: { ...bookedSummary, guestEmail: voucherAccount.user?.email, guestName: voucherAccount.user?.name },
+        booking: { ...bookedSummary, guestEmail: currentBooking.guest_email, guestName: currentBooking.guest_name },
         isUpdate: true,
         previousStartTime: currentBooking.start_time,
         previousEndTime: currentBooking.end_time,
@@ -1815,23 +1520,6 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "book") {
-      if (!voucher.redeemed_by_user_id) {
-        return json({ error: "Redeem this voucher before booking a time" }, 409);
-      }
-      if (voucher.status === "booked" || voucher.booked_booking_id) {
-        return json({ error: "This voucher already has a booking" }, 409);
-      }
-
-      const { user } = await getAuthenticatedUser(req, supabaseUrl);
-      if (!user) return json({ error: "Sign in to your voucher account before booking a time" }, 401);
-      if (user.id !== voucher.redeemed_by_user_id) {
-        return json({ error: "This voucher is linked to a different account" }, 403);
-      }
-      const voucherAccount = await assertVoucherAccount(adminClient, user.id);
-      if (!voucherAccount.ok) return json({ error: voucherAccount.error }, 403);
-      const passwordStatus = assertVoucherPasswordSet(voucherAccount);
-      if (!passwordStatus.ok) return json({ ...passwordStatus, voucher: publicVoucher });
-
       const startTime = new Date(String(body.startTime || ""));
       const aircraftId = String(body.aircraftId || "");
       const instructorId = String(body.instructorId || "");
@@ -1853,14 +1541,15 @@ Deno.serve(async (req: Request) => {
         return json({ error: "That time is no longer available. Please choose another time." }, 409);
       }
 
+      await ensureGuestBookingPlaceholder(adminClient);
       const { data: bookingId, error: bookingError } = await adminClient.rpc("book_trial_flight_voucher_slot", {
         p_voucher_id: voucher.id,
-        p_student_id: voucher.redeemed_by_user_id,
+        p_student_id: null,
         p_aircraft_id: aircraftId,
         p_instructor_id: instructorId,
         p_start_time: startTime.toISOString(),
         p_end_time: endTime.toISOString(),
-        p_notes: `Trial flight voucher ${voucher.code} - ${product.name}`,
+        p_notes: `Trial flight voucher - ${product.name}`,
       });
 
       if (bookingError || !bookingId) {
@@ -1869,12 +1558,12 @@ Deno.serve(async (req: Request) => {
         return json({ error: message }, status);
       }
 
-      const bookedSummary = { ...matchingSlot, bookingId };
+      const bookedSummary = { ...matchingSlot, bookingId, ...rescheduleInfoFor(matchingSlot.startTime) };
       const confirmationEmail = await sendTrialBookingConfirmationEmail({
         adminClient,
         voucher,
         product,
-        booking: { ...bookedSummary, guestEmail: voucherAccount.user?.email, guestName: voucherAccount.user?.name },
+        booking: { ...bookedSummary, guestEmail: voucher.booking_guest_email, guestName: voucher.booking_guest_name },
       });
 
       return json({
@@ -1887,12 +1576,8 @@ Deno.serve(async (req: Request) => {
 
     if (action !== "redeem") return json({ error: "Unsupported action" }, 400);
 
-    if (voucher.status === "booked") return json({ error: "This voucher has already been booked" }, 409);
-    if (voucher.status === "redeemed") {
-      return json({ error: "This voucher is already linked to an account. Sign in with that voucher account to choose a time." }, 409);
-    }
-    if (voucher.status !== "issued") {
-      return json({ error: "This voucher is not ready to redeem yet. Contact Bendigo Flying Club for help." }, 409);
+    if (!publicVoucher.guestDetailsRequired || voucher.booked_booking_id) {
+      return json({ error: "This voucher has already been claimed. Check your voucher again." }, 409);
     }
 
     const bookingSetup = await getProductBookingSetup(adminClient, product);
@@ -1906,81 +1591,35 @@ Deno.serve(async (req: Request) => {
     const email = String(body.email || "").trim().toLowerCase();
     const phone = String(body.phone || "").trim();
 
-    if (!fullName || !email || !phone) {
-      return json({ error: "Full name, email and phone are required" }, 400);
+    if (!fullName || fullName.length > 150 || /[\r\n]/.test(fullName) ||
+      email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      phone.length > 40 || !/^\+?[\d ().-]+$/.test(phone) || !/^\d{8,15}$/.test(phone.replace(/\D/g, ""))) {
+      return json({ error: "Enter your full name, a valid email and phone number." }, 400);
     }
 
-    const { data: existingProfile, error: profileError } = await adminClient
-      .from("users")
-      .select("id,email,portal_access_scope")
-      .eq("email", email)
-      .maybeSingle();
-
-    if (profileError) throw profileError;
-    let userId = existingProfile?.id;
-
-    if (existingProfile && existingProfile.portal_access_scope !== "trial_voucher") {
-      return json({
-        error: "This email already belongs to a full Bendigo Flying Club account. Use a different email for this restricted voucher booking account, or contact the club for help linking the voucher.",
-      }, 409);
-    }
-
-    if (!userId) {
-      const tempPassword = crypto.randomUUID() + "A1!";
-      const { data: authData, error: authError } = await adminClient.auth.admin.createUser({
-        email,
-        password: tempPassword,
-        email_confirm: true,
-        user_metadata: { name: fullName, phone },
-      });
-
-      if (authError || !authData.user) {
-        return json({ error: authError?.message || "Failed to create voucher account" }, 500);
-      }
-
-      userId = authData.user.id;
-
-      const { error: userError } = await adminClient.from("users").upsert({
-        id: userId,
-        email,
-        name: fullName,
-        phone,
-        role: "student",
-        portal_access_scope: "trial_voucher",
-      });
-
-      if (userError) return json({ error: userError.message }, 500);
-
-      await adminClient.from("user_roles").upsert({ user_id: userId, role: "student" }, { onConflict: "user_id,role" });
-      await adminClient.from("students").upsert({ id: userId }, { onConflict: "id" });
-    }
-
-    // A gift code is not proof of ownership of an existing account. Never
-    // overwrite account details or return a recovery URL to the caller.
+    // Only the first claim can supply contact details. A subsequent lookup
+    // resumes the voucher without disclosing or replacing the booking email.
+    const now = new Date().toISOString();
     const { data: claimed, error: redeemError } = await adminClient
       .from("trial_flight_vouchers")
       .update({
-        status: "redeemed",
-        redeemed_at: new Date().toISOString(),
-        redeemed_by_user_id: userId,
-        updated_at: new Date().toISOString(),
+        status: "redeemed", redeemed_at: voucher.redeemed_at || now,
+        booking_guest_name: fullName, booking_guest_email: email, booking_guest_phone: phone,
+        updated_at: now,
       })
-      .eq("id", voucher.id).eq("status", "issued")
-      .is("redeemed_by_user_id", null).is("booked_booking_id", null)
+      .eq("id", voucher.id).eq("status", voucher.status).eq("payment_status", voucher.payment_status)
+      .is("booking_guest_email", null).is("redeemed_by_user_id", null).is("booked_booking_id", null)
       .select("id").maybeSingle();
-
     if (redeemError) throw redeemError;
     if (!claimed) return json({ error: "This voucher has already been claimed. Check your voucher again." }, 409);
-
-    const setup = await requestVoucherSetup(adminClient, userId, voucher, product);
     return json({
-      voucher: { ...publicVoucher, status: "redeemed" },
-      ...setup,
+      voucher: { ...publicVoucher, status: "redeemed", guestDetailsRequired: false },
+      availabilityWindow: voucherAvailabilityWindow(),
     });
   } catch (error) {
     console.error("trial-voucher-public error:", error);
     return json(
-      { error: error instanceof Error ? error.message : "Unexpected error" },
+      { error: error instanceof AvailabilityRequestError ? error.message : "We couldn’t process this voucher. Try again or contact the club." },
       error instanceof AvailabilityRequestError ? 400 : 500,
     );
   }

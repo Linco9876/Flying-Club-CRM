@@ -1,3 +1,4 @@
+import { generateVoucherCode } from "../_shared/trialVoucherTerms.ts";
 import { validVoucherCheckout, voucherPriceFields } from "../_shared/directStripe.ts";
 import { assertBillingActionsEnabled } from '../_shared/billingActions.ts';
 import { assertVoucherCheckoutEnabled } from "../_shared/voucherCheckout.ts";
@@ -36,13 +37,6 @@ const escapeHtml = (value: unknown) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
-
-const generateVoucherCode = () => {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const randomPart = () =>
-    Array.from({ length: 4 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("");
-  return `BFC-${randomPart()}-${randomPart()}-${randomPart()}`;
-};
 
 const siteOrigin = () => (Deno.env.get("PUBLIC_SITE_URL") || "https://portal.bendigoflyingclub.com.au").replace(/\/$/, "");
 const isDevelopmentOrigin = (origin: string) =>

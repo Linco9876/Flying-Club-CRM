@@ -625,7 +625,7 @@ const handlePublicPasswordReset = async ({
   try {
     const { data: profile, error: profileError } = await adminClient
       .from("users")
-      .select("name,email")
+      .select("name,email,portal_access_scope")
       .eq("id", authUser.id)
       .maybeSingle();
     if (profileError) {
@@ -634,6 +634,7 @@ const handlePublicPasswordReset = async ({
         profileError.message,
       );
     }
+    if (["guest_placeholder", "trial_voucher"].includes(profile?.portal_access_scope)) return;
     if (profile?.email && normaliseEmail(profile.email) !== email) {
       console.warn(
         "Password reset profile and authentication emails do not match",
@@ -832,7 +833,7 @@ Deno.serve(async (req: Request) => {
         .eq("id", callerUser.id)
         .maybeSingle();
       if (profileError) return jsonResponse({ error: "Unable to check your account." }, 500);
-      if (!profile || profile.portal_access_scope === "guest_placeholder") {
+      if (!profile || ["guest_placeholder", "trial_voucher"].includes(profile.portal_access_scope)) {
         return jsonResponse({ error: "This account cannot be restored through sign-in." }, 403);
       }
       if (profile.is_active !== false) return jsonResponse({ restored: false });

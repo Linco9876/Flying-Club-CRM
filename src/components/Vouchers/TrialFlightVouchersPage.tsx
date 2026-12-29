@@ -669,31 +669,6 @@ export const TrialFlightVouchersPage: React.FC = () => {
     }
   };
 
-  const handleResendSetupLink = async (voucher: TrialFlightVoucher) => {
-    setSaving(true);
-    try {
-      const { data, error } = await supabase.functions.invoke('trial-voucher-public', {
-        body: {
-          action: 'resend-setup',
-          code: voucher.code,
-        },
-      });
-      if (error) throw error;
-      if (data?.error) throw new Error(data.error);
-      if (data?.setupEmailSent) toast.success('Account invitation resent');
-      else if (data?.setupComplete) toast('The voucher account is already set up. They can sign in.');
-      else if (data?.retryAfterSeconds) {
-        const retry = new Date(Date.now() + data.retryAfterSeconds * 1000);
-        toast(`A link was already requested. Try again after ${retry.toLocaleString('en-AU')}.`);
-      } else toast.error('The invitation could not be sent. Please try again.');
-    } catch (error) {
-      console.error('Failed to resend voucher setup link:', error);
-      toast.error(error instanceof Error ? error.message : 'Could not resend the account invitation');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleMarkVoucherReady = async (voucherId: string) => {
     setSaving(true);
     try {
@@ -2473,26 +2448,15 @@ export const TrialFlightVouchersPage: React.FC = () => {
                     <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
                       {voucher.redeemedByName && (
                         <div className="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2 leading-5 text-emerald-900 dark:border-emerald-400/20 dark:bg-emerald-950/20 dark:text-emerald-100">
-                          <p className="font-bold uppercase tracking-wide">Redeemed account</p>
+                          <p className="font-bold uppercase tracking-wide">{voucher.redeemedByUserId ? 'Linked member' : 'Flight guest'}</p>
                           <p className="mt-0.5 truncate">
-                            <StudentFileLink studentId={voucher.redeemedByUserId} name={voucher.redeemedByName} />
+                            {voucher.redeemedByUserId ? <StudentFileLink studentId={voucher.redeemedByUserId} name={voucher.redeemedByName} /> : voucher.redeemedByName}
                           </p>
                           {voucher.redeemedByEmail && (
                             <p className="truncate text-emerald-700 dark:text-emerald-200">{voucher.redeemedByEmail}</p>
                           )}
                           {voucher.redeemedAt && (
                             <p className="mt-1 text-emerald-700 dark:text-emerald-200">Redeemed {voucher.redeemedAt.toLocaleString()}</p>
-                          )}
-                          {voucher.status === 'redeemed' && (
-                            <button
-                              type="button"
-                              onClick={() => handleResendSetupLink(voucher)}
-                              disabled={saving}
-                              className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-50 disabled:opacity-60 dark:border-emerald-400/30 dark:bg-[#111827] dark:text-emerald-200 dark:hover:bg-emerald-950/40"
-                            >
-                              <Mail className="h-3.5 w-3.5" />
-                              Resend account invitation
-                            </button>
                           )}
                         </div>
                       )}

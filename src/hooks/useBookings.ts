@@ -295,10 +295,7 @@ export const useBookings = (enabled = true, {
     return data.userId;
   };
 
-  const resolveGuestVoucherHolder = async (
-    voucherId: string,
-    options: { allowUnredeemedGuest?: boolean } = {}
-  ) => {
+  const resolveGuestVoucherHolder = async (voucherId: string) => {
     const { data, error } = await supabase
       .from('trial_flight_vouchers')
       .select(`
@@ -307,6 +304,7 @@ export const useBookings = (enabled = true, {
         status,
         expires_at,
         redeemed_by_user_id,
+        booking_guest_name, booking_guest_email, booking_guest_phone,
         recipient_name,
         recipient_email,
         purchaser_name,
@@ -319,15 +317,11 @@ export const useBookings = (enabled = true, {
     if (error) throw error;
     if (!data) throw new Error('Linked voucher could not be found.');
     if (data.status !== 'booked' && voucherExpired(data)) throw new Error('This voucher has expired.');
-    if (!data.redeemed_by_user_id && !options.allowUnredeemedGuest) {
-      throw new Error(`Voucher ${data.code || voucherId} has not been redeemed into a member account yet.`);
-    }
-
     return {
       userId: data.redeemed_by_user_id as string | undefined,
-      guestName: (data.recipient_name || data.purchaser_name || '').trim(),
-      guestEmail: (data.recipient_email || data.purchaser_email || '').trim(),
-      guestPhone: (data.purchaser_phone || '').trim(),
+      guestName: (data.booking_guest_name || data.recipient_name || data.purchaser_name || '').trim(),
+      guestEmail: (data.booking_guest_email || data.recipient_email || data.purchaser_email || '').trim(),
+      guestPhone: (data.booking_guest_phone || data.purchaser_phone || '').trim(),
     };
   };
 
@@ -662,9 +656,7 @@ export const useBookings = (enabled = true, {
       let resolvedGuestEmail = bookingData.guestEmail?.trim() || '';
       let resolvedGuestPhone = bookingData.guestPhone?.trim() || '';
       if (bookingData.isGuestBooking && bookingData.trialFlightVoucherId) {
-        const voucherHolder = await resolveGuestVoucherHolder(bookingData.trialFlightVoucherId, {
-          allowUnredeemedGuest: true,
-        });
+        const voucherHolder = await resolveGuestVoucherHolder(bookingData.trialFlightVoucherId);
         resolvedStudentId = voucherHolder.userId || resolvedStudentId;
         resolvedGuestName = resolvedGuestName || voucherHolder.guestName;
         resolvedGuestEmail = resolvedGuestEmail || voucherHolder.guestEmail;
@@ -896,9 +888,7 @@ export const useBookings = (enabled = true, {
       const isGuestBooking = bookingData.isGuestBooking ?? currentBooking.isGuestBooking ?? false;
 
       if (isGuestBooking && trialFlightVoucherId) {
-        const voucherHolder = await resolveGuestVoucherHolder(trialFlightVoucherId, {
-          allowUnredeemedGuest: true,
-        });
+        const voucherHolder = await resolveGuestVoucherHolder(trialFlightVoucherId);
         resolvedStudentId = voucherHolder.userId || resolvedStudentId;
         resolvedGuestName = resolvedGuestName || voucherHolder.guestName;
         resolvedGuestEmail = resolvedGuestEmail || voucherHolder.guestEmail;
@@ -1051,9 +1041,7 @@ export const useBookings = (enabled = true, {
       let resolvedGuestEmail = bookingData.guestEmail?.trim();
       let resolvedGuestPhone = bookingData.guestPhone?.trim();
       if (bookingData.isGuestBooking && bookingData.trialFlightVoucherId) {
-        const voucherHolder = await resolveGuestVoucherHolder(bookingData.trialFlightVoucherId, {
-          allowUnredeemedGuest: true,
-        });
+        const voucherHolder = await resolveGuestVoucherHolder(bookingData.trialFlightVoucherId);
         resolvedStudentId = voucherHolder.userId || resolvedStudentId;
         resolvedGuestName = resolvedGuestName || voucherHolder.guestName;
         resolvedGuestEmail = resolvedGuestEmail || voucherHolder.guestEmail;

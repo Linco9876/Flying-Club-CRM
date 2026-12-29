@@ -1,3 +1,4 @@
+import { ensureGuestBookingPlaceholder } from "../_shared/guestBookingPlaceholder.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -12,8 +13,6 @@ const json = (body: Record<string, unknown>, status = 200) =>
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-
-const clean = (value: unknown) => String(value || "").trim();
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
@@ -41,58 +40,7 @@ Deno.serve(async (req: Request) => {
     if (rolesError) throw rolesError;
     if (!(roles || []).length) return json({ error: "Only staff can prepare the guest account." }, 403);
 
-    const guestEmail = "guest-booking-placeholder@membersflight.local";
-
-    const { data: existingUser, error: existingUserError } = await adminClient
-      .from("users")
-      .select("id")
-      .eq("email", guestEmail)
-      .maybeSingle();
-    if (existingUserError) throw existingUserError;
-
-    if (existingUser?.id) {
-      await adminClient
-        .from("users")
-        .update({
-          name: "Guest / Casual Booking",
-          role: "student",
-          portal_access_scope: "guest_placeholder",
-          is_active: false,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", existingUser.id);
-
-      return json({ userId: existingUser.id });
-    }
-
-    const randomPassword = crypto.randomUUID() + "Aa1!";
-    const { data: createdAuthUser, error: createAuthError } = await adminClient.auth.admin.createUser({
-      email: guestEmail,
-      password: randomPassword,
-      email_confirm: true,
-      user_metadata: {
-        name: "Guest / Casual Booking",
-        role: "student",
-      },
-    });
-    if (createAuthError) throw createAuthError;
-
-    const userId = clean(createdAuthUser.user?.id);
-    if (!userId) throw new Error("Guest booking auth account could not be created.");
-
-    const { error: updateUserError } = await adminClient
-      .from("users")
-      .update({
-        name: "Guest / Casual Booking",
-        role: "student",
-        portal_access_scope: "guest_placeholder",
-        is_active: false,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", userId);
-    if (updateUserError) throw updateUserError;
-
-    return json({ userId });
+    return json({ userId: await ensureGuestBookingPlaceholder(adminClient) });
   } catch (error) {
     console.error("ensure-guest-account error:", error);
     return json({ error: error instanceof Error ? error.message : "Unexpected error" }, 500);
