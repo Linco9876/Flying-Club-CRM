@@ -178,6 +178,12 @@ Deno.test("database outbox is idempotent, scheduled and auditable", async () => 
   const voucherSender = await Deno.readTextFile(
     "supabase/functions/trial-voucher-public/index.ts",
   );
+  const bookNowSender = await Deno.readTextFile(
+    "supabase/functions/trial-voucher-stripe-webhook/index.ts",
+  );
+  const voucherDelivery = await Deno.readTextFile(
+    "supabase/functions/_shared/trialBookingConfirmation.ts",
+  );
 
   assertStringIncludes(migration, "guest_booking_email_deliveries");
   assertStringIncludes(migration, "unique");
@@ -200,10 +206,14 @@ Deno.test("database outbox is idempotent, scheduled and auditable", async () => 
   assertStringIncludes(worker, 'kind: isBookingTimeUpdate ? "booking_update"');
   assertStringIncludes(worker, "previous_booking_start_time,previous_booking_end_time");
   assertStringIncludes(worker, "previousStartTime: isBookingTimeUpdate");
-  assertStringIncludes(voucherSender, "recordTrialBookingConfirmationDelivery");
+  for (const sender of [voucherSender, bookNowSender]) {
+    assertStringIncludes(sender, "await recordTrialBookingConfirmationDelivery(");
+  }
   assertStringIncludes(voucherSender, 'replyTo: { email: CLUB_CONTACT_EMAIL');
   assertStringIncludes(voucherSender, 'const CLUB_CONTACT_PHONE = "(03) 5443 8395"');
-  assertStringIncludes(voucherSender, "booking_end_time: booking.endTime || null");
+  assertStringIncludes(voucherDelivery, "booking_end_time: booking.endTime || null");
+  assertStringIncludes(voucherDelivery, '.eq("booking_end_time", booking.endTime)');
+  assertStringIncludes(voucherDelivery, '.in("status", ["pending", "retry"])');
   assert(/rescheduleInfoFor[\s\S]{0,600}isUpdate: true/.test(voucherSender));
   assertStringIncludes(voucherSender, "previousStartTime: currentBooking.start_time");
   assertStringIncludes(voucherSender, "previousEndTime: currentBooking.end_time");
