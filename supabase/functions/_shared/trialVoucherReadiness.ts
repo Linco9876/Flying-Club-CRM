@@ -12,15 +12,15 @@ export const instructorHasTrialVoucherAircraftEndorsement = (
   instructorId: string,
   aircraft: any,
   endorsementsByInstructor: Map<string, any[]>,
+  flightDate = dateKey(new Date()),
 ) => {
   const requiredType = normaliseEndorsementType(aircraft.required_endorsement_type);
   if (!requiredType) return true;
 
-  const today = dateKey(new Date());
   return (endorsementsByInstructor.get(instructorId) || []).some((endorsement: any) =>
     endorsement.is_active !== false &&
     normaliseEndorsementType(endorsement.type) === requiredType &&
-    (!endorsement.expiry_date || String(endorsement.expiry_date) >= today)
+    (!endorsement.expiry_date || String(endorsement.expiry_date) >= flightDate)
   );
 };
 

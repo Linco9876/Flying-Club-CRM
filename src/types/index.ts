@@ -465,6 +465,7 @@ export interface TrialFlightVoucherProduct {
   description: string;
   aircraftMode: TrialFlightVoucherAircraftMode;
   aircraftIds: string[];
+  /** First qualified, available instructor wins each online booking slot. */
   instructorIds: string[];
   durationMinutes: number;
   price: number;

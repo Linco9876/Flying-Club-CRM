@@ -1,18 +1,16 @@
 import { ensureGuestBookingPlaceholder } from "../_shared/guestBookingPlaceholder.ts";
 import { recordTrialBookingConfirmationDelivery } from "../_shared/trialBookingConfirmation.ts";
-import { trialVoucherSlotMinutes, voucherExpired, VOUCHER_SELF_BOOKING_MIN_LEAD_DAYS, VOUCHER_SELF_BOOKING_LOOKAHEAD_DAYS } from "../_shared/trialVoucherTerms.ts";
+import { trialVoucherSlotMinutes, voucherExpired } from "../_shared/trialVoucherTerms.ts";
 import { matchesDirectVoucher, directConfigured, voucherPriceFields } from "../_shared/directStripe.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import {
-  aircraftMatchesTrialVoucherProduct,
-  instructorHasTrialVoucherAircraftEndorsement,
-  trialVoucherProductBookingSetup,
-} from "../_shared/trialVoucherReadiness.ts";
+import { trialVoucherProductBookingSetup } from "../_shared/trialVoucherReadiness.ts";
 import { getConnectedStripeAccountId, stripeHeaders } from "../_shared/stripeConnectAccount.ts";
 import { getActiveStripeMode, stripePriceIdForMode, testModeSubject, type StripeMode } from "../_shared/stripeMode.ts";
 import { brandPortalEmailHtml } from "../_shared/emailBranding.ts";
-import { formatCalendarMinute, getCalendarDaylightTimes } from "../_shared/calendarDaylight.ts";
+import {
+  addMinutes, AvailabilityRequestError, buildAvailableSlots, resolveVoucherSlot, slotLocalSummary, voucherAvailabilityWindow,
+} from "../_shared/trialVoucherAvailability.ts";
 import { voucherCheckoutEnabled } from "../_shared/voucherCheckout.ts";
 import { buildBookingScheduleChangeRows } from "../_shared/guestBookingEmails.ts";
 
@@ -51,145 +49,10 @@ const stripePaymentFields = (session: any) => {
   };
 };
 
-const addMinutes = (date: Date, minutes: number) => new Date(date.getTime() + minutes * 60_000);
-const pad = (value: number) => String(value).padStart(2, "0");
-const overlaps = (aStart: Date | string, aEnd: Date | string, bStart: Date | string, bEnd: Date | string) =>
-  new Date(aStart) < new Date(bEnd) && new Date(aEnd) > new Date(bStart);
-const VOUCHER_TIME_ZONE = "Australia/Sydney";
-const VOUCHER_MAX_AVAILABLE_SLOTS = 1500;
 const VOUCHER_RESCHEDULE_CUTOFF_HOURS = 72;
 const CLUB_CONTACT_EMAIL = "bfc@bendigoflyingclub.com.au";
 const CLUB_CONTACT_PHONE = "(03) 5443 8395";
 const CLUB_CONTACT_PHONE_LINK = "+61354438395";
-
-type LocalDateParts = { year: number; month: number; day: number };
-type ActiveRosterLocation = { id: string; latitude: number; longitude: number };
-
-class AvailabilityRequestError extends Error {}
-
-const localDateFormatter = new Intl.DateTimeFormat("en-AU", {
-  timeZone: VOUCHER_TIME_ZONE,
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
-const localDateTimeFormatter = new Intl.DateTimeFormat("en-AU", {
-  timeZone: VOUCHER_TIME_ZONE,
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hourCycle: "h23",
-});
-
-const datePartsFromFormatter = (formatter: Intl.DateTimeFormat, date: Date) => {
-  const parts = formatter.formatToParts(date);
-  const value = (type: string) => Number(parts.find(part => part.type === type)?.value);
-  return {
-    year: value("year"),
-    month: value("month"),
-    day: value("day"),
-    hour: value("hour"),
-    minute: value("minute"),
-    second: value("second"),
-  };
-};
-
-const localDatePartsForInstant = (date: Date): LocalDateParts => {
-  const parts = datePartsFromFormatter(localDateFormatter, date);
-  return { year: parts.year, month: parts.month, day: parts.day };
-};
-
-const localDateKey = (parts: LocalDateParts) => `${parts.year}-${pad(parts.month)}-${pad(parts.day)}`;
-
-const addLocalDays = (parts: LocalDateParts, days: number): LocalDateParts =>
-  localDatePartsForInstant(new Date(Date.UTC(parts.year, parts.month - 1, parts.day + days, 12, 0, 0, 0)));
-
-const localDayOffset = (from: LocalDateParts, to: LocalDateParts) => Math.round(
-  (Date.UTC(to.year, to.month - 1, to.day) - Date.UTC(from.year, from.month - 1, from.day)) / 86_400_000,
-);
-
-const parseLocalDateKey = (value: unknown): LocalDateParts | null => {
-  const match = String(value || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!match) return null;
-  const parts = { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) };
-  const verified = new Date(Date.UTC(parts.year, parts.month - 1, parts.day));
-  if (
-    verified.getUTCFullYear() !== parts.year ||
-    verified.getUTCMonth() !== parts.month - 1 ||
-    verified.getUTCDate() !== parts.day
-  ) return null;
-  return parts;
-};
-
-const voucherAvailabilityWindow = (now = new Date()) => {
-  const today = localDatePartsForInstant(now);
-  return {
-    startDate: localDateKey(addLocalDays(today, VOUCHER_SELF_BOOKING_MIN_LEAD_DAYS)),
-    endDate: localDateKey(addLocalDays(today, VOUCHER_SELF_BOOKING_LOOKAHEAD_DAYS)),
-  };
-};
-
-const requestedAvailabilityDay = (value: unknown, now = new Date()) => {
-  if (value == null || String(value).trim() === "") return null;
-  const requested = parseLocalDateKey(value);
-  if (!requested) throw new AvailabilityRequestError("Choose a valid availability date");
-  const today = localDatePartsForInstant(now);
-  const offset = localDayOffset(today, requested);
-  if (offset < VOUCHER_SELF_BOOKING_MIN_LEAD_DAYS || offset > VOUCHER_SELF_BOOKING_LOOKAHEAD_DAYS) {
-    throw new AvailabilityRequestError("That date is outside the online booking window");
-  }
-  return { parts: requested, offset };
-};
-
-const timeZoneOffsetMinutesAt = (date: Date) => {
-  const parts = datePartsFromFormatter(localDateTimeFormatter, date);
-  const localAsUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second, 0);
-  return (localAsUtc - date.getTime()) / 60_000;
-};
-
-const zonedLocalTimeToUtc = (parts: LocalDateParts, hour: number, minute: number) => {
-  const localAsUtc = Date.UTC(parts.year, parts.month - 1, parts.day, hour, minute, 0, 0);
-  const firstOffset = timeZoneOffsetMinutesAt(new Date(localAsUtc));
-  const firstUtc = new Date(localAsUtc - firstOffset * 60_000);
-  const finalOffset = timeZoneOffsetMinutesAt(firstUtc);
-  return new Date(localAsUtc - finalOffset * 60_000);
-};
-
-const slotLocalSummary = (start: Date | string, end: Date | string) => {
-  const startDate = new Date(start);
-  const endDate = new Date(end);
-  const localParts = localDatePartsForInstant(startDate);
-  const dateLong = new Intl.DateTimeFormat("en-AU", {
-    timeZone: VOUCHER_TIME_ZONE,
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  }).format(startDate);
-  const dateShort = new Intl.DateTimeFormat("en-AU", {
-    timeZone: VOUCHER_TIME_ZONE,
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-  }).format(startDate);
-  const timeFormatter = new Intl.DateTimeFormat("en-AU", {
-    timeZone: VOUCHER_TIME_ZONE,
-    hour: "numeric",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
-
-  return {
-    localDateKey: localDateKey(localParts),
-    localDateLabel: dateLong,
-    localDateShortLabel: dateShort,
-    localTimeLabel: `${timeFormatter.format(startDate)} - ${timeFormatter.format(endDate)}`,
-    timeZone: VOUCHER_TIME_ZONE,
-  };
-};
 
 const rescheduleDeadlineFor = (start: Date | string) =>
   addMinutes(new Date(start), -VOUCHER_RESCHEDULE_CUTOFF_HOURS * 60);
@@ -534,78 +397,6 @@ const getProductBookingSetup = async (adminClient: SupabaseAdminClient, product:
   return trialVoucherProductBookingSetup(product, aircraftRows || [], endorsementRows || []);
 };
 
-const timeForLocalDate = (day: LocalDateParts, time: string, fallbackHour: number, fallbackMinute = 0) => {
-  const [hourRaw, minuteRaw] = String(time || "").slice(0, 5).split(":").map(Number);
-  const hour = Number.isFinite(hourRaw) ? hourRaw : fallbackHour;
-  const minute = Number.isFinite(minuteRaw) ? minuteRaw : fallbackMinute;
-  return zonedLocalTimeToUtc(day, hour, minute);
-};
-
-const absenceBlocksTime = (absence: any, start: Date, end: Date) => {
-  const day = localDatePartsForInstant(start);
-  const startDate = localDateKey(day);
-  if (startDate < absence.start_date || startDate > absence.end_date) return false;
-  const absenceStart = timeForLocalDate(day, absence.start_time || "00:00", 0);
-  const absenceEnd = timeForLocalDate(day, absence.end_time || "23:59", 23, 59);
-  return overlaps(start, end, absenceStart, absenceEnd);
-};
-
-const instructorWindowsForDate = ({
-  day,
-  dayOfWeek,
-  instructorId,
-  schedules,
-  scheduleChanges,
-  locations,
-}: {
-  day: LocalDateParts;
-  dayOfWeek: number;
-  instructorId: string;
-  schedules: any[];
-  scheduleChanges: any[];
-  locations: ActiveRosterLocation[];
-}) => {
-  const dayKey = localDateKey(day);
-  const matchingChange = (scheduleChanges || [])
-    .filter((change: any) =>
-      (change.user_id || change.instructor_id) === instructorId &&
-      Number(change.day_of_week) === dayOfWeek &&
-      String(change.effective_from || change.change_date || "") <= dayKey
-    )
-    .sort((a: any, b: any) =>
-      String(b.effective_from || b.change_date || "").localeCompare(String(a.effective_from || a.change_date || ""))
-    )[0];
-
-  const schedule = matchingChange || (schedules || []).find((weekly: any) =>
-    (weekly.user_id || weekly.instructor_id) === instructorId &&
-    Number(weekly.day_of_week) === dayOfWeek
-  );
-
-  if (!schedule?.is_available) return [];
-
-  if (schedule.daylight_hours) {
-    const location = schedule.location_id
-      ? locations.find(item => item.id === schedule.location_id)
-      : locations[0];
-    if (!location) return [];
-    const daylight = getCalendarDaylightTimes(
-      new Date(day.year, day.month - 1, day.day),
-      location.latitude,
-      location.longitude,
-      VOUCHER_TIME_ZONE,
-    );
-    if (!daylight) return [];
-    const firstSlot = Math.ceil(daylight.sunriseMinutes / 30) * 30;
-    if (firstSlot >= daylight.sunsetMinutes) return [];
-    return [[formatCalendarMinute(firstSlot), formatCalendarMinute(daylight.sunsetMinutes)]];
-  }
-
-  return [
-    [schedule.start_time, schedule.end_time],
-    [schedule.afternoon_start_time || schedule.start_time_2, schedule.afternoon_end_time || schedule.end_time_2],
-  ].filter(([start, end]) => start && end);
-};
-
 const toPublicVoucher = (voucher: any, product: any) => ({
   code: voucher.code,
   status: voucher.status,
@@ -857,188 +648,6 @@ const getActiveBookingForReschedule = async (adminClient: SupabaseAdminClient, b
   if (error) throw error;
   if (!booking || booking.deleted_at || booking.flight_logged || booking.status !== "confirmed") return null;
   return booking;
-};
-
-const buildAvailableSlots = async (adminClient: SupabaseAdminClient, product: any, requestedDate: unknown) => {
-  const blockMinutes = trialVoucherSlotMinutes(Number(product.duration_minutes));
-  const allowedInstructorIds = new Set<string>(product.instructor_ids || []);
-  const allowedAircraftIds = new Set<string>(product.aircraft_ids || []);
-  if (!blockMinutes || allowedInstructorIds.size === 0 || allowedAircraftIds.size === 0) return [];
-
-  const instructorIds = Array.from(allowedInstructorIds);
-  const aircraftIds = Array.from(allowedAircraftIds);
-  const now = new Date();
-  const today = localDatePartsForInstant(now);
-  const requestedDay = requestedAvailabilityDay(requestedDate, now);
-  if (!requestedDay) return [];
-  const queryStart = zonedLocalTimeToUtc(requestedDay.parts, 0, 0);
-  const nextDay = addLocalDays(requestedDay.parts, 1);
-  const queryEnd = zonedLocalTimeToUtc(nextDay, 0, 0);
-  const requestedDateKey = localDateKey(requestedDay.parts);
-  const resourceFilter = [
-    `aircraft_id.in.(${aircraftIds.join(",")})`,
-    `instructor_id.in.(${instructorIds.join(",")})`,
-  ].join(",");
-  const instructorFilter = [
-    `user_id.in.(${instructorIds.join(",")})`,
-    `instructor_id.in.(${instructorIds.join(",")})`,
-  ].join(",");
-
-  const [
-    { data: aircraftRows, error: aircraftError },
-    { data: bookings, error: bookingsError },
-    { data: schedules, error: schedulesError },
-    { data: scheduleChanges, error: scheduleChangesError },
-    { data: absences, error: absencesError },
-    { data: users, error: usersError },
-    { data: endorsements, error: endorsementsError },
-    { data: activeHolds, error: activeHoldsError },
-    { data: aircraftDowntime, error: aircraftDowntimeError },
-    { data: locations, error: locationsError },
-  ] = await Promise.all([
-    adminClient.from("aircraft").select("id,registration,make,model,status,required_endorsement_type,is_archived").in("id", aircraftIds),
-    adminClient
-      .from("bookings")
-      .select("id,aircraft_id,instructor_id,start_time,end_time,status,deleted_at,has_conflict")
-      .is("deleted_at", null)
-      .in("status", ["confirmed", "pending_approval"])
-      .gt("end_time", queryStart.toISOString())
-      .lt("start_time", queryEnd.toISOString())
-      .or(resourceFilter),
-    adminClient.from("instructor_weekly_schedules").select("*").or(instructorFilter),
-    adminClient.from("instructor_schedule_changes").select("*").or(instructorFilter),
-    adminClient
-      .from("instructor_absences")
-      .select("*")
-      .or(instructorFilter)
-      .lte("start_date", requestedDateKey)
-      .gte("end_date", requestedDateKey),
-    adminClient.from("users").select("id,name").in("id", instructorIds),
-    adminClient
-      .from("endorsements")
-      .select("student_id,type,expiry_date,is_active")
-      .in("student_id", instructorIds),
-    adminClient
-      .from("trial_flight_vouchers")
-      .select("id,held_aircraft_id,held_instructor_id,held_start_time,held_end_time,hold_expires_at")
-      .eq("checkout_intent", "book_now")
-      .eq("payment_status", "pending")
-      .gt("hold_expires_at", now.toISOString())
-      .gt("held_end_time", queryStart.toISOString())
-      .lt("held_start_time", queryEnd.toISOString()),
-    adminClient.from("aircraft_downtime").select("aircraft_id,starts_at,ends_at").in("aircraft_id", aircraftIds)
-      .is("cancelled_at", null).gt("ends_at", queryStart.toISOString()).lt("starts_at", queryEnd.toISOString()),
-    adminClient.from("duty_clock_locations").select("id,latitude,longitude").eq("is_active", true)
-      .order("is_primary", { ascending: false }).order("name"),
-  ]);
-
-  if (aircraftError) throw aircraftError;
-  if (bookingsError) throw bookingsError;
-  if (schedulesError) throw schedulesError;
-  if (scheduleChangesError) throw scheduleChangesError;
-  if (absencesError) throw absencesError;
-  if (usersError) throw usersError;
-  if (endorsementsError) throw endorsementsError;
-  if (activeHoldsError) throw activeHoldsError;
-  if (aircraftDowntimeError) throw aircraftDowntimeError;
-  if (locationsError) throw locationsError;
-
-  const eligibleAircraft = (aircraftRows || [])
-    .filter((aircraft: any) => aircraft.status === "serviceable")
-    .filter((aircraft: any) => aircraft.is_archived !== true)
-    .filter((aircraft: any) => aircraftMatchesTrialVoucherProduct(aircraft, product))
-    .sort((a: any, b: any) => String(a.registration || "").localeCompare(String(b.registration || "")));
-  const userMap = new Map((users || []).map((user: any) => [user.id, user.name]));
-  const endorsementsByInstructor = new Map<string, any[]>();
-  (endorsements || []).forEach((endorsement: any) => {
-    const instructorEndorsements = endorsementsByInstructor.get(endorsement.student_id) || [];
-    instructorEndorsements.push(endorsement);
-    endorsementsByInstructor.set(endorsement.student_id, instructorEndorsements);
-  });
-  const activeBookings = (bookings || []).filter((booking: any) =>
-    new Date(booking.end_time) > queryStart &&
-    new Date(booking.start_time) < queryEnd
-  );
-
-  const slots: any[] = [];
-  const slotKeys = new Set<string>();
-  const aircraftUseCount = new Map<string, number>();
-
-  for (let dayOffset = requestedDay.offset; dayOffset <= requestedDay.offset; dayOffset += 1) {
-    const day = addLocalDays(today, dayOffset);
-    const dayOfWeek = new Date(Date.UTC(day.year, day.month - 1, day.day)).getUTCDay();
-
-    for (const instructorId of allowedInstructorIds) {
-      const windows = instructorWindowsForDate({
-        day,
-        dayOfWeek,
-        instructorId,
-        schedules: schedules || [],
-        scheduleChanges: scheduleChanges || [],
-        locations: locations || [],
-      });
-
-      for (const [windowStartRaw, windowEndRaw] of windows) {
-        const windowStart = timeForLocalDate(day, windowStartRaw, 9);
-        const windowEnd = timeForLocalDate(day, windowEndRaw, 17);
-        for (let cursor = new Date(windowStart); addMinutes(cursor, blockMinutes) <= windowEnd; cursor = addMinutes(cursor, 30)) {
-          const start = new Date(cursor);
-          const end = addMinutes(start, blockMinutes);
-          if (start < addMinutes(now, 120)) continue;
-          if (localDateKey(localDatePartsForInstant(start)) !== localDateKey(localDatePartsForInstant(end))) {
-            continue;
-          }
-          if ((absences || []).some((absence: any) => (absence.user_id || absence.instructor_id) === instructorId && absenceBlocksTime(absence, start, end))) {
-            continue;
-          }
-
-          const slotKey = `${start.toISOString()}-${end.toISOString()}`;
-          if (slotKeys.has(slotKey)) continue;
-
-          const availableAircraft = eligibleAircraft
-            .filter((candidate: any) =>
-              instructorHasTrialVoucherAircraftEndorsement(instructorId, candidate, endorsementsByInstructor) &&
-              !(aircraftDowntime || []).some((period: { aircraft_id: string; starts_at: string; ends_at: string }) =>
-                period.aircraft_id === candidate.id && overlaps(start, end, period.starts_at, period.ends_at)
-              ) &&
-              !activeBookings.some((booking: any) =>
-                overlaps(start, end, booking.start_time, booking.end_time) &&
-                (booking.aircraft_id === candidate.id || booking.instructor_id === instructorId)
-              ) &&
-              !(activeHolds || []).some((hold: any) =>
-                overlaps(start, end, hold.held_start_time, hold.held_end_time) &&
-                (hold.held_aircraft_id === candidate.id || hold.held_instructor_id === instructorId)
-              )
-            )
-            .sort((a: any, b: any) => {
-              const useDiff = (aircraftUseCount.get(a.id) || 0) - (aircraftUseCount.get(b.id) || 0);
-              if (useDiff !== 0) return useDiff;
-              return String(a.registration || "").localeCompare(String(b.registration || ""));
-            });
-
-          const aircraft = availableAircraft[0];
-
-          if (!aircraft) continue;
-          slotKeys.add(slotKey);
-          aircraftUseCount.set(aircraft.id, (aircraftUseCount.get(aircraft.id) || 0) + 1);
-
-          slots.push({
-            startTime: start.toISOString(),
-            endTime: end.toISOString(),
-            ...slotLocalSummary(start, end),
-            aircraftId: aircraft.id,
-            aircraftLabel: `${aircraft.registration} ${aircraft.make || ""} ${aircraft.model || ""}`.trim(),
-            instructorId,
-            instructorName: userMap.get(instructorId) || "Instructor",
-          });
-
-          if (slots.length >= VOUCHER_MAX_AVAILABLE_SLOTS) return slots;
-        }
-      }
-    }
-  }
-
-  return slots;
 };
 
 Deno.serve(async (req: Request) => {
@@ -1452,25 +1061,14 @@ Deno.serve(async (req: Request) => {
       }
 
       const startTime = new Date(String(body.startTime || ""));
-      const aircraftId = String(body.aircraftId || "");
-      const instructorId = String(body.instructorId || "");
-      const blockMinutes = trialVoucherSlotMinutes(Number(product.duration_minutes));
-      const endTime = addMinutes(startTime, blockMinutes);
-
-      if (!Number.isFinite(startTime.getTime()) || !aircraftId || !instructorId) {
-        return json({ error: "A valid time, aircraft and instructor are required" }, 400);
+      if (!Number.isFinite(startTime.getTime())) {
+        return json({ error: "Choose an available time." }, 400);
       }
-
-      const slots = await buildAvailableSlots(adminClient, product, localDateKey(localDatePartsForInstant(startTime)));
-      const matchingSlot = slots.find((slot: any) =>
-        slot.startTime === startTime.toISOString() &&
-        slot.aircraftId === aircraftId &&
-        slot.instructorId === instructorId
-      );
-
+      const matchingSlot = await resolveVoucherSlot(adminClient, product, startTime);
       if (!matchingSlot) {
         return json({ error: "That time is no longer available. Please choose another time." }, 409);
       }
+      const { aircraftId, instructorId } = matchingSlot;
 
       // Keep the booking, calendar link and voucher attached in one write.
       // The overlap trigger locks and rechecks the resources. A lost race must
@@ -1478,7 +1076,7 @@ Deno.serve(async (req: Request) => {
       const { data: moved, error: moveError } = await adminClient
         .from("bookings")
         .update({
-          start_time: startTime.toISOString(), end_time: endTime.toISOString(),
+          start_time: startTime.toISOString(), end_time: matchingSlot.endTime,
           aircraft_id: aircraftId, instructor_id: instructorId, updated_at: new Date().toISOString(),
         })
         .eq("id", currentBooking.id)
@@ -1521,25 +1119,14 @@ Deno.serve(async (req: Request) => {
 
     if (action === "book") {
       const startTime = new Date(String(body.startTime || ""));
-      const aircraftId = String(body.aircraftId || "");
-      const instructorId = String(body.instructorId || "");
-      const blockMinutes = trialVoucherSlotMinutes(Number(product.duration_minutes));
-      const endTime = addMinutes(startTime, blockMinutes);
-
-      if (!Number.isFinite(startTime.getTime()) || !aircraftId || !instructorId) {
-        return json({ error: "A valid time, aircraft and instructor are required" }, 400);
+      if (!Number.isFinite(startTime.getTime())) {
+        return json({ error: "Choose an available time." }, 400);
       }
-
-      const slots = await buildAvailableSlots(adminClient, product, localDateKey(localDatePartsForInstant(startTime)));
-      const matchingSlot = slots.find((slot: any) =>
-        slot.startTime === startTime.toISOString() &&
-        slot.aircraftId === aircraftId &&
-        slot.instructorId === instructorId
-      );
-
+      const matchingSlot = await resolveVoucherSlot(adminClient, product, startTime);
       if (!matchingSlot) {
         return json({ error: "That time is no longer available. Please choose another time." }, 409);
       }
+      const { aircraftId, instructorId } = matchingSlot;
 
       await ensureGuestBookingPlaceholder(adminClient);
       const { data: bookingId, error: bookingError } = await adminClient.rpc("book_trial_flight_voucher_slot", {
@@ -1548,7 +1135,7 @@ Deno.serve(async (req: Request) => {
         p_aircraft_id: aircraftId,
         p_instructor_id: instructorId,
         p_start_time: startTime.toISOString(),
-        p_end_time: endTime.toISOString(),
+        p_end_time: matchingSlot.endTime,
         p_notes: `Trial flight voucher - ${product.name}`,
       });
 

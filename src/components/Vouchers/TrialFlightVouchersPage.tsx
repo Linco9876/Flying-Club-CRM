@@ -5,7 +5,7 @@ import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { loadBatchedQuery } from '../../utils/trainingRecordQueries';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CalendarDays, CheckCircle, Copy, Download, ExternalLink, Mail, Maximize2, Minimize2, Pencil, Plane, Plus, Save, Search, ShieldCheck, Ticket, Users, XCircle } from 'lucide-react';
+import { AlertTriangle, CalendarDays, CheckCircle, Copy, Download, ExternalLink, Mail, Maximize2, Minimize2, Pencil, Plane, Plus, Save, Search, ShieldCheck, Ticket, XCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useAircraft } from '../../hooks/useAircraft';
 import { useTrialFlightVouchers } from '../../hooks/useTrialFlightVouchers';
@@ -18,6 +18,7 @@ import { StudentFileLink } from '../Students/StudentFileLink';
 import { useFinancialProviders } from '../../context/financialProviderState';
 import { hasRole } from '../../utils/rbac';
 import { xeroSyncQueueLink } from '../../utils/settingsDeepLink';
+import { VoucherInstructorPriority } from './VoucherInstructorPriority';
 import { VoucherShopSettings } from './VoucherShopSettings';
 
 const defaultEmailBody =
@@ -178,7 +179,8 @@ export const TrialFlightVouchersPage: React.FC = () => {
   const [voucherSearch, setVoucherSearch] = useState('');
   const [expandedVoucherIds, setExpandedVoucherIds] = useState<Set<string>>(() => new Set());
 
-  const instructors = getInstructors();
+  const instructors = getInstructors().filter(person => person.isActive !== false);
+  const instructorNamesById = new Map(instructors.map(person => [person.id, person.name]));
   const activeProducts = products.filter(product => product.isActive);
   const selectedProduct = products.find(product => product.id === issueForm.productId);
   const minimumRecipientDeliveryAt = useMemo(() => toDateTimeLocalValue(new Date(Date.now() + 5 * 60_000)), []);
@@ -297,12 +299,12 @@ export const TrialFlightVouchersPage: React.FC = () => {
     void loadInstructorEndorsements();
   }, [instructorIdsKey]);
 
-  const updateArraySelection = (field: 'aircraftIds' | 'instructorIds', id: string, checked: boolean) => {
+  const updateAircraftSelection = (id: string, checked: boolean) => {
     setProductForm(form => ({
       ...form,
-      [field]: checked
-        ? Array.from(new Set([...form[field], id]))
-        : form[field].filter(existing => existing !== id),
+      aircraftIds: checked
+        ? Array.from(new Set([...form.aircraftIds, id]))
+        : form.aircraftIds.filter(existing => existing !== id),
     }));
   };
 
@@ -314,7 +316,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
       description: product.description,
       aircraftMode: 'specific',
       aircraftIds: product.aircraftIds,
-      instructorIds: product.instructorIds,
+      instructorIds: [...new Set(product.instructorIds)],
       durationMinutes: product.durationMinutes,
       price: product.price,
       addons: product.addons || [],
@@ -417,6 +419,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
     }
     if (productForm.isActive) {
       const qualifiedInstructorSelected = productForm.instructorIds.some(instructorId =>
+        instructorNamesById.has(instructorId) &&
         productFormAircraft.serviceableAircraft.some(aircraftItem =>
           instructorHasAircraftEndorsement(instructorId, aircraftItem.id)
         )
@@ -895,7 +898,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
       return {
         ready: true,
         label: 'Can fly voucher',
-        detail: `${qualifiedAircraft.length} eligible serviceable aircraft available for this instructor.`,
+        detail: `${qualifiedAircraft.length} eligible aircraft`,
       };
     }
 
@@ -1000,9 +1003,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
     : 'Check each voucher’s price, aircraft and eligible instructors.';
 
   const productInstructorNames = (product: TrialFlightVoucherProduct) =>
-    instructors
-      .filter(instructor => product.instructorIds.includes(instructor.id))
-      .map(instructor => instructor.name);
+    product.instructorIds.flatMap(id => instructorNamesById.get(id) || []);
 
   const productNextActions = (product: TrialFlightVoucherProduct) => {
     const readiness = bookingReadiness(product);
@@ -1601,6 +1602,9 @@ export const TrialFlightVouchersPage: React.FC = () => {
                       <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                         {booking.aircraftCount} selected aircraft - {product.durationMinutes} min flight - {formatMoney(product.price)}
                       </p>
+                      <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">
+                        <span className="font-semibold">Instructor priority</span> · {compactList(productInstructorNames(product), 'None selected')}
+                      </p>
                       {product.description && <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">{product.description}</p>}
                     </div>
                     <div className="flex shrink-0 flex-wrap gap-2">
@@ -1840,7 +1844,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
               <div className="max-h-40 space-y-2 overflow-y-auto">
                 {bookableAircraft.map(item => (
                   <label key={item.id} className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
-                    <input type="checkbox" checked={productForm.aircraftIds.includes(item.id)} onChange={e => updateArraySelection('aircraftIds', item.id, e.target.checked)} />
+                    <input type="checkbox" checked={productForm.aircraftIds.includes(item.id)} onChange={e => updateAircraftSelection(item.id, e.target.checked)} />
                     {item.registration} {item.make} {item.model}
                   </label>
                 ))}
@@ -1855,54 +1859,12 @@ export const TrialFlightVouchersPage: React.FC = () => {
                   : aircraftSetupText}
               </div>
             </div>
-            <div className="rounded-xl border border-gray-200 p-3 dark:border-[#2c2f36]">
-              <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-gray-100"><Users className="h-4 w-4" /> Eligible instructors</p>
-              <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
-                {instructors.map(instructor => {
-                  const readiness = instructorVoucherReadiness(instructor.id);
-                  return (
-                    <label
-                      key={instructor.id}
-                      className={`block rounded-lg border px-3 py-2 text-sm transition ${
-                        productForm.instructorIds.includes(instructor.id)
-                          ? 'border-blue-200 bg-blue-50 dark:border-blue-400/30 dark:bg-blue-950/20'
-                          : 'border-gray-200 bg-white hover:bg-gray-50 dark:border-[#2c2f36] dark:bg-[#111827] dark:hover:bg-[#171a21]'
-                      }`}
-                    >
-                      <span className="flex items-start justify-between gap-3">
-                        <span className="flex min-w-0 items-start gap-2">
-                          <input
-                            type="checkbox"
-                            checked={productForm.instructorIds.includes(instructor.id)}
-                            onChange={e => updateArraySelection('instructorIds', instructor.id, e.target.checked)}
-                            className="mt-1"
-                          />
-                          <span className="min-w-0">
-                            <span className="block truncate font-semibold text-gray-800 dark:text-gray-100">{instructor.name}</span>
-                            <span className="mt-0.5 block text-xs leading-5 text-gray-500 dark:text-gray-400">{readiness.detail}</span>
-                          </span>
-                        </span>
-                        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
-                          readiness.ready
-                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200'
-                            : 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-100'
-                        }`}>
-                          {readiness.label}
-                        </span>
-                      </span>
-                    </label>
-                  );
-                })}
-                {instructors.length === 0 && (
-                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800 dark:border-amber-400/30 dark:bg-amber-950/30 dark:text-amber-100">
-                    Add instructors before this voucher can be issued or sold.
-                  </p>
-                )}
-              </div>
-              <p className="mt-3 text-xs leading-5 text-gray-500 dark:text-gray-400">
-                Voucher booking times only appear when at least one selected instructor can fly at least one serviceable eligible aircraft.
-              </p>
-            </div>
+            <VoucherInstructorPriority
+              instructors={instructors}
+              selected={productForm.instructorIds}
+              readiness={instructorVoucherReadiness}
+              onChange={instructorIds => setProductForm(form => ({ ...form, instructorIds }))}
+            />
           </div>
 
           <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
