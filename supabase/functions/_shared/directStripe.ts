@@ -89,10 +89,45 @@ function accountPermissionDenied(error: unknown) {
     !/ip address|ip restriction|allowlist|forbidden ip/i.test(error.message);
 }
 
-// The Events API authenticates with the same live key. Only Stripe's most recent
-// own-account snapshot can prove readiness. Never search backwards for an older
-// enabled account or infer an account ID from an error, a user or a webhook body.
-async function latestAccountUpdate(client: Stripe) {
+type ClubIdentity = LinkedEndpoint & {
+  name: string;
+  url: string;
+  country: string;
+  currency: string;
+};
+
+const webhookUrl = (supabaseUrl: string) =>
+  supabaseUrl.replace(/\/$/, "") + "/functions/v1/trial-voucher-stripe-webhook";
+
+// Read only the independent server record. Never use the account or endpoint
+// supplied by a browser, a Stripe error, or the webhook's mutable metadata.
+export async function directStripeIdentity(
+  admin: any,
+  supabaseUrl: string,
+): Promise<ClubIdentity | null> {
+  const { data, error } = await admin.rpc("direct_stripe_identity");
+  if (error) {
+    throw new Error("Could not load the club’s Stripe verification settings.");
+  }
+  if (data === null) return null;
+  if (
+    !data || !/^acct_[A-Za-z0-9]+$/.test(data.accountId) ||
+    !/^we_[A-Za-z0-9]+$/.test(data.endpointId) ||
+    data.url !== webhookUrl(supabaseUrl) || data.country !== "AU" ||
+    data.currency !== "aud" ||
+    typeof data.name !== "string" || !data.name.trim()
+  ) {
+    throw new Error(
+      "Check the club’s verified Stripe account and webhook settings.",
+    );
+  }
+  return data;
+}
+
+// Stripe does not guarantee context on own-account events. An independently
+// verified, account-scoped endpoint can establish identity in that case.
+// New payment requests still require evidence of payment capability.
+async function latestAccountUpdate(client: Stripe, linked?: LinkedEndpoint) {
   const events = await client.events.list({ type: "account.updated", limit: 1 })
     .catch((error) => {
       throw readFailure("events", error);
@@ -105,11 +140,12 @@ async function latestAccountUpdate(client: Stripe) {
     event.account != null || event.livemode !== true ||
     !Number.isSafeInteger(event.created) || event.created > now + 60 ||
     event.created <= now - 30 * 86400 ||
-    event.data?.object?.object !== "account" || !event.context ||
-    event.context !== event.data.object.id
+    event.data?.object?.object !== "account" ||
+    (linked ? linked.accountId !== event.data.object.id : !event.context) ||
+    !ownContext(event.context, event.data.object.id)
   ) {
     throw new Error(
-      "Stripe denied the account lookup (403) and no verified account update was available in the last 30 days. Check account access in Stripe Workbench.",
+      "Stripe could not confirm current card and payout eligibility. Check account access before accepting payments.",
     );
   }
   return { account: event.data.object, updatedAt: event.created };
@@ -119,6 +155,7 @@ async function verifyLinkedEndpoint(
   client: Stripe,
   linked: LinkedEndpoint,
   acceptingPayments: boolean,
+  expectedUrl?: string,
 ) {
   const endpoint = await client.webhookEndpoints.retrieve(linked.endpointId)
     .catch((cause) => {
@@ -127,7 +164,8 @@ async function verifyLinkedEndpoint(
   if (
     endpoint.id !== linked.endpointId || endpoint.livemode !== true ||
     endpoint.application != null ||
-    (acceptingPayments && endpoint.status !== "enabled")
+    (acceptingPayments && endpoint.status !== "enabled") ||
+    (expectedUrl && endpoint.url !== expectedUrl)
   ) {
     throw new Error("Stripe could not verify the linked club webhook.");
   }
@@ -152,7 +190,10 @@ export async function checkDirectAccount(
         return { id: linked.accountId, name: linked.accountId, updatedAt };
       }
     }
-    ({ account, updatedAt } = await latestAccountUpdate(client));
+    const bound = linked && /^we_[A-Za-z0-9]+$/.test(linked.endpointId)
+      ? linked
+      : undefined;
+    ({ account, updatedAt } = await latestAccountUpdate(client, bound));
   }
   if (!account?.id || !/^acct_[a-zA-Z0-9]+$/.test(account.id)) {
     throw new Error("Stripe did not return a valid club account ID.");
@@ -179,13 +220,24 @@ export async function checkDirectAccount(
 export async function inspectDirectStripe(
   supabaseUrl: string,
   client = directClient(),
+  identity?: ClubIdentity | null,
 ) {
   if (!validDirectSigningSecret()) {
     throw new Error("Add the live webhook signing secret in Supabase.");
   }
-  const account = await checkDirectAccount(client);
-  const target = supabaseUrl.replace(/\/$/, "") +
-    "/functions/v1/trial-voucher-stripe-webhook";
+  const target = webhookUrl(supabaseUrl);
+  // A live endpoint is a Stripe-owned, account-scoped resource. Reading the
+  // exact ID with the supplied key proves ownership without account read access.
+  // Linking does not confer payment permission or enable any payment method.
+  if (identity) {
+    if (identity.url !== target) {
+      throw new Error("Check the club’s Stripe webhook URL.");
+    }
+    await verifyLinkedEndpoint(client, identity, true, target);
+  }
+  const account = identity
+    ? { id: identity.accountId, name: identity.name, updatedAt: null }
+    : await checkDirectAccount(client);
   const endpoints = await client.webhookEndpoints.list({ limit: 100 })
     .catch((error) => {
       throw readFailure("webhook endpoints", error);
@@ -196,7 +248,7 @@ export async function inspectDirectStripe(
   );
   if (
     matching.length !== 1 || !/^we_[A-Za-z0-9]+$/.test(matching[0].id) ||
-    endpoints.has_more
+    endpoints.has_more || (identity && matching[0].id !== identity.endpointId)
   ) {
     throw new Error(
       "Set up one enabled live webhook for this account at the portal URL.",
@@ -212,9 +264,12 @@ export async function inspectDirectStripe(
     );
   }
   if (!account.updatedAt) {
-    await client.events.list({ limit: 1 }).catch((error) => {
+    const recent = await client.events.list({ limit: 1 }).catch((error) => {
       throw readFailure("events", error);
     });
+    if (!Array.isArray(recent?.data)) {
+      throw new Error("Stripe did not return a valid events list.");
+    }
   }
   return {
     id: account.id,

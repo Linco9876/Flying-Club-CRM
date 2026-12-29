@@ -2,6 +2,7 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 const env: Record<string, string> = {
   SUPABASE_URL: "https://club.invalid",
+  INTEGRATION_WORKER_SECRET: "worker_fixture",
   SUPABASE_SERVICE_ROLE_KEY: "fake",
   SUPABASE_ANON_KEY: "fake",
   STRIPE_LIVE_DIRECT_KEY: "rk_live_fixture",
@@ -25,6 +26,9 @@ const account = {
   capabilities: { card_payments: "active" },
 };
 let webhookStatus = "disabled";
+let eventVisible = false;
+let accountReads = 0;
+let expectedEndpoint = "we_club";
 let role = "admin";
 const db: any = {
   id: true,
@@ -43,6 +47,7 @@ globalThis.fetch = async (input: any, init: any) => {
   if (target.hostname === "api.stripe.com") {
     if (request.method !== "GET") externalWrite = true;
     if (path === "/v1/account") {
+      accountReads++;
       return Response.json({
         error: {
           type: "invalid_request_error",
@@ -51,11 +56,17 @@ globalThis.fetch = async (input: any, init: any) => {
         },
       }, { status: 403 });
     }
+    if (path === "/v1/webhook_endpoints/we_wrong") {
+      return Response.json({ error: { message: "Not found" } }, {
+        status: 404,
+      });
+    }
     if (path === "/v1/webhook_endpoints/we_club") {
       return Response.json({
         id: "we_club",
         livemode: true,
         application: null,
+        url: env.SUPABASE_URL + "/functions/v1/trial-voucher-stripe-webhook",
         status: webhookStatus,
       });
     }
@@ -71,13 +82,16 @@ globalThis.fetch = async (input: any, init: any) => {
       });
     }
     if (path === "/v1/events") {
+      if (!target.searchParams.has("type") || !eventVisible) {
+        return Response.json({ data: [] });
+      }
       assertEquals(target.searchParams.get("type"), "account.updated");
       return Response.json({
         data: [{
           id: "evt_update",
           object: "event",
           type: "account.updated",
-          context: account.id,
+          // The Stripe restricted key may receive an event without context.
           created: Math.floor(Date.now() / 1000),
           livemode: true,
           data: { object: account },
@@ -96,6 +110,17 @@ globalThis.fetch = async (input: any, init: any) => {
     }
     if (path === "/rest/v1/user_roles" || path === "/rest/v1/users") {
       return Response.json([{ role }]);
+    }
+    if (path === "/rest/v1/rpc/direct_stripe_identity") {
+      assertEquals(request.headers.get("Authorization"), "Bearer fake");
+      return Response.json({
+        name: "Example",
+        accountId: account.id,
+        endpointId: expectedEndpoint,
+        country: "AU",
+        currency: "aud",
+        url: env.SUPABASE_URL + "/functions/v1/trial-voucher-stripe-webhook",
+      });
     }
     if (path === "/rest/v1/stripe_connect_settings") {
       if (request.method === "PATCH") {
@@ -186,6 +211,27 @@ const confirm = {
   expectedAccountId: account.id,
   confirm: true,
 };
+const worker = async (action: string, secret = "worker_fixture") => {
+  const response = await handler(
+    new Request(env.SUPABASE_URL + "/functions/v1/stripe-connect", {
+      method: "POST",
+      headers: { "X-Integration-Worker-Secret": secret },
+      body: JSON.stringify({
+        action,
+        expectedAccountId: account.id,
+        confirm: true,
+      }),
+    }),
+  );
+  const data = await response.json();
+  assert(!JSON.stringify(data).includes(account.id));
+  assert(!JSON.stringify(data).includes("we_club"));
+  return { status: response.status, data };
+};
+const diagnostic = "verify-direct-setup";
+assertEquals((await worker(diagnostic, "wrong")).status, 403);
+assertEquals((await worker("connect-direct")).status, 401);
+assertEquals((await worker(diagnostic)).status, 409);
 role = "student";
 assertEquals(await call(inspect), 403);
 role = "admin";
@@ -193,6 +239,15 @@ assertEquals(await call(inspect, "aal1"), 403);
 assertEquals(await call(inspect), 409);
 webhookStatus = "enabled";
 assertEquals(await call(inspect), 200);
+assertEquals(accountReads, 0);
+assertEquals(await worker(diagnostic), {
+  status: 200,
+  data: { verified: true, linked: false, paymentReadiness: false },
+});
+assertEquals(writes, 0);
+expectedEndpoint = "we_wrong";
+assertEquals(await call(confirm), 409);
+expectedEndpoint = "we_club";
 assertEquals(await call({ ...confirm, expectedAccountId: "acct_other" }), 409);
 assertEquals(await call({ ...confirm, confirm: false }), 409);
 assertEquals(writes, 0);
@@ -202,6 +257,12 @@ assertEquals(db.direct_webhook_endpoint_id, "we_club");
 assertEquals(db.voucher_checkout_enabled, false);
 assertEquals(await call(confirm), 409);
 assertEquals(await call({ action: "set-mode", mode: "test" }), 409);
+assertEquals(writes, 1);
+eventVisible = true;
+assertEquals(await worker(diagnostic), {
+  status: 200,
+  data: { verified: true, linked: true, paymentReadiness: true },
+});
 assertEquals(writes, 1);
 assertEquals(
   await call({
