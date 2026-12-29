@@ -106,15 +106,19 @@ try {
     await page.getByLabel('Full name').fill('Fixture Recipient');
     await page.getByLabel('Email', {exact:true}).fill('recipient@example.test');
     await page.getByLabel('Phone').fill('0400000000');
-    reply = {status:200,json:{voucher:{...reply.json.voucher,status:'redeemed'},setupEmailSent:true}};
+    reply = {status:200,json:{voucher:{...reply.json.voucher,status:'redeemed'},setupEmailSent:true,retryAfterSeconds:900}};
     await page.getByRole('button',{name:'Continue'}).click();
     await expect(page.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
+    await expect(page.getByText(/You can request another link after/)).toBeVisible();
+    await expect(page.getByRole('button',{name:'Resend email'})).toHaveCount(0);
     assert.deepEqual(actions.slice(5),['verify','redeem']);
     await page.reload();
     await expect(page.getByRole('button',{name:'Email me a setup link'})).toBeVisible();
     assert.deepEqual(actions.slice(5),['verify','redeem','verify']);
+    reply.json.setupEmailSent = false;
     await page.getByRole('button',{name:'Email me a setup link'}).click();
-    await expect(page.getByRole('button',{name:'Resend email'})).toBeVisible();
+    await expect(page.getByText(/A link was already requested/)).toBeVisible();
+    await expect(page.getByRole('button',{name:'Email me a setup link'})).toHaveCount(0);
     assert.equal(actions.at(-1),'resend-setup');
     const voucher = reply.json.voucher;
     // A signed-in holder can receive a second gift before it belongs to their account.

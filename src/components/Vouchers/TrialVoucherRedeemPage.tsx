@@ -24,6 +24,12 @@ import {
   type VoucherAvailabilityWindow,
 } from '../../utils/voucherAvailability';
 
+interface SetupResult {
+  setupEmailSent?: boolean;
+  setupComplete?: boolean;
+  retryAfterSeconds?: number;
+}
+
 interface PublicVoucher {
   expiresAt?: string;
   isTest?: boolean;
@@ -85,7 +91,18 @@ export const TrialVoucherRedeemPage: React.FC = () => {
   const [voucher, setVoucher] = useState<PublicVoucher | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [redeemed, setRedeemed] = useState<{ setupEmailSent?: boolean } | null>(null);
+  const [redeemed, setRedeemed] = useState<SetupResult | null>(null);
+  const [retryAt, setRetryAt] = useState<Date | null>(null);
+  useEffect(() => {
+    if (!redeemed?.retryAfterSeconds) {
+      setRetryAt(null);
+      return;
+    }
+    const wait = redeemed.retryAfterSeconds * 1000;
+    setRetryAt(new Date(Date.now() + wait));
+    const timer = window.setTimeout(() => setRetryAt(null), wait);
+    return () => window.clearTimeout(timer);
+  }, [redeemed]);
   const [slots, setSlots] = useState<VoucherSlot[]>([]);
   const [bookedSlot, setBookedSlot] = useState<VoucherSlot | null>(null);
   const [form, setForm] = useState({ fullName: '', email: '', phone: '' });
@@ -197,9 +214,8 @@ export const TrialVoucherRedeemPage: React.FC = () => {
     }
     setLoading(true);
     try {
-      const redirectTo = `${window.location.origin}/trial-flight-voucher?voucherCode=${encodeURIComponent(code)}`;
       const { data, error } = await supabase.functions.invoke('trial-voucher-public', {
-        body: { action: 'redeem', code, ...form, redirectTo },
+        body: { action: 'redeem', code, ...form },
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
@@ -208,7 +224,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
         return;
       }
       setNeedsSetup(true);
-      setRedeemed({ setupEmailSent: Boolean(data.setupEmailSent) });
+      setRedeemed({ setupEmailSent: data.setupEmailSent, setupComplete: data.setupComplete, retryAfterSeconds: data.retryAfterSeconds });
       setVoucher(data.voucher || { ...voucher, status: 'redeemed' });
     } catch (error) {
       toast.error(await voucherErrorMessage(error, 'Could not redeem voucher'));
@@ -218,16 +234,15 @@ export const TrialVoucherRedeemPage: React.FC = () => {
   };
 
   const sendPasswordSetup = async () => {
-    if (!code.trim()) return;
+    if (!code.trim() || retryAt || loading) return;
     setLoading(true);
     try {
-      const redirectTo = `${window.location.origin}/trial-flight-voucher?voucherCode=${encodeURIComponent(code)}`;
       const { data, error } = await supabase.functions.invoke('trial-voucher-public', {
-        body: { action: 'resend-setup', code, redirectTo },
+        body: { action: 'resend-setup', code },
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
-      setRedeemed({ setupEmailSent: Boolean(data.setupEmailSent) });
+      setRedeemed({ setupEmailSent: data.setupEmailSent, setupComplete: data.setupComplete, retryAfterSeconds: data.retryAfterSeconds });
       if (data.setupEmailSent) toast.success('A new link has been emailed.');
     } catch (error) {
       toast.error(await voucherErrorMessage(error, 'Could not email the link'));
@@ -609,16 +624,26 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                       {redeemed?.setupEmailSent ? 'Check your inbox' : voucher.status === 'booked' ? 'Your flight is booked' : 'Your voucher is linked'}
                     </h3>
                     <p className="text-sm leading-6">
-                      {redeemed?.setupEmailSent
+                      {redeemed?.setupComplete
+                        ? 'Your account is already set up. Sign in to manage your flight, or use Forgot password on the sign-in page.'
+                        : redeemed?.setupEmailSent
                         ? 'Open the latest email from Bendigo Flying Club to set your password and manage your flight. Check your junk folder if it hasn’t arrived.'
+                        : redeemed?.retryAfterSeconds
+                          ? 'A link was already requested. Check your inbox and junk folder for the latest email from Bendigo Flying Club.'
                         : redeemed?.setupEmailSent === false
                           ? 'Your voucher is safe, but we couldn’t send the email. Try again or contact Bendigo Flying Club.'
                           : 'Use the account linked to this voucher to manage the flight. If you haven’t set a password yet, request a link by email.'}
                     </p>
                     <div className="flex flex-wrap items-center gap-3">
-                      <button type="button" disabled={loading} onClick={sendPasswordSetup} className={voucherPagePrimaryClass}>
-                        {redeemed?.setupEmailSent ? 'Resend email' : 'Email me a setup link'}
-                      </button>
+                      {retryAt ? (
+                        <span className="text-sm">You can request another link after {retryAt.toLocaleString('en-AU', {
+                          weekday: 'short', hour: 'numeric', minute: '2-digit', second: '2-digit',
+                        })}.</span>
+                      ) : !redeemed?.setupComplete && (
+                        <button type="button" disabled={loading} onClick={sendPasswordSetup} className={voucherPagePrimaryClass}>
+                          {redeemed?.setupEmailSent ? 'Resend email' : 'Email me a setup link'}
+                        </button>
+                      )}
                       {user
                         ? <button type="button" onClick={logout} className={voucherPageActionClass}>Sign out</button>
                         : <a href="/" className={voucherPageActionClass}>Sign in</a>}

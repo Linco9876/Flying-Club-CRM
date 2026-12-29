@@ -676,12 +676,16 @@ export const TrialFlightVouchersPage: React.FC = () => {
         body: {
           action: 'resend-setup',
           code: voucher.code,
-          redirectTo: getRedeemUrl(voucher.code),
         },
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
-      toast.success(data?.setupEmailSent ? 'Account invitation resent' : 'Account invitation created');
+      if (data?.setupEmailSent) toast.success('Account invitation resent');
+      else if (data?.setupComplete) toast('The voucher account is already set up. They can sign in.');
+      else if (data?.retryAfterSeconds) {
+        const retry = new Date(Date.now() + data.retryAfterSeconds * 1000);
+        toast(`A link was already requested. Try again after ${retry.toLocaleString('en-AU')}.`);
+      } else toast.error('The invitation could not be sent. Please try again.');
     } catch (error) {
       console.error('Failed to resend voucher setup link:', error);
       toast.error(error instanceof Error ? error.message : 'Could not resend the account invitation');
