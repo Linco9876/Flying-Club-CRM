@@ -6,7 +6,7 @@ import { XeroAccountField, XeroField } from './XeroSetupHelp';
 import { clearXeroReadCache, readXeroReference } from '../../lib/xeroReadCache';
 import { Link, useLocation } from 'react-router-dom';
 import { SearchableSelect } from '../common/SearchableSelect';
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, ExternalLink, Loader2, RefreshCw, Sparkles, Unlink, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { supabase } from '../../lib/supabase';
@@ -17,7 +17,7 @@ import {
 import { requestFinancialProviderRefresh } from '../../context/financialProviderState';
 import { useLatestEffect } from '../../hooks/useLatestEffect';
 import { lazyWithRecovery } from '../../lib/lazyWithRecovery';
-import { XERO_SYNC_QUEUE_ID } from '../../utils/settingsDeepLink';
+import { XERO_ACCOUNTING_REVIEW_ID, XERO_SYNC_QUEUE_ID } from '../../utils/settingsDeepLink';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 
 const XeroSyncQueueCard = lazyWithRecovery(() => import('./XeroSyncQueueCard').then(module => ({ default: module.XeroSyncQueueCard })));
@@ -161,8 +161,7 @@ const missingRequiredScopes = (scope?: string | null) => {
 export const useXeroIntegration = ({ canEdit, onFormChange }: XeroIntegrationCardProps) => {
   const { search, hash } = useLocation();
   const reviewKey = new URLSearchParams(search).get('accountingReview');
-  const accountingReviewSection = useRef<HTMLDivElement>(null);
-  const reviewLinked = hash === '#xero-accounting-review' || Boolean(reviewKey);
+  const reviewLinked = hash === `#${XERO_ACCOUNTING_REVIEW_ID}` || Boolean(reviewKey);
   const queueLinked = hash === `#${XERO_SYNC_QUEUE_ID}`;
   const [accountsRequested, setAccountsRequested] = useState(reviewLinked);
   const [queueOpened, setQueueOpened] = useState(queueLinked);
@@ -199,19 +198,16 @@ export const useXeroIntegration = ({ canEdit, onFormChange }: XeroIntegrationCar
   const reconnectRequired = connected && missingScopes.length > 0;
   const targetedReview = accountingReview.find(row => row.key === reviewKey);
 
+  // Focus the disclosure once on entry. A focusable review body makes clicks on
+  // ordinary mapping text scroll the entire panel into view as if it were a field.
+  const linkedSection = queueLinked ? XERO_SYNC_QUEUE_ID
+    : reviewLinked && connected ? XERO_ACCOUNTING_REVIEW_ID : null;
   useEffect(() => {
-    if (reviewLinked && connected && (accountingReview.length || reviewError)) {
-      accountingReviewSection.current?.focus({ preventScroll: true });
-      accountingReviewSection.current?.scrollIntoView({ block: 'start' });
-    }
-  }, [reviewLinked, reviewKey, connected, accountingReview.length, reviewError]);
-
-  useEffect(() => {
-    if (!xeroLoaded || !queueLinked) return;
-    const section = document.getElementById(XERO_SYNC_QUEUE_ID);
+    if (!xeroLoaded || !linkedSection) return;
+    const section = document.getElementById(linkedSection);
     section?.querySelector('summary')?.focus({ preventScroll: true });
     section?.scrollIntoView({ block: 'start' });
-  }, [queueLinked, xeroLoaded]);
+  }, [linkedSection, xeroLoaded]);
 
   const loadXeroStatus = useCallback(async () => {
     setXeroLoading(true);
@@ -993,9 +989,9 @@ export const useXeroIntegration = ({ canEdit, onFormChange }: XeroIntegrationCar
         </IntegrationGroup>
 
         {connected && (
-          <IntegrationGroup title="Accounting review" description="Check mappings, approve changes and view past versions"
+          <IntegrationGroup id={XERO_ACCOUNTING_REVIEW_ID} title="Accounting review" description="Check mappings, approve changes and view past versions"
             initialOpen={reviewLinked} notice={reviewNotice} onOpen={() => setAccountsRequested(true)}>
-            <div id="xero-accounting-review" ref={accountingReviewSection} tabIndex={-1} className="min-w-0 scroll-mt-48">
+            <div className="min-w-0">
               <div className="flex flex-wrap items-start justify-between gap-3 text-sm">
                 <p className="min-w-0 flex-1 basis-64 leading-relaxed text-gray-600 dark:text-gray-300">
                   Changes put affected new transactions on hold. Edit the source settings, then refresh the review.

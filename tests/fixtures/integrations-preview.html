@@ -6,6 +6,7 @@
   import { createRoot } from 'react-dom/client';
   import { MemoryRouter } from 'react-router-dom';
   import { IntegrationsSettings } from '../../src/components/Settings/IntegrationsSettings';
+  import { SettingsDashboard } from '../../src/components/Settings/SettingsDashboard';
   import { FinancialProviderContext } from '../../src/context/financialProviderState';
   import '../../src/index.css';
   const params = new URLSearchParams(location.search);
@@ -35,7 +36,7 @@
         h(
           'main',
           { className: 'portal-main bg-gray-50 min-h-screen p-2 sm:p-5 dark:bg-slate-950' },
-          h(
+          params.has('dashboard') ? h(SettingsDashboard) : h(
             'div',
             { className: 'settings-page mx-auto max-w-6xl' },
             h(
