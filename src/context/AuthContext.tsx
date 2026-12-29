@@ -117,6 +117,7 @@ const getPrimaryRoleFromRoles = (roles: UserRole[]): UserRole =>
 // session hydration. Refetch so the UI uses the persisted account state.
 const fetchSignedInUser = async (userId: string) => {
   const profile = await fetchUserWithRetry(userId);
+  if (profile?.is_merged) throw new Error('This login was merged. Sign in with your retained email or contact the club.');
   if (!profile || profile.is_active !== false) return profile;
   const { error } = await supabase.functions.invoke('invite-user', {
     body: { action: 'restore_archived_account' },

@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { StudentForm } from './StudentForm';
 import { InviteUserModal } from './InviteUserModal';
+import { MergeProfilesModal } from './MergeProfilesModal';
 import { PastVisitorsModal } from './PastVisitorsModal';
 import { Student, UserRole } from '../../types';
 import {
@@ -27,6 +28,7 @@ import {
   FileText,
   ArrowUpDown,
   X,
+  Merge,
   MoreVertical,
   History,
   SlidersHorizontal,
@@ -71,6 +73,7 @@ export const StudentList: React.FC = () => {
   } = useMemberDirectoryMemberships();
   const [showStudentForm, setShowStudentForm] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
+  const [showMerge, setShowMerge] = useState(false);
   const [showPastVisitorsModal, setShowPastVisitorsModal] = useState(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -529,6 +532,16 @@ export const StudentList: React.FC = () => {
                   </div>
                 ))}
               </div>
+              {canManageMembers && (
+                <button
+                  type="button"
+                  onClick={() => setShowMerge(true)}
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-white/20"
+                >
+                  <Merge className="h-4 w-4" />
+                  Merge profiles
+                </button>
+              )}
               {canAddPortalUsers && (
                 <>
                   <button
@@ -914,6 +927,12 @@ export const StudentList: React.FC = () => {
         />
       )}
 
+      {canManageMembers && showMerge && (
+        <MergeProfilesModal
+          onClose={() => setShowMerge(false)}
+          onMerged={() => { void refetch(); void refetchActivity(); }}
+        />
+      )}
       <PastVisitorsModal
         isOpen={showPastVisitorsModal}
         users={students}

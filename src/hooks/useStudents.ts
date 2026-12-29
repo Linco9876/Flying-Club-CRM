@@ -232,7 +232,7 @@ export const useStudents = (options?: UseStudentsOptions) => {
       });
 
       const combinedStudents: Student[] = (usersData || [])
-        .filter((user: any) => (user.portal_access_scope || 'full') !== 'guest_placeholder')
+        .filter((user: any) => !user.is_merged && (user.portal_access_scope || 'full') !== 'guest_placeholder')
         .map(user => {
         const studentData = studentsMap.get(user.id);
         const userRoles = rolesMap.get(user.id) || [user.role || 'student'];
