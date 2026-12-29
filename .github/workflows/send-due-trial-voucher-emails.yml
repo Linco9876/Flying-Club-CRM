@@ -48,7 +48,6 @@ jobs:
           )"
 
           echo "send-due status: ${status_code}"
-          cat "$response_file"
           echo
 
           if [ "$status_code" -lt 200 ] || [ "$status_code" -ge 300 ]; then

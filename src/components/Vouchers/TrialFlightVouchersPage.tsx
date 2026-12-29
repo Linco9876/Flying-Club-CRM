@@ -785,20 +785,11 @@ export const TrialFlightVouchersPage: React.FC = () => {
     }
     const fileName = [productName, voucher.code, mobile ? 'mobile' : 'A4'].join('-').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
     try {
-      const { trialVoucherCertificate } = await import('../../utils/trialVoucherCertificate');
-      const pdfBytes = await trialVoucherCertificate({
+      const { downloadTrialVoucher } = await import('../../utils/trialVoucherCertificate');
+      await downloadTrialVoucher({
         code: voucher.code, product: productName, recipient, flightMinutes: product.durationMinutes,
         expiresAt: voucher.expiresAt, test: voucher.isTestMode, redeemUrl, mobile,
-      });
-      const blob = new Blob([Uint8Array.from(pdfBytes).buffer], { type: 'application/pdf' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${fileName || 'trial-flight-voucher'}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
+      }, `${fileName || 'trial-flight-voucher'}.pdf`);
       toast.success('Voucher PDF downloaded');
     } catch (error) {
       console.error('Failed to download voucher PDF:', error);

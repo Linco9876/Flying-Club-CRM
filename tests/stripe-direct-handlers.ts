@@ -162,7 +162,7 @@ globalThis.fetch = async (input: any, init: any) => {
       assertEquals(data.payment_status, "paid");
       assertEquals(data.stripe_payment_intent_id, "pi_fixture");
       issued++;
-      return new Response(null, { status: 204 });
+      return Response.json({ id: "v" });
     }
     if (path === "/functions/v1/send-trial-voucher-email") {
       deliveries++;
@@ -172,6 +172,8 @@ globalThis.fetch = async (input: any, init: any) => {
       return Response.json([{
         id: "v",
         payment_amount: 250,
+        payment_status: "pending",
+        status: "draft",
         product_id: "p",
         payment_source: "stripe",
         stripe_mode: "live",

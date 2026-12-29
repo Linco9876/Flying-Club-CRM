@@ -2340,6 +2340,8 @@ const ensureBookNowVoucherAccount = async (
     );
   }
 
+  // Buyer-supplied details must not overwrite a returning recipient’s profile.
+  if (userId) return userId;
   if (!userId) {
     const tempPassword = crypto.randomUUID() + "A1!";
     const { data: authData, error: authError } = await adminClient.auth.admin
@@ -2689,6 +2691,17 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    // Stripe can deliver different events for the same session out of order.
+    // Do not send a reminder after payment, restart expiry, or rebook a
+    // cancelled flight on receipt of another payment notification.
+    if (["cancelled", "expired"].includes(voucher.status) || voucher.payment_status === "refunded" ||
+        (voucher.payment_status === "paid" && (session.payment_status !== "paid" ||
+          ["checkout.session.expired", "checkout.session.async_payment_failed"].includes(event.type) ||
+          (voucher.checkout_intent === "book_now" && voucher.status === "redeemed" && !eventState.duplicate)))) {
+      await markEventProcessed(adminClient, event.id);
+      return json({ received: true, ignored: true });
+    }
+
     if (event.type === "checkout.session.expired") {
       const abandonedEmail = voucher.checkout_intent === "book_now"
         ? await sendBookNowAbandonedEmail({ voucher })
@@ -2709,7 +2722,7 @@ Deno.serve(async (req: Request) => {
           ...stripeModeColumns(stripeModeFromEvent(event)),
         })
         .eq("id", voucher.id)
-        .neq("payment_status", "paid");
+        .in("payment_status", ["pending", "failed"]);
 
       await markEventProcessed(adminClient, event.id);
       return json({ received: true, voucherId: voucher.id, expired: true });
@@ -2736,7 +2749,7 @@ Deno.serve(async (req: Request) => {
           ...stripeModeColumns(stripeModeFromEvent(event)),
         })
         .eq("id", voucher.id)
-        .neq("payment_status", "paid");
+        .in("payment_status", ["pending", "failed"]);
 
       await markEventProcessed(adminClient, event.id);
       return json({ received: true, voucherId: voucher.id, failed: true });
@@ -2755,29 +2768,35 @@ Deno.serve(async (req: Request) => {
           updated_at: new Date().toISOString(),
           ...stripeModeColumns(stripeModeFromEvent(event)),
         })
-        .eq("id", voucher.id).neq("payment_status", "paid");
+        .eq("id", voucher.id).in("payment_status", ["pending", "failed"]);
 
       await markEventProcessed(adminClient, event.id);
       return json({ received: true, voucherId: voucher.id, pending: true });
     }
 
-    const { error: updateError } = await adminClient
-      .from("trial_flight_vouchers")
-      .update({
-        status: voucher.status === "draft" ? "issued" : voucher.status,
-        payment_status: "paid",
-        payment_source: "stripe",
-        stripe_checkout_session_id: sessionId ||
-          voucher.stripe_checkout_session_id,
-        stripe_payment_intent_id: asString(session.payment_intent) || null,
-        ...stripePaymentFields(session),
-        paid_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        ...stripeModeColumns(stripeModeFromEvent(event)),
-      })
-      .eq("id", voucher.id);
+    if (voucher.payment_status !== "paid") {
+      const { data: updated, error: updateError } = await adminClient
+        .from("trial_flight_vouchers")
+        .update({
+          status: voucher.status === "draft" ? "issued" : voucher.status,
+          payment_status: "paid",
+          payment_source: "stripe",
+          stripe_checkout_session_id: sessionId ||
+            voucher.stripe_checkout_session_id,
+          stripe_payment_intent_id: asString(session.payment_intent) || null,
+          ...stripePaymentFields(session),
+          paid_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          ...stripeModeColumns(stripeModeFromEvent(event)),
+        })
+        .eq("id", voucher.id).eq("status", voucher.status)
+        .in("payment_status", ["pending", "failed"]).select("id").maybeSingle();
 
-    if (updateError) throw updateError;
+      if (updateError) throw updateError;
+      // Another callback or the checkout return may be processing this payment.
+      // Retry against fresh state instead of overwriting a claim or refund.
+      if (!updated) throw new Error("Voucher changed during checkout. Retry payment confirmation.");
+    }
 
     const emailResult = voucher.checkout_intent === "book_now"
       ? await handleBookNowPaidVoucher(adminClient, {

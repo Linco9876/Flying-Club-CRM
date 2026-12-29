@@ -13,4 +13,10 @@ console.log(read('tests/database/trial-voucher-fixture.sql'));
 console.log(baseline.slice(baseline.indexOf('CREATE OR REPLACE FUNCTION "public"."book_trial_flight_voucher_slot"'), baseline.indexOf('ALTER FUNCTION "public"."book_trial_flight_voucher_slot"')));
 console.log(busy.slice(busy.indexOf('CREATE OR REPLACE FUNCTION public.prevent_trial_voucher_booking_overlap'), busy.indexOf('CREATE OR REPLACE FUNCTION public.promote_available_resource_waitlist')));
 console.log(migration('20261229070000_trial_voucher_terms'));
+console.log(migration('20261229071500_trial_voucher_delivery'));
+for (const name of ['release_trial_voucher_when_booking_cancelled', 'sync_trial_voucher_booking_link']) {
+  const start = baseline.indexOf(`CREATE OR REPLACE FUNCTION "public"."${name}"`);
+  console.log(baseline.slice(start, baseline.indexOf(`ALTER FUNCTION "public"."${name}"`, start)));
+  console.log(baseline.split('\n').find(line => line.startsWith(`CREATE OR REPLACE TRIGGER "${name}"`)));
+}
 console.log(read('tests/database/trial-voucher-terms.sql'));

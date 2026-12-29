@@ -13,7 +13,9 @@ const server = await createServer({
     name: 'voucher-redemption-fixtures',
     enforce: 'pre',
     load(id) {
-      if (id.endsWith('/context/AuthContext.tsx')) return 'export const useAuth = () => ({ user: null });';
+      if (id.endsWith('/context/AuthContext.tsx')) return `
+        const user = location.search.includes('holder') ? { portalAccessScope:'trial_voucher', name:'Test Pilot' } : null;
+        export const useAuth = () => ({ user });`;
     },
   }],
 });
@@ -26,7 +28,14 @@ try {
     const mobile = width < 600;
     const page = await browser.newPage({ viewport: { width, height: 860 }, isMobile: mobile, hasTouch: mobile });
     const errors = [];
+    page.setDefaultTimeout(9000);
     const actions = [];
+    const purchases = [];
+    const products = ['Tecnam', 'Archer'].flatMap(make => [20, 40, 60].map((durationMinutes, i) => ({
+      id: make + durationMinutes, name: make + ' trial flight', aircraftMode: make.toLowerCase(),
+      durationMinutes, bookingBlockMinutes: [45,75,90][i], checkoutAvailable: true,
+      bookingAvailable: true, aircraftOptions: [{ id: make, label: make, make, model: make }], price: 250,
+    })));
     page.on('pageerror', error => errors.push(error.message));
     const pending = 'This voucher is waiting for payment confirmation. If the purchaser has already paid, please contact Bendigo Flying Club with the receipt. Don’t pay again.';
     let reply = { status: 409, json: { error: pending } };
@@ -34,13 +43,19 @@ try {
       const request = route.request();
       const url = new URL(request.url());
       if (url.hostname === '127.0.0.1') return route.continue();
+      if (url.hostname === 'checkout.invalid') return route.fulfill({body:'Offline checkout'});
       if (url.hostname !== 'voucher.invalid') return route.abort();
       const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
       if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
       if (url.pathname === '/rest/v1/trial_voucher_shop_settings' && request.method() === 'GET') {
         return route.fulfill({ headers, json: { content: {}, revision: 1 } });
       }
+      if (url.pathname === '/functions/v1/create-trial-voucher-checkout') {
+        purchases.push(request.postDataJSON());
+        return route.fulfill({ headers, json: { checkoutUrl: 'https://checkout.invalid/gift' } });
+      }
       if (url.pathname !== '/functions/v1/trial-voucher-public') return route.abort();
+      if (request.postDataJSON().action === 'products') return route.fulfill({headers, json: {products}});
       actions.push(request.postDataJSON().action);
       return route.fulfill({ headers, ...reply });
     });
@@ -68,19 +83,99 @@ try {
     }
     await expect(page.locator('body')).not.toContainText('private server details');
     reply = { status: 200, json: { voucher: {
-      code: 'BFC-TEST-TEST-PAID', status: 'issued', product: { name: 'Demo', durationMinutes: 40 },
+      code: 'BFC-TEST-TEST-PAID', status: 'issued', expiresAt: '2029-12-29T12:59:59Z', isTest: true, product: { name: 'Tecnam Demo', durationMinutes: 40, bookingBlockMinutes: 75 },
     } } };
     await input.fill('BFC-TEST-TEST-PAID');
     await press();
     await expect(details).toBeVisible();
     await expect(alert).toHaveCount(0);
+    const pdf = mobile ? 'Mobile' : 'A4';
+    const pendingDownload = page.waitForEvent('download');
+    await page.getByRole('button', { name: pdf + ' PDF' }).click();
+    const download = await pendingDownload;
+    assert.equal(await download.failure(), null);
+    assert.ok(download.suggestedFilename().endsWith(pdf.toLowerCase() + '.pdf') || download.suggestedFilename().endsWith(pdf + '.pdf'));
+    if (process.env.VOUCHER_OUTPUT) await download.saveAs(process.env.VOUCHER_OUTPUT + '/' + pdf + '.pdf');
     await input.fill('');
     await expect(details).toHaveCount(0);
     await press();
     await expect(alert).toHaveText('Enter your voucher code.');
     assert.deepEqual(actions, Array(5).fill('verify'));
+    await input.fill('BFC-TEST-TEST-PAID');
+    await press();
+    await page.getByLabel('Full name').fill('Fixture Recipient');
+    await page.getByLabel('Email', {exact:true}).fill('recipient@example.test');
+    await page.getByLabel('Phone').fill('0400000000');
+    reply = {status:200,json:{voucher:{...reply.json.voucher,status:'redeemed'},setupEmailSent:true}};
+    await page.getByRole('button',{name:'Continue'}).click();
+    await expect(page.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
+    assert.deepEqual(actions.slice(5),['verify','redeem']);
+    await page.reload();
+    await expect(page.getByRole('button',{name:'Email me a setup link'})).toBeVisible();
+    assert.deepEqual(actions.slice(5),['verify','redeem','verify']);
+    await page.getByRole('button',{name:'Email me a setup link'}).click();
+    await expect(page.getByRole('button',{name:'Resend email'})).toBeVisible();
+    assert.equal(actions.at(-1),'resend-setup');
+    const voucher = reply.json.voucher;
+    // A signed-in holder can receive a second gift before it belongs to their account.
+    const previousCalls = actions.length;
+    reply = {status:200, json:{voucher:{...voucher,code:'BFC-TEST-NEXT-GIFT',status:'issued'}}};
+    await page.goto(server.resolvedUrls.local[0] + 'tests/fixtures/voucher-redemption.html?holder&code=BFC-TEST-NEXT-GIFT');
+    await expect(details).toBeVisible();
+    await expect(page.getByRole('button',{name:'A4 PDF'})).toBeVisible();
+    assert.deepEqual(actions.slice(previousCalls),['verify']);
+    const availabilityWindow = { startDate:'2030-01-07',endDate:'2030-01-08' };
+    const slot = {startTime:'2030-01-07T00:00:00Z', endTime:'2030-01-07T01:15:00Z', localDateKey:'2030-01-07',
+      aircraftId:'fixture-plane', instructorId:'fixture-instructor', localTimeLabel:'11 am – 12:15 pm',rescheduleAllowed:true};
+    reply = {status:200,json:{voucher,availabilityWindow,slots:[]}};
+    await page.goto(server.resolvedUrls.local[0] + 'tests/fixtures/voucher-redemption.html?holder&code=BFC-TEST-TEST-PAID');
+    await expect(page.getByRole('heading',{name:'Available times'})).toBeVisible();
+    assert.deepEqual(actions.slice(-2),['verify','my-voucher']);
+    const day = page.locator('button[aria-pressed]:enabled').first();
+    const choose = async locator => mobile ? locator.tap() : locator.click();
+    reply.json.slots=[slot];
+    await choose(day);
+    const book=page.getByRole('button',{name:/11 am.*Book/});
+    await expect(book).toBeVisible();
+    reply.json={voucher:{...voucher,status:'booked'},booking:slot,confirmationEmailSent:true};
+    await choose(book);
+    await expect(page.getByRole('heading',{name:'Trial flight booked'})).toBeVisible();
+    assert.equal(actions.at(-1),'book');
+    reply.json={...reply.json,availabilityWindow,slots:[]};
+    await choose(page.getByRole('button',{name:'Reschedule booking'}));
+    await expect(page.getByRole('heading',{name:'Choose a new time'})).toBeVisible();
+    const later={...slot,startTime:'2030-01-07T03:00:00Z',endTime:'2030-01-07T04:15:00Z',localTimeLabel:'2 pm – 3:15 pm'};
+    reply.json.slots=[later];
+    await choose(day);
+    const move=page.getByRole('button',{name:/2 pm.*Reschedule/});
+    await expect(move).toBeVisible();
+    reply.json={...reply.json,booking:later};
+    await choose(move);
+    await expect(page.getByRole('heading',{name:'Choose a new time'})).toHaveCount(0);
+    await expect(page.getByText(/2 pm – 3:15 pm/).first()).toBeVisible();
+    assert.equal(actions.at(-1),'reschedule');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+    await page.goto(server.resolvedUrls.local[0] + 'tests/fixtures/voucher-redemption.html?shop');
+    await expect(page.getByText('Allow 75 minutes', {exact:false})).toBeVisible();
+    for (const [duration, minutes] of [[20,45],[60,90],[40,75]]) {
+      await page.getByRole('button',{name:new RegExp('^'+duration+' min')}).click();
+      await expect(page.getByText('Allow '+minutes+' minutes', {exact:false})).toBeVisible();
+    }
+    await page.getByRole('button',{name:'Buy a gift voucher'}).click();
+    await page.getByLabel('Full name').fill('Test Buyer');
+    await page.getByLabel('Email address').fill('buyer@example.test');
+    await page.getByLabel('Email the recipient').check();
+    await page.getByLabel('Recipient email').fill('recipient@example.test');
+    await page.getByRole('button',{name:'Continue to card payment'}).click();
+    assert.equal(purchases.length,0);
+    await page.getByRole('button',{name:'Continue to payment'}).click();
+    await page.waitForURL('https://checkout.invalid/gift');
+    assert.equal(purchases.length,1);
+    assert.equal(purchases[0].productId,'Tecnam40');
+    assert.equal(purchases[0].recipientEmail,'recipient@example.test');
+    assert.equal(purchases[0].checkoutIntent,'gift_certificate');
     assert.deepEqual(errors, []);
-    console.log(width, 'pending, unknown, expired, server failure, issued and empty code passed');
+    console.log(width, 'pending, unknown, expired, server failure, issued, PDF, setup, explicit resend, booking, reschedule, slot lengths and gift checkout passed');
     await page.close();
   }
 } finally {

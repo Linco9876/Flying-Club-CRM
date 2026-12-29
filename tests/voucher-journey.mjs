@@ -1,0 +1,584 @@
+// Run with deno run --node-modules-dir=false tests/voucher-journey.mjs.
+// Real edge functions, isolated provider doubles. No --allow-net or environment access.
+// tests/database/trial-voucher-terms.sql separately exercises the actual booking RPC.
+import assert from "node:assert/strict";
+import { trialVoucherSlotMinutes } from "../supabase/functions/_shared/trialVoucherTerms.ts";
+const values = {
+  SUPABASE_URL: "https://voucher-fixture.invalid",
+  SUPABASE_SERVICE_ROLE_KEY: "synthetic-service-role",
+  SUPABASE_ANON_KEY: "synthetic-anonymous",
+  STRIPE_LIVE_DIRECT_KEY: "rk_live_fixture",
+  STRIPE_LIVE_DIRECT_WEBHOOK_SECRET: "whsec_fixture",
+  TRIAL_VOUCHER_INTERNAL_SECRET: "synthetic_fixture_delivery_key",
+  PUBLIC_SITE_URL: "https://voucher-fixture.invalid",
+  PUSH_WORKER_SECRET: "fixture-worker",
+  BREVO_API_KEY: "synthetic_brevo_key",
+};
+Deno.env.get = (key) => values[key];
+
+const ids = { product: crypto.randomUUID(), aircraft: crypto.randomUUID(), instructor: crypto.randomUUID() };
+const stripe = {
+  id: true,
+  stripe_mode: "live",
+  livemode: true,
+  stripe_user_id: "acct_fixture",
+  scope: "direct",
+  direct_webhook_endpoint_id: "we_club",
+  voucher_checkout_enabled: true,
+  allow_test_mode_xero_sync: false,
+};
+const product = {
+  id: ids.product,
+  name: "Tecnam Trial Instructional Flight",
+  aircraft_mode: "tecnam",
+  aircraft_ids: [ids.aircraft],
+  instructor_ids: [ids.instructor],
+  duration_minutes: 40,
+  price: 250,
+  is_active: true,
+};
+const aircraft = {
+  id: ids.aircraft,
+  registration: "24-0001",
+  make: "Tecnam",
+  model: "P92",
+  status: "serviceable",
+};
+const bookings = [];
+const users = [{ id: ids.instructor, name: "Fixture Instructor", is_active: true }];
+const vouchers = [];
+const events = [];
+const captured = { checkouts: [], emails: [] };
+let failNextEmail = false, failNextMove = false;
+const stripeEvents = new Map();
+const sessionsByToken = new Map();
+const ds = {
+  stripe_connect_settings: [stripe],
+  financial_operation_controls: [{ id: true, billing_actions_enabled: false }],
+  trial_flight_voucher_products: [product],
+  aircraft: [aircraft],
+  endorsements: [],
+  instructor_weekly_schedules: Array.from({ length: 7 }, (_, day_of_week) => ({
+    user_id: ids.instructor,
+    day_of_week,
+    is_available: true,
+    start_time: "09:00",
+    end_time: "17:00",
+  })),
+  instructor_absences: [],
+  instructor_schedule_changes: [],
+  duty_clock_locations: [],
+  bookings,
+  aircraft_downtime: [],
+  users,
+  students: [],
+  user_roles: [],
+  trial_flight_vouchers: vouchers,
+  trial_flight_voucher_stripe_events: events,
+  trial_flight_voucher_product_addons: [],
+  trial_flight_voucher_addons: [],
+  organisation_settings: [],
+  booking_calendar_links: [],
+  guest_booking_email_deliveries: [],
+};
+
+const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+const noContent = () => new Response(null, { status: 204 });
+const handlers = new Map();
+let registering;
+Deno.serve = (opts) => {
+  handlers.set(registering, opts);
+  return {};
+};
+
+async function bookingRpc(body) {
+  const voucher = vouchers.find((v) => v.id === body.p_voucher_id);
+  assert.equal(voucher.status, "redeemed");
+  assert.equal(voucher.redeemed_by_user_id, body.p_student_id);
+  assert.equal(
+    Date.parse(body.p_end_time) - Date.parse(body.p_start_time),
+    trialVoucherSlotMinutes(product.duration_minutes) * 60000,
+  );
+  const id = crypto.randomUUID();
+  bookings.push({
+    id,
+    trial_flight_voucher_id: voucher.id,
+    student_id: body.p_student_id,
+    status: "confirmed",
+    aircraft_id: body.p_aircraft_id,
+    instructor_id: body.p_instructor_id,
+    flight_logged: false,
+    deleted_at: null,
+    start_time: body.p_start_time,
+    end_time: body.p_end_time,
+    payment_type: "Gift Voucher",
+  });
+  Object.assign(voucher, { status: "booked", booked_booking_id: id });
+  return json(id);
+}
+
+function matches(row, params) {
+  for (const [key, compare] of params) {
+    if (["select", "order", "limit", "offset", "on_conflict"].includes(key)) continue;
+    if (key === "or") {
+      const conditions = compare.slice(1, -1).split(",");
+      if (
+        !conditions.some((expr) =>
+          matches(row, [[expr.slice(0, expr.indexOf(".")), expr.slice(expr.indexOf(".") + 1)]])
+        )
+      ) return false;
+      continue;
+    }
+    const dot = compare.indexOf(".");
+    const value = compare.slice(dot + 1);
+    const subject = row[key];
+    switch (compare.slice(0, dot)) {
+      case "not":
+        if (value === "is.null" && subject == null) return false;
+        break;
+      case "is":
+        if (value === "null" && subject != null) return false;
+        break;
+      case "eq":
+        if (String(subject) !== value) return false;
+        break;
+      case "neq":
+        if (String(subject) === value) return false;
+        break;
+      case "in":
+        if (!value.slice(1, -1).split(",").includes(String(subject))) return false;
+        break;
+      case "lt":
+        if (!(subject != null && subject < value)) return false;
+        break;
+      case "lte":
+        if (!(subject != null && subject <= value)) return false;
+        break;
+      case "gt":
+        if (!(subject != null && subject > value)) return false;
+        break;
+      case "gte":
+        if (!(subject != null && subject >= value)) return false;
+        break;
+    }
+  }
+  return true;
+}
+
+globalThis.fetch = async (input, init) => {
+  const req = new Request(input, init);
+  const url = new URL(req.url);
+  const method = req.method;
+  if (url.hostname === "api.stripe.com" && url.pathname.startsWith("/v1/checkout/sessions/")) {
+    const saved = captured.checkouts.find((c) => c.id === url.pathname.split("/").at(-1));
+    return json({ ...saved.session, status: "complete", payment_status: "paid", payment_intent: "pi_return" });
+  }
+  if (url.hostname === "api.stripe.com" && url.pathname.startsWith("/v1/events/")) {
+    return json(stripeEvents.get(url.pathname.split("/").at(-1)));
+  }
+  if (url.hostname === "api.stripe.com" && url.pathname === "/v1/account") {
+    return json({
+      id: stripe.stripe_user_id,
+      country: "AU",
+      default_currency: "aud",
+      charges_enabled: true,
+      payouts_enabled: true,
+      capabilities: { card_payments: "active" },
+    });
+  }
+  if (url.hostname === "api.stripe.com" && url.pathname === "/v1/webhook_endpoints/we_club") {
+    return json({
+      id: "we_club",
+      status: "enabled",
+      livemode: true,
+      application: null,
+      url: values.SUPABASE_URL + "/functions/v1/trial-voucher-stripe-webhook",
+    });
+  }
+  if (url.hostname === "api.stripe.com" && url.pathname === "/v1/checkout/sessions" && method === "POST") {
+    assert.equal(req.headers.get("stripe-account"), null);
+    assert.equal(req.headers.get("authorization"), "Bearer rk_live_fixture");
+    const form = new URLSearchParams(await req.text());
+    const id = "cs_test_fixture_" + (captured.checkouts.length + 1);
+    const session = {
+      id,
+      status: "open",
+      livemode: true,
+      mode: "payment",
+      currency: "aud",
+      amount_total: [...form].filter(([k]) => k.endsWith("[unit_amount]")).reduce(
+        (sum, [, v]) => sum + Number(v),
+        0,
+      ),
+      client_reference_id: form.get("client_reference_id"),
+      metadata: Object.fromEntries(
+        [...form].filter(([k]) => k.startsWith("metadata[")).map(([k, v]) => [k.slice(9, -1), v]),
+      ),
+    };
+    captured.checkouts.push({ id, form, session });
+    return json({ ...session, url: "https://stripe-fixture.invalid/" + id });
+  }
+  if (url.hostname === "api.brevo.com" && url.pathname === "/v3/smtp/email" && method === "POST") {
+    if (failNextEmail) {
+      failNextEmail = false;
+      return json({ message: "Temporary delivery failure" }, 503);
+    }
+    captured.emails.push(await req.json());
+    return json({ messageId: "fixture" }, 201);
+  }
+  if (url.hostname !== "voucher-fixture.invalid") {
+    throw new Error("Unexpected provider in rehearsal: " + url.hostname);
+  }
+  const [, surface, , path, rpc] = url.pathname.split("/");
+  if (surface === "functions") return handlers.get(path)(req);
+  if (surface === "auth") {
+    if (path === "admin" && rpc === "users" && method === "POST") {
+      const { email } = await req.json();
+      return json({ id: crypto.randomUUID(), email, aud: "authenticated" });
+    }
+    if (path === "admin" && rpc === "generate_link") {
+      return json({ action_link: "https://voucher-fixture.invalid/recovery", email: "fixture@example.test" });
+    }
+    if (path === "user") {
+      const userId = sessionsByToken.get(req.headers.get("authorization"));
+      const user = users.find((x) => x.id === userId);
+      return user
+        ? json({ ...user, aud: "authenticated" })
+        : json({ message: "Fixture sign-in required" }, 401);
+    }
+    throw new Error("Unexpected auth fixture path: " + url.pathname);
+  }
+  if (surface !== "rest") throw new Error("Unexpected fixture path: " + url.pathname);
+  if (path === "rpc") {
+    const body = await req.json();
+    if (rpc === "trial_voucher_instructor_available_for_slot") {
+      return json(true);
+    }
+    if (rpc === "book_trial_flight_voucher_slot") return bookingRpc(body);
+    throw new Error("Unexpected fixture RPC " + rpc);
+  }
+  if (!(path in ds)) throw new Error("Unexpected fixture table " + path);
+  const list = ds[path];
+  const object = req.headers.get("accept")?.includes("vnd.pgrst.object");
+  const hasSelect = url.searchParams.has("select");
+  function withJoins(row) {
+    return path === "trial_flight_vouchers" &&
+        url.searchParams.get("select")?.includes("trial_flight_voucher_products(")
+      ? { ...row, trial_flight_voucher_products: product }
+      : row;
+  }
+  if (method === "GET") {
+    const rows = list.filter((r) => matches(r, url.searchParams)).map(withJoins);
+    return json(object ? rows[0] ?? null : rows);
+  }
+  if (method === "POST") {
+    const input = await req.json();
+    const rows = Array.isArray(input) ? input : [input];
+    for (const row of rows) {
+      row.id ||= crypto.randomUUID();
+      if (path === "trial_flight_voucher_stripe_events" && list.some((r) => r.id === row.id)) {
+        return json({ code: "23505", message: "Duplicate fixture event" }, 409);
+      }
+      const current = list.find((r) => r.id === row.id);
+      if (current) Object.assign(current, row);
+      else list.push(row);
+    }
+    return hasSelect ? json(object ? rows[0] : rows, 201) : noContent();
+  }
+  if (method === "PATCH") {
+    const body = await req.json();
+    if (path === "bookings" && failNextMove) {
+      failNextMove = false;
+      return json({ code: "23P01", message: "That time is no longer available" }, 409);
+    }
+    const rows = list.filter((r) => matches(r, url.searchParams));
+    rows.forEach((r) => Object.assign(r, body));
+    return hasSelect ? json(object ? rows[0] ?? null : rows) : noContent();
+  }
+  throw new Error("Unexpected fixture method " + method + " " + path);
+};
+
+for (
+  const name of [
+    "create-trial-voucher-checkout",
+    "trial-voucher-stripe-webhook",
+    "trial-voucher-public",
+    "send-trial-voucher-email",
+  ]
+) {
+  registering = name;
+  await ({
+    "create-trial-voucher-checkout": () =>
+      import("../supabase/functions/create-trial-voucher-checkout/index.ts"),
+    "trial-voucher-stripe-webhook": () => import("../supabase/functions/trial-voucher-stripe-webhook/index.ts"),
+    "trial-voucher-public": () => import("../supabase/functions/trial-voucher-public/index.ts"),
+    "send-trial-voucher-email": () => import("../supabase/functions/send-trial-voucher-email/index.ts"),
+  })[name]();
+  assert.equal(typeof handlers.get(name), "function");
+}
+
+async function invoke(name, body, headers = {}) {
+  const r = await fetch(values.SUPABASE_URL + "/functions/v1/" + name, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+  const data = await r.json();
+  return { code: r.status, json: data };
+}
+const pub = (body, headers) => invoke("trial-voucher-public", body, headers);
+const checkout = (body) =>
+  invoke("create-trial-voucher-checkout", {
+    productId: ids.product,
+    purchaserName: "Fixture Buyer",
+    purchaserEmail: "buyer@example.test",
+    ...body,
+  });
+async function signedEvent(
+  checkoutRow,
+  paymentStatus = "paid",
+  eventSuffix = "paid",
+  type = "checkout.session.completed",
+) {
+  const event = {
+    id: "evt_" + checkoutRow.id.replaceAll("_", "") + eventSuffix,
+    type,
+    livemode: true,
+    data: {
+      object: {
+        ...checkoutRow.session,
+        status: "complete",
+        payment_status: paymentStatus,
+        payment_intent: "pi_" + checkoutRow.id,
+      },
+    },
+  };
+  stripeEvents.set(event.id, event);
+  const timestamp = Math.floor(Date.now() / 1000);
+  const buffer = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    buffer.encode(values.STRIPE_LIVE_DIRECT_WEBHOOK_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const hmac = await crypto.subtle.sign("HMAC", key, buffer.encode(timestamp + "." + JSON.stringify(event)));
+  const sig = Array.from(new Uint8Array(hmac), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return await invoke("trial-voucher-stripe-webhook", event, {
+    "stripe-signature": "t=" + timestamp + ",v1=" + sig,
+  });
+}
+
+const date = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Australia/Melbourne",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+}).format(new Date(Date.now() + 5 * 86400000));
+stripe.voucher_checkout_enabled = false;
+assert.equal((await checkout({})).code, 409);
+assert.equal(captured.checkouts.length, 0);
+stripe.voucher_checkout_enabled = true;
+
+for (
+  const invalid of [
+    { purchaserEmail: "invalid" },
+    { sendToRecipient: true },
+    { sendToRecipient: true, recipientEmail: "bad address" },
+    { sendToRecipient: true, recipientEmail: "valid@example.test", recipientDeliveryAt: "2020-01-01" },
+    { checkoutIntent: "book_now" },
+  ]
+) assert.equal((await checkout(invalid)).code, 400);
+assert.equal(captured.checkouts.length, 0);
+const gift = await checkout({ checkoutIntent: "gift_certificate" });
+assert.equal(gift.code, 200, JSON.stringify(gift.json));
+const giftStripe = captured.checkouts[0];
+assert.equal(giftStripe.form.get("line_items[0][price_data][unit_amount]"), "25000");
+assert.equal(giftStripe.form.get("metadata[stripe_mode]"), "live");
+assert.equal((await pub({ action: "verify", code: vouchers[0].code })).code, 409);
+assert.equal((await signedEvent(giftStripe, "unpaid", "unpaid")).json.pending, true);
+assert.equal(captured.emails.length, 0);
+const wrongPrice = { ...giftStripe, session: { ...giftStripe.session, amount_total: 100 } };
+assert.equal((await signedEvent(wrongPrice, "paid", "wrong")).code, 409);
+assert.equal(captured.emails.length, 0);
+const paidGift = await signedEvent(giftStripe);
+assert.equal(paidGift.code, 200, JSON.stringify(paidGift.json));
+assert.equal(paidGift.json.paymentStatus, "paid");
+assert.equal(captured.emails.length, 1);
+assert.equal((await signedEvent(giftStripe)).json.duplicate, true);
+assert.equal(captured.emails.length, 1);
+assert.equal(vouchers[0].payment_amount, 250);
+
+assert.equal(captured.emails[0].to[0].email, "buyer@example.test");
+assert.ok(captured.emails[0].htmlContent.includes(vouchers[0].code));
+assert.ok(captured.emails[0].htmlContent.includes("/trial-flight-voucher?voucherCode="));
+const paidAt = vouchers[0].paid_at;
+assert.equal((await signedEvent(giftStripe, "paid", "again")).code, 200);
+assert.equal((await signedEvent(giftStripe, "unpaid", "late", "checkout.session.expired")).json.ignored, true);
+assert.equal(vouchers[0].paid_at, paidAt);
+assert.equal(vouchers[0].payment_status, "paid");
+assert.equal(captured.emails.length, 1);
+const redeem = await pub({
+  action: "redeem",
+  code: vouchers[0].code,
+  fullName: "Fixture Recipient",
+  email: "recipient@example.test",
+  phone: "0400000000",
+});
+assert.equal(redeem.code, 200, JSON.stringify(redeem.json));
+assert.equal(redeem.json.setupEmailSent, true, JSON.stringify(redeem.json));
+const auth = { authorization: "Bearer fixture-recipient" };
+assert.equal(redeem.json.setupLink, undefined);
+sessionsByToken.set(auth.authorization, vouchers[0].redeemed_by_user_id);
+assert.equal(captured.emails.at(-1).to[0].email, "recipient@example.test");
+assert.ok(captured.emails.at(-1).htmlContent.includes("/recovery"));
+assert.equal((await pub({ action: "redeem", code: vouchers[0].code })).code, 409);
+assert.equal((await pub({ action: "availability", code: vouchers[0].code, date })).code, 401);
+assert.equal(
+  (await pub({ action: "availability", code: vouchers[0].code, date }, auth)).json.passwordSetupRequired,
+  true,
+);
+const completedPassword = await pub({ action: "complete-password-setup" }, auth);
+assert.equal(completedPassword.json.passwordSetupComplete, true, JSON.stringify(completedPassword.json));
+const availability = await pub({ action: "availability", code: vouchers[0].code, date }, auth);
+assert.equal(availability.code, 200, JSON.stringify(availability.json));
+assert.ok(availability.json.slots.length > 4);
+const firstSlot = availability.json.slots[0];
+const book = await pub({ action: "book", code: vouchers[0].code, ...firstSlot }, auth);
+assert.equal(book.code, 200, JSON.stringify(book.json));
+assert.equal(book.json.confirmationEmailSent, true, JSON.stringify(book.json));
+assert.equal(bookings.length, 1);
+assert.equal(bookings[0].payment_type, "Gift Voucher");
+assert.equal((Date.parse(bookings[0].end_time) - Date.parse(bookings[0].start_time)) / 60000, 75);
+assert.equal((await pub({ action: "book", code: vouchers[0].code, ...firstSlot }, auth)).code, 409);
+assert.equal(captured.emails.at(-1).to[0].email, "recipient@example.test");
+const code = vouchers[0].code;
+const change = await pub({ action: "reschedule-availability", code, date }, auth);
+assert.equal(change.code, 200, JSON.stringify(change.json));
+const nextSlot = change.json.slots[0];
+assert.ok(nextSlot && nextSlot.startTime !== firstSlot.startTime);
+const move = { action: "reschedule", code, ...nextSlot };
+const initialBooking = structuredClone(bookings[0]);
+failNextMove = true;
+assert.equal((await pub(move, auth)).code, 409);
+assert.deepEqual(bookings[0], initialBooking);
+assert.equal(vouchers[0].booked_booking_id, initialBooking.id);
+const moved = await pub(move, auth);
+assert.equal(moved.code, 200, JSON.stringify(moved.json));
+assert.equal(moved.json.bookingId, initialBooking.id);
+assert.equal(bookings[0].start_time, nextSlot.startTime);
+assert.equal(captured.emails.at(-1).to[0].email, "recipient@example.test");
+assert.equal((await pub({ action: "my-voucher", code }, auth)).json.booking.bookingId, initialBooking.id);
+const savedStart = bookings[0].start_time;
+bookings[0].start_time = new Date(Date.now() + 86400000).toISOString();
+assert.equal((await pub(move, auth)).code, 409);
+bookings[0].start_time = savedStart;
+console.log(
+  "PASS protected claim, account setup, booking owner email, conflict rollback, reschedule and cutoff",
+);
+console.log("PASS gift checkout → verified payment → voucher delivery → setup → booking");
+
+const lastSlots = await pub({ action: "book-now-availability", productId: ids.product, date });
+const nowSlot = lastSlots.json.slots.at(-1);
+const timedBuy = { checkoutIntent: "book_now", slot: nowSlot };
+users.push({ email: "member@example.test", portal_access_scope: "full", is_active: true });
+assert.equal((await checkout({ ...timedBuy, purchaserEmail: "member@example.test" })).code, 409);
+assert.equal(
+  (await checkout({ ...timedBuy, slot: { ...nowSlot, startTime: new Date().toISOString() } })).code,
+  409,
+);
+ds.aircraft_downtime.push({
+  aircraft_id: ids.aircraft,
+  starts_at: nowSlot.startTime,
+  ends_at: nowSlot.endTime,
+});
+assert.equal((await checkout(timedBuy)).code, 409);
+ds.aircraft_downtime.length = 0;
+const nowCheckout = await checkout({
+  checkoutIntent: "book_now",
+  purchaserEmail: "direct@example.test",
+  slot: nowSlot,
+});
+assert.equal(nowCheckout.code, 200, JSON.stringify(nowCheckout.json));
+const nowStripe = captured.checkouts.at(-1);
+assert.equal(
+  Number(nowStripe.form.get("expires_at")),
+  Math.floor(Date.parse(vouchers[1].hold_expires_at) / 1000),
+);
+assert.equal((await checkout({ checkoutIntent: "book_now", slot: nowSlot })).code, 409);
+const settled = await signedEvent(nowStripe);
+assert.equal(settled.code, 200, JSON.stringify(settled.json));
+assert.ok(settled.json.email.bookingId);
+assert.equal(bookings.length, 2);
+assert.equal(vouchers[1].status, "booked");
+assert.equal((await signedEvent(nowStripe)).json.duplicate, true);
+assert.equal(bookings.length, 2);
+assert.equal(nowStripe.form.get("excluded_payment_method_types[]"), "au_becs_debit");
+const bookedAccess = await pub({ action: "resend-setup", code: vouchers[1].code });
+assert.deepEqual(bookedAccess.json, { setupEmailSent: true });
+assert.equal(captured.emails.at(-1).to[0].email, "direct@example.test");
+console.log("PASS Book now checkout expiry → slot hold → verified payment → one booking");
+const recipientEmail = "flyer@example.test";
+const future = new Date(Date.now() + 86400000).toISOString();
+const due = () =>
+  invoke("send-trial-voucher-email", { action: "send-due" }, {
+    "x-push-worker-secret": values.PUSH_WORKER_SECRET,
+  });
+const count = captured.emails.length;
+assert.equal(
+  (await checkout({ sendToRecipient: true, recipientEmail, recipientDeliveryAt: future })).code,
+  200,
+);
+const scheduled = vouchers.at(-1);
+assert.equal((await signedEvent(captured.checkouts.at(-1))).json.email.scheduled, true);
+assert.equal((await due()).json.sent, 0);
+assert.equal(captured.emails.length, count);
+scheduled.recipient_delivery_at = new Date(Date.now() - 60000).toISOString();
+failNextEmail = true;
+assert.equal((await due()).json.failed, 1);
+assert.equal(scheduled.email_delivery_claimed_at, null);
+const runs = await Promise.all([due(), due()]);
+assert.equal(runs.reduce((total, r) => total + r.json.sent, 0), 1);
+assert.equal((await due()).json.sent, 0);
+assert.equal(captured.emails.length, count + 1);
+assert.equal(captured.emails.at(-1).to[0].email, recipientEmail);
+assert.ok(scheduled.delivered_at);
+console.log("PASS scheduled send, provider failure, retry, concurrent workers, one recipient email");
+assert.equal((await checkout({ sendToRecipient: true, recipientEmail })).code, 200);
+const immediate = captured.checkouts.at(-1);
+failNextEmail = true;
+assert.equal((await signedEvent(immediate)).code, 500);
+assert.equal((await signedEvent(immediate)).code, 200);
+assert.equal(captured.emails.length, count + 2);
+assert.equal(captured.emails.at(-1).to[0].email, recipientEmail);
+const delivered = vouchers.at(-1);
+delivered.payment_status = "refunded";
+assert.equal((await signedEvent(immediate, "paid", "retry")).json.ignored, true);
+assert.equal((await pub({ action: "verify", code: delivered.code })).code, 410);
+assert.equal(delivered.payment_status, "refunded");
+console.log("PASS immediate gift, delivery retry and stale payment after refund");
+assert.equal((await checkout({ expectedTotalCents: 24900 })).code, 409);
+const addonId = crypto.randomUUID();
+ds.trial_flight_voucher_product_addons.push({
+  product_id: ids.product,
+  addon_id: addonId,
+  addon: {
+    id: addonId,
+    name: "Photo package",
+    price: 15,
+    is_active: true,
+  },
+});
+assert.equal((await checkout({ addonIds: [addonId], expectedTotalCents: 26500 })).code, 200);
+const withExtra = captured.checkouts.at(-1);
+assert.equal(withExtra.session.amount_total, 26500);
+const beforeReturn = captured.emails.length;
+const returned = await pub({ action: "checkout-status", sessionId: withExtra.id });
+assert.equal(returned.json.checkout.paymentStatus, "paid", JSON.stringify(returned.json));
+assert.equal((await signedEvent(withExtra)).code, 200);
+assert.equal(captured.emails.length, beforeReturn + 1);
+assert.ok(captured.emails.at(-1).htmlContent.includes("Photo package"));
+console.log("PASS add-on price, stale total rejection, checkout return before webhook, single delivery");
+console.log("All test transactions and emails were local fixtures. Runtime network access was disabled.");

@@ -1,6 +1,8 @@
 import { PhoneInput } from '../common/PhoneNumber';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Ticket } from 'lucide-react';
+import { FunctionsHttpError } from '@supabase/supabase-js';
+import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
 import { supabase } from '../../lib/supabase';
 import { TrialFlightVoucherAircraftMode } from '../../types';
 import { StripeTestModeBanner } from '../Billing/StripeTestModeBanner';
@@ -597,6 +599,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
         body: {
           productId: selectedProduct.id,
           addonIds: selectedAddonIds,
+          expectedTotalCents: Math.round(selectedCheckoutTotal * 100),
           ...purchaseForm,
           recipientName: purchaseForm.sendToRecipient ? purchaseForm.recipientName : undefined,
           recipientEmail: purchaseForm.sendToRecipient ? purchaseForm.recipientEmail : undefined,
@@ -621,7 +624,11 @@ export const TrialVoucherSalesPage: React.FC = () => {
       window.location.href = data.checkoutUrl;
     } catch (error) {
       console.error('Failed to start voucher checkout:', error);
-      setCheckoutError('Could not open checkout. Please try again.');
+      const fallback = 'Could not open checkout. Please try again.';
+      const response = error instanceof FunctionsHttpError ? error.context as Response : null;
+      const expected = response && [400, 409, 410].includes(response.status)
+        && response.headers.get('content-type')?.includes('application/json');
+      setCheckoutError(expected ? await getSupabaseFunctionErrorMessage(error, fallback) : fallback);
       checkoutInProgress.current = false;
       setCheckoutLoading(false);
     }

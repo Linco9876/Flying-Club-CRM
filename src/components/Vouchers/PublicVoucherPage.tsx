@@ -51,7 +51,7 @@ export function VoucherPagePhoto({ src, alt, width, height }: { src: string; alt
         alt={alt}
         width={width}
         height={height}
-        fetchPriority="high"
+        {...{ fetchpriority: 'high' }}
         className="aspect-[2/1] w-full object-cover object-[center_68%] sm:aspect-[16/9] lg:aspect-[4/3]"
       />
     </figure>
