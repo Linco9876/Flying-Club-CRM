@@ -1,6 +1,8 @@
+import { IntegrationGroup } from './IntegrationGroup';
+import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
 import { portalMessage } from '../../utils/portalMessage';
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CreditCard, ExternalLink, Loader2, RefreshCw, TestTube2, Unlink } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Loader2, TestTube2, Unlink } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
@@ -24,7 +26,7 @@ interface StripeConnectStatus {
   paymentsConfigured?: boolean;
 }
 
-export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ canEdit }) => {
+export const useStripeIntegration = ({ canEdit }: StripeIntegrationCardProps) => {
   const [stripeStatus, setStripeStatus] = useState<StripeConnectStatus | null>(null);
   const [stripeLoading, setStripeLoading] = useState(true);
   const [stripeLoaded, setStripeLoaded] = useState(false);
@@ -67,7 +69,6 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
 
     if (result === 'success') {
       toast.success('Checking the Stripe connection…');
-      loadStripeStatus();
       requestFinancialProviderRefresh();
     } else {
       toast.error('Stripe could not be linked. Check your access to the club’s Stripe account and try again.');
@@ -223,7 +224,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
   const activeModeMissing = Boolean(connected && !stripeStatus?.paymentsConfigured);
   const statusLabel = statusLoadError ? 'Status unavailable'
     : activeModeMissing ? 'Payments unavailable'
-    : connected ? 'Stripe is connected'
+    : connected ? 'Connected'
     : configured ? 'Ready to connect' : 'Unavailable';
   const statusDetail = statusLoadError ? 'Refresh to check the connection before making changes.'
     : activeModeMissing ? 'The account is linked, but payments are unavailable. Contact support before accepting payments.'
@@ -233,83 +234,58 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
     : direct ? 'Confirm the club account to link Stripe. Voucher sales will stay paused.'
     : 'Choose the club account in Stripe. Connecting it won’t turn on billing.';
 
-  if (!stripeLoaded) {
-    return (
-      <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <div className="flex items-center gap-3 p-5 text-gray-600">
-          <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
-          <div>
-            <h3 className="text-lg font-semibold text-gray-900">Stripe payments</h3>
-            <p className="text-sm text-gray-500">Loading integration status...</p>
-          </div>
-        </div>
-      </section>
-    );
-  }
-
-  return (
-    <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-      <div className="p-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-start gap-4">
-            <div className={`flex h-12 w-12 flex-none items-center justify-center rounded-xl ${statusLoadError || activeModeMissing ? 'bg-rose-100 text-rose-700' : connected ? 'bg-green-100 text-green-700' : 'bg-blue-100 text-blue-700'}`}>
-              <CreditCard className="h-6 w-6" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-lg font-semibold text-gray-900">Stripe payments</h3>
-                <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${statusLoadError || activeModeMissing ? 'bg-rose-100 text-rose-800' : connected ? 'bg-green-100 text-green-800' : configured ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'}`}>
-                  {statusLabel}
-                </span>
-              </div>
-              <p className="mt-1 max-w-2xl text-sm text-gray-600">{statusDetail}</p>
-              {connected && stripeStatus?.connectedAt && (
-                <p className="mt-2 text-xs text-gray-500">
-                  Connected {new Date(stripeStatus.connectedAt).toLocaleDateString('en-AU')}
-                  {stripeStatus.accountId && ` · Account ending in ${stripeStatus.accountId.slice(-4)}`}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            {connected ? (
-              canEdit && (
-                <button
-                  type="button"
-                  onClick={disconnectStripe}
-                  disabled={stripeLoading || savingMode || savingVoucherCheckout}
-                  className="inline-flex items-center gap-2 rounded-md border border-red-200 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-60"
-                >
-                  <Unlink className="h-4 w-4" />
-                  Disconnect
-                </button>
-              )
-            ) : (
-              canEdit && (
-                <button
-                  type="button"
-                  onClick={connectStripe}
-                  disabled={stripeLoading || savingMode || Boolean(statusLoadError) || !configured}
-                  className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {stripeLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
-                  {direct ? 'Verify and connect Stripe' : 'Connect Stripe'}
-                </button>
-              )
-            )}
-          </div>
-        </div>
-
-        {(statusLoadError || verificationError) && (
-          <div role="alert" className="mt-4 flex gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 break-words">{statusLoadError || verificationError}</span>
-          </div>
+  const connection = (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-0 flex-1 basis-60 text-sm text-gray-600 dark:text-gray-300">
+        <p>{statusDetail}</p>
+        {connected && stripeStatus?.connectedAt && (
+          <p className="mt-1">Connected {new Date(stripeStatus.connectedAt).toLocaleDateString('en-AU')}
+            {stripeStatus.accountId && ` · Account ending in ${stripeStatus.accountId.slice(-4)}`}
+          </p>
         )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {connected ? (
+          canEdit && (
+            <button
+              type="button"
+              onClick={disconnectStripe}
+              disabled={stripeLoading || savingMode || savingVoucherCheckout}
+              className="inline-flex items-center gap-2 rounded-md border border-red-200 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-60"
+            >
+              <Unlink className="h-4 w-4" />
+              Disconnect
+            </button>
+          )
+        ) : (
+          canEdit && (
+            <button
+              type="button"
+              onClick={connectStripe}
+              disabled={stripeLoading || savingMode || Boolean(statusLoadError) || !configured}
+              className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {stripeLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
+              {direct ? 'Verify and connect Stripe' : 'Connect Stripe'}
+            </button>
+          )
+        )}
+      </div>
+    </div>
+  );
+  const details = !stripeLoaded ? <PortalSectionLoader message="Checking Stripe" compact /> : (
+    <div className="space-y-3">
+      {(!connected || activeModeMissing) && connection}
+      {(statusLoadError || verificationError) && (
+        <div role="alert" className="mt-4 flex gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">{statusLoadError || verificationError}</span>
+        </div>
+      )}
 
+      {!statusLoadError && <div className="divide-y divide-gray-200 rounded-xl border border-gray-200 dark:divide-slate-700 dark:border-slate-700">
         {connected && stripeStatus && (
-          <div className="mt-5 rounded-xl border border-gray-200 bg-gray-50 p-4">
+          <div className="p-4 sm:p-5">
             <label className="flex items-start gap-3">
               <input
                 type="checkbox"
@@ -317,7 +293,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
                 disabled={!canEdit || savingVoucherCheckout || stripeLoading || savingMode ||
                   (!stripeStatus.voucherCheckoutEnabled && !stripeStatus.paymentsConfigured)}
                 onChange={event => void setVoucherCheckout(event.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-gray-300 text-blue-600 disabled:opacity-50"
+                className="mt-0.5 h-5 w-5 shrink-0 rounded border-gray-300 text-blue-600 disabled:opacity-50"
               />
               <span>
                 <span className="block text-sm font-semibold text-gray-900">Enable voucher checkout</span>
@@ -332,7 +308,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
           </div>
         )}
 
-        {!statusLoadError && <div className={`mt-5 rounded-xl border p-4 ${stripeMode === 'test' ? 'border-amber-200 bg-amber-50' : 'border-gray-200 bg-gray-50'}`}>
+        <div className={`rounded-xl p-4 sm:p-5 ${stripeMode === 'test' ? 'border-amber-200 bg-amber-50' : ''}`}>
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div>
               <p className="flex items-center gap-2 text-sm font-semibold text-gray-900">
@@ -373,7 +349,7 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
                 type="checkbox"
                 checked={stripeStatus?.allowTestModeXeroSync === true}
                 onChange={(event) => updateTestXeroSync(event.target.checked)}
-                disabled={!canEdit || savingMode}
+                disabled={!canEdit || savingMode || stripeLoading || savingVoucherCheckout}
                 className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600"
               />
               <span>
@@ -382,20 +358,26 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
               </span>
             </label>
           )}
-        </div>}
-
-        <div className="mt-4 flex justify-end">
-          <button
-            type="button"
-            onClick={loadStripeStatus}
-            disabled={stripeLoading || savingMode || savingVoucherCheckout}
-            className="inline-flex items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-2 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-60"
-          >
-            <RefreshCw className={`h-4 w-4 ${stripeLoading ? 'animate-spin' : ''}`} />
-            Refresh status
-          </button>
         </div>
-      </div>
-    </section>
+
+        {connected && !activeModeMissing && (
+          <IntegrationGroup title="Connection" description="Account details and disconnect options">
+            {connection}
+          </IntegrationGroup>
+        )}
+      </div>}
+    </div>
   );
+  const mode = stripeMode === 'test' ? 'Test mode' : 'Live mode';
+  return {
+    status: stripeLoading ? 'Checking…' : statusLabel,
+    description: connected && !activeModeMissing
+      ? `Payments · ${mode} · Voucher checkout ${stripeStatus?.voucherCheckoutEnabled ? 'on' : 'paused'}`
+      : 'Card payments and voucher checkout',
+    ready: connected && !activeModeMissing && !stripeLoading,
+    attention: Boolean(statusLoadError || activeModeMissing || (stripeLoaded && !connected && !configured)),
+    refresh: loadStripeStatus,
+    busy: stripeLoading || savingMode || savingVoucherCheckout,
+    details,
+  };
 };

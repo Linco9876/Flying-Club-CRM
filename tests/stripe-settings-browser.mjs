@@ -78,7 +78,7 @@ try {
         assert(!calls.some(c => c.action === 'connect-direct'));
       }
     }
-    await page.getByText('Stripe is connected', { exact: true }).waitFor();
+    await page.getByText('Connected', { exact: true }).waitFor();
     await checkGuidance();
     assert(!(await page.getByLabel('Enable voucher checkout').isChecked()));
     assert.deepEqual(calls.filter(c => c.action !== 'status'), [
