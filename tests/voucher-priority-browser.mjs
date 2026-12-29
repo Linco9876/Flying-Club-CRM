@@ -37,6 +37,8 @@ try {
       id: 'product', name: 'Tecnam trial flight', duration_minutes: 40, price: 250, aircraft_mode: 'specific',
       aircraft_ids: ['plane'], instructor_ids: ['deleted-profile','c','a'], email_subject: 'Fly', booking_instructions: 'Choose a time', email_body: 'Your flight', is_active: true,
     };
+    const longer = { ...product, id:'hour', duration_minutes:60, price:300 };
+    const hidden = { ...longer, id:'inactive', is_active:false };
     const updates = [];
     await page.route('**/*', route => {
       const req = route.request();
@@ -52,7 +54,7 @@ try {
           Object.assign(product, change);
           return route.fulfill({headers, json:{ id: product.id }});
         }
-        return route.fulfill({headers, json:[product]});
+        return route.fulfill({headers, json:[product,longer,hidden]});
       }
       return route.fulfill({headers, json:[]});
     });
@@ -76,20 +78,30 @@ try {
     const section = page.getByRole('region',{name:'Eligible instructors'});
     assert.ok(await section.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth + 1));
     if (process.env.VOUCHER_OUTPUT) await section.screenshot({path:process.env.VOUCHER_OUTPUT + '/priority-' + width + '.png'});
+    const offers = page.getByRole('group',{name:'Flight upgrades'});
+    await expect(offers.getByRole('checkbox')).toHaveCount(1);
+    await expect(offers).toContainText('+$50.00');
+    await press(offers.getByRole('checkbox'));
+    await expect(offers.getByRole('checkbox')).toBeChecked();
+    if (process.env.VOUCHER_OUTPUT) await offers.screenshot({path:process.env.VOUCHER_OUTPUT + '/offers-' + width + '.png'});
     await press(button('Save product'));
     await expect(section).toHaveCount(0);
     assert.equal(updates.length,1);
     assert.deepEqual(updates[0].instructor_ids,['a','b','c','deleted-profile']);
     assert.deepEqual(updates[0].aircraft_ids,['plane']);
+    assert.deepEqual(updates[0].upgrade_product_ids,['hour']);
     await page.reload();
     await press(button('Edit').first());
     await order('Alex Morgan','Blake Montgomery','Casey Taylor');
+    await expect(offers.getByRole('checkbox')).toBeChecked();
+    await press(offers.getByRole('checkbox'));
     await press(page.getByRole('checkbox',{name:'Alex Morgan'}));
     await order('Blake Montgomery','Casey Taylor','Alex Morgan');
     await press(button('Cancel').first());
     await press(button('Edit').first());
     await order('Alex Morgan','Blake Montgomery','Casey Taylor');
     assert.equal(updates.length,1);
+    await expect(offers.getByRole('checkbox')).toBeChecked();
     assert.deepEqual(errors,[]);
     await page.close();
     console.log('PASS voucher priority selection, reordering, saving, reload and cancel at ' + width + 'px');

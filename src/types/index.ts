@@ -467,6 +467,7 @@ export interface TrialFlightVoucherProduct {
   aircraftIds: string[];
   /** First qualified, available instructor wins each online booking slot. */
   instructorIds: string[];
+  upgradeProductIds?: string[];
   durationMinutes: number;
   price: number;
   addons?: TrialFlightVoucherAddon[];

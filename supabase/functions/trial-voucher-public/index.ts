@@ -1,3 +1,4 @@
+import { flightUpgradeCents } from "../_shared/trialVoucherUpgrades.ts";
 import { ensureGuestBookingPlaceholder } from "../_shared/guestBookingPlaceholder.ts";
 import { recordTrialBookingConfirmationDelivery } from "../_shared/trialBookingConfirmation.ts";
 import { trialVoucherSlotMinutes, voucherExpired } from "../_shared/trialVoucherTerms.ts";
@@ -440,6 +441,7 @@ const toPublicProduct = (
     name: product.name,
     description: product.description,
     aircraftMode: product.aircraft_mode,
+    upgradeProductIds: product.upgrade_product_ids || [],
     durationMinutes: product.duration_minutes,
     bookingBlockMinutes: trialVoucherSlotMinutes(Number(product.duration_minutes)),
     price: Number(product.price || 0),
@@ -676,7 +678,7 @@ Deno.serve(async (req: Request) => {
       ] = await Promise.all([
         adminClient
           .from("trial_flight_voucher_products")
-          .select("id,name,description,aircraft_mode,aircraft_ids,instructor_ids,duration_minutes,price,stripe_test_price_id,stripe_live_price_id,booking_instructions,is_active")
+          .select("id,name,description,aircraft_mode,aircraft_ids,instructor_ids,upgrade_product_ids,duration_minutes,price,stripe_test_price_id,stripe_live_price_id,booking_instructions,is_active")
           .eq("is_active", true)
           .order("duration_minutes", { ascending: true }),
         adminClient.from("aircraft").select("id,registration,make,model,status,required_endorsement_type,is_archived,icon_key"),
@@ -741,12 +743,20 @@ Deno.serve(async (req: Request) => {
         if (!addon) return;
         addonsByProduct.set(row.product_id, [...(addonsByProduct.get(row.product_id) || []), addon]);
       });
+      const catalogue = (products || []).map(product =>
+        toPublicProduct(product, aircraftRows || [], endorsementRows || [], addonsByProduct.get(product.id) || [], checkoutEnabled, activeStripeMode)
+      );
+      const offers = new Map(catalogue.map(product => [product.id, product]));
       return json({
         stripeConnected,
         contactEmails,
-        products: (products || []).map((product: any) =>
-          toPublicProduct(product, aircraftRows || [], endorsementRows || [], addonsByProduct.get(product.id) || [], checkoutEnabled, activeStripeMode)
-        ),
+        products: catalogue.map(base => ({
+          ...base,
+          upgradeProductIds: base.upgradeProductIds.filter((id: string) => {
+            const target = offers.get(id);
+            return target?.checkoutAvailable && flightUpgradeCents(base, target) > 0;
+          }),
+        })),
       });
     }
 

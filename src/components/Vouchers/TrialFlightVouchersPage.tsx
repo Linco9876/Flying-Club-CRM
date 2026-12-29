@@ -18,6 +18,7 @@ import { StudentFileLink } from '../Students/StudentFileLink';
 import { useFinancialProviders } from '../../context/financialProviderState';
 import { hasRole } from '../../utils/rbac';
 import { xeroSyncQueueLink } from '../../utils/settingsDeepLink';
+import { VoucherUpgradeSettings } from './VoucherUpgradeSettings';
 import { VoucherInstructorPriority } from './VoucherInstructorPriority';
 import { VoucherShopSettings } from './VoucherShopSettings';
 
@@ -30,6 +31,7 @@ const emptyProduct = (): Omit<TrialFlightVoucherProduct, 'id' | 'createdAt' | 'u
   aircraftMode: 'specific',
   aircraftIds: [],
   instructorIds: [],
+  upgradeProductIds: [],
   durationMinutes: 60,
   price: 0,
   addons: [],
@@ -317,6 +319,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
       aircraftMode: 'specific',
       aircraftIds: product.aircraftIds,
       instructorIds: [...new Set(product.instructorIds)],
+      upgradeProductIds: product.upgradeProductIds || [],
       durationMinutes: product.durationMinutes,
       price: product.price,
       addons: product.addons || [],
@@ -1866,6 +1869,13 @@ export const TrialFlightVouchersPage: React.FC = () => {
               onChange={instructorIds => setProductForm(form => ({ ...form, instructorIds }))}
             />
           </div>
+
+          <VoucherUpgradeSettings
+            products={products}
+            editingId={editingProductId}
+            flight={productForm}
+            onChange={upgradeProductIds => setProductForm(form => ({ ...form, upgradeProductIds }))}
+          />
 
           <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
             <div className="rounded-xl border border-gray-200 p-3 dark:border-[#2c2f36]">

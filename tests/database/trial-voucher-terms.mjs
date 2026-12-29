@@ -31,4 +31,24 @@ console.log(promotion.slice(promotion.indexOf('create or replace function public
 const merge = migration('20261026100000_merge_matching_guest_profiles').split('insert into private.function_permission_manifest')[0];
 console.log(merge.slice(merge.indexOf('create or replace function public.merge_guest_history_for_new_profile')));
 console.log(migration('20261230090000_guest_voucher_booking'));
-console.log(read('tests/database/trial-voucher-guest.sql'));
+console.log(read('tests/database/trial-voucher-guest.sql').replace(/rollback;\s*$/, ''));
+
+// Recreate the product catalogue before applying the one-time offer defaults.
+console.log(read('tests/database/trial-voucher-upgrades.sql'));
+console.log(migration('20261230110000_trial_voucher_flight_upgrades'));
+console.log(`
+do $$
+declare
+  short_id uuid := (select id from upgrade_cases where minutes=20);
+  medium_id uuid := (select id from upgrade_cases where minutes=40);
+  long_id uuid := (select id from upgrade_cases where price=300 and active);
+begin
+  assert (select upgrade_product_ids=array[medium_id,long_id] from trial_flight_voucher_products where id=short_id);
+  assert (select upgrade_product_ids=array[long_id] from trial_flight_voucher_products where id=medium_id);
+  assert (select upgrade_product_ids='{}' from trial_flight_voucher_products where id=long_id);
+  begin
+    update trial_flight_voucher_products set upgrade_product_ids=array[short_id] where id=short_id;
+    raise exception 'A flight cannot upgrade to itself';
+  exception when check_violation then null; end;
+end $$;
+rollback;`);

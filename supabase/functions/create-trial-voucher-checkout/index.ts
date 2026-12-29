@@ -1,3 +1,4 @@
+import { flightUpgradeCents } from "../_shared/trialVoucherUpgrades.ts";
 import { resolveVoucherSlot } from "../_shared/trialVoucherAvailability.ts";
 import { generateVoucherCode, voucherCheckoutDateAllowed } from "../_shared/trialVoucherTerms.ts";
 import { validVoucherCheckout, voucherPriceFields } from "../_shared/directStripe.ts";
@@ -118,6 +119,28 @@ Deno.serve(async (req: Request) => {
 
     if (productError) return json({ error: productError.message }, 500);
     if (!product?.is_active) return json({ error: "This voucher product is not currently available" }, 410);
+
+    // The target is the only flight sold. Never accept a client-calculated
+    // surcharge as the price, or issue a second voucher for the difference.
+    const upgradeFrom = cleanText(body.upgradeFromProductId);
+    if (upgradeFrom) {
+      const { data: base, error: baseError } = await adminClient
+        .from("trial_flight_voucher_products")
+        .select("id,upgrade_product_ids,price,duration_minutes,is_active")
+        .eq("id", upgradeFrom)
+        .maybeSingle();
+      if (baseError) throw baseError;
+      const extra = base?.is_active && base.upgrade_product_ids?.includes(product.id)
+        ? flightUpgradeCents(
+          { price: base.price, durationMinutes: base.duration_minutes },
+          { price: product.price, durationMinutes: product.duration_minutes },
+        ) : 0;
+      if (!extra || body.expectedUpgradeCents !== extra || !Number.isSafeInteger(body.expectedTotalCents) ||
+          body.expectedFlightMinutes !== product.duration_minutes || body.originalFlightMinutes !== base?.duration_minutes) {
+        return json({ error: "This upgrade has changed. Refresh to review your flight and price before paying." }, 409);
+      }
+    }
+
     const { data: aircraftRows, error: aircraftError } = await adminClient
       .from("aircraft")
       .select("id,registration,make,model,status,required_endorsement_type,is_archived");
@@ -275,6 +298,7 @@ Deno.serve(async (req: Request) => {
     form.set("metadata[voucher_id]", voucher.id);
     form.set("metadata[voucher_code]", voucher.code);
     form.set("metadata[product_id]", product.id);
+    if (upgradeFrom) form.set("metadata[upgrade_from_product_id]", upgradeFrom);
     form.set("metadata[purchaser_email]", purchaserEmail);
     form.set("metadata[checkout_intent]", checkoutIntent);
     if (selectedAddons.length > 0) form.set("metadata[addon_ids]", selectedAddons.map(addon => addon.id).join(","));

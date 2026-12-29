@@ -28,11 +28,20 @@ try {
     page.setDefaultTimeout(9000);
     const actions = [];
     const purchases = [];
+    const calendarRequests = [];
     const products = ['Tecnam', 'Archer'].flatMap(make => [20, 40, 60].map((durationMinutes, i) => ({
       id: make + durationMinutes, name: make + ' trial flight', aircraftMode: make.toLowerCase(),
       durationMinutes, bookingBlockMinutes: [45,75,90][i], checkoutAvailable: true,
       bookingAvailable: true, aircraftOptions: [{ id: make, label: make, make, model: make }], price: 250,
     })));
+    const photo = {id:'photo', name:'Photo package',price:15};
+    const base = products.find(item=>item.id==='Tecnam40');
+    const longer = products.find(item=>item.id==='Tecnam60');
+    base.addons = [photo,{id:'base-only', name:'Short flight extra', price:10}];
+    base.upgradeProductIds = [longer.id,'Tecnam20','Archer40','missing'];
+    longer.price = 300;
+    longer.addons = [photo];
+    Object.assign(products.find(item=>item.id==='Archer40'), {checkoutAvailable:false, price:335});
     page.on('pageerror', error => errors.push(error.message));
     const pending = 'This voucher is waiting for payment confirmation. If the purchaser has already paid, please contact Bendigo Flying Club with the receipt. Don’t pay again.';
     let reply = { status: 409, json: { error: pending } };
@@ -53,6 +62,12 @@ try {
       }
       if (url.pathname !== '/functions/v1/trial-voucher-public') return route.abort();
       if (request.postDataJSON().action === 'products') return route.fulfill({headers, json: {products}});
+      if (request.postDataJSON().action === 'book-now-availability') {
+        const input = request.postDataJSON();
+        calendarRequests.push(input);
+        const timed = input.productId === 'Tecnam60' ? { ...slot, endTime:'2030-01-07T01:30:00Z',localTimeLabel:'11 am – 12:30 pm' } : slot;
+        return route.fulfill({headers,json:{availabilityWindow,slots:input.date ? [timed] : []}});
+      }
       actions.push(request.postDataJSON().action);
       return route.fulfill({ headers, ...reply });
     });
@@ -153,6 +168,16 @@ try {
     await page.getByRole('button',{name:'Buy a gift voucher'}).click();
     await page.getByLabel('Full name').fill('Test Buyer');
     await page.getByLabel('Email address').fill('buyer@example.test');
+    const offers = page.getByRole('group',{name:/Upgrade your flight/});
+    const keep = offers.getByRole('radio',{name:/Keep 40 min/});
+    const upgrade = offers.getByRole('radio',{name:/60 min/});
+    await expect(offers.getByRole('radio')).toHaveCount(2);
+    await expect(keep).toBeChecked();
+    await expect(offers).toContainText('+$50.00');
+    await choose(upgrade);
+    await expect(page.getByText(/Allow 90 minutes/)).toBeVisible();
+    await choose(keep);
+    await expect(page.getByText(/Allow 75 minutes/)).toBeVisible();
     await page.getByLabel('Email the recipient').check();
     await page.getByLabel('Recipient email').fill('recipient@example.test');
     await page.getByRole('button',{name:'Continue to card payment'}).click();
@@ -163,6 +188,50 @@ try {
     assert.equal(purchases[0].productId,'Tecnam40');
     assert.equal(purchases[0].recipientEmail,'recipient@example.test');
     assert.equal(purchases[0].checkoutIntent,'gift_certificate');
+    assert.equal(purchases[0].expectedTotalCents,25000);
+    assert.equal(purchases[0].upgradeFromProductId,undefined);
+    for (const timed of [false,true]) {
+      await page.goto(server.resolvedUrls.local[0] + 'tests/fixtures/voucher-redemption.html?shop');
+      await choose(page.getByRole('button',{name: timed ? 'Book a flight time instead' : 'Buy a gift voucher'}));
+      await page.getByLabel('Full name').fill('Flight Buyer');
+      await page.getByLabel('Email address').fill('buyer@example.test');
+      if (timed) {
+        await choose(page.locator('button[aria-pressed]:enabled').first());
+        await choose(page.getByRole('button',{name:/11 am.*12:15 pm/}));
+      }
+      await page.getByLabel(/Photo package/).check();
+      await page.getByLabel(/Short flight extra/).check();
+      await choose(upgrade);
+      await expect(page.getByLabel(/Photo package/)).toBeChecked();
+      await expect(page.getByLabel(/Short flight extra/)).toHaveCount(0);
+      await expect(page.getByText(/We removed Short flight extra/)).toBeVisible();
+      await expect(page.getByLabel('Full name')).toHaveValue('Flight Buyer');
+      await expect(page.getByText('$315.00',{exact:true})).toBeVisible();
+      await expect(page.getByText(/Allow 90 minutes/)).toBeVisible();
+      if (timed) {
+        const longerSlot = page.getByRole('button',{name:/11 am.*12:30 pm/});
+        await expect(longerSlot).toHaveAttribute('aria-pressed','false');
+        assert.equal(calendarRequests.at(-1).productId,'Tecnam60');
+        assert.equal(calendarRequests.at(-1).date,'2030-01-07');
+        await choose(page.getByRole('button',{name:'Continue to payment'}));
+        await expect(page.getByRole('alert')).toContainText('Choose an available trial flight time');
+        await expect(offers).toContainText('Choose a new time');
+        await choose(longerSlot);
+        await expect(offers).not.toContainText('Choose a new time');
+      }
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+      if (process.env.VOUCHER_OUTPUT && !timed) await page.locator('form').screenshot({path:process.env.VOUCHER_OUTPUT + '/checkout-' + width + '.png'});
+      await choose(page.getByRole('button',{name: timed ? 'Continue to payment' : 'Continue to card payment'}));
+      await page.waitForURL('https://checkout.invalid/gift');
+      const order = purchases.at(-1);
+      assert.equal(order.productId,'Tecnam60');
+      assert.equal(order.upgradeFromProductId,'Tecnam40');
+      assert.equal(order.expectedUpgradeCents,5000);
+      assert.equal(order.expectedTotalCents,31500);
+      assert.equal(order.checkoutIntent, timed ? 'book_now' : 'gift_certificate');
+      assert.deepEqual(order.addonIds,['photo']);
+    }
+    assert.equal(purchases.length,3);
     assert.deepEqual(errors, []);
     console.log(width, 'pending, unknown, expired, server failure, issued, PDF, guest claim, code-only access, booking, reschedule, slot lengths and gift checkout passed');
     await page.close();

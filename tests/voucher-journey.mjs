@@ -102,7 +102,7 @@ async function bookingRpc(body) {
   assert.ok(!body.p_notes.includes(voucher.code));
   assert.equal(
     Date.parse(body.p_end_time) - Date.parse(body.p_start_time),
-    trialVoucherSlotMinutes(product.duration_minutes) * 60000,
+    trialVoucherSlotMinutes(ds.trial_flight_voucher_products.find(row => row.id === voucher.product_id).duration_minutes) * 60000,
   );
   const id = crypto.randomUUID();
   bookings.push({
@@ -271,7 +271,7 @@ globalThis.fetch = async (input, init) => {
   function withJoins(row) {
     return path === "trial_flight_vouchers" &&
         url.searchParams.get("select")?.includes("trial_flight_voucher_products(")
-      ? { ...row, trial_flight_voucher_products: product }
+      ? { ...row, trial_flight_voucher_products: ds.trial_flight_voucher_products.find(p => p.id === row.product_id) }
       : row;
   }
   if (method === "GET") {
@@ -710,4 +710,74 @@ assert.equal((await signedEvent(withExtra)).code, 200);
 assert.equal(captured.emails.length, beforeReturn + 1);
 assert.ok(captured.emails.at(-1).htmlContent.includes("Photo package"));
 console.log("PASS add-on price, stale total rejection, checkout return before webhook, single delivery");
+// A 40 → 60 minute checkout sells one 60 minute voucher. Extras are scoped
+// to that final flight, and the shorter product's calendar is never reserved.
+const long = { ...product, id: crypto.randomUUID(), duration_minutes: 60, price: 300, instructor_ids: [preferred.id] };
+const hidden = { ...long, id: crypto.randomUUID(), is_active: false };
+const shorter = { ...long, id: crypto.randomUUID(), duration_minutes: 20 };
+const cheaper = { ...long, id: crypto.randomUUID(), price: 249 };
+ds.trial_flight_voucher_products.push(long, hidden, shorter, cheaper);
+const upgrade = {
+  productId: long.id, upgradeFromProductId: product.id, expectedUpgradeCents: 5000,
+  originalFlightMinutes: 40, expectedFlightMinutes: 60, expectedTotalCents: 30000,
+};
+const beforeOffers = { checkouts: captured.checkouts.length, vouchers: vouchers.length };
+assert.equal((await checkout(upgrade)).code, 409);
+product.upgrade_product_ids = [hidden.id, long.id, shorter.id, cheaper.id, product.id];
+const catalogue = await pub({ action: "products" });
+assert.equal(catalogue.code, 200, JSON.stringify(catalogue.json));
+assert.deepEqual(catalogue.json.products.find(item => item.id === product.id).upgradeProductIds, [long.id]);
+for (const invalid of [
+  { expectedUpgradeCents: 1 }, { expectedTotalCents: 5000 }, { expectedTotalCents: undefined },
+  { originalFlightMinutes: 20 }, { expectedFlightMinutes: 40 }, { addonIds: [addonId] },
+  { productId: shorter.id, expectedFlightMinutes: 20 },
+]) assert.equal((await checkout({ ...upgrade, ...invalid })).code, 409, JSON.stringify(invalid));
+product.price = 245;
+assert.equal((await checkout(upgrade)).code, 409);
+product.price = 250;
+assert.equal(captured.checkouts.length, beforeOffers.checkouts);
+assert.equal(vouchers.length, beforeOffers.vouchers);
+
+ds.trial_flight_voucher_product_addons.push({ ...ds.trial_flight_voucher_product_addons[0], product_id: long.id });
+assert.equal((await checkout({ ...upgrade, addonIds: [addonId], expectedTotalCents: 31500 })).code, 200);
+const upgradedGift = captured.checkouts.at(-1);
+assert.equal(upgradedGift.session.amount_total, 31500);
+assert.equal(upgradedGift.form.get("line_items[0][price_data][unit_amount]"), "30000");
+assert.equal(upgradedGift.session.metadata.upgrade_from_product_id, product.id);
+assert.equal(upgradedGift.session.metadata.product_id, long.id);
+assert.equal((await signedEvent(upgradedGift)).code, 200);
+assert.equal(vouchers.length, beforeOffers.vouchers + 1);
+const paidUpgrade = vouchers.at(-1);
+assert.equal(paidUpgrade.product_id, long.id);
+assert.equal(paidUpgrade.payment_amount, 315);
+assert.equal(paidUpgrade.selected_addons[0].id, addonId);
+assert.ok(captured.emails.at(-1).htmlContent.includes("60 minutes"));
+assert.ok(captured.emails.at(-1).htmlContent.includes("Photo package"));
+const giftDetails = await pub({ action: "verify", code: paidUpgrade.code });
+assert.equal(giftDetails.json.voucher.product.bookingBlockMinutes, 90);
+assert.equal(giftDetails.json.voucher.product.durationMinutes, 60);
+assert.equal((await signedEvent(upgradedGift)).json.duplicate, true);
+
+const newDay = new Date(Date.parse(date) + 86400000).toISOString().slice(0,10);
+const newTimes = await pub({ action: "book-now-availability", productId: long.id, date: newDay });
+const longSlot = newTimes.json.slots[0];
+assert.equal(longSlot.instructorId, preferred.id);
+assert.equal((Date.parse(longSlot.endTime) - Date.parse(longSlot.startTime))/60000, 90);
+// Another booking in the last 15 minutes rules out the longer flight.
+bookings.push({ status:"confirmed", instructor_id:preferred.id,
+  start_time:new Date(Date.parse(longSlot.startTime) + 75 * 60000).toISOString(), end_time:longSlot.endTime });
+const directUpgrade = { ...upgrade, checkoutIntent: "book_now", slot: longSlot };
+assert.equal((await checkout(directUpgrade)).code, 409);
+bookings.pop();
+assert.equal((await checkout(directUpgrade)).code, 200);
+const upgradedBuy = captured.checkouts.at(-1);
+assert.equal(upgradedBuy.session.amount_total, 30000);
+assert.equal(vouchers.at(-1).held_end_time, longSlot.endTime);
+const beforeBuy = bookings.length;
+assert.equal((await signedEvent(upgradedBuy)).code, 200);
+assert.equal(bookings.length, beforeBuy + 1);
+assert.equal(bookings.at(-1).instructor_id, preferred.id);
+assert.equal(bookings.at(-1).end_time, longSlot.endTime);
+assert.equal(bookings.at(-1).trial_flight_voucher_id, vouchers.at(-1).id);
+console.log("PASS upgrade availability, changed prices, one upgraded gift plus extras, delivery, 90-minute checkout and booking");
 console.log("All test transactions and emails were local fixtures. Runtime network access was disabled.");
