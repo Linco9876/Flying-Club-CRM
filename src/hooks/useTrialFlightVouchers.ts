@@ -1,3 +1,4 @@
+import { generateVoucherCode } from "../../supabase/functions/_shared/trialVoucherTerms.ts";
 import { loadPagedQuery } from '../utils/trainingRecordQueries';
 import { loadBatchedQuery } from '../utils/trainingRecordQueries';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -83,8 +84,8 @@ const mapVoucher = (
   expiresAt: row.expires_at ? new Date(row.expires_at) : undefined,
   redeemedAt: row.redeemed_at ? new Date(row.redeemed_at) : undefined,
   redeemedByUserId: row.redeemed_by_user_id || undefined,
-  redeemedByName: redeemedBy?.name || undefined,
-  redeemedByEmail: redeemedBy?.email || undefined,
+  redeemedByName: redeemedBy?.name || row.booking_guest_name || undefined,
+  redeemedByEmail: redeemedBy?.email || row.booking_guest_email || undefined,
   bookedBookingId: row.booked_booking_id || undefined,
   bookedBooking: booking ? {
     id: booking.id,
@@ -101,14 +102,6 @@ const mapVoucher = (
   createdAt: row.created_at ? new Date(row.created_at) : undefined,
   updatedAt: row.updated_at ? new Date(row.updated_at) : undefined,
   });
-};
-
-export const generateVoucherCode = () => {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const parts = Array.from({ length: 3 }, () =>
-    Array.from({ length: 4 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('')
-  );
-  return `BFC-${parts.join('-')}`;
 };
 
 const isMissingColumnError = (error: unknown) => {

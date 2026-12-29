@@ -10,12 +10,9 @@ const server = await createServer({
     'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify('fixture'),
   },
   plugins: [{
-    name: 'voucher-redemption-fixtures',
-    enforce: 'pre',
+    name: 'anonymous-shopper', enforce: 'pre',
     load(id) {
-      if (id.endsWith('/context/AuthContext.tsx')) return `
-        const user = location.search.includes('holder') ? { portalAccessScope:'trial_voucher', name:'Test Pilot' } : null;
-        export const useAuth = () => ({ user });`;
+      if (id.endsWith('/context/AuthContext.tsx')) return 'export const useAuth = () => ({user:null});';
     },
   }],
 });
@@ -106,35 +103,19 @@ try {
     await page.getByLabel('Full name').fill('Fixture Recipient');
     await page.getByLabel('Email', {exact:true}).fill('recipient@example.test');
     await page.getByLabel('Phone').fill('0400000000');
-    reply = {status:200,json:{voucher:{...reply.json.voucher,status:'redeemed'},setupEmailSent:true,retryAfterSeconds:900}};
-    await page.getByRole('button',{name:'Continue'}).click();
-    await expect(page.getByRole('heading',{name:'Check your inbox'})).toBeVisible();
-    await expect(page.getByText(/You can request another link after/)).toBeVisible();
-    await expect(page.getByRole('button',{name:'Resend email'})).toHaveCount(0);
-    assert.deepEqual(actions.slice(5),['verify','redeem']);
-    await page.reload();
-    await expect(page.getByRole('button',{name:'Email me a setup link'})).toBeVisible();
-    assert.deepEqual(actions.slice(5),['verify','redeem','verify']);
-    reply.json.setupEmailSent = false;
-    await page.getByRole('button',{name:'Email me a setup link'}).click();
-    await expect(page.getByText(/A link was already requested/)).toBeVisible();
-    await expect(page.getByRole('button',{name:'Email me a setup link'})).toHaveCount(0);
-    assert.equal(actions.at(-1),'resend-setup');
-    const voucher = reply.json.voucher;
-    // A signed-in holder can receive a second gift before it belongs to their account.
-    const previousCalls = actions.length;
-    reply = {status:200, json:{voucher:{...voucher,code:'BFC-TEST-NEXT-GIFT',status:'issued'}}};
-    await page.goto(server.resolvedUrls.local[0] + 'tests/fixtures/voucher-redemption.html?holder&code=BFC-TEST-NEXT-GIFT');
-    await expect(details).toBeVisible();
-    await expect(page.getByRole('button',{name:'A4 PDF'})).toBeVisible();
-    assert.deepEqual(actions.slice(previousCalls),['verify']);
     const availabilityWindow = { startDate:'2030-01-07',endDate:'2030-01-08' };
+    const voucher = {...reply.json.voucher,status:'redeemed',guestDetailsRequired:false};
+    reply = {status:200,json:{voucher,availabilityWindow}};
+    await page.getByRole('button',{name:'Choose a flight time'}).click();
+    await expect(page.getByRole('heading',{name:'Available times'})).toBeVisible();
+    await expect(page.getByText(/sign in|setup link|check your inbox/i)).toHaveCount(0);
+    assert.deepEqual(actions.slice(5),['verify','redeem']);
     const slot = {startTime:'2030-01-07T00:00:00Z', endTime:'2030-01-07T01:15:00Z', localDateKey:'2030-01-07',
       aircraftId:'fixture-plane', instructorId:'fixture-instructor', localTimeLabel:'11 am – 12:15 pm',rescheduleAllowed:true};
     reply = {status:200,json:{voucher,availabilityWindow,slots:[]}};
-    await page.goto(server.resolvedUrls.local[0] + 'tests/fixtures/voucher-redemption.html?holder&code=BFC-TEST-TEST-PAID');
+    await page.goto(server.resolvedUrls.local[0] + 'tests/fixtures/voucher-redemption.html?code=BFC-TEST-TEST-PAID');
     await expect(page.getByRole('heading',{name:'Available times'})).toBeVisible();
-    assert.deepEqual(actions.slice(-2),['verify','my-voucher']);
+    assert.deepEqual(actions.slice(-2),['redeem','verify']);
     const day = page.locator('button[aria-pressed]:enabled').first();
     const choose = async locator => mobile ? locator.tap() : locator.click();
     reply.json.slots=[slot];
@@ -145,6 +126,10 @@ try {
     await choose(book);
     await expect(page.getByRole('heading',{name:'Trial flight booked'})).toBeVisible();
     assert.equal(actions.at(-1),'book');
+    await page.reload();
+    await expect(page.getByRole('heading',{name:'Trial flight booked'})).toBeVisible();
+    assert.equal(actions.at(-1),'verify');
+    assert.ok(!actions.includes('resend-setup') && !actions.includes('my-voucher'));
     reply.json={...reply.json,availabilityWindow,slots:[]};
     await choose(page.getByRole('button',{name:'Reschedule booking'}));
     await expect(page.getByRole('heading',{name:'Choose a new time'})).toBeVisible();
@@ -179,7 +164,7 @@ try {
     assert.equal(purchases[0].recipientEmail,'recipient@example.test');
     assert.equal(purchases[0].checkoutIntent,'gift_certificate');
     assert.deepEqual(errors, []);
-    console.log(width, 'pending, unknown, expired, server failure, issued, PDF, setup, explicit resend, booking, reschedule, slot lengths and gift checkout passed');
+    console.log(width, 'pending, unknown, expired, server failure, issued, PDF, guest claim, code-only access, booking, reschedule, slot lengths and gift checkout passed');
     await page.close();
   }
 } finally {

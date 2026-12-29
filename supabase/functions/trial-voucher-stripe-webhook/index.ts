@@ -2308,77 +2308,6 @@ const sendBookNowAbandonedEmail = async ({ voucher }: { voucher: any }) => {
   return { sent: true, error: null };
 };
 
-const ensureBookNowVoucherAccount = async (
-  adminClient: SupabaseAdminClient,
-  voucher: any,
-) => {
-  const fullName = clean(
-    voucher.send_to_recipient ? voucher.recipient_name : voucher.purchaser_name,
-  ) || clean(voucher.purchaser_name) || "Trial flight guest";
-  const email = clean(
-    voucher.send_to_recipient
-      ? voucher.recipient_email
-      : voucher.purchaser_email,
-  ).trim().toLowerCase() ||
-    clean(voucher.purchaser_email).trim().toLowerCase();
-  const phone = clean(voucher.purchaser_phone);
-  if (!email) throw new Error("Book-now voucher has no booking account email");
-
-  const { data: existingProfile, error: existingError } = await adminClient
-    .from("users")
-    .select("id,email,portal_access_scope")
-    .eq("email", email)
-    .maybeSingle();
-  if (existingError) throw existingError;
-
-  let userId = existingProfile?.id;
-  if (
-    existingProfile && existingProfile.portal_access_scope !== "trial_voucher"
-  ) {
-    throw new Error(
-      "The booking email already belongs to a full CRM account. Staff need to link this voucher manually.",
-    );
-  }
-
-  // Buyer-supplied details must not overwrite a returning recipient’s profile.
-  if (userId) return userId;
-  if (!userId) {
-    const tempPassword = crypto.randomUUID() + "A1!";
-    const { data: authData, error: authError } = await adminClient.auth.admin
-      .createUser({
-        email,
-        password: tempPassword,
-        email_confirm: true,
-        user_metadata: { name: fullName, phone },
-      });
-    if (authError || !authData.user) {
-      throw new Error(
-        authError?.message || "Failed to create voucher booking account",
-      );
-    }
-    userId = authData.user.id;
-  }
-
-  const { error: userError } = await adminClient.from("users").upsert({
-    id: userId,
-    email,
-    name: fullName,
-    phone: phone || null,
-    role: "student",
-    portal_access_scope: "trial_voucher",
-  }, { onConflict: "id" });
-  if (userError) throw userError;
-
-  await adminClient.from("user_roles").upsert({
-    user_id: userId,
-    role: "student",
-  }, { onConflict: "user_id,role" });
-  await adminClient.from("students").upsert({ id: userId }, {
-    onConflict: "id",
-  });
-  return userId;
-};
-
 const handleBookNowPaidVoucher = async (
   adminClient: SupabaseAdminClient,
   voucher: any,
@@ -2395,32 +2324,38 @@ const handleBookNowPaidVoucher = async (
     throw new Error("Book-now checkout is missing held booking details");
   }
 
-  const studentId = await ensureBookNowVoucherAccount(adminClient, voucher);
-  const nowIso = new Date().toISOString();
-  const { error: redeemError } = await adminClient
-    .from("trial_flight_vouchers")
-    .update({
-      status: "redeemed",
-      redeemed_at: voucher.redeemed_at || nowIso,
-      redeemed_by_user_id: studentId,
-      updated_at: nowIso,
-    })
-    .eq("id", voucher.id)
-    .neq("status", "booked");
-  if (redeemError) throw redeemError;
+  // A paid checkout uses the same visitor path as a redeemed gift. The
+  // purchaser cannot create a login or write to an existing member profile.
+  const guestName = clean(voucher.send_to_recipient ? voucher.recipient_name : voucher.purchaser_name)
+    || clean(voucher.purchaser_name);
+  const guestEmail = clean(voucher.send_to_recipient ? voucher.recipient_email : voucher.purchaser_email)
+    .trim().toLowerCase() || clean(voucher.purchaser_email).trim().toLowerCase();
+  if (!guestName || !guestEmail) throw new Error("Missing booking contact details");
+  if (voucher.status !== "redeemed") {
+    const nowIso = new Date().toISOString();
+    const { data: claimed, error: redeemError } = await adminClient
+      .from("trial_flight_vouchers")
+      .update({
+        status: "redeemed", redeemed_at: nowIso, updated_at: nowIso,
+        booking_guest_name: guestName, booking_guest_email: guestEmail,
+        booking_guest_phone: clean(voucher.purchaser_phone) || null,
+      })
+      .eq("id", voucher.id).eq("status", "issued").eq("payment_status", "paid")
+      .is("redeemed_by_user_id", null).is("booked_booking_id", null)
+      .select("id").maybeSingle();
+    if (redeemError || !claimed) throw new Error("The voucher changed during booking. Retry payment confirmation.");
+  }
 
   const { data: bookingId, error: bookingError } = await adminClient.rpc(
     "book_trial_flight_voucher_slot",
     {
       p_voucher_id: voucher.id,
-      p_student_id: studentId,
+      p_student_id: null,
       p_aircraft_id: voucher.held_aircraft_id,
       p_instructor_id: voucher.held_instructor_id,
       p_start_time: voucher.held_start_time,
       p_end_time: voucher.held_end_time,
-      p_notes: `Trial flight voucher ${voucher.code} - ${
-        product.name || "Trial flight"
-      }`,
+      p_notes: `Trial flight voucher - ${product.name || "Trial flight"}`,
     },
   );
 

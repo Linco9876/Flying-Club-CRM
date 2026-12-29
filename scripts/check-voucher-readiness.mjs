@@ -110,8 +110,10 @@ const adminFunction = existsSync(adminFunctionPath) ? readFileSync(adminFunction
 const adminVoucherPagePath = join(root, 'src/components/Vouchers/TrialFlightVouchersPage.tsx');
 const adminVoucherPage = existsSync(adminVoucherPagePath) ? readFileSync(adminVoucherPagePath, 'utf8') : '';
 addCheck(
-  'Public voucher function restricts normal portal users from voucher account-only actions',
-  publicFunction.includes('portal_access_scope') && publicFunction.includes('trial_voucher'),
+  'Public voucher actions require the code and restrict changes to the linked guest booking',
+  publicFunction.includes('if (!code)') && publicFunction.includes('.eq("code", code)') &&
+    publicFunction.includes('.eq("is_guest_booking", true)') && publicFunction.includes('.eq("trial_flight_voucher_id", voucher.id)') &&
+    publicFunction.includes('if (voucher.redeemed_by_user_id)') && !publicFunction.includes('auth.admin'),
 );
 addCheck(
   'Voucher availability uses the shared slot durations',
@@ -134,11 +136,10 @@ addCheck(
     app.includes('return <Navigate to="/trial-flight-voucher" replace />'),
 );
 addCheck(
-  'Voucher password setup returns to the voucher booking page',
-  resetPassword.includes("originalPathname === '/trial-flight-voucher'") &&
-    resetPassword.includes('PASSWORD_RESET_RETURN_KEY') &&
-    resetPassword.includes("profile?.portal_access_scope === 'trial_voucher'") &&
-    resetPassword.includes("storedReturnTo?.startsWith('/trial-flight-voucher')"),
+  'Guest voucher redemption and password reset are independent',
+  !resetPassword.includes('complete-password-setup') && !publicFunction.includes('generateLink') &&
+    !publicFunction.includes('resend-setup') && !adminVoucherPage.includes('resend-setup') &&
+    publicFunction.includes('booking_guest_email') && publicFunction.includes('p_student_id: null'),
 );
 addCheck(
   'Admin voucher tools validate Stripe Price IDs without exposing the Stripe secret',

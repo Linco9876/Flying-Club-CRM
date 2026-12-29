@@ -1,3 +1,12 @@
+// A code now grants access to one booking. Preserve the printed format,
+// using one unbiased five-bit index for each of the 32 possible characters.
+export function generateVoucherCode(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  const code = Array.from(bytes, byte => alphabet[byte & 31]).join("");
+  return `BFC-${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}`;
+}
+
 // Keep the reservation lengths in private.trial_voucher_slot_minutes in sync.
 // Custom products retain their original 30-minute ground allowance.
 export function trialVoucherSlotMinutes(flightMinutes: number): number {

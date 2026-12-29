@@ -6,7 +6,6 @@ import toast from 'react-hot-toast';
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
-import { useAuth } from '../../context/AuthContext';
 import { useVoucherShopContent } from '../../hooks/useVoucherShopContent';
 import {
   PublicVoucherPage,
@@ -24,19 +23,14 @@ import {
   type VoucherAvailabilityWindow,
 } from '../../utils/voucherAvailability';
 
-interface SetupResult {
-  setupEmailSent?: boolean;
-  setupComplete?: boolean;
-  retryAfterSeconds?: number;
-}
-
 interface PublicVoucher {
   expiresAt?: string;
   isTest?: boolean;
   code: string;
   status: string;
   recipientName?: string;
-  recipientEmail?: string;
+  guestDetailsRequired?: boolean;
+  linkedToMember?: boolean;
   product: {
     name: string;
     description: string;
@@ -84,37 +78,34 @@ const getInitialCode = () => {
 };
 
 export const TrialVoucherRedeemPage: React.FC = () => {
-  const { user, logout } = useAuth();
   const shop = useVoucherShopContent();
   const [code, setCode] = useState(getInitialCode);
   const [verificationError, setVerificationError] = useState('');
   const [voucher, setVoucher] = useState<PublicVoucher | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [redeemed, setRedeemed] = useState<SetupResult | null>(null);
-  const [retryAt, setRetryAt] = useState<Date | null>(null);
-  useEffect(() => {
-    if (!redeemed?.retryAfterSeconds) {
-      setRetryAt(null);
-      return;
-    }
-    const wait = redeemed.retryAfterSeconds * 1000;
-    setRetryAt(new Date(Date.now() + wait));
-    const timer = window.setTimeout(() => setRetryAt(null), wait);
-    return () => window.clearTimeout(timer);
-  }, [redeemed]);
   const [slots, setSlots] = useState<VoucherSlot[]>([]);
   const [bookedSlot, setBookedSlot] = useState<VoucherSlot | null>(null);
   const [form, setForm] = useState({ fullName: '', email: '', phone: '' });
   const [confirmationEmailSent, setConfirmationEmailSent] = useState(false);
   const [selectedSlotDate, setSelectedSlotDate] = useState('');
   const [availabilityAutoLoadedForCode, setAvailabilityAutoLoadedForCode] = useState('');
-  const [needsSetup, setNeedsSetup] = useState(false);
   const [availabilityHydrating, setAvailabilityHydrating] = useState(false);
   const [availabilityWindow, setAvailabilityWindow] = useState<VoucherAvailabilityWindow | null>(null);
   const [rescheduling, setRescheduling] = useState(false);
-  const isVoucherAccountUser = Boolean(user?.portalAccessScope === 'trial_voucher');
-  const isFullPortalUserOnVoucherPage = Boolean(user && !isVoucherAccountUser);
+  const availabilityRequest = React.useRef(0);
+
+  const clearBooking = () => {
+    availabilityRequest.current++;
+    setAvailabilityHydrating(false);
+    setAvailabilityWindow(null);
+    setAvailabilityAutoLoadedForCode('');
+    setSelectedSlotDate('');
+    setSlots([]);
+    setRescheduling(false);
+    setConfirmationEmailSent(false);
+    setBookedSlot(null);
+  };
 
   const saveVoucher = async (mobile: boolean) => {
     if (!voucher?.expiresAt || downloading) return;
@@ -134,61 +125,30 @@ export const TrialVoucherRedeemPage: React.FC = () => {
     }
   };
 
-  const loadLinkedVoucher = async (linkedCode = code) => {
-    setLoading(true);
-    try {
-      const { data, error } = await supabase.functions.invoke('trial-voucher-public', {
-        body: { action: 'my-voucher', code: linkedCode },
-      });
-      if (error) throw error;
-      setVoucher(data.voucher);
-      setCode(data.voucher?.code || '');
-      setRedeemed({});
-      setNeedsSetup(Boolean(data.passwordSetupRequired));
-      setRescheduling(false);
-      const linkedSlots = data.slots || [];
-      setAvailabilityWindow(isAvailabilityWindow(data.availabilityWindow) ? data.availabilityWindow : null);
-      setBookedSlot(data.booking || null);
-      if (data.passwordSetupRequired) {
-        setSlots([]);
-        return;
-      }
-      if (data?.error) throw new Error(data.error);
-      setSlots(linkedSlots);
-    } catch (error) {
-      setVoucher(null);
-      setVerificationError(await voucherErrorMessage(error, 'Could not load your voucher'));
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const verifyVoucher = async (nextCode = code) => {
     if (!nextCode.trim()) {
       setVerificationError('Enter your voucher code.');
       return;
     }
+    if (loading) return;
     setVerificationError('');
     setLoading(true);
-    setRedeemed(null);
-    setNeedsSetup(false);
+    clearBooking();
+    setVoucher(null);
     try {
       const { data, error } = await supabase.functions.invoke('trial-voucher-public', {
         body: { action: 'verify', code: nextCode },
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
-      if (isVoucherAccountUser && ['redeemed', 'booked'].includes(data.voucher?.status)) {
-        await loadLinkedVoucher(data.voucher.code || nextCode);
-        return;
-      }
+      setBookedSlot(data.booking || null);
+      setAvailabilityWindow(isAvailabilityWindow(data.availabilityWindow) ? data.availabilityWindow : null);
       setVoucher(data.voucher);
       setCode(data.voucher?.code || nextCode);
       setRescheduling(false);
       setForm(current => ({
         ...current,
         fullName: current.fullName || data.voucher?.recipientName || '',
-        email: current.email || data.voucher?.recipientEmail || '',
       }));
     } catch (error) {
       setVoucher(null);
@@ -199,16 +159,13 @@ export const TrialVoucherRedeemPage: React.FC = () => {
   };
 
   useEffect(() => {
-    // Checking a code must never send an invitation or invalidate a previous one.
-    // A returning customer may be opening a new, unclaimed gift.
     if (code) void verifyVoucher(code);
-    else if (isVoucherAccountUser) void loadLinkedVoucher();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isVoucherAccountUser]);
+  }, []);
 
   const redeemVoucher = async () => {
-    if (!voucher) return;
-    if (!form.fullName || !form.email || !form.phone) {
+    if (!voucher || loading) return;
+    if (!form.fullName.trim() || !form.email.trim() || !form.phone.trim()) {
       toast.error('Full name, email and phone are required');
       return;
     }
@@ -219,33 +176,11 @@ export const TrialVoucherRedeemPage: React.FC = () => {
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
-      if (isVoucherAccountUser && user?.email?.toLowerCase() === form.email.trim().toLowerCase()) {
-        await loadLinkedVoucher(code);
-        return;
-      }
-      setNeedsSetup(true);
-      setRedeemed({ setupEmailSent: data.setupEmailSent, setupComplete: data.setupComplete, retryAfterSeconds: data.retryAfterSeconds });
-      setVoucher(data.voucher || { ...voucher, status: 'redeemed' });
+      setVoucher(data.voucher);
+      setAvailabilityWindow(isAvailabilityWindow(data.availabilityWindow) ? data.availabilityWindow : null);
+      setForm({ fullName: '', email: '', phone: '' });
     } catch (error) {
       toast.error(await voucherErrorMessage(error, 'Could not redeem voucher'));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const sendPasswordSetup = async () => {
-    if (!code.trim() || retryAt || loading) return;
-    setLoading(true);
-    try {
-      const { data, error } = await supabase.functions.invoke('trial-voucher-public', {
-        body: { action: 'resend-setup', code },
-      });
-      if (error) throw error;
-      if (data?.error) throw new Error(data.error);
-      setRedeemed({ setupEmailSent: data.setupEmailSent, setupComplete: data.setupComplete, retryAfterSeconds: data.retryAfterSeconds });
-      if (data.setupEmailSent) toast.success('A new link has been emailed.');
-    } catch (error) {
-      toast.error(await voucherErrorMessage(error, 'Could not email the link'));
     } finally {
       setLoading(false);
     }
@@ -257,6 +192,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
     date?: string
   ) => {
     if (!nextCode.trim()) return;
+    const request = ++availabilityRequest.current;
     setAvailabilityHydrating(true);
     if (date) {
       setSelectedSlotDate(date);
@@ -271,12 +207,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
         },
       });
       if (error) throw error;
-      if (data?.passwordSetupRequired) {
-        setSlots([]);
-        if (data.booking) setBookedSlot(data.booking);
-        setNeedsSetup(true);
-        return;
-      }
+      if (request !== availabilityRequest.current) return;
       if (data?.error) throw new Error(data.error);
       setSlots(data.slots || []);
       setAvailabilityWindow(isAvailabilityWindow(data.availabilityWindow) ? data.availabilityWindow : null);
@@ -286,17 +217,14 @@ export const TrialVoucherRedeemPage: React.FC = () => {
         setRescheduling(true);
       }
     } catch (error) {
-      toast.error(await voucherErrorMessage(error, 'Could not load available times'));
+      if (request === availabilityRequest.current) toast.error(await voucherErrorMessage(error, 'Could not load available times'));
     } finally {
-      setAvailabilityHydrating(false);
+      if (request === availabilityRequest.current) setAvailabilityHydrating(false);
     }
   };
 
   const bookSlot = async (slot: VoucherSlot) => {
-    if (!user) {
-      toast.error('Sign in before booking a time');
-      return;
-    }
+    if (loading || availabilityHydrating || !voucher || voucher.code !== code) return;
     setLoading(true);
     try {
       const { data, error } = await supabase.functions.invoke('trial-voucher-public', {
@@ -309,10 +237,6 @@ export const TrialVoucherRedeemPage: React.FC = () => {
         },
       });
       if (error) throw error;
-      if (data?.passwordSetupRequired) {
-        setNeedsSetup(true);
-        return;
-      }
       if (data?.error) throw new Error(data.error);
       setBookedSlot(data.booking || slot);
       setConfirmationEmailSent(Boolean(data.confirmationEmailSent));
@@ -340,6 +264,8 @@ export const TrialVoucherRedeemPage: React.FC = () => {
   };
 
   const cancelReschedule = () => {
+    availabilityRequest.current++;
+    setAvailabilityHydrating(false);
     setRescheduling(false);
     setSlots([]);
     setSelectedSlotDate('');
@@ -495,7 +421,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
         hourCycle: 'h23',
       }).format(new Date(bookedSlot.rescheduleDeadline))
     : null;
-  const canChooseTime = Boolean(isVoucherAccountUser && !needsSetup && ((voucher?.status === 'redeemed' && !bookedSlot) || rescheduling));
+  const canChooseTime = (voucher?.status === 'redeemed' && !voucher.linkedToMember && !voucher.guestDetailsRequired && !bookedSlot) || rescheduling;
 
   useEffect(() => {
     if (rescheduling || !canChooseTime || !code || availabilityWindow || availabilityAutoLoadedForCode === code) return;
@@ -509,12 +435,9 @@ export const TrialVoucherRedeemPage: React.FC = () => {
   return (
     <PublicVoucherPage actions={
       <div className="flex flex-wrap items-center gap-x-2">
-        {!isVoucherAccountUser && (
-          <a href="/trial-flight-gift-vouchers" className={voucherPageActionClass}>
-            <Gift className="h-5 w-5" aria-hidden="true" /> Buy a voucher
-          </a>
-        )}
-        {user && <button type="button" onClick={logout} className={voucherPageActionClass}>Sign out</button>}
+        <a href="/trial-flight-gift-vouchers" className={voucherPageActionClass}>
+          <Gift className="h-5 w-5" aria-hidden="true" /> Buy a voucher
+        </a>
       </div>
     }>
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:grid-rows-[auto_1fr] lg:gap-x-12 lg:gap-y-6">
@@ -526,7 +449,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
           <h2 id="redeem-heading" className="text-3xl font-bold tracking-tight">
             {voucher ? 'Your trial flight voucher' : 'Find your voucher'}
           </h2>
-          {user && <p className="mt-2 break-words text-sm text-slate-600">Signed in as <strong>{user.name || user.email}</strong></p>}
+          <p className="mt-2 text-sm leading-6 text-slate-600">Your code lets you book or change this flight without signing in. Keep it private.</p>
           <form className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={event => { event.preventDefault(); void verifyVoucher(); }}>
             <label className="min-w-0 flex-1 text-sm font-semibold">
               Voucher code
@@ -540,9 +463,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                 onChange={event => {
                   setVerificationError('');
                   if (voucher) {
-                    setBookedSlot(null);
-                    setSlots([]);
-                    setRedeemed(null);
+                    clearBooking();
                     setVoucher(null);
                     setForm({ fullName: '', email: '', phone: '' });
                   }
@@ -599,57 +520,30 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                     ))}
                   </div>
                 )}
-                {!redeemed && voucher.status === 'issued' ? (
+                {voucher.linkedToMember && voucher.status !== 'booked' && (
+                  <p className="rounded-xl bg-slate-50 p-4 text-sm">This flight is linked to a member. Please contact the club to make changes.</p>
+                )}
+                {!voucher.linkedToMember && (voucher.status === 'issued' || voucher.guestDetailsRequired) ? (
                   <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void redeemVoucher(); }}>
-                    <h3 className="font-bold">Your contact details</h3>
+                    <div>
+                      <h3 className="font-bold">Your contact details</h3>
+                      <p className="mt-1 text-sm text-slate-600">Enter the flyer’s details. We’ll send the booking confirmation to this email.</p>
+                    </div>
                     <label className="space-y-1.5">
                       <span className="block text-sm font-semibold">Full name</span>
-                      <input autoComplete="name" value={form.fullName} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} className={voucherPageFieldClass} />
+                      <input autoComplete="name" required maxLength={150} value={form.fullName} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} className={voucherPageFieldClass} />
                     </label>
                     <label className="space-y-1.5">
                       <span className="block text-sm font-semibold">Email</span>
-                      <input type="email" autoComplete="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} className={voucherPageFieldClass} />
+                      <input type="email" autoComplete="email" required maxLength={254} value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} className={voucherPageFieldClass} />
                     </label>
                     <label className="space-y-1.5">
                       <span className="block text-sm font-semibold">Phone</span>
                       <PhoneInput autoComplete="tel" value={form.phone} onValueChange={phone => setForm(f => ({ ...f, phone }))} className={voucherPageFieldClass} />
                     </label>
-                    <button type="submit" disabled={loading} className={voucherPagePrimaryClass}>Continue</button>
+                    <button type="submit" disabled={loading} className={voucherPagePrimaryClass}>Choose a flight time</button>
                   </form>
                 ) : null}
-
-                {voucher.status !== 'issued' && (!user || needsSetup || isFullPortalUserOnVoucherPage) && (
-                  <div className="space-y-3 rounded-2xl border border-blue-200 bg-blue-50 p-4 text-blue-950" role="status">
-                    <h3 className="font-bold">
-                      {redeemed?.setupEmailSent ? 'Check your inbox' : voucher.status === 'booked' ? 'Your flight is booked' : 'Your voucher is linked'}
-                    </h3>
-                    <p className="text-sm leading-6">
-                      {redeemed?.setupComplete
-                        ? 'Your account is already set up. Sign in to manage your flight, or use Forgot password on the sign-in page.'
-                        : redeemed?.setupEmailSent
-                        ? 'Open the latest email from Bendigo Flying Club to set your password and manage your flight. Check your junk folder if it hasn’t arrived.'
-                        : redeemed?.retryAfterSeconds
-                          ? 'A link was already requested. Check your inbox and junk folder for the latest email from Bendigo Flying Club.'
-                        : redeemed?.setupEmailSent === false
-                          ? 'Your voucher is safe, but we couldn’t send the email. Try again or contact Bendigo Flying Club.'
-                          : 'Use the account linked to this voucher to manage the flight. If you haven’t set a password yet, request a link by email.'}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-3">
-                      {retryAt ? (
-                        <span className="text-sm">You can request another link after {retryAt.toLocaleString('en-AU', {
-                          weekday: 'short', hour: 'numeric', minute: '2-digit', second: '2-digit',
-                        })}.</span>
-                      ) : !redeemed?.setupComplete && (
-                        <button type="button" disabled={loading} onClick={sendPasswordSetup} className={voucherPagePrimaryClass}>
-                          {redeemed?.setupEmailSent ? 'Resend email' : 'Email me a setup link'}
-                        </button>
-                      )}
-                      {user
-                        ? <button type="button" onClick={logout} className={voucherPageActionClass}>Sign out</button>
-                        : <a href="/" className={voucherPageActionClass}>Sign in</a>}
-                    </div>
-                  </div>
-                )}
 
                 {canChooseTime && (
                   <div className="rounded-2xl border border-slate-200 p-3 sm:p-4">
@@ -833,13 +727,13 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                         ? 'A confirmation email has been sent with these booking details.'
                         : 'Your booking is saved. If you do not receive an email, keep these details or contact Bendigo Flying Club.'}
                     </p>
-                    {isVoucherAccountUser && (
+                    {voucher.status === 'booked' && (
                       <div className="mt-3">
                         {canRescheduleBookedSlot ? (
                           <button
                             type="button"
                             onClick={startReschedule}
-                            disabled={loading || rescheduling}
+                            disabled={loading || availabilityHydrating || rescheduling}
                             className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-60"
                           >
                             {loading && rescheduling ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarDays className="h-4 w-4" />}
@@ -855,7 +749,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                   </div>
                 )}
 
-                {!bookedSlot && voucher.status === 'booked' && isVoucherAccountUser && !needsSetup && (
+                {!bookedSlot && voucher.status === 'booked' && (
                   <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-950">
                     <h3 className="font-bold">This voucher has already been booked</h3>
                     <p className="mt-1 text-sm">

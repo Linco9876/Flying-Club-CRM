@@ -19,4 +19,16 @@ for (const name of ['release_trial_voucher_when_booking_cancelled', 'sync_trial_
   console.log(baseline.slice(start, baseline.indexOf(`ALTER FUNCTION "public"."${name}"`, start)));
   console.log(baseline.split('\n').find(line => line.startsWith(`CREATE OR REPLACE TRIGGER "${name}"`)));
 }
-console.log(read('tests/database/trial-voucher-terms.sql'));
+console.log(read('tests/database/trial-voucher-terms.sql').replace(/rollback;\s*$/, ''));
+
+// Exercise the new guest path with the actual visitor resolver and promotion
+// routine. Keep the original terms regression above on the pre-upgrade schema.
+console.log(read('tests/database/trial-voucher-visitors.sql'));
+const visitors = migration('20261217083422_class_two_for_visitor_instruction');
+console.log(visitors.slice(visitors.indexOf('create or replace function private.resolve_booking_casual_contact()')));
+const promotion = migration('20261006020000_allow_scholarship_profile_promotion');
+console.log(promotion.slice(promotion.indexOf('create or replace function public.promote_casual_contact_history')));
+const merge = migration('20261026100000_merge_matching_guest_profiles').split('insert into private.function_permission_manifest')[0];
+console.log(merge.slice(merge.indexOf('create or replace function public.merge_guest_history_for_new_profile')));
+console.log(migration('20261230090000_guest_voucher_booking'));
+console.log(read('tests/database/trial-voucher-guest.sql'));

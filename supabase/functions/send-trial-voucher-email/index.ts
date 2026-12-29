@@ -182,8 +182,8 @@ const buildVoucherEmail = ({
                       <p style="margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#2563eb;font-weight:700;">How to book</p>
                       <ol style="margin:0;padding-left:20px;color:#334155;line-height:1.65;">
                         <li>Click the booking button below, or enter the voucher code on the Bendigo Flying Club portal.</li>
-                        <li>Verify the voucher and create the restricted booking account using full name, email and phone.</li>
-                        <li>Choose an available time. The system checks the aircraft and qualified instructor together.</li>
+                        <li>Enter the flyer’s name, email and phone number. No login or password is needed.</li>
+                        <li>Choose a time and book. Keep the code private so you can return to view or change the booking.</li>
                       </ol>
                     </td>
                   </tr>

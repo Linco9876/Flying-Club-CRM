@@ -1,4 +1,4 @@
-import { trialVoucherSlotMinutes, voucherCheckoutDateAllowed } from "../_shared/trialVoucherTerms.ts";
+import { generateVoucherCode, trialVoucherSlotMinutes, voucherCheckoutDateAllowed } from "../_shared/trialVoucherTerms.ts";
 import { validVoucherCheckout, voucherPriceFields } from "../_shared/directStripe.ts";
 import { assertVoucherCheckoutEnabled } from '../_shared/voucherCheckout.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -18,13 +18,6 @@ const json = (body: Record<string, unknown>, status = 200) =>
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-
-const generateVoucherCode = () => {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const randomPart = () =>
-    Array.from({ length: 4 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("");
-  return `BFC-${randomPart()}-${randomPart()}-${randomPart()}`;
-};
 
 const isUniqueViolation = (error: any) => error?.code === "23505";
 
@@ -165,14 +158,6 @@ Deno.serve(async (req: Request) => {
       const heldEndTime = addMinutes(heldStartTime!, trialVoucherSlotMinutes(Number(product.duration_minutes)));
       if (!voucherCheckoutDateAllowed(heldStartTime!)) {
         return json({ error: "Choose a date within the available booking window." }, 409);
-      }
-      // The automatic booking requires a voucher account. Don't take payment
-      // first and only discover a conflicting full account in the webhook.
-      const { data: profile, error: lookupError } = await adminClient.from("users")
-        .select("portal_access_scope,is_active").eq("email", sendToRecipient ? recipientEmail : purchaserEmail).maybeSingle();
-      if (lookupError) throw lookupError;
-      if (profile && (profile.portal_access_scope !== "trial_voucher" || profile.is_active === false)) {
-        return json({ error: "Please contact Bendigo Flying Club to book with this email. No payment has been taken." }, 409);
       }
       // Stripe requires a session expiry at least 30 minutes in the future.
       checkoutExpiresAt = addMinutes(new Date(), 35);

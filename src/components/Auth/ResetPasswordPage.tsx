@@ -50,13 +50,6 @@ export const ResetPasswordPage: React.FC = () => {
       sessionStorage.setItem(PASSWORD_RESET_RETURN_KEY, '/welcome');
       setPostResetReturnTo('/welcome');
     }
-    const voucherCode = searchParams.get('voucherCode') || (hashParams.has('access_token') ? searchParams.get('code') : null);
-    if (originalPathname === '/trial-flight-voucher' || voucherCode) {
-      const returnTo = `/trial-flight-voucher${voucherCode ? `?voucherCode=${encodeURIComponent(voucherCode)}` : ''}`;
-      sessionStorage.setItem(PASSWORD_RESET_RETURN_KEY, returnTo);
-      setPostResetReturnTo(returnTo);
-    }
-
     if (originalPathname !== '/reset-password') {
       window.history.replaceState(null, '', `/reset-password${window.location.search}${window.location.hash}`);
     }
@@ -250,48 +243,13 @@ export const ResetPasswordPage: React.FC = () => {
 
     if (profile?.portal_access_scope === 'trial_voucher') {
       return {
-        redirectTo: storedReturnTo?.startsWith('/trial-flight-voucher') ? storedReturnTo : '/trial-flight-voucher',
-        keepSignedIn: true,
+        redirectTo: '/trial-flight-voucher',
+        keepSignedIn: false,
       };
     }
 
     if (storedReturnTo === '/welcome') return { redirectTo: '/welcome', keepSignedIn: true };
     return { redirectTo: '/', keepSignedIn: false };
-  };
-
-  const markTrialVoucherPasswordSet = async () => {
-    const { data: authData } = await supabase.auth.getUser();
-    const userId = authData.user?.id;
-    if (!userId) return;
-
-    const { data: completion, error: completionError } = await supabase.functions.invoke('trial-voucher-public', {
-      body: { action: 'complete-password-setup' },
-    });
-
-    if (!completionError && completion?.passwordSetupComplete) return;
-    if (!completionError && completion?.voucherAccount === false) return;
-
-    if (completionError) {
-      console.error('Voucher password setup completion function failed:', completionError);
-    }
-
-    const { data: profile } = await supabase
-      .from('users')
-      .select('portal_access_scope')
-      .eq('id', userId)
-      .maybeSingle();
-
-    if (profile?.portal_access_scope !== 'trial_voucher') return;
-
-    const { error } = await supabase
-      .from('users')
-      .update({ trial_voucher_password_set_at: new Date().toISOString() })
-      .eq('id', userId);
-
-    if (error) {
-      console.error('Failed to mark trial voucher password setup complete:', error);
-      throw new Error('Password was updated, but the voucher account setup could not be completed. Please contact Bendigo Flying Club.');
-    }
   };
 
   useEffect(() => {
@@ -329,7 +287,6 @@ export const ResetPasswordPage: React.FC = () => {
 
       clearPasswordSetupMarker();
       await markInvitationAccepted();
-      await markTrialVoucherPasswordSet();
       const redirect = await getPostResetRedirect();
       toast.success(redirect.keepSignedIn ? 'Password updated. Continuing your account setup…' : 'Password updated successfully! Redirecting to login...');
 
@@ -352,7 +309,6 @@ export const ResetPasswordPage: React.FC = () => {
       if (message.toLowerCase().includes('same as the old')) {
         clearPasswordSetupMarker();
         await markInvitationAccepted();
-        await markTrialVoucherPasswordSet();
         const redirect = await getPostResetRedirect();
         toast.success(redirect.keepSignedIn ? 'That password is already current. Continuing your account setup…' : 'That password is already current for this account. Redirecting to login...');
         if (!redirect.keepSignedIn) {
