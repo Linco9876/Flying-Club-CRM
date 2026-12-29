@@ -80,6 +80,7 @@ const workflowExpectations = [
   },
 ];
 
+const voucherTerms = readFileSync(join(root, 'supabase/migrations/20261229070000_trial_voucher_terms.sql'), 'utf8');
 const checks = [];
 
 const addCheck = (label, ok, detail = '') => {
@@ -113,8 +114,8 @@ addCheck(
   publicFunction.includes('portal_access_scope') && publicFunction.includes('trial_voucher'),
 );
 addCheck(
-  'Voucher availability uses voucher duration plus 30 minutes',
-  publicFunction.includes('Number(product.duration_minutes || 0) + 30'),
+  'Voucher availability uses the shared slot durations',
+  publicFunction.includes('trialVoucherSlotMinutes(Number(product.duration_minutes))'),
 );
 addCheck(
   'Voucher booking uses atomic database booking creation',
@@ -225,10 +226,11 @@ addCheck(
     schemaBaseline.includes('EXECUTE FUNCTION "public"."prevent_trial_voucher_booking_overlap"()'),
 );
 addCheck(
-  'Voucher booking RPC enforces duration plus 30 minutes and roster availability',
+  'Voucher booking RPC enforces 45, 75 and 90 minute slots and roster availability',
   schemaBaseline.includes('CREATE OR REPLACE FUNCTION "public"."trial_voucher_instructor_available_for_slot"') &&
     schemaBaseline.includes('CREATE OR REPLACE FUNCTION "public"."book_trial_flight_voucher_slot"') &&
-    schemaBaseline.includes('v_product.duration_minutes + 30') &&
+    voucherTerms.includes('when 20 then 45 when 40 then 75 when 60 then 90') &&
+    voucherTerms.includes('private.trial_voucher_slot_minutes(v_product.duration_minutes)') &&
     schemaBaseline.includes('public.trial_voucher_instructor_available_for_slot'),
 );
 addCheck(

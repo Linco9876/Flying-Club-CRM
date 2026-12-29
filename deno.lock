@@ -2334,6 +2334,7 @@
     "packageJson": {
       "dependencies": [
         "npm:@eslint/js@^10.0.1",
+        "npm:@pdf-lib/fontkit@^1.1.1",
         "npm:@playwright/test@1.62.1",
         "npm:@supabase/supabase-js@2.112.0",
         "npm:@types/node@^24.3.0",

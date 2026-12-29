@@ -1,0 +1,16 @@
+// Assemble the real booking and queue definitions on a disposable PostgreSQL
+// database without installing the unrelated remainder of the schema baseline.
+import { readFileSync } from 'node:fs';
+const read = file => readFileSync(file, 'utf8');
+const migration = name => read('supabase/migrations/' + name + '.sql');
+const baseline = migration('20260714024330_remote_schema_baseline');
+const busy = migration('20261202090000_allow_busy_portal_bookings_and_waitlist');
+const queueSetup = read('tests/database/scoped-voucher-payments.sql').split('do $$')[0]
+  .replace(/^\\set.*$/m, '')
+  .replace(/^\\ir.*$/m, () => migration('20261208000100_scope_trial_voucher_checkout'));
+console.log(queueSetup);
+console.log(read('tests/database/trial-voucher-fixture.sql'));
+console.log(baseline.slice(baseline.indexOf('CREATE OR REPLACE FUNCTION "public"."book_trial_flight_voucher_slot"'), baseline.indexOf('ALTER FUNCTION "public"."book_trial_flight_voucher_slot"')));
+console.log(busy.slice(busy.indexOf('CREATE OR REPLACE FUNCTION public.prevent_trial_voucher_booking_overlap'), busy.indexOf('CREATE OR REPLACE FUNCTION public.promote_available_resource_waitlist')));
+console.log(migration('20261229070000_trial_voucher_terms'));
+console.log(read('tests/database/trial-voucher-terms.sql'));

@@ -1,3 +1,4 @@
+import { voucherExpired } from '../../supabase/functions/_shared/trialVoucherTerms.ts';
 import { portalMessage } from '../utils/portalMessage';
 import { requestBookingRulesSettings } from './useSettings';
 import { bookingCancellationNoticeHours } from '../utils/bookingCancellationNotice';
@@ -304,6 +305,7 @@ export const useBookings = (enabled = true, {
         id,
         code,
         status,
+        expires_at,
         redeemed_by_user_id,
         recipient_name,
         recipient_email,
@@ -316,6 +318,7 @@ export const useBookings = (enabled = true, {
 
     if (error) throw error;
     if (!data) throw new Error('Linked voucher could not be found.');
+    if (data.status !== 'booked' && voucherExpired(data)) throw new Error('This voucher has expired.');
     if (!data.redeemed_by_user_id && !options.allowUnredeemedGuest) {
       throw new Error(`Voucher ${data.code || voucherId} has not been redeemed into a member account yet.`);
     }

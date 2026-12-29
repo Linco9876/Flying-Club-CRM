@@ -1,3 +1,4 @@
+import { trialVoucherSlotMinutes, voucherExpired } from '../../../supabase/functions/_shared/trialVoucherTerms.ts';
 import { formatPhoneNumber, phoneSearchValues } from '../../utils/phoneNumbers';
 import { useKeyboardDialog } from '../../hooks/useKeyboardDialog';
 import { BusyBookingCancelled } from '../../utils/calendarDowntime';
@@ -162,6 +163,7 @@ interface BookingFormProps {
 
 
 interface GuestVoucherOption {
+  durationMinutes: number;
 
   id: string;
 
@@ -742,6 +744,18 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
   const expectedFutureOccurrenceCount = getExpectedFutureOccurrenceCount(booking);
 
   const selectedGuestVoucher = guestVoucherOptions.find(option => option.id === formData.trialFlightVoucherId);
+  const voucherSlotMinutes = selectedGuestVoucher?.durationMinutes
+    ? trialVoucherSlotMinutes(selectedGuestVoucher.durationMinutes) : null;
+
+  React.useEffect(() => {
+    if (!voucherSlotMinutes || !formData.date || !formData.startTime) return;
+    const end = new Date(formData.date + 'T' + formData.startTime + ':00');
+    if (!Number.isFinite(end.valueOf())) return;
+    end.setMinutes(end.getMinutes() + voucherSlotMinutes);
+    const endDate = format(end, 'yyyy-MM-dd');
+    const endTime = [end.getHours(), end.getMinutes()].map(n => String(n).padStart(2, '0')).join(':');
+    setFormData(prev => prev.endDate === endDate && prev.endTime === endTime ? prev : { ...prev, endDate, endTime });
+  }, [voucherSlotMinutes, formData.date, formData.startTime]);
 
 
   const getPilotSearchLabel = (member: { name?: string; email?: string; id: string }) =>
@@ -1070,7 +1084,8 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
           booked_booking_id,
 
-          trial_flight_voucher_products(name, aircraft_ids)
+          expires_at,
+          trial_flight_voucher_products(name, aircraft_ids, duration_minutes)
 
         `)
 
@@ -1102,7 +1117,8 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
         .filter((voucher: any) => {
 
-          if (voucher.booked_booking_id === booking?.id) return true;
+          if (booking?.id && voucher.booked_booking_id === booking.id) return true;
+          if (voucherExpired(voucher)) return false;
 
           if (voucher.booked_booking_id) return false;
 
@@ -1128,6 +1144,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
           displayPhone: formatPhoneNumber(voucher.purchaser_phone),
 
+          durationMinutes: voucher.trial_flight_voucher_products?.duration_minutes,
           productName: voucher.trial_flight_voucher_products?.name || 'Trial flight voucher',
 
           eligibleAircraftIds: voucher.trial_flight_voucher_products?.aircraft_ids || [],
@@ -2598,7 +2615,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
 
                       <p className="mt-1 text-xs text-blue-600">
 
-                        Aircraft choices are limited to the voucher setup.
+                        {voucherSlotMinutes && <>Allow {voucherSlotMinutes} minutes including briefing. </>}Aircraft choices are limited to this voucher.
 
                       </p>
 
@@ -2861,6 +2878,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
                 type="date"
 
                 value={formData.endDate}
+                disabled={Boolean(voucherSlotMinutes)}
 
                 onChange={(e) => setFormData(prev => ({ ...prev, endDate: e.target.value }))}
 
@@ -2885,6 +2903,7 @@ const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, onSubmit, on
               <SearchableSelect
 
                 value={formData.endTime}
+                disabled={Boolean(voucherSlotMinutes)}
 
                 onChange={(e) => setFormData(prev => ({ ...prev, endTime: e.target.value }))}
 

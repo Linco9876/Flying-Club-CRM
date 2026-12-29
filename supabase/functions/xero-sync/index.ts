@@ -2972,6 +2972,7 @@ const getVoucher = async (
     .select(`
       id,
       code,
+      expires_at,
       product_id,
       purchaser_name,
       purchaser_email,
@@ -3934,6 +3935,14 @@ const syncVoucherLifecycle = async (
     return { skipped: true, reason: "voucher_not_paid" };
   }
 
+  // Recheck old jobs, including those queued before the voucher expired.
+  if (voucher.is_test_mode || voucher.stripe_mode === "test") {
+    await markQueue(adminClient, queueId, { status: "cancelled", result: { skipped: "test_voucher" } });
+    return { skipped: true, reason: "test_voucher" };
+  }
+  if (voucher.status === "expired" || (!voucher.booked_booking_id && voucher.expires_at && Date.parse(voucher.expires_at) < Date.now())) {
+    return await setNeedsReview("Expired unused voucher. Verify the receipt, remaining liability and GST before any write-off.");
+  }
   const fundingIssue = voucherSaleFundingIssue(voucher);
   if (fundingIssue) return await setNeedsReview(fundingIssue);
 

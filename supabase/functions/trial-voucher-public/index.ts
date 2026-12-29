@@ -1,3 +1,4 @@
+import { trialVoucherSlotMinutes, voucherExpired } from "../_shared/trialVoucherTerms.ts";
 import { matchesDirectVoucher, directConfigured, voucherPriceFields } from "../_shared/directStripe.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -401,7 +402,7 @@ const sendTrialBookingConfirmationEmail = async ({
     })
     : [];
   const flightMinutes = Number(product.duration_minutes || 0);
-  const blockMinutes = flightMinutes + 30;
+  const blockMinutes = trialVoucherSlotMinutes(flightMinutes);
   const bookingUrl = `${siteOrigin()}/trial-flight-voucher?voucherCode=${encodeURIComponent(voucher.code)}`;
   const { data: existingCalendarLink, error: existingCalendarLinkError } = await adminClient
     .from("booking_calendar_links")
@@ -730,6 +731,7 @@ const instructorWindowsForDate = ({
 const toPublicVoucher = (voucher: any, product: any) => ({
   code: voucher.code,
   status: voucher.status,
+  expiresAt: voucher.expires_at,
   recipientName: voucher.recipient_name,
   recipientEmail: voucher.recipient_email,
   product: {
@@ -737,7 +739,7 @@ const toPublicVoucher = (voucher: any, product: any) => ({
     description: product.description,
     aircraftMode: product.aircraft_mode,
     durationMinutes: product.duration_minutes,
-    bookingBlockMinutes: Number(product.duration_minutes || 0) + 30,
+    bookingBlockMinutes: trialVoucherSlotMinutes(Number(product.duration_minutes)),
     bookingInstructions: product.booking_instructions,
   },
 });
@@ -767,7 +769,7 @@ const toPublicProduct = (
     description: product.description,
     aircraftMode: product.aircraft_mode,
     durationMinutes: product.duration_minutes,
-    bookingBlockMinutes: Number(product.duration_minutes || 0) + 30,
+    bookingBlockMinutes: trialVoucherSlotMinutes(Number(product.duration_minutes)),
     price: Number(product.price || 0),
     checkoutAvailable: stripeConnected && Boolean(voucherPriceFields(product, stripePriceIdForMode(product, stripeMode), stripeMode === "live" && directConfigured())) && Number(product.price || 0) > 0 && setup.bookingAvailable,
     bookingAvailable: setup.bookingAvailable,
@@ -1003,7 +1005,7 @@ const getActiveBookingForReschedule = async (adminClient: SupabaseAdminClient, b
 };
 
 const buildAvailableSlots = async (adminClient: SupabaseAdminClient, product: any, requestedDate: unknown) => {
-  const blockMinutes = Number(product.duration_minutes || 0) + 30;
+  const blockMinutes = trialVoucherSlotMinutes(Number(product.duration_minutes));
   const allowedInstructorIds = new Set<string>(product.instructor_ids || []);
   const allowedAircraftIds = new Set<string>(product.aircraft_ids || []);
   if (!blockMinutes || allowedInstructorIds.size === 0 || allowedAircraftIds.size === 0) return [];
@@ -1462,6 +1464,7 @@ Deno.serve(async (req: Request) => {
 
       if (voucherError) return json({ error: voucherError.message }, 500);
       if (!voucher) return json({ error: "No linked trial flight voucher was found for this account" }, 404);
+      if (voucher.status !== "booked" && voucherExpired(voucher)) return json({ error: "This voucher has expired" }, 410);
 
       const product = voucher.trial_flight_voucher_products;
       if (!product?.is_active) return json({ error: "This voucher product is not currently available" }, 410);
@@ -1610,11 +1613,9 @@ Deno.serve(async (req: Request) => {
 
     if (voucherError) return json({ error: voucherError.message }, 500);
     if (!voucher) return json({ error: "Voucher code was not found" }, 404);
-    if (voucher.status === "cancelled" || voucher.status === "expired") {
-      return json({ error: "This voucher is no longer valid" }, 410);
-    }
-    if (voucher.expires_at && new Date(voucher.expires_at).getTime() < Date.now()) {
-      await adminClient.from("trial_flight_vouchers").update({ status: "expired" }).eq("id", voucher.id);
+    if (voucher.status === "cancelled") return json({ error: "This voucher is no longer valid" }, 410);
+    // Booking before the deadline preserves the reservation. Never cancel a flight on a lookup.
+    if (voucherExpired(voucher) && !(voucher.status === "booked" && action === "verify")) {
       return json({ error: "This voucher has expired" }, 410);
     }
     if (!["issued", "redeemed", "booked"].includes(voucher.status)) {
@@ -1776,7 +1777,7 @@ Deno.serve(async (req: Request) => {
       const startTime = new Date(String(body.startTime || ""));
       const aircraftId = String(body.aircraftId || "");
       const instructorId = String(body.instructorId || "");
-      const blockMinutes = Number(product.duration_minutes || 0) + 30;
+      const blockMinutes = trialVoucherSlotMinutes(Number(product.duration_minutes));
       const endTime = addMinutes(startTime, blockMinutes);
 
       if (!Number.isFinite(startTime.getTime()) || !aircraftId || !instructorId) {
@@ -1882,7 +1883,7 @@ Deno.serve(async (req: Request) => {
       const startTime = new Date(String(body.startTime || ""));
       const aircraftId = String(body.aircraftId || "");
       const instructorId = String(body.instructorId || "");
-      const blockMinutes = Number(product.duration_minutes || 0) + 30;
+      const blockMinutes = trialVoucherSlotMinutes(Number(product.duration_minutes));
       const endTime = addMinutes(startTime, blockMinutes);
 
       if (!Number.isFinite(startTime.getTime()) || !aircraftId || !instructorId) {

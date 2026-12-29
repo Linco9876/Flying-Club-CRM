@@ -72,6 +72,7 @@ const mapVoucher = (
   paymentStatus: (row.payment_status || 'manual') as TrialFlightVoucherPaymentStatus,
   paymentAmount: row.payment_amount === null || row.payment_amount === undefined ? undefined : Number(row.payment_amount),
   paymentCurrency: row.payment_currency || 'AUD',
+  isTestMode: Boolean(row.is_test_mode),
   accountingStatus: row.xero_sync_status || undefined,
   saleRecordedInXero: Boolean(row.xero_sale_bank_transaction_id || row.xero_sale_journal_id),
   redemptionRecordedInXero: Boolean(row.xero_redemption_journal_id),
@@ -335,7 +336,6 @@ export const useTrialFlightVouchers = () => {
     recipientEmail?: string;
     sendToRecipient: boolean;
     recipientDeliveryAt?: string;
-    expiresAt?: string;
     notes?: string;
     createdBy?: string;
     paymentStatus?: TrialFlightVoucherPaymentStatus;
@@ -368,7 +368,6 @@ export const useTrialFlightVouchers = () => {
       recipient_email: voucher.recipientEmail || null,
       send_to_recipient: voucher.sendToRecipient,
       recipient_delivery_at: voucher.recipientDeliveryAt || null,
-      expires_at: voucher.expiresAt || null,
       notes: voucher.notes || null,
       created_by: voucher.createdBy || null,
       status: issueStatus,
@@ -444,7 +443,6 @@ export const useTrialFlightVouchers = () => {
     recipientEmail?: string;
     sendToRecipient: boolean;
     recipientDeliveryAt?: string;
-    expiresAt?: string;
     notes?: string;
   }) => {
     const returnUrl = `${window.location.origin}/gift-vouchers`;

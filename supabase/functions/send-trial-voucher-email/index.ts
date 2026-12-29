@@ -1,3 +1,4 @@
+import { trialVoucherSlotMinutes, voucherExpired, voucherExpiryLabel } from "../_shared/trialVoucherTerms.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { brandPortalEmailHtml } from "../_shared/emailBranding.ts";
@@ -90,15 +91,8 @@ const buildVoucherEmail = ({
       : product.aircraft_mode === "archer"
         ? "PA-28 Archer trial instructional flight"
         : "Trial instructional flight";
-  const bookingBlockMinutes = Number(product.duration_minutes || 0) + 30;
-  const expiryDate = voucher.expires_at
-    ? new Intl.DateTimeFormat("en-AU", {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-        timeZone: "Australia/Sydney",
-      }).format(new Date(voucher.expires_at))
-    : "";
+  const bookingBlockMinutes = trialVoucherSlotMinutes(Number(product.duration_minutes));
+  const expiryDate = voucher.expires_at ? voucherExpiryLabel(voucher.expires_at) : "";
   const sentToPurchaser = !voucher.send_to_recipient;
   const flyerName = voucher.recipient_name || (sentToPurchaser ? "the recipient" : recipientName) || "the recipient";
   const greetingName = recipientName || "there";
@@ -170,14 +164,14 @@ const buildVoucherEmail = ({
                       <span style="color:#475569;">${escapeHtml(product.duration_minutes)} minutes</span>
                     </td>
                     <td style="padding:12px 0;width:50%;border-bottom:1px solid #e2e8f0;">
-                      <strong style="display:block;color:#0f172a;">Booking block</strong>
+                      <strong style="display:block;color:#0f172a;">Total time including briefing</strong>
                       <span style="color:#475569;">${escapeHtml(bookingBlockMinutes)} minutes</span>
                     </td>
                   </tr>
                   ${expiryDate ? `
                   <tr>
                     <td colspan="2" style="padding:12px 0;border-bottom:1px solid #e2e8f0;">
-                      <strong style="display:block;color:#0f172a;">Voucher expiry</strong>
+                      <strong style="display:block;color:#0f172a;">Book by</strong>
                       <span style="color:#475569;">${escapeHtml(expiryDate)}</span>
                     </td>
                   </tr>` : ""}
@@ -356,6 +350,7 @@ const sendVoucherEmail = async ({
   voucher: any;
   redirectOrigin?: string;
 }) => {
+  if (voucherExpired(voucher)) return { sent: false, error: "This voucher has expired." };
   if (!["issued", "redeemed", "booked"].includes(String(voucher.status || ""))) {
     return { sent: false, error: "Voucher email can only be sent after the voucher is issued." };
   }
@@ -495,6 +490,7 @@ Deno.serve(async (req: Request) => {
 
     if (voucherError) return json({ error: voucherError.message }, 500);
     if (!voucher) return json({ error: "Voucher not found" }, 404);
+    if (voucherExpired(voucher)) return json({ error: "This voucher has expired." }, 410);
     if (!["issued", "redeemed", "booked"].includes(String(voucher.status || ""))) {
       return json({ error: "Voucher email can only be sent after the voucher is issued." }, 409);
     }

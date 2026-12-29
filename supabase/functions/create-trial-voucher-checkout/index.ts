@@ -1,3 +1,4 @@
+import { trialVoucherSlotMinutes } from "../_shared/trialVoucherTerms.ts";
 import { validVoucherCheckout, voucherPriceFields } from "../_shared/directStripe.ts";
 import { assertVoucherCheckoutEnabled } from '../_shared/voucherCheckout.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -161,7 +162,7 @@ Deno.serve(async (req: Request) => {
     let holdFields: Record<string, unknown> = {};
     let checkoutExpiresAt: Date | undefined;
     if (checkoutIntent === "book_now") {
-      const heldEndTime = addMinutes(heldStartTime!, Number(product.duration_minutes || 0) + 30);
+      const heldEndTime = addMinutes(heldStartTime!, trialVoucherSlotMinutes(Number(product.duration_minutes)));
       // Stripe requires a session expiry at least 30 minutes in the future.
       checkoutExpiresAt = addMinutes(new Date(), 35);
       const productAircraftIds = new Set<string>(product.aircraft_ids || []);
