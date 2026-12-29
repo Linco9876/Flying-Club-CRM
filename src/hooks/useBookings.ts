@@ -1,3 +1,4 @@
+import { portalMessage } from '../utils/portalMessage';
 import { requestBookingRulesSettings } from './useSettings';
 import { bookingCancellationNoticeHours } from '../utils/bookingCancellationNotice';
 import { loadPagedQuery } from '../utils/trainingRecordQueries';
@@ -780,7 +781,7 @@ export const useBookings = (enabled = true, {
           code: error.code,
           full: error
         });
-        const errorMsg = error.message || error.details || 'Unknown database error';
+        const errorMsg = portalMessage(error.message || error.details, 'Check the booking details and try again.');
         const createError = new Error(errorMsg) as Error & { alreadyToasted?: boolean };
         createError.alreadyToasted = true;
         toast.error(`Failed to create booking: ${errorMsg}`);

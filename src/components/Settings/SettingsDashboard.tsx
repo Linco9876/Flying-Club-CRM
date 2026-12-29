@@ -69,7 +69,7 @@ const getErrorMessage = (error: unknown, fallback: string) => {
 interface SettingsSection {
   id: string;
   label: string;
-  category: 'Club Setup' | 'Operations' | 'Training & Billing' | 'System' | 'Account & Preferences';
+  category: 'Club settings' | 'Operations' | 'Training & Billing' | 'System' | 'Account & Preferences';
   keywords: string[];
   icon: React.ReactNode;
   roles: string[];
@@ -89,9 +89,9 @@ export const SettingsDashboard: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
 
   const allSections = useMemo<SettingsSection[]>(() => [
-    { id: 'organisation', label: 'Organisation', category: 'Club Setup', keywords: ['business', 'locations', 'airfields', 'documents', 'membership documents', 'logo', 'currency', 'timezone', 'operating hours'], icon: <Building2 className="h-4 w-4" />, roles: ['admin'], component: OrganisationSettings },
-    { id: 'portal', label: 'Portal & UX', category: 'Club Setup', keywords: ['theme', 'student portal', 'date format', 'time format', 'kiosk', 'kiosk access key', 'kiosk token'], icon: <Monitor className="h-4 w-4" />, roles: ['admin'], component: PortalUxSettings },
-    { id: 'resources', label: 'Resources (Aircraft & Rooms)', category: 'Club Setup', keywords: ['aircraft fields', 'rooms', 'documents', 'instructor roster'], icon: <Plane className="h-4 w-4" />, roles: ['admin'], component: ResourcesSettings },
+    { id: 'organisation', label: 'Organisation', category: 'Club settings', keywords: ['business', 'locations', 'airfields', 'documents', 'membership documents', 'logo', 'currency', 'timezone', 'operating hours'], icon: <Building2 className="h-4 w-4" />, roles: ['admin'], component: OrganisationSettings },
+    { id: 'portal', label: 'Portal appearance & access', category: 'Club settings', keywords: ['theme', 'student portal', 'date format', 'time format', 'kiosk', 'kiosk access key', 'kiosk token'], icon: <Monitor className="h-4 w-4" />, roles: ['admin'], component: PortalUxSettings },
+    { id: 'resources', label: 'Resources (Aircraft & Rooms)', category: 'Club settings', keywords: ['aircraft fields', 'rooms', 'documents', 'instructor roster'], icon: <Plane className="h-4 w-4" />, roles: ['admin'], component: ResourcesSettings },
     { id: 'calendar', label: 'Calendar', category: 'Operations', keywords: ['default view', 'week starts', 'resource order', 'snap duration', 'conflicts', 'aircraft downtime', 'maintenance block'], icon: <Calendar className="h-4 w-4" />, roles: ['admin'], component: CalendarSettings },
     { id: 'booking-rules', label: 'Bookings & Rules', category: 'Operations', keywords: ['advance booking', 'notice', 'cancellation', 'solo approval', 'double booking', 'booking form', 'required fields'], icon: <Clock className="h-4 w-4" />, roles: ['admin'], component: BookingRulesSettings },
     { id: 'duty-supervision', label: 'Duty & Supervision', category: 'Operations', keywords: ['duty', 'fatigue', 'supervision', 'senior instructor', 'priority', 'authorised'], icon: <UserCheck className="h-4 w-4" />, roles: ['admin'], component: DutySupervisionSettings },
@@ -101,7 +101,7 @@ export const SettingsDashboard: React.FC = () => {
     { id: 'training', label: 'Training / Syllabus', category: 'Training & Billing', keywords: ['lesson records', 'syllabus', 'student acknowledgement', 'grading'], icon: <FileText className="h-4 w-4" />, roles: ['admin', 'instructor'], component: TrainingSyllabusSettings },
     { id: 'billing', label: 'Billing & Rates', category: 'Training & Billing', keywords: ['payment types', 'rates', 'payment methods', 'prepaid', 'charges', 'xero accounting code'], icon: <FileText className="h-4 w-4" />, roles: ['admin'], component: BillingRatesSettings },
     { id: 'flight-log', label: 'Flight Log Form', category: 'Training & Billing', keywords: ['tach', 'landings', 'oil', 'fuel', 'passengers'], icon: <Plane className="h-4 w-4" />, roles: ['admin'], component: FlightLogSettings },
-    { id: 'integrations', label: 'Integrations', category: 'System', keywords: ['xero', 'accounting', 'sync', 'api'], icon: <Database className="h-4 w-4" />, roles: ['admin'], component: IntegrationsSettings },
+    { id: 'integrations', label: 'Integrations', category: 'System', keywords: ['xero', 'stripe', 'accounting', 'payments', 'vouchers', 'sync'], icon: <Database className="h-4 w-4" />, roles: ['admin'], component: IntegrationsSettings },
     { id: 'notifications', label: 'Notifications', category: 'System', keywords: ['email', 'sms', 'reminders', 'alerts', 'digest', 'quiet hours'], icon: <Bell className="h-4 w-4" />, roles: ['admin'], component: NotificationsSettings },
     { id: 'roles', label: 'Roles & Permissions', category: 'System', keywords: ['access', 'permissions', 'admin', 'instructor', 'student'], icon: <UserCheck className="h-4 w-4" />, roles: ['admin'], component: RolesPermissionsSettings },
     { id: 'audit', label: 'Audit & Data', category: 'System', keywords: ['export', 'audit log', 'data', 'backup'], icon: <Database className="h-4 w-4" />, roles: ['admin'], component: AuditDataSettings },

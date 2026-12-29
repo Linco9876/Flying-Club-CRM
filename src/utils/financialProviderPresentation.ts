@@ -18,8 +18,8 @@ export const financialProviderModeLabel = (
 export const financialProviderModeDescription = (
   capabilities: FinancialProviderCapabilities,
 ) => {
-  if (capabilities.flightInvoicingEnabled && capabilities.billingActionsEnabled !== true) return 'Flight invoicing is enabled. Verified prepaid credit can be allocated when selected; card payments and other automatic billing remain off.';
-  if (capabilities.billingActionsEnabled !== true) return 'Read-only setup: connected services can show invoices and credits. All billing and payment actions are disabled.';
+  if (capabilities.flightInvoicingEnabled && capabilities.billingActionsEnabled !== true) return 'Flight invoicing is enabled. Staff can apply verified credit. Card payments and automatic billing are off.';
+  if (capabilities.billingActionsEnabled !== true) return 'You can view invoices and credit. Billing and payments are paused.';
   switch (capabilities.mode) {
     case 'combined':
       return capabilities.combined.paymentReconciliationAvailable

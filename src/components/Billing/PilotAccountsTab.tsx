@@ -288,7 +288,7 @@ export const PilotAccountsTab: React.FC<{ billing: BillingHook }> = ({ billing }
                     <td data-label="Xero credit" className="px-5 py-3.5">
                       {!account.xeroLinked ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">
-                          <AlertCircle className="h-3.5 w-3.5" /> Xero setup required
+                          <AlertCircle className="h-3.5 w-3.5" /> No linked Xero contact
                         </span>
                       ) : (
                         <div className="space-y-1">

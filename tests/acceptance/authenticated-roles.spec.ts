@@ -336,7 +336,7 @@ for (const role of roles) {
     if (role === "admin") {
       const settingsSections = [
         ["organisation", "Organisation Settings"],
-        ["portal", "Portal & UX"],
+        ["portal", "Portal appearance & access"],
         ["resources", "Resources (Aircraft & Rooms)"],
         ["calendar", "Calendar Settings"],
         ["booking-rules", "Bookings & Rules"],

@@ -597,7 +597,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
         const availableCredit = Number(ledger.verifiedBalance ?? 0);
         const topUpIncrement = 1000;
         if (!ledger.xeroConnected) {
-          reportError('Prepaid cannot be used until Xero credit can be confirmed. The old CRM prepaid balance is no longer used.');
+          reportError('We couldn’t confirm the prepaid balance. Refresh the balance before applying credit.');
           return;
         }
         if (availableCredit <= 0.005) {
@@ -1115,7 +1115,7 @@ function AircraftFlightLogList({ aircraftId, registration, embedded, quickView }
                         {log.xero_linked && log.total_cost !== null ? <>
                           <div className="font-semibold text-gray-900">AUD{log.total_cost.toFixed(2)}</div>
                           <div className="mt-0.5 text-xs text-gray-500">{log.payment_type || 'No payment method'}</div>
-                        </> : <div className="text-xs font-semibold text-amber-700">Xero setup required</div>}
+                        </> : <div className="text-xs font-semibold text-amber-700">{log.xero_linked ? 'Cost unavailable' : 'No linked Xero contact'}</div>}
                         <div className="mt-1 text-xs text-blue-600 opacity-0 transition-opacity group-hover:opacity-100">
                           Click for actions
                         </div>

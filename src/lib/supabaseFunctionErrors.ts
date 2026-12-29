@@ -1,3 +1,4 @@
+import { portalMessage } from '../utils/portalMessage';
 import { getAuthErrorMessage } from '../utils/authErrorMessage';
 
 const getResponseError = (body: unknown) => {
@@ -14,7 +15,7 @@ export const getSupabaseFunctionErrorMessage = async (error: any, fallback: stri
     try {
       const body = await (typeof response.clone === 'function' ? response.clone() : response).json();
       const message = getResponseError(body);
-      if (message) return message;
+      if (message) return portalMessage(message, fallback);
     } catch {
       // Fall through to text/message parsing below.
     }
@@ -27,9 +28,9 @@ export const getSupabaseFunctionErrorMessage = async (error: any, fallback: stri
         try {
           const body = JSON.parse(text);
           const message = getResponseError(body);
-          if (message) return message;
+          if (message) return portalMessage(message, fallback);
         } catch {
-          return getAuthErrorMessage(text, fallback);
+          return portalMessage(getAuthErrorMessage(text, fallback), fallback);
         }
       }
     } catch {
@@ -37,5 +38,5 @@ export const getSupabaseFunctionErrorMessage = async (error: any, fallback: stri
     }
   }
 
-  return getAuthErrorMessage(error, fallback);
+  return portalMessage(getAuthErrorMessage(error, fallback), fallback);
 };

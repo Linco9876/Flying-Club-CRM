@@ -392,7 +392,7 @@ export const BookingRulesSettings: React.FC<BookingRulesSettingsProps> = ({ canE
                   Apply instructor fatigue checks to bookings
                 </label>
                 <p className="mt-1 text-xs text-blue-900">
-                  Reference: CASA CAO 48.1 Plain English Guide, Appendix 6 flight training. These checks use CRM-known bookings and do not replace the operator's full fatigue management obligations or an instructor's fitness-for-duty assessment.
+                  Reference: CASA CAO 48.1 Plain English Guide, Appendix 6 flight training. These checks use bookings recorded in the portal and do not replace the operator's full fatigue management obligations or an instructor's fitness-for-duty assessment.
                 </p>
               </div>
             </div>
@@ -515,7 +515,7 @@ export const BookingRulesSettings: React.FC<BookingRulesSettingsProps> = ({ canE
             </div>
 
             <div className="rounded-lg border border-blue-200 bg-white/70 p-3 text-xs leading-5 text-blue-950">
-              The booking validator checks the first-to-last daily duty span, 12 hours off-duty between CRM duties, 60 hours duty in 7 days, 100 hours duty in 14 days, recorded flight time over 28 and 365 days, a 36-hour off-duty gap in 7 days, and 6 off-duty days in 28 days. The separate missing-break prompt defaults to the Pilots Award clause 17.1 threshold. Confirm that award coverage and any exception apply to each engagement. The CRM can only assess activity recorded here.
+              The portal checks the full daily duty span, 12 hours off duty between recorded duties, 60 hours duty in 7 days, 100 hours duty in 14 days, recorded flight time over 28 and 365 days, a 36-hour off-duty gap in 7 days, and 6 off-duty days in 28 days. The separate missing-break prompt defaults to the Pilots Award clause 17.1 threshold. Confirm that award coverage and any exception apply to each engagement. The CRM can only assess activity recorded here.
             </div>
           </div>
         </div>

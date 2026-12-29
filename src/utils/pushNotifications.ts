@@ -66,7 +66,7 @@ export const enablePwaPushNotifications = async (appScope: PushAppScope = 'porta
   if (!subscription) {
     const keyResponse = await invokePush({ action: 'public-key' });
     const publicKey = String(keyResponse?.publicKey || '');
-    if (!publicKey) throw new Error('The phone notification key is not configured.');
+    if (!publicKey) throw new Error('Phone notifications are unavailable. Contact the club if this continues.');
     subscription = await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(publicKey),

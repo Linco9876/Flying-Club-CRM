@@ -1,6 +1,7 @@
 import React, { Suspense, useState } from 'react';
 import { BrowserRouter as Router, Navigate, useLocation } from 'react-router-dom';
-import { Toaster } from 'react-hot-toast';
+import { Toaster, ToastBar } from 'react-hot-toast';
+import { portalMessage } from './utils/portalMessage';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { FinancialProviderProvider } from './context/FinancialProviderContext';
 import { PageLoadGate } from './context/PageLoadContext';
@@ -355,7 +356,15 @@ function App() {
                 boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1)',
               },
             }}
-          />
+          >
+            {notification => {
+              if (notification.type !== 'error' || typeof notification.message !== 'string') {
+                return <ToastBar toast={notification} />;
+              }
+              const message = portalMessage(notification.message, 'Something went wrong. Refresh and try again or contact support.');
+              return <ToastBar toast={{ ...notification, message }} />;
+            }}
+          </Toaster>
         </FinancialProviderProvider>
       </AuthProvider>
     </Router>

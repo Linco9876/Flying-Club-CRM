@@ -37,7 +37,7 @@ export const DutyClockDownloadPage: React.FC = () => (
 
           <div className="mt-5 flex items-start gap-3 rounded-xl border border-emerald-300/20 bg-emerald-300/10 p-4 text-sm leading-6 text-emerald-100">
             <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-300" aria-hidden="true" />
-            <p>No APK or app-store download is required. The secure PWA is served from the club portal and receives updates automatically.</p>
+            <p>Open the duty clock in your browser or add it to your home screen. It updates automatically.</p>
           </div>
         </div>
 

@@ -198,12 +198,9 @@ export const TrialFlightVouchersPage: React.FC = () => {
   const activeStripeMode = capabilities.stripe.mode;
   const productStripePriceId = (product: TrialFlightVoucherProduct) =>
     activeStripeMode === 'test' ? product.stripeTestPriceId : product.stripeLivePriceId;
-  const stripeReadyLabel = stripeStatusLoading ? 'Checking' : stripeConnected ? 'Connected' : 'Needs setup';
+  const stripeReadyLabel = stripeStatusLoading ? 'Checking' : stripeConnected ? 'Connected' : 'Needs attention';
   const productCheckoutReady = (product: TrialFlightVoucherProduct) =>
     stripeConnected && (directStripe || Boolean(productStripePriceId(product)?.trim())) && Number(product.price || 0) > 0;
-  const checkoutReadyProducts = activeProducts.filter(productCheckoutReady);
-  const checkoutSetupComplete = voucherCheckoutAvailable && activeProducts.length > 0 && checkoutReadyProducts.length === activeProducts.length;
-  const onlineRevenueReadyValue = checkoutReadyProducts.reduce((total, product) => total + Number(product.price || 0), 0);
   const bookedVoucherCount = vouchers.filter(voucher => voucher.status === 'booked').length;
   const standardProductName = (mode: 'tecnam' | 'archer') => mode === 'tecnam' ? 'Tecnam' : 'Archer';
   const hasTecnamProduct = products.some(product => /tecnam/i.test(product.name));
@@ -391,7 +388,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
     if (!product.isActive) {
       const readiness = bookingReadiness(product);
       if (!readiness.ready) {
-        toast.error(`This voucher is not bookable yet: ${readiness.issues[0] || 'complete the aircraft and instructor setup first.'}`);
+        toast.error(`This voucher is not bookable yet: ${readiness.issues[0] || 'select an aircraft and an eligible instructor.'}`);
         return;
       }
     }
@@ -451,11 +448,11 @@ export const TrialFlightVouchersPage: React.FC = () => {
       return;
     }
     if (!directStripe && !isValidStripePriceId(productForm.stripePriceId)) {
-      toast.error('This product has an invalid Stripe checkout link. Create a new Stripe price from the voucher setup.');
+      toast.error('This checkout price is unavailable. Save the voucher and create a new price.');
       return;
     }
     if (!directStripe && !priceChanged && productForm.stripePriceId?.trim() && Number(productForm.price || 0) <= 0) {
-      toast.error('Enter the CRM sale price before enabling online checkout');
+      toast.error('Enter the sale price before enabling online checkout');
       return;
     }
     if (!directStripe && productForm.isActive && Number(productForm.price || 0) > 0 && (priceChanged || !productForm.stripePriceId?.trim())) {
@@ -602,7 +599,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
     }
     const issueReadiness = bookingReadiness(productToIssue);
     if (!productToIssue.isActive || !issueReadiness.ready) {
-      toast.error('This voucher product is not bookable yet. Fix the aircraft and instructor setup before issuing it.');
+      toast.error('This voucher product is not bookable yet. Check which aircraft and instructors are available.');
       return;
     }
     if (issueForm.sendToRecipient && !issueForm.recipientEmail) {
@@ -690,10 +687,10 @@ export const TrialFlightVouchersPage: React.FC = () => {
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
-      toast.success(data?.setupEmailSent ? 'Voucher account setup link resent' : 'Setup link generated');
+      toast.success(data?.setupEmailSent ? 'Account invitation resent' : 'Account invitation created');
     } catch (error) {
       console.error('Failed to resend voucher setup link:', error);
-      toast.error(error instanceof Error ? error.message : 'Failed to resend setup link');
+      toast.error(error instanceof Error ? error.message : 'Could not resend the account invitation');
     } finally {
       setSaving(false);
     }
@@ -1076,7 +1073,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
     ...(!directStripe && productFormStripeId && !isValidStripePriceId(productFormStripeId) ? ['Stripe checkout price needs to be recreated.'] : []),
     ...(!productForm.isActive ? ['Activate the product when it is ready to sell or issue.'] : []),
   ];
-  const copyStripeSetupSummary = async () => {
+  const copyVoucherDetails = async () => {
     const summary = [
       `Product name: ${productForm.name || 'Trial instructional flight voucher'}`,
       `Price: AUD ${productFormPrice.toFixed(2)}`,
@@ -1088,16 +1085,16 @@ export const TrialFlightVouchersPage: React.FC = () => {
 
     try {
       await navigator.clipboard.writeText(summary);
-      toast.success('Stripe setup summary copied');
+      toast.success('Voucher details copied');
     } catch {
-      toast.error('Could not copy Stripe setup summary');
+      toast.error('Could not copy voucher details');
     }
   };
 
   const checkoutStatus = (product: TrialFlightVoucherProduct) => {
-    if (!product.isActive) return { label: 'Manual setup', className: 'bg-gray-100 text-gray-600 dark:bg-[#20242b] dark:text-gray-300' };
+    if (!product.isActive) return { label: 'Inactive', className: 'bg-gray-100 text-gray-600 dark:bg-[#20242b] dark:text-gray-300' };
     if (!stripeConnected) return { label: 'Stripe not connected', className: 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-100' };
-    if (productCheckoutReady(product)) return { label: voucherCheckoutAvailable ? 'Online checkout ready' : 'Checkout paused', className: 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-200' };
+    if (productCheckoutReady(product)) return { label: !voucherCheckoutAvailable ? 'Checkout paused' : activeStripeMode === 'test' ? 'Test mode' : bookingReadiness(product).ready ? 'Online checkout ready' : 'Not bookable', className: 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-200' };
     const stripePriceId = productStripePriceId(product);
     if (!stripePriceId?.trim() && Number(product.price || 0) <= 0) {
       return { label: 'Missing price and checkout', className: 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-100' };
@@ -1144,6 +1141,19 @@ export const TrialFlightVouchersPage: React.FC = () => {
     };
   };
 
+  const bookableProducts = activeProducts.filter(product => bookingReadiness(product).ready);
+  const checkoutReadyProducts = bookableProducts.filter(productCheckoutReady);
+  const checkoutSetupComplete = voucherCheckoutAvailable && activeProducts.length > 0 && checkoutReadyProducts.length === activeProducts.length;
+  const onlineRevenueReadyValue = checkoutReadyProducts.reduce((total, product) => total + Number(product.price || 0), 0);
+  const onlineSalesStatus = !voucherCheckoutAvailable ? 'Paused'
+    : activeStripeMode === 'test' ? 'Test mode'
+    : activeProducts.length === 0 ? 'No active vouchers'
+    : `${checkoutReadyProducts.length} of ${activeProducts.length} available`;
+  const onlineSalesDetail = !voucherCheckoutAvailable ? 'Staff can still issue eligible vouchers manually.'
+    : activeStripeMode === 'test' ? 'No real payments will be taken.'
+    : checkoutSetupComplete ? 'Customers can buy all active vouchers online.'
+    : 'Check each voucher’s price, aircraft and eligible instructors.';
+
   const productInstructorNames = (product: TrialFlightVoucherProduct) =>
     instructors
       .filter(instructor => product.instructorIds.includes(instructor.id))
@@ -1178,7 +1188,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
       ...(product && !product.isActive ? ['Product exists but is inactive.'] : []),
       ...(readiness?.issues ?? []),
       ...(product && !stripeConnected ? ['Connect this club Stripe account before online sales can open.'] : []),
-      ...(product && stripeConnected && !productCheckoutReady(product) ? ['Check the sale price and Stripe setup before opening online sales.'] : []),
+      ...(product && stripeConnected && !productCheckoutReady(product) ? ['Check the price and payment options for this voucher.'] : []),
     ];
 
     return {
@@ -1187,7 +1197,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
       readiness,
       issues,
       bookingReady: Boolean(product?.isActive && readiness?.ready),
-      checkoutReady: Boolean(product?.isActive && readiness?.ready && productCheckoutReady(product)),
+      checkoutReady: Boolean(voucherCheckoutAvailable && product?.isActive && readiness?.ready && productCheckoutReady(product)),
     };
   };
 
@@ -1195,8 +1205,6 @@ export const TrialFlightVouchersPage: React.FC = () => {
     standardReadiness('tecnam'),
     standardReadiness('archer'),
   ];
-  const tecnamReadiness = requiredVoucherReadiness.find(item => item.mode === 'tecnam');
-  const archerReadiness = requiredVoucherReadiness.find(item => item.mode === 'archer');
   const standardReadinessSummary = [
     {
       label: 'Stripe',
@@ -1210,78 +1218,25 @@ export const TrialFlightVouchersPage: React.FC = () => {
     },
     {
       label: 'Manual issue',
-      value: activeProducts.length > 0 ? 'Ready' : 'No live products',
-      complete: activeProducts.length > 0,
-      detail: activeProducts.length > 0
+      value: bookableProducts.length > 0 ? 'Ready' : 'No eligible vouchers',
+      complete: bookableProducts.length > 0,
+      detail: bookableProducts.length > 0
         ? 'Staff can issue active vouchers for cash, EFT, complimentary or external payments.'
         : 'Create and activate at least one voucher product before issuing vouchers.',
     },
     {
       label: 'Online sales',
-      value: checkoutSetupComplete ? 'Ready' : `${checkoutReadyProducts.length}/${activeProducts.length || 0}`,
+      value: onlineSalesStatus,
       complete: checkoutSetupComplete,
-      detail: checkoutSetupComplete
-        ? `All active voucher products can be bought online. Current online menu value: ${formatMoney(onlineRevenueReadyValue)}.`
-        : 'Online buttons only appear for products with Stripe connected, a price, checkout setup, serviceable aircraft and eligible instructors.',
+      detail: onlineSalesDetail,
     },
     {
       label: 'Scheduled email',
-      value: dueRecipientVouchers.length > 0 ? 'Due' : 'Watching',
+      value: dueRecipientVouchers.length > 0 ? 'Due' : 'Up to date',
       complete: dueRecipientVouchers.length === 0,
       detail: dueRecipientVouchers.length > 0
-        ? 'Run Send due now, then confirm GitHub Actions has SUPABASE_URL and TRIAL_VOUCHER_CRON_SECRET secrets.'
-        : 'The CRM can send due emails manually, and GitHub Actions can run it automatically once secrets are set.',
-    },
-  ];
-  const setupTasks = [
-    {
-      label: 'Tecnam voucher can be booked',
-      complete: Boolean(tecnamReadiness?.bookingReady),
-      detail: tecnamReadiness?.bookingReady
-        ? `${tecnamReadiness.readiness?.serviceableAircraftCount ?? 0} serviceable Tecnam aircraft and ${tecnamReadiness.readiness?.qualifiedInstructorCount ?? 0} qualified instructor${tecnamReadiness.readiness?.qualifiedInstructorCount === 1 ? '' : 's'} are set.`
-        : tecnamReadiness?.issues[0] || 'Create and activate the Tecnam voucher product.',
-      href: '/aircraft',
-      action: 'Review aircraft',
-    },
-    {
-      label: 'Archer voucher can be booked',
-      complete: Boolean(archerReadiness?.bookingReady),
-      detail: archerReadiness?.bookingReady
-        ? `${archerReadiness.readiness?.serviceableAircraftCount ?? 0} PA-28 Archer aircraft and ${archerReadiness.readiness?.qualifiedInstructorCount ?? 0} qualified instructor${archerReadiness.readiness?.qualifiedInstructorCount === 1 ? '' : 's'} are set.`
-        : archerReadiness?.issues[0] || 'Add the PA-28 Archer to the fleet or select it manually on the Archer product.',
-      href: '/aircraft',
-      action: 'Add Archer',
-    },
-    {
-      label: 'Stripe account is connected',
-      complete: stripeConnected,
-      detail: stripeStatusLoading
-        ? 'Checking the Stripe connection for this club.'
-        : stripeConnected
-          ? `Connected to ${activeStripeMode} Stripe payments.`
-          : 'Connect this club Stripe account in Settings > Integrations before online voucher checkout can open.',
-      href: '/settings?tab=integrations',
-      action: 'Open integrations',
-    },
-    {
-      label: 'Online checkout is ready',
-      complete: checkoutSetupComplete,
-      detail: checkoutSetupComplete
-        ? `${checkoutReadyProducts.length} active voucher product${checkoutReadyProducts.length === 1 ? '' : 's'} can be purchased online.`
-        : stripeConnected && !voucherCheckoutAvailable
-          ? 'Enable voucher checkout in Settings → Integrations when ready to take payments.'
-          : `${checkoutReadyProducts.length} of ${activeProducts.length} active voucher product${activeProducts.length === 1 ? '' : 's'} have checkout prices.`,
-      href: '/trial-flight-gift-vouchers',
-      action: 'Preview sales page',
-    },
-    {
-      label: 'Scheduled delivery is monitored',
-      complete: dueRecipientVouchers.length === 0,
-      detail: dueRecipientVouchers.length === 0
-        ? `${futureRecipientVouchers.length} future recipient email${futureRecipientVouchers.length === 1 ? '' : 's'} scheduled.`
-        : `${dueRecipientVouchers.length} scheduled recipient email${dueRecipientVouchers.length === 1 ? ' is' : 's are'} due now.`,
-      action: dueRecipientVouchers.length > 0 ? 'Send due now' : 'Checked',
-      onClick: dueRecipientVouchers.length > 0 ? handleProcessDueEmails : undefined,
+        ? 'Choose Send due now to deliver outstanding voucher emails.'
+        : 'No voucher emails are overdue. You can review scheduled deliveries in Recent vouchers.',
     },
   ];
   const selectedProductReadiness = selectedProduct ? bookingReadiness(selectedProduct) : null;
@@ -1303,11 +1258,11 @@ export const TrialFlightVouchersPage: React.FC = () => {
           <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4 lg:min-w-[30rem]">
             <div className="rounded-xl bg-white/10 px-3 py-2">
               <p className="text-lg font-bold">{activeProducts.length}</p>
-              <p className="text-xs text-blue-100">Live products</p>
+              <p className="text-xs text-blue-100">Active products</p>
             </div>
             <div className="rounded-xl bg-white/10 px-3 py-2">
               <p className="text-lg font-bold">{checkoutReadyProducts.length}</p>
-              <p className="text-xs text-blue-100">Online ready</p>
+              <p className="text-xs text-blue-100">Eligible for checkout</p>
             </div>
             <div className="rounded-xl bg-white/10 px-3 py-2">
               <p className="text-lg font-bold">{bookedVoucherCount}</p>
@@ -1339,10 +1294,10 @@ export const TrialFlightVouchersPage: React.FC = () => {
         <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-[#2c2f36] dark:bg-[#171a21]">
           <p className="text-xs font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">Online sales</p>
           <p className="mt-1 text-xl font-bold text-gray-950 dark:text-gray-100">
-            {checkoutReadyProducts.length}/{activeProducts.length || 0} ready
+            {onlineSalesStatus}
           </p>
           <p className="mt-2 text-sm leading-5 text-gray-600 dark:text-gray-300">
-            Customers can buy checkout-ready products on the public voucher page.
+            {onlineSalesDetail}
           </p>
         </div>
         <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-[#2c2f36] dark:bg-[#171a21]">
@@ -1555,7 +1510,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                             ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-200'
                             : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-100'
                       }`}>
-                        {isReady ? 'Checkout ready' : isBookable ? 'Bookable manually' : 'Needs setup'}
+                        {isReady ? 'Checkout ready' : isBookable ? 'Bookable manually' : 'Needs attention'}
                       </span>
                     </div>
                     <p className="mt-1 truncate text-sm text-gray-600 dark:text-gray-300">
@@ -1670,15 +1625,18 @@ export const TrialFlightVouchersPage: React.FC = () => {
                   ? 'text-emerald-950 dark:text-emerald-100'
                   : 'text-amber-950 dark:text-amber-100'
               }`}>
-                Online checkout setup
+                Online checkout
               </p>
               <p className={`mt-1 max-w-3xl text-sm leading-6 ${
                 checkoutSetupComplete
                   ? 'text-emerald-800 dark:text-emerald-200'
                   : 'text-amber-800 dark:text-amber-100'
               }`}>
-                {checkoutReadyProducts.length} of {activeProducts.length} active voucher product{activeProducts.length === 1 ? '' : 's'} are ready for online checkout.
-                Public purchase buttons only appear for active products with a connected Stripe account, real price, checkout setup, serviceable aircraft and eligible instructor.
+                {!voucherCheckoutAvailable
+                  ? 'Online checkout is paused. Staff can still issue vouchers manually.'
+                  : activeStripeMode === 'test'
+                    ? 'Test mode is on. Customers cannot make real payments.'
+                    : `${checkoutReadyProducts.length} of ${activeProducts.length} active vouchers ready for online sales.`}
               </p>
             </div>
           </div>
@@ -1701,93 +1659,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
             </a>
           </div>
         </div>
-        <div className="mt-4 grid gap-3 text-xs leading-5 text-gray-700 dark:text-gray-300 lg:grid-cols-3">
-          <div className="rounded-xl border border-white/70 bg-white/70 p-3 dark:border-[#2c2f36] dark:bg-[#111827]">
-            <p className="font-bold text-gray-950 dark:text-gray-100">Products</p>
-            <p className="mt-1">Keep Tecnam and PA-28 Archer products active, priced, and linked to eligible aircraft and instructors.</p>
-          </div>
-          <div className="rounded-xl border border-white/70 bg-white/70 p-3 dark:border-[#2c2f36] dark:bg-[#111827]">
-            <p className="font-bold text-gray-950 dark:text-gray-100">Stripe connection</p>
-            <p className="mt-1">
-              {stripeStatusLoading
-                ? 'Checking Stripe connection...'
-                : stripeConnected
-                  ? `Stripe is connected for ${activeStripeMode} checkout.`
-                  : 'Connect this club Stripe account in Settings > Integrations before public checkout is available.'}
-            </p>
-          </div>
-          <div className="rounded-xl border border-white/70 bg-white/70 p-3 dark:border-[#2c2f36] dark:bg-[#111827]">
-            <p className="font-bold text-gray-950 dark:text-gray-100">Email delivery</p>
-            <p className="mt-1">Voucher emails send immediately unless a future recipient delivery time is chosen. Scheduled delivery can be checked from the Recent vouchers section.</p>
-          </div>
-        </div>
       </div>
-
-      <section className="mb-6 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-[#2c2f36] dark:bg-[#171a21] sm:p-5">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h2 className="text-lg font-bold text-gray-950 dark:text-gray-100">Go-live checklist</h2>
-            <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-              These are the remaining operational pieces that decide whether the trial voucher flow can be sold and booked end to end.
-            </p>
-          </div>
-          <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700 dark:bg-[#20242b] dark:text-gray-200">
-            {setupTasks.filter(task => task.complete).length} of {setupTasks.length} ready
-          </span>
-        </div>
-        <div className="mt-4 grid gap-3 lg:grid-cols-2">
-          {setupTasks.map(task => (
-            <div
-              key={task.label}
-              className={`rounded-xl border p-3 ${
-                task.complete
-                  ? 'border-emerald-100 bg-emerald-50 dark:border-emerald-400/20 dark:bg-emerald-950/15'
-                  : 'border-amber-200 bg-amber-50 dark:border-amber-400/30 dark:bg-amber-950/20'
-              }`}
-            >
-              <div className="flex items-start gap-3">
-                <div className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
-                  task.complete
-                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200'
-                    : 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-200'
-                }`}>
-                  {task.complete ? <CheckCircle className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="font-semibold text-gray-950 dark:text-gray-100">{task.label}</p>
-                  <p className="mt-1 text-sm leading-5 text-gray-600 dark:text-gray-300">{task.detail}</p>
-                  {task.href ? (
-                    <a
-                      href={task.href}
-                      target={task.href.startsWith('/trial-flight-gift-vouchers') ? '_blank' : undefined}
-                      rel={task.href.startsWith('/trial-flight-gift-vouchers') ? 'noreferrer' : undefined}
-                      className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-50 dark:border-[#363b45] dark:bg-[#111827] dark:text-gray-200 dark:hover:bg-[#20242b]"
-                    >
-                      {task.action}
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  ) : task.onClick ? (
-                    <button
-                      type="button"
-                      onClick={task.onClick}
-                      disabled={saving}
-                      className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-amber-700 disabled:opacity-60"
-                    >
-                      <Mail className="h-3.5 w-3.5" />
-                      {task.action}
-                    </button>
-                  ) : (
-                    <span className="mt-3 inline-flex rounded-lg bg-white/70 px-3 py-2 text-xs font-semibold text-gray-600 dark:bg-[#111827] dark:text-gray-300">
-                      {task.action}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
       </>
       )}
 
@@ -1948,7 +1820,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
           <div className="mb-5 rounded-2xl border border-blue-100 bg-blue-50 p-3 dark:border-blue-400/20 dark:bg-blue-950/20">
             <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div>
-                <p className="text-sm font-bold text-blue-950 dark:text-blue-100">Quick setup templates</p>
+                <p className="text-sm font-bold text-blue-950 dark:text-blue-100">Voucher templates</p>
                 <p className="text-xs text-blue-800 dark:text-blue-200">
                   Load a standard voucher name and matching aircraft, then confirm price and eligible instructors before saving.
                 </p>
@@ -2010,22 +1882,6 @@ export const TrialFlightVouchersPage: React.FC = () => {
               <p className="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
                 {directStripe ? 'New checkouts use the saved voucher price, including GST.' : 'Create the checkout price here after saving the voucher.'}
               </p>
-              {!directStripe && productFormStripeId && (
-                <details className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                  <summary className="cursor-pointer font-semibold text-gray-700 dark:text-gray-200">Technical detail</summary>
-                  <div className="mt-2 flex flex-col gap-2 rounded-lg bg-white/80 p-2 dark:bg-[#0b1120]">
-                    <code className="break-all font-mono text-[11px]">{productFormStripeId}</code>
-                    <button
-                      type="button"
-                      onClick={() => copyToClipboard(productFormStripeId, 'Stripe checkout ID')}
-                      className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 py-1.5 text-[11px] font-semibold text-gray-700 transition hover:bg-gray-50 dark:border-[#363b45] dark:text-gray-200 dark:hover:bg-[#20242b]"
-                    >
-                      <Copy className="h-3 w-3" />
-                      Copy ID
-                    </button>
-                  </div>
-                </details>
-              )}
             </div>
             <div className={`sm:col-span-2 rounded-2xl border p-3 ${
               productFormCheckoutReady
@@ -2035,10 +1891,10 @@ export const TrialFlightVouchersPage: React.FC = () => {
               <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                 <div>
                   <p className="text-sm font-bold">
-                    {productFormCheckoutReady ? 'Online checkout ready for this product' : 'Online checkout setup'}
+                    {productFormCheckoutReady ? 'Checkout price ready' : 'Online checkout'}
                   </p>
                   <p className="mt-1 text-xs leading-5 opacity-85">
-                    Manual vouchers can still be issued without Stripe. Enable voucher checkout separately in Settings → Integrations.
+                    {voucherCheckoutAvailable ? 'Online sales require an eligible aircraft and instructor.' : 'Online sales are paused. Staff can still issue eligible vouchers manually.'}
                   </p>
                   {!productFormCheckoutReady && (
                     <ul className="mt-2 space-y-1 text-xs leading-5">
@@ -2061,11 +1917,11 @@ export const TrialFlightVouchersPage: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={copyStripeSetupSummary}
+                    onClick={copyVoucherDetails}
                     className="inline-flex items-center justify-center gap-2 rounded-xl bg-white/80 px-3 py-2 text-xs font-semibold text-gray-800 ring-1 ring-black/5 transition hover:bg-white dark:bg-[#111827] dark:text-gray-100 dark:ring-white/10"
                   >
                     <Copy className="h-3.5 w-3.5" />
-                    Copy Stripe details
+                    Copy voucher details
                   </button>
                   <a
                     href="https://dashboard.stripe.com/products"
@@ -2418,7 +2274,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                         )}
                         {nextActions.length > 0 && (
                           <div className="mt-3 rounded-lg border border-amber-100 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-400/25 dark:bg-amber-950/30 dark:text-amber-100">
-                            <p className="font-bold">Setup actions</p>
+                            <p className="font-bold">Voucher options</p>
                             <ul className="mt-1 list-disc space-y-0.5 pl-5">
                               {nextActions.map(action => (
                                 <li key={action}>{action}</li>
@@ -2475,7 +2331,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                   const readiness = bookingReadiness(product);
                   return (
                     <option key={product.id} value={product.id} disabled={!readiness.ready}>
-                      {product.name} - {product.durationMinutes} min - {formatMoney(product.price)}{readiness.ready ? '' : ' - setup incomplete'}
+                      {product.name} - {product.durationMinutes} min - {formatMoney(product.price)}{readiness.ready ? '' : ' - unavailable'}
                     </option>
                   );
                 })}
@@ -2749,7 +2605,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                               className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-50 disabled:opacity-60 dark:border-emerald-400/30 dark:bg-[#111827] dark:text-emerald-200 dark:hover:bg-emerald-950/40"
                             >
                               <Mail className="h-3.5 w-3.5" />
-                              Resend setup link
+                              Resend account invitation
                             </button>
                           )}
                         </div>
@@ -2810,17 +2666,13 @@ export const TrialFlightVouchersPage: React.FC = () => {
                       <p className="break-all text-xs leading-5 text-gray-600 dark:text-gray-300">{redeemUrl}</p>
                       {voucher.stripeCheckoutSessionId && (
                         <div className="flex flex-col gap-2 rounded-lg border border-purple-100 bg-purple-50 px-3 py-2 text-xs leading-5 text-purple-900 dark:border-purple-400/25 dark:bg-purple-950/25 dark:text-purple-100 sm:flex-row sm:items-center sm:justify-between">
-                          <span className="min-w-0">
-                            <span className="font-bold uppercase tracking-wide">Stripe checkout</span>
-                            <span className="ml-2 break-all font-mono">{voucher.stripeCheckoutSessionId}</span>
-                          </span>
                           <button
                             type="button"
-                            onClick={() => copyToClipboard(voucher.stripeCheckoutSessionId || '', 'Stripe checkout session ID')}
+                            onClick={() => copyToClipboard(voucher.stripeCheckoutSessionId || '', 'Payment reference')}
                             className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-purple-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-purple-700 transition hover:bg-purple-100 dark:border-purple-400/30 dark:bg-[#171a21] dark:text-purple-200 dark:hover:bg-purple-950/40"
                           >
                             <Copy className="h-3.5 w-3.5" />
-                            Copy session
+                            Copy payment reference
                           </button>
                         </div>
                       )}

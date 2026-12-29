@@ -6,5 +6,12 @@
   import { createRoot } from 'react-dom/client';
   import { StripeIntegrationCard } from '../../src/components/Settings/StripeIntegrationCard';
   import '../../src/index.css';
-  createRoot(document.querySelector('#root')).render(createElement(StripeIntegrationCard, { canEdit: true }));
+  const root = createRoot(document.querySelector('#root'));
+  if (location.search === '?xero') {
+    const { MemoryRouter } = await import('react-router-dom');
+    const { XeroIntegrationCard } = await import('../../src/components/Settings/XeroIntegrationCard');
+    root.render(createElement(MemoryRouter, {}, createElement(XeroIntegrationCard, { canEdit: true, onFormChange() {} })));
+  } else {
+    root.render(createElement(StripeIntegrationCard, { canEdit: true }));
+  }
 </script>

@@ -155,7 +155,7 @@ export const RolesPermissionsSettings: React.FC<RolesPermissionsSettingsProps> =
           <UserCheck className="h-5 w-5 mr-2" />
           Roles & Permissions
         </h2>
-        <p className="text-gray-600">Manage user roles and review the access model currently enforced by the CRM.</p>
+        <p className="text-gray-600">Manage roles and check what each person can see and do.</p>
       </div>
 
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
@@ -287,7 +287,7 @@ export const RolesPermissionsSettings: React.FC<RolesPermissionsSettingsProps> =
             <Shield className="h-5 w-5 mr-2 text-blue-600" />
             Permission Matrix
           </h3>
-          <p className="text-sm text-gray-500 mt-1">This matrix is read-only because these rules are enforced in code and database policies, not saved from this screen.</p>
+          <p className="text-sm text-gray-500 mt-1">This table shows what each role can do. Change a person’s roles in their profile.</p>
         </div>
 
         <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">

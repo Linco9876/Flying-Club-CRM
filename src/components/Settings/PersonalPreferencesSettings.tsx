@@ -1606,7 +1606,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
         <section className="space-y-4">
           <h3 className="text-lg font-medium text-gray-900">Notification Preferences</h3>
           <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
-            Booking, approval, training and account notifications appear in the CRM when enabled by the club. Critical workflow messages cannot be hidden per person.
+            Choose which booking, approval, training and account notifications you receive in the portal. Essential alerts always stay on.
           </div>
           <div className={`rounded-xl border p-4 ${phoneNotifications.state === 'enabled' ? 'border-emerald-200 bg-emerald-50' : 'border-gray-200 bg-white'}`}>
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -1615,15 +1615,15 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
                   <Bell className="h-5 w-5" />
                 </div>
                 <div>
-                  <p className="text-sm font-semibold text-gray-900">Phone and PWA notifications</p>
+                  <p className="text-sm font-semibold text-gray-900">Device notifications</p>
                   <p className="mt-1 text-xs leading-5 text-gray-600">
                     {phoneNotifications.state === 'enabled'
-                      ? 'Enabled on this device. New CRM notifications can appear on its Lock Screen or notification tray.'
+                      ? 'Enabled on this device. New portal notifications can appear on its Lock Screen or notification tray.'
                       : phoneNotifications.state === 'blocked'
                         ? 'Blocked by this device. Open the phone’s notification settings for the BFC Portal to allow them.'
                         : phoneNotifications.state === 'unsupported'
                           ? 'This browser does not support installed-app push notifications.'
-                          : 'Enable this once on each phone or computer where you want CRM notifications.'}
+                          : 'Enable this once on each phone or computer where you want portal notifications.'}
                   </p>
                   {!phoneNotifications.installed && phoneNotifications.state !== 'unsupported' && (
                     <p className="mt-1 text-xs text-amber-700">On iPhone or iPad, first add the BFC Portal to the Home Screen, then open the installed app and enable notifications here.</p>
@@ -1761,7 +1761,7 @@ export const PersonalPreferencesSettings: React.FC<PersonalPreferencesSettingsPr
                     Back to default
                   </button>
                 </div>
-                <p className="mt-2 text-xs text-gray-500">Used behind the CRM shell. Keep it subtle so cards and tables remain easy to read.</p>
+                <p className="mt-2 text-xs text-gray-500">Choose a background that keeps text easy to read.</p>
               </div>
             </div>
             <div

@@ -537,7 +537,7 @@ export const BillingDashboard: React.FC = () => {
           checkoutWindow.opener = null;
           writeStripeLoadingPage(checkoutWindow, {
             title: 'Opening secure Stripe top-up...',
-            message: 'Once Stripe confirms payment, your CRM top-up will be verified automatically and synced to Xero as account credit.',
+            message: 'Once Stripe confirms your payment, your top-up will be recorded as account credit in Xero.',
           });
         }
 
@@ -647,7 +647,7 @@ export const BillingDashboard: React.FC = () => {
                 <Wallet className="h-5 w-5" />
               </span>
               <div>
-                <h2 id="billing-setup-title" className="font-semibold text-blue-950 dark:text-blue-100">Billing account setup required</h2>
+                <h2 id="billing-setup-title" className="font-semibold text-blue-950 dark:text-blue-100">Billing account not linked</h2>
                 <p className="mt-1 max-w-2xl text-sm leading-6 text-blue-800 dark:text-blue-200">
                   Your portal account is not linked to a Xero contact, so no balance is available to display. Contact a club administrator to have your billing account set up.
                 </p>

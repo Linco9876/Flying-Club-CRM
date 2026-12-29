@@ -1151,7 +1151,7 @@ const RegisterAdmin = ({
                     </td>
                     <td data-label="Fee status" className="px-4 py-3">
                       <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800">
-                        Xero setup required
+                        Fee status unavailable
                       </span>
                     </td>
                     <td data-label="Invoice / due" className="px-4 py-3 text-xs text-slate-500">
@@ -1800,15 +1800,15 @@ const MembershipSettingsPanel = ({ membershipApi }: { membershipApi: ReturnType<
       </section>
 
       <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div><h2 className="text-lg font-bold text-slate-950">Billing recovery and Xero</h2><p className="mt-1 text-sm text-slate-600">Technical interruptions retry quickly. A rejected card or bank debit uses the slower day-based schedule.</p></div>
+        <div><h2 className="text-lg font-bold text-slate-950">Billing recovery and Xero</h2><p className="mt-1 text-sm text-slate-600">Choose when to retry an interrupted payment or a declined card or bank debit.</p></div>
         <div className="grid gap-4 sm:grid-cols-3">
-          <MembershipSettingField inputId="membership-technical-retries" label="Technical retry minutes" setting="technicalRetries" activeHelp={activeHelp} onHelp={openHelp}>
+          <MembershipSettingField inputId="membership-technical-retries" label="Retry after interruption (minutes)" setting="technicalRetries" activeHelp={activeHelp} onHelp={openHelp}>
             <input id="membership-technical-retries" value={draft.technicalRetryMinutes.join(', ')} onChange={event => setDraft(current => ({ ...current, technicalRetryMinutes: positiveIntegerList(event.target.value, current.technicalRetryMinutes) }))} className={inputClass} />
           </MembershipSettingField>
           <MembershipSettingField inputId="membership-payment-retries" label="Payment retry days" setting="paymentRetries" activeHelp={activeHelp} onHelp={openHelp}>
             <input id="membership-payment-retries" value={draft.paymentRetryDays.join(', ')} onChange={event => setDraft(current => ({ ...current, paymentRetryDays: positiveIntegerList(event.target.value, current.paymentRetryDays) }))} className={inputClass} />
           </MembershipSettingField>
-          <MembershipSettingField inputId="membership-xero-stale" label="Xero status stale after" setting="xeroStaleAfter" activeHelp={activeHelp} onHelp={openHelp} hint={<span className="mt-1 block text-xs text-slate-500">hours; stale data prevents automatic cessation</span>}>
+          <MembershipSettingField inputId="membership-xero-stale" label="Xero status age limit" setting="xeroStaleAfter" activeHelp={activeHelp} onHelp={openHelp} hint={<span className="mt-1 block text-xs text-slate-500">hours; stale data prevents automatic cessation</span>}>
             <input id="membership-xero-stale" type="number" min={1} max={168} value={draft.xeroStatusStaleHours} onChange={event => setDraft(current => ({ ...current, xeroStatusStaleHours: Number(event.target.value) }))} className={inputClass} />
           </MembershipSettingField>
         </div>
@@ -1847,7 +1847,7 @@ const MembershipSettingsPanel = ({ membershipApi }: { membershipApi: ReturnType<
       </section>
 
       <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div><div className="flex items-center gap-1"><h2 className="text-lg font-bold text-slate-950">Booking enforcement</h2><MembershipSettingHelpButton setting="rolloutMode" active={activeHelp === 'rolloutMode'} onOpen={openHelp} /></div><p className="mt-1 text-sm text-slate-600">Use warning mode while the member register and Xero links are checked, then enable enforcement.</p></div>
+        <div><div className="flex items-center gap-1"><h2 className="text-lg font-bold text-slate-950">Booking enforcement</h2><MembershipSettingHelpButton setting="rolloutMode" active={activeHelp === 'rolloutMode'} onOpen={openHelp} /></div><p className="mt-1 text-sm text-slate-600">Choose how membership status affects bookings.</p></div>
         <div className="space-y-3">{(['information_only', 'staff_warning', 'enforced'] as MembershipRolloutMode[]).map(mode => <label key={mode} className={`flex cursor-pointer gap-3 rounded-xl border p-4 ${draft.rolloutMode === mode ? 'border-blue-400 bg-blue-50' : 'border-slate-200'}`}><input type="radio" name="rollout" checked={draft.rolloutMode === mode} onChange={() => setDraft(current => ({ ...current, rolloutMode: mode }))} className="mt-1" /><span><span className="block font-bold text-slate-900">{membershipStatusLabel(mode)}</span><span className="mt-1 block text-sm text-slate-600">{rolloutModeDescription[mode]}</span></span></label>)}</div>
         <MembershipToggleSetting inputId="membership-staff-override-reason" title="Require a staff override reason" description="Recommended whenever staff proceed for an unpaid member or non-member." setting="staffOverrideReason" activeHelp={activeHelp} onHelp={openHelp} checked={draft.requireStaffOverrideReason} onChange={checked => setDraft(current => ({ ...current, requireStaffOverrideReason: checked }))} className="border-slate-200 p-4" />
       </section>
@@ -1855,8 +1855,7 @@ const MembershipSettingsPanel = ({ membershipApi }: { membershipApi: ReturnType<
       <button disabled={saveDisabled} onClick={() => void membershipApi.updateSettings(draft, classDrafts)} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50"><Settings2 className="h-4 w-4" /> Save membership settings</button>
     </div>
     <aside className="space-y-4">
-      <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5"><ShieldCheck className="h-6 w-6 text-blue-700" /><h3 className="mt-3 font-bold text-blue-950">Safeguards kept in place</h3><ul className="mt-2 space-y-2 text-sm text-blue-900"><li>Guests remain exempt from BFC membership.</li><li>Automatic payment waits until the due date.</li><li>Technical and payment retries remain idempotent.</li><li>Staff overrides are recorded per booking.</li><li>Safety, duty, grounding and supervision controls stay independent.</li></ul></div>
-      <div className="rounded-2xl border border-violet-200 bg-violet-50 p-5 text-sm text-violet-950"><h3 className="font-bold">Current recommended defaults</h3><p className="mt-2">1 July year start · daily proration · invoices 30 days early · 60-day grace · Xero stale after 12 hours · payment retries after 3 and 7 days.</p></div>
+      <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5"><ShieldCheck className="h-6 w-6 text-blue-700" /><h3 className="mt-3 font-bold text-blue-950">Safeguards kept in place</h3><ul className="mt-2 space-y-2 text-sm text-blue-900"><li>Guests remain exempt from BFC membership.</li><li>Automatic payment waits until the due date.</li><li>Payment retries include checks to prevent duplicate charges.</li><li>Staff overrides are recorded per booking.</li><li>Safety, duty, grounding and supervision controls stay independent.</li></ul></div>
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <button
           type="button"

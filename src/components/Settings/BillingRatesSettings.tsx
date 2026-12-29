@@ -544,12 +544,12 @@ export const BillingRatesSettings: React.FC<BillingRatesSettingsProps> = ({ canE
           })}
           {!stripeMethod && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-              Stripe payment method has not been added to this database yet. Run the latest migration, then refresh this page.
+              Card payments are unavailable. Check Stripe in Settings → Integrations or contact support.
             </div>
           )}
           {!pilotAccountMethod && (
             <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
-              Pilot Account will appear automatically once the latest migration is applied and Xero is connected.
+              Pilot Account is unavailable. Check the Xero connection in Settings → Integrations or contact support.
             </div>
           )}
         </div>

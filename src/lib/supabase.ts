@@ -6,7 +6,7 @@ export const publicSupabaseUrl = String(import.meta.env.VITE_SUPABASE_URL || '')
 export const publicSupabaseKey = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
 
 if (!publicSupabaseUrl || !publicSupabaseKey) {
-  throw new Error('Missing Supabase environment variables');
+  throw new Error('The portal is unavailable. Please contact the club.');
 }
 
 // Preserve setup intent before the Auth client consumes one-time URL details.
