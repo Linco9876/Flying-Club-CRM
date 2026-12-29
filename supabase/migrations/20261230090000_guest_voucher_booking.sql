@@ -86,7 +86,8 @@ begin
       or not exists (select 1 from public.trial_flight_voucher_products where id=v.product_id and is_active) then
     raise exception 'This voucher is not available for booking.' using errcode = '23514';
   end if;
-  select id into strict placeholder from public.users where portal_access_scope='guest_placeholder';
+  select id into strict placeholder from public.users where portal_access_scope='guest_placeholder'
+    and email='guest-booking-placeholder@membersflight.local' and is_active is false;
   perform pg_advisory_xact_lock(hashtextextended('voucher-guest:' || lower(btrim(v.booking_guest_email)), 0));
   insert into public.bookings(student_id,is_guest_booking,guest_name,guest_email,guest_phone,booking_purpose,
     aircraft_id,instructor_id,start_time,end_time,payment_type,status,has_conflict,notes,trial_flight_voucher_id)

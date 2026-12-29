@@ -1,3 +1,5 @@
+import { ensureGuestBookingPlaceholder } from "../_shared/guestBookingPlaceholder.ts";
+import { recordTrialBookingConfirmationDelivery } from "../_shared/trialBookingConfirmation.ts";
 import { verifiedDirectEvent, matchesDirectVoucher, portalCheckout } from "../_shared/directStripe.ts";
 import { renewalWebhook } from '../_shared/renewalStripe.ts';
 import { waitForXeroSlot, xeroWorkload } from '../_shared/xeroApiSlot.ts';
@@ -2346,6 +2348,7 @@ const handleBookNowPaidVoucher = async (
     if (redeemError || !claimed) throw new Error("The voucher changed during booking. Retry payment confirmation.");
   }
 
+  await ensureGuestBookingPlaceholder(adminClient);
   const { data: bookingId, error: bookingError } = await adminClient.rpc(
     "book_trial_flight_voucher_slot",
     {
@@ -2397,6 +2400,15 @@ const handleBookNowPaidVoucher = async (
       audience: "recipient",
     })
     : { sent: false, error: null };
+
+  // Only the flyer's successful delivery replaces their fallback. The buyer
+  // may have received a separate receipt at a different address.
+  const guestConfirmed = guestEmail === purchaserEmail ? purchaserResult.sent : recipientResult.sent;
+  if (guestConfirmed) {
+    await recordTrialBookingConfirmationDelivery({
+      adminClient, booking, recipientEmail: guestEmail, recipientName: guestName,
+    });
+  }
 
   await adminClient
     .from("trial_flight_vouchers")

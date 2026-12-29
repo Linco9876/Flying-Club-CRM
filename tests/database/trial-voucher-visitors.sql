@@ -21,6 +21,7 @@ create table account_transactions(user_id uuid,type text,flight_log_id uuid);
 create table notifications(user_id uuid,booking_id uuid);
 insert into users (portal_access_scope,name,email,phone) values
  ('trial_voucher','Legacy Guest','legacy@example.test','0411111111'),
- ('guest_placeholder','Guest',null,null), ('full','Member','member@example.test',null);
+ ('guest_placeholder','Guest','guest-booking-placeholder@membersflight.local',null), ('full','Member','member@example.test',null);
+update users set is_active=false where portal_access_scope='guest_placeholder';
 insert into trial_flight_vouchers(status,payment_status,redeemed_by_user_id)
   select 'redeemed','paid',id from users where portal_access_scope='trial_voucher';
