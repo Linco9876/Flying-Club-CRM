@@ -2784,6 +2784,18 @@
       "security_definer": true,
       "fixed_search_path": true,
       "reviewed_at": "2026-12-02"
+    },
+    {
+      "signature": "public.direct_stripe_identity()",
+      "function_name": "direct_stripe_identity",
+      "classification": "service_worker",
+      "allowed_roles": [
+        "service_role"
+      ],
+      "security_definer": true,
+      "fixed_search_path": true,
+      "rationale": "Reads only the expected Stripe club and webhook identity for the verification worker.",
+      "reviewed_at": "2026-12-29"
     }
   ]
 }
