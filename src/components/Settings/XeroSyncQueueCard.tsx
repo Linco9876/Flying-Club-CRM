@@ -1,6 +1,6 @@
 import { portalMessage } from '../../utils/portalMessage';
 import { useFinancialProviders } from '../../context/financialProviderState';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Clock3, Loader2, RefreshCw, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { supabase } from '../../lib/supabase';
@@ -180,38 +180,18 @@ export const XeroSyncQueueCard: React.FC = () => {
     }
   };
 
-  const summary = useMemo(
-    () => [
-      { label: 'Pending', value: counts.pending || 0, tone: 'text-slate-700' },
-      { label: 'Needs review', value: counts.needs_review || 0, tone: 'text-amber-700' },
-      { label: 'Failed', value: counts.failed || 0, tone: 'text-red-700' },
-      { label: 'Synced', value: counts.synced || 0, tone: 'text-green-700' },
-    ],
-    [counts],
-  );
-
   return (
-    <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-      <div className="p-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-lg font-semibold text-gray-900">Xero sync queue</h3>
-              <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                Admin only
-              </span>
-            </div>
-            <p className="mt-1 max-w-2xl text-sm text-gray-600">
-              Review pending, synced, failed and needs-review Xero items in one place. Process or retry them here instead of chasing them through member profiles and billing.
-            </p>
-          </div>
-
+    <section aria-label="Queue activity" className="min-w-0 text-sm text-gray-700 dark:text-gray-200">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="min-w-0 flex-1 basis-60 leading-relaxed text-gray-600 dark:text-gray-300">
+            Sending a job can create or update records in Xero. Check Xero for an existing result before retrying.
+          </p>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => loadQueue(statusFilter)}
-              disabled={loading}
-              className="inline-flex items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+              disabled={loading || busy}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
               Refresh
@@ -219,8 +199,8 @@ export const XeroSyncQueueCard: React.FC = () => {
             <button
               type="button"
               onClick={processNext}
-              disabled={!canSend || busy || !(counts.pending > 0)}
-              className="inline-flex items-center gap-2 rounded-md bg-gray-900 px-3 py-2 text-sm font-semibold text-white hover:bg-gray-800 disabled:opacity-60"
+              disabled={!canSend || busy || loading || Boolean(loadError) || !(counts.pending > 0)}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-gray-900 px-3 py-2 text-sm font-semibold text-white hover:bg-gray-800 disabled:opacity-60"
             >
               {processingId === 'next' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clock3 className="h-4 w-4" />}
               Send next pending job
@@ -229,33 +209,28 @@ export const XeroSyncQueueCard: React.FC = () => {
         </div>
 
         {!canSend && <p role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">General Xero posting is paused. You can review all jobs and retry eligible jobs for enabled workflows.</p>}
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {summary.map(item => (
-            <div key={item.label} className="rounded-lg border border-gray-200 bg-gray-50 p-3">
-              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">{item.label}</p>
-              <p className={`mt-1 text-2xl font-bold ${item.tone}`}>{item.value}</p>
-            </div>
-          ))}
-        </div>
-
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div role="group" aria-label="Filter jobs by status" className="mt-4 flex flex-wrap gap-2">
           {statusOptions.map(option => (
             <button
               key={option.value}
               type="button"
+              aria-pressed={statusFilter === option.value}
+              disabled={loading || busy}
               onClick={() => setStatusFilter(option.value)}
-              className={`rounded-full px-3 py-1.5 text-sm font-medium transition ${
-                statusFilter === option.value
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              }`}
+              className={`inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 font-medium focus-visible:outline-blue-600 disabled:cursor-wait ${statusFilter === option.value
+                ? 'border-blue-500 bg-blue-50 text-blue-800 dark:text-blue-200'
+                : 'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-slate-700 dark:text-gray-200 dark:hover:bg-slate-800'}`}
             >
               {option.label}
+              {!loadError && counts[option.value] !== undefined && (
+                <span className={`rounded-md px-1.5 text-sm font-semibold tabular-nums ${counts[option.value] ? statusPillClass(option.value) : 'text-gray-500 dark:text-gray-400'}`}>
+                  {counts[option.value]}
+                </span>
+              )}
             </button>
           ))}
         </div>
-
-        <div className="mt-4 space-y-3">
+        <div className="mt-4" aria-live="polite" aria-busy={loading}>
           {loadError ? (
             <div className="flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-4 text-sm text-red-800">
               <div className="flex min-w-0 items-start gap-2">
@@ -268,46 +243,49 @@ export const XeroSyncQueueCard: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void loadQueue(statusFilter)}
-                disabled={loading}
+                disabled={loading || busy}
                 className="shrink-0 rounded-md border border-red-300 bg-white px-3 py-1.5 font-semibold text-red-800 hover:bg-red-100 disabled:opacity-60"
               >
                 Retry
               </button>
             </div>
+          ) : loading ? (
+            <p role="status" className="flex items-center gap-2 py-6"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />Checking the queue…</p>
           ) : queue.length === 0 ? (
             <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-4 py-6 text-sm text-gray-500">
               No Xero sync items match this filter.
             </div>
           ) : (
-            queue.map(item => {
+            <div className="divide-y divide-gray-200 rounded-lg border border-gray-200 dark:divide-slate-700 dark:border-slate-700">
+            {queue.map(item => {
               const canProcess = item.status === 'pending';
               const canRetry = item.status === 'failed' || item.status === 'needs_review';
               return (
-                <div key={item.id} className="rounded-lg border border-gray-200 bg-white p-4">
-                  <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                    <div className="min-w-0">
+                <div key={item.id} className="break-words p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 basis-72">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate text-sm font-semibold text-gray-900">
+                        <p className="break-words text-sm font-semibold text-gray-900">
                           {item.entityLabel || recordLabel(item.entity_type)}
                         </p>
                         <span className={`inline-flex rounded-full px-2 py-1 text-xs font-semibold ${statusPillClass(item.status)}`}>
-                          {item.status.replace('_', ' ')}
-                        </span>
-                        <span className="inline-flex rounded-full bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">
-                          {recordLabel(item.entity_type)}
-                        </span>
-                        <span className="inline-flex rounded-full bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">
-                          {actionLabels[item.action] || recordLabel(item.action)}
+                          {recordLabel(item.status)}
                         </span>
                       </div>
+                      <p className="mt-1 text-gray-700 dark:text-gray-200">
+                        {actionLabels[item.action] || recordLabel(item.action)}
+                        {item.entityLabel && ' · ' + recordLabel(item.entity_type)}
+                      </p>
                       {item.entityDetail && (
-                        <p className="mt-1 truncate text-sm text-gray-600">{item.entityDetail}</p>
+                        <p className="mt-1 break-words text-sm text-gray-600">{item.entityDetail}</p>
                       )}
-                      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
+                      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-600 dark:text-gray-300">
                         <span>Attempts: {item.attempts}</span>
                         {item.recordStatus ? <span>Record status: {recordLabel(item.recordStatus)}</span> : null}
-                        <span>Queued: {new Date(item.created_at).toLocaleString()}</span>
-                        <span>Next: {new Date(item.next_attempt_at).toLocaleString()}</span>
+                        <span>Queued: {new Date(item.created_at).toLocaleString('en-AU')}</span>
+                        {item.next_attempt_at && item.status !== 'synced' && item.status !== 'cancelled' && (
+                          <span>Next attempt · {new Date(item.next_attempt_at).toLocaleString('en-AU')}</span>
+                        )}
                       </div>
                       {item.last_error && (
                         <div className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
@@ -323,7 +301,7 @@ export const XeroSyncQueueCard: React.FC = () => {
                           type="button"
                           onClick={() => processItem(item.id)}
                           disabled={!canSend || busy}
-                          className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
                         >
                           {processingId === item.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
                           Send to Xero
@@ -334,7 +312,7 @@ export const XeroSyncQueueCard: React.FC = () => {
                           type="button"
                           onClick={() => retryItem(item)}
                           disabled={!canRetryItem(item) || busy}
-                          className="inline-flex items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
                         >
                           {retryingId === item.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
                           Retry
@@ -344,10 +322,10 @@ export const XeroSyncQueueCard: React.FC = () => {
                   </div>
                 </div>
               );
-            })
+            })}
+            </div>
           )}
         </div>
-      </div>
     </section>
   );
 };
