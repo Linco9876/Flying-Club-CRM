@@ -190,10 +190,10 @@ const buildVoucherEmail = ({
                 </table>
                 <p style="margin:0 0 18px;line-height:1.65;color:#334155;">${escapeHtml(product.booking_instructions || "Use the button below to verify your voucher and choose an available flight time.")}</p>
                 <p style="margin:26px 0;">
-                  <a href="${escapeHtml(redeemUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;border-radius:14px;padding:14px 22px;">Book your trial flight</a>
+                  <a href="${escapeHtml(redeemUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;border-radius:14px;padding:14px 22px;">View voucher or book a flight</a>
                 </p>
                 <p style="margin:0 0 10px;color:#64748b;font-size:13px;line-height:1.6;">If the button does not work, visit ${escapeHtml(redeemUrl)} and enter the voucher code above.</p>
-                ${voucher.send_to_recipient ? "" : `<p style="margin:0;color:#64748b;font-size:13px;line-height:1.6;">Forward this email to the recipient when you are ready. The booking link and voucher code are all they need to start the restricted booking account setup.</p>`}
+                ${voucher.send_to_recipient ? "" : `<p style="margin:0;color:#64748b;font-size:13px;line-height:1.6;">Open the voucher to download a printable or mobile PDF, or forward this email to the recipient when you’re ready.</p>`}
               </td>
             </tr>
           </table>
@@ -229,6 +229,8 @@ const claimVoucherEmailDelivery = async (
       updated_at: new Date().toISOString(),
     })
     .eq("id", voucherId)
+    .in("status", ["issued", "redeemed", "booked"])
+    .in("payment_status", ["manual", "paid", "waived"])
     .is("delivered_at", null)
     .or(`email_delivery_claimed_at.is.null,email_delivery_claimed_at.lt.${staleClaimCutoff}`)
     .select("id")
@@ -295,6 +297,9 @@ const getStoredCronSecretHash = async (adminClient: SupabaseAdminClient) => {
 };
 
 const hasValidCronSecret = async (req: Request, body: any, adminClient: SupabaseAdminClient) => {
+  // The database scheduler can only run the due queue, never send-one.
+  const worker = Deno.env.get("PUSH_WORKER_SECRET");
+  if (worker && req.headers.get("x-push-worker-secret") === worker) return true;
   const suppliedSecret = req.headers.get("x-cron-secret") || String(body.cronSecret || "");
   if (!suppliedSecret) return false;
 
@@ -350,6 +355,7 @@ const sendVoucherEmail = async ({
   voucher: any;
   redirectOrigin?: string;
 }) => {
+  if (["pending", "failed", "refunded"].includes(voucher.payment_status)) return { sent: false, error: "Payment is not confirmed." };
   if (voucherExpired(voucher)) return { sent: false, error: "This voucher has expired." };
   if (!["issued", "redeemed", "booked"].includes(String(voucher.status || ""))) {
     return { sent: false, error: "Voucher email can only be sent after the voucher is issued." };
@@ -434,6 +440,8 @@ Deno.serve(async (req: Request) => {
           .from("trial_flight_vouchers")
           .select("*, trial_flight_voucher_products(*)")
           .eq("send_to_recipient", true)
+          .in("payment_status", ["manual", "paid", "waived"])
+          .neq("checkout_intent", "book_now")
           .is("delivered_at", null)
           .in("status", ["issued", "redeemed", "booked"])
           .not("recipient_delivery_at", "is", null)
@@ -495,12 +503,14 @@ Deno.serve(async (req: Request) => {
       return json({ error: "Voucher email can only be sent after the voucher is issued." }, 409);
     }
 
+    if (internalSend && voucher.delivered_at) return json({ sent: false, alreadyDelivered: true });
     const deliveryAt = voucher.recipient_delivery_at ? new Date(voucher.recipient_delivery_at) : null;
     if (!force && voucher.send_to_recipient && deliveryAt && deliveryAt.getTime() > Date.now()) {
       return json({ sent: false, scheduled: true, deliveryAt: deliveryAt.toISOString() });
     }
 
     const result = await sendVoucherEmail({ adminClient, voucher, redirectOrigin });
+    if (internalSend && result.skipped) return json({ sent: false, skipped: true });
     if (!result.sent) return json({ error: result.error || "Email could not be sent" }, 500);
 
     return json(result);

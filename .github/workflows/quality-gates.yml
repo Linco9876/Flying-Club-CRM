@@ -200,6 +200,8 @@ jobs:
           done < <(find supabase/functions -mindepth 2 -maxdepth 2 -name index.ts -print | sort)
       - name: Verify Stripe account linking and signed webhook handling with offline fixtures
         run: npx --yes deno run --node-modules-dir=false tests/stripe-direct-handlers.ts
+      - name: Exercise gift purchases, delivery and voucher bookings without network access
+        run: npx --yes deno run --node-modules-dir=false tests/voucher-journey.mjs
       - name: Run every Edge Function unit test
         shell: bash
         run: |

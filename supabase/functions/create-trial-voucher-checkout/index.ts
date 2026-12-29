@@ -1,4 +1,4 @@
-import { trialVoucherSlotMinutes } from "../_shared/trialVoucherTerms.ts";
+import { trialVoucherSlotMinutes, voucherCheckoutDateAllowed } from "../_shared/trialVoucherTerms.ts";
 import { validVoucherCheckout, voucherPriceFields } from "../_shared/directStripe.ts";
 import { assertVoucherCheckoutEnabled } from '../_shared/voucherCheckout.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -163,6 +163,17 @@ Deno.serve(async (req: Request) => {
     let checkoutExpiresAt: Date | undefined;
     if (checkoutIntent === "book_now") {
       const heldEndTime = addMinutes(heldStartTime!, trialVoucherSlotMinutes(Number(product.duration_minutes)));
+      if (!voucherCheckoutDateAllowed(heldStartTime!)) {
+        return json({ error: "Choose a date within the available booking window." }, 409);
+      }
+      // The automatic booking requires a voucher account. Don't take payment
+      // first and only discover a conflicting full account in the webhook.
+      const { data: profile, error: lookupError } = await adminClient.from("users")
+        .select("portal_access_scope,is_active").eq("email", sendToRecipient ? recipientEmail : purchaserEmail).maybeSingle();
+      if (lookupError) throw lookupError;
+      if (profile && (profile.portal_access_scope !== "trial_voucher" || profile.is_active === false)) {
+        return json({ error: "Please contact Bendigo Flying Club to book with this email. No payment has been taken." }, 409);
+      }
       // Stripe requires a session expiry at least 30 minutes in the future.
       checkoutExpiresAt = addMinutes(new Date(), 35);
       const productAircraftIds = new Set<string>(product.aircraft_ids || []);
@@ -189,11 +200,18 @@ Deno.serve(async (req: Request) => {
         return json({ error: "Selected instructor is no longer available for that time" }, 409);
       }
 
+      const { data: downtime, error: downtimeError } = await adminClient.from("aircraft_downtime")
+        .select("id").eq("aircraft_id", heldAircraftId).is("cancelled_at", null).lt("starts_at", heldEndTime.toISOString())
+        .gt("ends_at", heldStartTime!.toISOString()).limit(1);
+      if (downtimeError) throw downtimeError;
+      if (downtime?.length) return json({ error: "That aircraft is no longer available. Choose another time." }, 409);
+
       const { data: conflictingBookings, error: bookingConflictError } = await adminClient
         .from("bookings")
         .select("id,start_time,end_time,aircraft_id,instructor_id")
         .is("deleted_at", null)
         .in("status", ["confirmed", "pending_approval"])
+        .lt("start_time", heldEndTime.toISOString()).gt("end_time", heldStartTime!.toISOString())
         .or(`aircraft_id.eq.${heldAircraftId},instructor_id.eq.${heldInstructorId}`);
       if (bookingConflictError) return json({ error: bookingConflictError.message }, 500);
       if ((conflictingBookings || []).some((booking: any) =>
@@ -251,6 +269,9 @@ Deno.serve(async (req: Request) => {
 
     const totalAmount = Number(product.price || 0) + selectedAddons.reduce((total, addon) => total + Number(addon.price || 0), 0);
 
+    if (body.expectedTotalCents != null && body.expectedTotalCents !== Math.round(totalAmount * 100)) {
+      return json({ error: "The price has changed. Refresh to review the new total before paying." }, 409);
+    }
     let voucher: any = null;
     let voucherError: any = null;
 

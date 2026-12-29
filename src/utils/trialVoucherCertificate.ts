@@ -21,7 +21,7 @@ async function asset(file: string) {
 }
 
 // The artwork is public. Names, codes and QR links are drawn locally in the
-// administrator's browser and never sent to a QR or PDF service.
+// browser and never sent to a QR or PDF service.
 export async function trialVoucherCertificate(input: Certificate) {
   const { flightMinutes, code, recipient, redeemUrl, expiresAt, mobile } = input;
   const slot = trialVoucherSlotMinutes(flightMinutes);
@@ -150,4 +150,18 @@ export async function trialVoucherCertificate(input: Certificate) {
   page.drawRectangle({ x: margin, y: margin, width: artWidth, height: height - 2 * margin,
     borderWidth: 1, borderColor: ink });
   return doc.save();
+}
+
+export async function downloadTrialVoucher(input: Certificate, filename: string) {
+  const bytes = await trialVoucherCertificate(input);
+  const blob = new Blob([Uint8Array.from(bytes).buffer], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // Give mobile browsers time to open the download before releasing the URL.
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }

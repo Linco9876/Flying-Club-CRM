@@ -33,8 +33,39 @@ begin
     exception when check_violation then assert sqlerrm like 'Use the full booking time%'; end;
     booked := book_trial_flight_voucher_slot(ticket,student,plane,instructor,start_at,start_at+slot.minutes*interval '1 minute','');
     assert (select status='booked' and booked_booking_id=booked from trial_flight_vouchers where id=ticket);
+    -- Move in place. Failed moves roll back without releasing the booking.
+    update bookings set start_time=start_time+interval '1 hour',end_time=end_time+interval '1 hour' where id=booked;
+    insert into bookings (start_time,end_time,status,aircraft_id) values
+      (start_at+interval '4 hours',start_at+interval '6 hours','confirmed',plane);
+    begin
+      update bookings set start_time=start_time+interval '3 hours',end_time=end_time+interval '3 hours' where id=booked;
+      raise exception 'Overlapping move accepted';
+    exception when exclusion_violation then null; end;
+    assert (select start_time=start_at+interval '1 hour' from bookings where id=booked);
+    assert (select status='booked' and booked_booking_id=booked from trial_flight_vouchers where id=ticket);
+
+    update bookings set status='cancelled' where id=booked;
+    assert (select status='redeemed' and booked_booking_id is null and expires_at=actual from trial_flight_vouchers where id=ticket);
+    booked := book_trial_flight_voucher_slot(ticket,student,plane,instructor,start_at,start_at+slot.minutes*interval '1 minute','');
+    insert into flight_logs(booking_id) values(booked);
+    update bookings set status='cancelled' where id=booked;
+    assert (select status='booked' and booked_booking_id=booked from trial_flight_vouchers where id=ticket);
     start_at := start_at + interval '1 day';
   end loop;
+
+  assert private.dispatch_due_trial_voucher_emails() is null;
+  insert into trial_flight_vouchers(status,send_to_recipient,recipient_delivery_at,payment_status)
+    values ('issued',true,now()+interval '2 days','paid') returning id,expires_at into ticket,actual;
+  assert actual=private.trial_voucher_expiry(now()+interval '2 days');
+  assert private.dispatch_due_trial_voucher_emails() is null;
+  update trial_flight_vouchers set recipient_delivery_at=now()-interval '1 minute' where id=ticket;
+  assert private.dispatch_due_trial_voucher_emails()=1;
+  update trial_flight_vouchers set email_delivery_claimed_at=now() where id=ticket;
+  assert private.dispatch_due_trial_voucher_emails() is null;
+  update trial_flight_vouchers set email_delivery_claimed_at=now()-interval '16 minutes' where id=ticket;
+  assert private.dispatch_due_trial_voucher_emails()=1;
+  update trial_flight_vouchers set delivered_at=now() where id=ticket;
+  assert private.dispatch_due_trial_voucher_emails() is null;
 
   insert into trial_flight_vouchers(status,product_id,payment_status,payment_amount)
     values ('issued',product,'paid',250) returning id into billable;

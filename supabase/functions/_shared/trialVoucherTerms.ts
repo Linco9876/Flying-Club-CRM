@@ -17,3 +17,13 @@ export const voucherExpiryLabel = (expiry: Date | string) =>
   new Intl.DateTimeFormat('en-AU', {
     day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Australia/Melbourne',
   }).format(new Date(expiry));
+
+export const VOUCHER_SELF_BOOKING_MIN_LEAD_DAYS = 2;
+export const VOUCHER_SELF_BOOKING_LOOKAHEAD_DAYS = 62;
+
+// Compare Australian calendar dates, including clocks changing over a weekend.
+export function voucherCheckoutDateAllowed(start: Date, now = new Date()): boolean {
+  const dates = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" });
+  const offset = (Date.parse(dates.format(start)) - Date.parse(dates.format(now))) / 86_400_000;
+  return offset >= VOUCHER_SELF_BOOKING_MIN_LEAD_DAYS && offset <= VOUCHER_SELF_BOOKING_LOOKAHEAD_DAYS;
+}
