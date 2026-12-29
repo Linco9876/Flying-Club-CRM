@@ -177,6 +177,10 @@ jobs:
         run: |
           createdb scoped_voucher_payments
           psql -d scoped_voucher_payments -v ON_ERROR_STOP=1 -f tests/database/scoped-voucher-payments.sql
+      - name: Test voucher terms, expiry and booking durations
+        run: |
+          createdb trial_voucher_terms
+          node tests/database/trial-voucher-terms.mjs | psql -d trial_voucher_terms -v ON_ERROR_STOP=1
       - name: Protect voucher shop editing and remove stale checkout prices
         run: |
           createdb voucher_shop_admin_content

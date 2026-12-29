@@ -1,3 +1,4 @@
+import { voucherExpiryLabel } from '../../../supabase/functions/_shared/trialVoucherTerms.ts';
 import { PhoneInput } from '../common/PhoneNumber';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, CheckCircle, ChevronLeft, ChevronRight, Gift, Loader2, Ticket } from 'lucide-react';
@@ -24,6 +25,7 @@ import {
 } from '../../utils/voucherAvailability';
 
 interface PublicVoucher {
+  expiresAt?: string;
   code: string;
   status: string;
   recipientName?: string;
@@ -553,7 +555,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                   <div className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
                     <div className="rounded-xl bg-white p-3">
                       <p className="text-xs font-semibold uppercase text-slate-500">Flight</p>
-                      <p className="font-bold">{voucher.product.durationMinutes} min</p>
+                      <p className="font-bold">{voucher.product.durationMinutes} min · {voucher.product.bookingBlockMinutes} min including briefing</p>
                     </div>
                     <div className="rounded-xl bg-white p-3">
                       <p className="text-xs font-semibold uppercase text-slate-500">Location</p>
@@ -562,6 +564,9 @@ export const TrialVoucherRedeemPage: React.FC = () => {
                   </div>
                 </div>
 
+                {voucher.expiresAt && voucher.status !== 'booked' && (
+                  <p className="font-semibold">Book by {voucherExpiryLabel(voucher.expiresAt)}</p>
+                )}
                 {!redeemed && voucher.status === 'issued' ? (
                   <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void redeemVoucher(); }}>
                     <h3 className="font-bold">Your contact details</h3>

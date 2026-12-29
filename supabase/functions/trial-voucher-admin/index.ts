@@ -235,7 +235,6 @@ Deno.serve(async (req: Request) => {
       const recipientEmail = cleanEmail(body.recipientEmail);
       const sendToRecipient = Boolean(body.sendToRecipient);
       const recipientDeliveryAt = cleanText(body.recipientDeliveryAt);
-      const expiresAt = cleanText(body.expiresAt);
       const notes = cleanText(body.notes);
       const successUrl = safeReturnUrl(body.successUrl, "/gift-vouchers?stripe_voucher=success");
       const cancelUrl = safeReturnUrl(body.cancelUrl, "/gift-vouchers?stripe_voucher=cancelled");
@@ -259,12 +258,6 @@ Deno.serve(async (req: Request) => {
         recipientDeliveryAtIso = deliveryAt.toISOString();
       }
 
-      let expiresAtIso: string | null = null;
-      if (expiresAt) {
-        const expiry = new Date(expiresAt);
-        if (!Number.isFinite(expiry.getTime())) return json({ error: "Choose a valid expiry date." }, 400);
-        expiresAtIso = expiry.toISOString();
-      }
 
       const { data: product, error: productError } = await adminClient
         .from("trial_flight_voucher_products")
@@ -318,7 +311,6 @@ Deno.serve(async (req: Request) => {
             recipient_email: recipientEmail || null,
             send_to_recipient: sendToRecipient,
             recipient_delivery_at: recipientDeliveryAtIso,
-            expires_at: expiresAtIso,
             status: "draft",
             payment_status: "pending",
             payment_source: "stripe",

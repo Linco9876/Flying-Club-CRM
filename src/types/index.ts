@@ -491,6 +491,7 @@ export interface TrialFlightVoucherAddon {
 }
 
 export interface TrialFlightVoucher {
+  isTestMode?: boolean;
   id: string;
   productId: string;
   productName?: string;

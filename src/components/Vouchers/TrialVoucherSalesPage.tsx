@@ -776,6 +776,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
                     <div className="min-w-0">
                       <p className="font-semibold">{publicAircraftLabel(selectedAircraft)} · {selectedCatalogProduct.durationMinutes} min</p>
                       <p className="mt-1 text-sm text-slate-600">{shop.flightSummary}</p>
+                      <p className="mt-1 text-sm text-slate-600">Allow {selectedCatalogProduct.bookingBlockMinutes} minutes including briefing. Gift vouchers are valid for three years.</p>
                     </div>
                     <div className="shrink-0 text-right">
                       <p className="text-2xl font-bold tabular-nums">{formatPrice(selectedCatalogProduct.price)}</p>

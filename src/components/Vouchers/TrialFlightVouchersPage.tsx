@@ -1,3 +1,4 @@
+import { trialVoucherSlotMinutes, voucherExpiryLabel } from '../../../supabase/functions/_shared/trialVoucherTerms.ts';
 import { PhoneInput } from '../common/PhoneNumber';
 import { Link, useSearchParams } from 'react-router-dom';
 import { PortalSectionLoader } from '../Layout/PortalSectionLoader';
@@ -34,7 +35,7 @@ const emptyProduct = (): Omit<TrialFlightVoucherProduct, 'id' | 'createdAt' | 'u
   stripePriceId: '',
   emailSubject: 'Your Bendigo Flying Club trial flight voucher',
   emailBody: defaultEmailBody,
-  bookingInstructions: 'Use the voucher code or link in this email to choose an available time. Please allow at least 30 minutes either side of the flight for briefing and paperwork.',
+  bookingInstructions: 'Use the voucher code or link in this email to choose an available time. The total time includes your briefing and paperwork.',
   isActive: true,
 });
 
@@ -56,7 +57,7 @@ const buildPresetProduct = (
     description: `A ${aircraftName} trial instructional flight voucher for someone who wants to experience flying from Bendigo Flying Club with a qualified instructor.`,
     emailSubject: `Your Bendigo Flying Club ${aircraftName} trial flight voucher`,
     emailBody: `This voucher includes a pre-flight welcome, a ${aircraftName} trial instructional flight with a qualified instructor, and time to ask questions about learning to fly at Bendigo Flying Club.`,
-    bookingInstructions: `Use the voucher code or link in this email to choose an available ${aircraftName} trial flight time. The booking system allows the flight duration plus 30 minutes for briefing, paperwork and aircraft changeover.`,
+    bookingInstructions: `Use the voucher code or link in this email to choose an available ${aircraftName} trial flight time. The total time includes your briefing and paperwork.`,
     isActive: true,
   };
 };
@@ -79,17 +80,6 @@ const toDateTimeLocalValue = (date: Date) => {
   return new Date(date.getTime() - offsetMs).toISOString().slice(0, 16);
 };
 
-const toDateInputValue = (date: Date) => {
-  const offsetMs = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offsetMs).toISOString().slice(0, 10);
-};
-
-const defaultVoucherExpiryDate = () => {
-  const expiry = new Date();
-  expiry.setFullYear(expiry.getFullYear() + 3);
-  return toDateInputValue(expiry);
-};
-
 const emptyIssueForm = () => ({
   productId: '',
   purchaserName: '',
@@ -99,7 +89,6 @@ const emptyIssueForm = () => ({
   recipientEmail: '',
   sendToRecipient: false,
   recipientDeliveryAt: '',
-  expiresAt: defaultVoucherExpiryDate(),
   paymentHandling: 'paid' as VoucherIssuePaymentHandling,
   notes: '',
 });
@@ -185,6 +174,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
   const [stripeCreationLoading, setStripeCreationLoading] = useState(false);
   const [params] = useSearchParams();
   const [activeVoucherTab, setActiveVoucherTab] = useState<VoucherAdminTab>(() => params.get('tab') === 'recent' ? 'recent' : 'products');
+  const [expiryReviewOnly, setExpiryReviewOnly] = useState(false);
   const [voucherSearch, setVoucherSearch] = useState('');
   const [expandedVoucherIds, setExpandedVoucherIds] = useState<Set<string>>(() => new Set());
 
@@ -231,7 +221,12 @@ export const TrialFlightVouchersPage: React.FC = () => {
 
       return (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0);
     });
+  const needsExpiryReview = (voucher: TrialFlightVoucher) =>
+    voucher.status === 'expired' && !voucher.isTestMode && voucher.paymentStatus === 'paid'
+      && !voucher.redemptionRecordedInXero && voucher.accountingStatus === 'needs_review';
+  const expiryReviewCount = vouchers.filter(needsExpiryReview).length;
   const visibleRecentVouchers = sortedVouchers.filter(voucher => {
+    if (expiryReviewOnly && expiryReviewCount && !needsExpiryReview(voucher)) return false;
     const query = voucherSearch.trim().toLowerCase();
     if (!query) return true;
     return [
@@ -642,7 +637,6 @@ export const TrialFlightVouchersPage: React.FC = () => {
         recipientEmail: issueForm.recipientEmail,
         sendToRecipient: issueForm.sendToRecipient,
         recipientDeliveryAt: dateTimeLocalToIso(issueForm.recipientDeliveryAt),
-        expiresAt: issueForm.expiresAt ? new Date(`${issueForm.expiresAt}T23:59:59`).toISOString() : undefined,
         notes: issueForm.notes,
       };
 
@@ -780,141 +774,22 @@ export const TrialFlightVouchersPage: React.FC = () => {
     }
   };
 
-  const downloadVoucherCertificate = async (voucher: TrialFlightVoucher) => {
+  const downloadVoucherCertificate = async (voucher: TrialFlightVoucher, mobile: boolean) => {
     const product = products.find(item => item.id === voucher.productId);
     const redeemUrl = getRedeemUrl(voucher.code);
     const recipient = voucher.recipientName || 'Gift voucher recipient';
     const productName = voucher.productName || product?.name || 'Trial Flight Gift Voucher';
-    const duration = product?.durationMinutes ? `${product.durationMinutes} minute trial instructional flight` : 'Trial instructional flight';
-    const bookingBlock = product?.durationMinutes ? `${product.durationMinutes + 30} minute booking block` : 'Flight time plus 30 minutes for briefing and paperwork';
-    const certificateAircraft = product
-      ? compactList(getProductAircraft(product).serviceableAircraft.map(aircraftLabel), 'Selected eligible aircraft', 2)
-      : 'Selected eligible aircraft';
-    const expiry = voucher.expiresAt ? voucher.expiresAt.toLocaleDateString() : 'No expiry recorded';
-    const fileName = `${productName}-${voucher.code}`.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
-
+    if (!product?.durationMinutes || !voucher.expiresAt || !['issued', 'redeemed', 'booked'].includes(voucher.status)) {
+      toast.error('A current, issued voucher with a booking deadline is required.');
+      return;
+    }
+    const fileName = [productName, voucher.code, mobile ? 'mobile' : 'A4'].join('-').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
     try {
-      const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
-      const pdfDoc = await PDFDocument.create();
-      pdfDoc.setTitle(`${productName} - ${voucher.code}`);
-      pdfDoc.setAuthor('Bendigo Flying Club');
-      pdfDoc.setSubject('Trial flight voucher certificate');
-      pdfDoc.setCreator('Bendigo Flying Club Members Flight Management System');
-
-      const page = pdfDoc.addPage([842, 595]);
-      const regular = await pdfDoc.embedFont(StandardFonts.Helvetica);
-      const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-      const width = page.getWidth();
-      const height = page.getHeight();
-      const navy = rgb(0.03, 0.08, 0.18);
-      const blue = rgb(0.12, 0.36, 0.82);
-      const paleBlue = rgb(0.91, 0.96, 1);
-      const borderBlue = rgb(0.68, 0.80, 0.96);
-      const slate = rgb(0.24, 0.30, 0.40);
-      const lightSlate = rgb(0.95, 0.97, 0.99);
-
-      const wrapText = (text: string, fontSize: number, maxWidth: number, font = regular) => {
-        const words = String(text || '').split(/\s+/).filter(Boolean);
-        const lines: string[] = [];
-        let line = '';
-        for (const word of words) {
-          const next = line ? `${line} ${word}` : word;
-          if (font.widthOfTextAtSize(next, fontSize) <= maxWidth || !line) {
-            line = next;
-          } else {
-            lines.push(line);
-            line = word;
-          }
-        }
-        if (line) lines.push(line);
-        return lines;
-      };
-
-      const drawText = (text: string, x: number, y: number, options: { size?: number; font?: typeof regular; color?: ReturnType<typeof rgb>; maxWidth?: number; lineHeight?: number } = {}) => {
-        const size = options.size ?? 12;
-        const font = options.font ?? regular;
-        const color = options.color ?? navy;
-        const lines = options.maxWidth ? wrapText(text, size, options.maxWidth, font) : [text];
-        const lineHeight = options.lineHeight ?? size + 4;
-        lines.forEach((line, index) => {
-          page.drawText(line, { x, y: y - index * lineHeight, size, font, color });
-        });
-        return y - Math.max(lines.length - 1, 0) * lineHeight;
-      };
-
-      const fittedFontSize = (text: string, font: typeof regular, maxWidth: number, preferredSize: number, minSize: number) => {
-        let size = preferredSize;
-        while (size > minSize && font.widthOfTextAtSize(text, size) > maxWidth) {
-          size -= 0.5;
-        }
-        return size;
-      };
-
-      const drawDetailBox = (label: string, value: string, x: number, y: number, boxWidth: number) => {
-        const boxHeight = 72;
-        page.drawRectangle({
-          x,
-          y: y - boxHeight,
-          width: boxWidth,
-          height: boxHeight,
-          color: lightSlate,
-          borderColor: rgb(0.86, 0.90, 0.95),
-          borderWidth: 1,
-        });
-        drawText(label.toUpperCase(), x + 14, y - 18, { size: 8.5, font: bold, color: rgb(0.39, 0.45, 0.55) });
-        drawText(value, x + 14, y - 38, { size: 13, font: bold, color: navy, maxWidth: boxWidth - 28, lineHeight: 14 });
-      };
-
-      page.drawRectangle({ x: 0, y: 0, width, height, color: rgb(0.93, 0.96, 1) });
-      page.drawRectangle({ x: 34, y: 34, width: width - 68, height: height - 68, color: rgb(1, 1, 1), borderColor: borderBlue, borderWidth: 1.2 });
-      page.drawRectangle({ x: 34, y: height - 196, width: width - 68, height: 162, color: navy });
-      page.drawRectangle({ x: 34, y: height - 196, width: width - 68, height: 8, color: blue });
-
-      drawText('BENDIGO FLYING CLUB', 68, height - 78, { size: 10, font: bold, color: rgb(0.74, 0.86, 1) });
-      drawText('Trial Flight Gift Voucher', 68, height - 120, { size: 34, font: bold, color: rgb(1, 1, 1) });
-      drawText(`${productName} for ${recipient}`, 68, height - 152, { size: 15, color: rgb(0.86, 0.92, 1), maxWidth: 440 });
-
-      const codeBoxX = 518;
-      const codeBoxWidth = 256;
-      const codeTextX = codeBoxX + 18;
-      const codeMaxWidth = codeBoxWidth - 36;
-      const codeFontSize = fittedFontSize(voucher.code, bold, codeMaxWidth, 20, 12);
-      page.drawRectangle({ x: codeBoxX, y: height - 157, width: codeBoxWidth, height: 78, color: paleBlue, borderColor: rgb(0.54, 0.70, 0.94), borderWidth: 1 });
-      drawText('VOUCHER CODE', codeTextX, height - 105, { size: 8.5, font: bold, color: blue });
-      drawText(voucher.code, codeTextX, height - 133, { size: codeFontSize, font: bold, color: navy });
-
-      const boxY = height - 240;
-      const boxWidth = 172;
-      drawDetailBox('Flight', duration, 68, boxY, boxWidth);
-      drawDetailBox('Booking block', bookingBlock, 254, boxY, boxWidth);
-      drawDetailBox('Aircraft', certificateAircraft, 440, boxY, boxWidth);
-      drawDetailBox('Expiry', expiry, 626, boxY, 148);
-
-      drawText('How to book', 68, height - 328, { size: 16, font: bold, color: navy });
-      const steps = [
-        'Visit the Bendigo Flying Club portal using the link below.',
-        'Enter the voucher code and create the restricted booking account with full name, email and phone.',
-        'Choose an available time. The system checks eligible aircraft and instructor availability together.',
-      ];
-      steps.forEach((step, index) => {
-        const y = height - 360 - index * 34;
-        page.drawCircle({ x: 78, y: y + 2, size: 10, color: blue });
-        drawText(String(index + 1), 75, y - 2, { size: 9, font: bold, color: rgb(1, 1, 1) });
-        drawText(step, 98, y + 6, { size: 12, color: slate, maxWidth: 660 });
+      const { trialVoucherCertificate } = await import('../../utils/trialVoucherCertificate');
+      const pdfBytes = await trialVoucherCertificate({
+        code: voucher.code, product: productName, recipient, flightMinutes: product.durationMinutes,
+        expiresAt: voucher.expiresAt, test: voucher.isTestMode, redeemUrl, mobile,
       });
-
-      page.drawRectangle({ x: 68, y: 96, width: 706, height: 54, color: lightSlate, borderColor: rgb(0.86, 0.90, 0.95), borderWidth: 1 });
-      drawText('BOOKING LINK', 84, 130, { size: 8.5, font: bold, color: rgb(0.39, 0.45, 0.55) });
-      drawText(redeemUrl, 84, 112, { size: 10.5, color: slate, maxWidth: 674, lineHeight: 13 });
-
-      drawText(
-        'This voucher reserves the trial flight time plus 30 minutes for arrival, briefing and paperwork. Please contact Bendigo Flying Club if you need help booking or changing the flight.',
-        68,
-        72,
-        { size: 9.5, color: rgb(0.39, 0.45, 0.55), maxWidth: 706, lineHeight: 12 }
-      );
-
-      const pdfBytes = await pdfDoc.save();
       const blob = new Blob([Uint8Array.from(pdfBytes).buffer], { type: 'application/pdf' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -1078,7 +953,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
       `Product name: ${productForm.name || 'Trial instructional flight voucher'}`,
       `Price: AUD ${productFormPrice.toFixed(2)}`,
       `Flight duration: ${productForm.durationMinutes} minutes`,
-      `Booking block: ${Number(productForm.durationMinutes || 0) + 30} minutes`,
+      `Booking block: ${trialVoucherSlotMinutes(Number(productForm.durationMinutes || 0))} minutes`,
       `Allowed aircraft: ${compactList(productFormAircraft.selectedAircraft.map(aircraftLabel), 'None selected', 10)}`,
       `Description: ${productForm.description || ''}`,
     ].join('\n');
@@ -1395,7 +1270,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                     <p className="text-xs font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">{modeLabel(product.aircraftMode)}</p>
                     <h3 className="mt-1 truncate text-base font-bold text-gray-950 dark:text-gray-100">{product.name}</h3>
                     <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-                      {product.durationMinutes} min flight · {product.durationMinutes + 30} min booking block
+                      {product.durationMinutes} min flight · {trialVoucherSlotMinutes(product.durationMinutes)} min booking block
                     </p>
                   </div>
                   <p className="shrink-0 text-lg font-black text-blue-700 dark:text-blue-200">{formatMoney(product.price)}</p>
@@ -1965,7 +1840,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                   </h3>
                 </div>
                 <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-bold text-blue-800 ring-1 ring-blue-100 dark:bg-[#111827] dark:text-blue-100 dark:ring-blue-400/20">
-                  {Number(productForm.durationMinutes || 0)} min flight + 30 min booking block
+                  {Number(productForm.durationMinutes || 0)} min flight · {trialVoucherSlotMinutes(Number(productForm.durationMinutes))} min total
                 </span>
               </div>
               <div className="mt-3 rounded-xl bg-white p-3 leading-6 text-gray-700 ring-1 ring-blue-100 dark:bg-[#111827] dark:text-gray-200 dark:ring-blue-400/20">
@@ -2238,7 +2113,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                           </span>
                         </div>
                         <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                          {modeLabel(product.aircraftMode)} - {product.durationMinutes} min flight, {product.durationMinutes + 30} min booking block - {formatMoney(product.price)}
+                          {modeLabel(product.aircraftMode)} - {product.durationMinutes} min flight, {trialVoucherSlotMinutes(product.durationMinutes)} min booking block - {formatMoney(product.price)}
                         </p>
                         {productCheckoutReady(product) && (
                           <p className="mt-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
@@ -2343,7 +2218,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                     : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-400/30 dark:bg-amber-950/30 dark:text-amber-100'
                 }`}>
                   <p>
-                    {selectedProduct.durationMinutes} min flight, {selectedProduct.durationMinutes + 30} min booking block.
+                    {selectedProduct.durationMinutes} min flight, {trialVoucherSlotMinutes(selectedProduct.durationMinutes)} min booking block.
                   </p>
                   <p className="mt-1 text-xs">
                     {selectedProductReadiness?.serviceableAircraftCount ?? 0} serviceable aircraft - {selectedProductReadiness?.qualifiedInstructorCount ?? 0} qualified instructor{selectedProductReadiness?.qualifiedInstructorCount === 1 ? '' : 's'}
@@ -2423,10 +2298,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                   The voucher email will be sent to the purchaser so they can forward or print it when they are ready.
                 </div>
               )}
-              <label className="text-sm text-gray-600 dark:text-gray-300">
-                Expiry date
-                <input type="date" value={issueForm.expiresAt} onChange={e => setIssueForm(f => ({ ...f, expiresAt: e.target.value }))} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 dark:border-[#2c2f36] dark:bg-[#111827] dark:text-gray-100" />
-              </label>
+              <p className="text-sm text-gray-600 dark:text-gray-300">Valid for three years from issue. The booking deadline appears on the voucher.</p>
               <textarea value={issueForm.notes} onChange={e => setIssueForm(f => ({ ...f, notes: e.target.value }))} rows={3} placeholder="Internal notes" className="rounded-lg border border-gray-300 px-3 py-2 dark:border-[#2c2f36] dark:bg-[#111827] dark:text-gray-100" />
               <div>
                 <button onClick={handleIssueVoucher} disabled={saving || loading || (Boolean(selectedProduct) && !selectedProductIsIssueable)} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
@@ -2455,6 +2327,13 @@ export const TrialFlightVouchersPage: React.FC = () => {
                   <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-950/30 dark:text-blue-200">
                     {futureRecipientVouchers.length} scheduled
                   </span>
+                  {expiryReviewCount > 0 && (
+                    <button type="button" aria-pressed={expiryReviewOnly}
+                      onClick={() => { setExpiryReviewOnly(value => !value); setVoucherSearch(''); }}
+                      className="rounded-full border border-amber-400 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-950 aria-pressed:bg-amber-200">
+                      {expiryReviewOnly ? 'Show all vouchers' : expiryReviewCount + ' expired · accounting review'}
+                    </button>
+                  )}
                 </div>
               </div>
               <button
@@ -2497,7 +2376,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
               {visibleRecentVouchers.map(voucher => {
                 const redeemUrl = getRedeemUrl(voucher.code);
                 const delivery = voucherDeliveryDetails(voucher);
-                const canCancelVoucher = voucher.status !== 'cancelled' && voucher.status !== 'booked' && !voucher.bookedBookingId && voucher.paymentStatus !== 'paid';
+                const canCancelVoucher = voucher.status !== 'expired' && voucher.status !== 'cancelled' && voucher.status !== 'booked' && !voucher.bookedBookingId && voucher.paymentStatus !== 'paid';
                 const isExpanded = expandedVoucherIds.has(voucher.id);
                 return (
                 <div key={voucher.id} className={`rounded-xl border p-2.5 transition ${
@@ -2527,7 +2406,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:justify-end">
                       <span className="rounded-full bg-blue-50 px-2 py-1 text-[11px] font-semibold capitalize text-blue-700 dark:bg-blue-950/40 dark:text-blue-200">{voucher.status}</span>
                       <span className={`rounded-full px-2 py-1 text-[11px] font-semibold ${paymentPillClass(voucher.paymentStatus)}`}>
-                        {paymentLabel(voucher.paymentStatus)}
+                        {voucher.isTestMode ? 'Test voucher' : paymentLabel(voucher.paymentStatus)}
                       </span>
                       <button
                         type="button"
@@ -2547,20 +2426,32 @@ export const TrialFlightVouchersPage: React.FC = () => {
                       </button>
                     </div>
                   </div>
+                  {needsExpiryReview(voucher) && (
+                    <p className="mt-1 text-sm font-semibold text-amber-800 dark:text-amber-200">
+                      Accounting review · {voucher.paymentAmount != null ? 'Original payment $' + voucher.paymentAmount.toFixed(2) + ' · ' : ''}
+                      {voucher.saleRecordedInXero ? 'Sale linked to Xero' : 'Check receipt in Xero'}
+                    </p>
+                  )}
+                  {voucher.expiresAt && <p className="mt-1 text-xs font-semibold">{voucher.status === 'expired' ? 'Expired' : 'Book by'} {voucherExpiryLabel(voucher.expiresAt)}</p>}
                   {isExpanded && (
                     <>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm dark:border-slate-700 dark:bg-slate-800">
                     <div>
                       <p className="font-semibold">Xero accounting</p>
                       <p className="text-slate-600 dark:text-slate-300">
-                        {voucher.accountingStatus === 'needs_review' ? 'Needs attention in the Xero queue'
+                        {voucher.isTestMode ? 'Test voucher · excluded from Xero'
+                          : voucher.status === 'expired' && voucher.paymentStatus === 'paid' && !voucher.redemptionRecordedInXero
+                            ? 'Expired unused · confirm the original receipt, outstanding liability and GST with the bookkeeper before any write-off.'
+                          : voucher.accountingStatus === 'needs_review' ? 'Needs attention in the Xero queue'
                           : voucher.redemptionRecordedInXero ? 'Sale and flight redemption recorded'
                             : voucher.saleRecordedInXero ? 'Sale recorded · redemption pending'
                               : ['queued', 'syncing'].includes(voucher.accountingStatus ?? '') ? 'Waiting for Xero sync'
                                 : 'No voucher accounting entry confirmed'}
                       </p>
                     </div>
-                    <Link className="font-medium text-blue-700 underline dark:text-blue-300" to={xeroSyncQueueLink}>Open Xero queue</Link>
+                    {!voucher.isTestMode && !needsExpiryReview(voucher) && (
+                      <Link className="font-medium text-blue-700 underline dark:text-blue-300" to={xeroSyncQueueLink}>Open Xero queue</Link>
+                    )}
                   </div>
                   <div className={`mt-3 rounded-lg border px-3 py-2 text-xs leading-5 ${
                     delivery.state === 'due'
@@ -2699,14 +2590,17 @@ export const TrialFlightVouchersPage: React.FC = () => {
                           <ExternalLink className="h-3.5 w-3.5" />
                           Open redemption page
                         </a>
+                        {voucher.expiresAt && ['issued', 'redeemed', 'booked'].includes(voucher.status) && ['A4', 'Mobile'].map(format => (
                         <button
                           type="button"
-                          onClick={() => downloadVoucherCertificate(voucher)}
+                          key={format}
+                          onClick={() => downloadVoucherCertificate(voucher, format === 'Mobile')}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:border-emerald-400/30 dark:bg-[#171a21] dark:text-emerald-200 dark:hover:bg-emerald-950/40"
                         >
                           <Download className="h-3.5 w-3.5" />
-                          Download voucher
+                          {format} PDF
                         </button>
+                        ))}
                       </div>
                     </div>
                   </div>
@@ -2736,7 +2630,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => handleSendVoucherEmail(voucher.id, false)}
-                      disabled={saving || voucher.status === 'draft' || voucher.paymentStatus === 'pending'}
+                      disabled={saving || voucher.status === 'draft' || voucher.status === 'expired' || voucher.status === 'cancelled' || voucher.paymentStatus === 'pending'}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-50 disabled:opacity-60 dark:border-[#2c2f36] dark:text-gray-200 dark:hover:bg-[#111827]"
                     >
                       <Mail className="h-3.5 w-3.5" />
@@ -2764,7 +2658,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                         Cancel voucher
                       </button>
                     )}
-                    {voucher.paymentStatus === 'paid' && voucher.status !== 'cancelled' && !voucher.bookedBookingId && (
+                    {!voucher.isTestMode && voucher.paymentStatus === 'paid' && voucher.status !== 'expired' && voucher.status !== 'cancelled' && !voucher.bookedBookingId && (
                       <p className="basis-full text-xs text-amber-700 dark:text-amber-300">
                         Paid voucher: refund the payment and complete the accounting reversal before cancellation.
                       </p>
