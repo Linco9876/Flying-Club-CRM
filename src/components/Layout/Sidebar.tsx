@@ -26,7 +26,6 @@ import {
   LogOut,
   User
 } from 'lucide-react';
-import { useFinancialProviders } from '../../context/financialProviderState';
 import { useOrganisationSettings } from '../../hooks/useSettings';
 
 interface SidebarProps {
@@ -36,7 +35,6 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({ activeView, onViewChange }) => {
   const { user, logout } = useAuth();
-  const { capabilities, loading: providersLoading } = useFinancialProviders();
   const { settings: organisationSettings } = useOrganisationSettings();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const mobileNavRef = useRef<HTMLElement>(null);
@@ -81,18 +79,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onViewChange }) =>
     { id: 'settings', label: 'Settings', icon: Settings, roles: ['admin'] }
   ];
 
-  // Get authorized menu items using RBAC
+  // Admins can manage vouchers even when online payments are paused.
   const authorizedItems = getAuthorizedMenuItems(user);
-  const filteredMenuItems = allMenuItems.filter(item => {
-    if (!providersLoading && !capabilities.financeEnabled &&
-        item.id === 'gift-vouchers') {
-      return false;
-    }
-    if (!providersLoading && !capabilities.stripe.paymentsAvailable && item.id === 'gift-vouchers') {
-      return false;
-    }
-    return authorizedItems.some(authItem => authItem.id === item.id);
-  });
+  const filteredMenuItems = allMenuItems.filter(item => authorizedItems.some(authItem => authItem.id === item.id));
 
   const handleMenuItemClick = (itemId: string) => {
     onViewChange(itemId);
