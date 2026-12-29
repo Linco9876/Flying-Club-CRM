@@ -76,16 +76,14 @@ try {
     const versions = [
       {
         id: 'draft',
-        version: 12,
+        version: 6,
         status: 'draft',
-        xero_mapping_entries: [
-          {
-            xero_name: 'Example service',
-            xero_code: '280',
-            tax_type: 'OUTPUT',
-            metadata: { source: 'Billing & Rates', config: { itemCode: 'Training' } },
-          },
-        ],
+        xero_mapping_entries: Array.from({ length: 16 }, (_, i) => ({
+          xero_name: 'Example service ' + (i + 1),
+          xero_code: '280',
+          tax_type: 'OUTPUT',
+          metadata: { source: 'Billing & Rates', config: { itemCode: 'Training' } },
+        })),
       },
     ];
     const jobs = ['pending', 'failed', 'synced'].map((status) => ({
@@ -186,22 +184,38 @@ try {
     await page.getByRole('dialog', { name: 'Create Xero accounts' }).waitFor();
     await page.getByRole('button', { name: 'Close account options' }).click();
     await assertFit();
-    await page.goto(url + '&accountingReview=ground%3Atest#xero-accounting-review');
+    // The full dashboard also manages focus to keep fields clear of sticky bars.
+    await page.goto(url + '&dashboard&accountingReview=ground%3Atest#xero-accounting-review');
     await page.getByText('Ground instruction', { exact: true }).waitFor();
     await assertFit();
+    await page.locator('#xero-accounting-review > summary:focus').waitFor();
     assert.equal(await page.locator('#xero-accounting-review h5').first().innerText(), 'Ground instruction');
     const approved = page.locator('summary').filter({ hasText: 'Approved mappings' });
     await approved.click();
     await page.getByRole('heading', { name: 'Other income 5' }).waitFor();
     await page.getByRole('checkbox', { name: 'Include optional workflows' }).check();
     await page.getByRole('heading', { name: 'Optional workflow' }).waitFor();
-    await page.getByText('Mapping version 12').click();
-    await page.getByText('Example service').waitFor();
+    const clickWithoutJump = async (target) => {
+      await target.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      const before = await page.evaluate(() => window.scrollY);
+      if (width < 600) await target.tap();
+      else await target.click();
+      const after = await page.evaluate(() => new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.scrollY))),
+      ));
+      assert(Math.abs(after - before) <= 1, `${target} moved the page from ${before} to ${after} at ${width}px`);
+    };
+    const version = page.getByText('Mapping version 6', { exact: true });
+    await clickWithoutJump(version);
+    await clickWithoutJump(page.getByText('Example service 5', { exact: true }));
+    await clickWithoutJump(version);
+    await page.getByText('Example service 5', { exact: true }).waitFor({ state: 'hidden' });
     const approve = page.getByRole('button', { name: 'Approve and lock this version' });
     assert(await approve.isDisabled());
     await page.getByLabel(/Written approval record/).fill('Fictional approval');
     assert(await approve.isDisabled());
-    await page.getByLabel('Type APPROVE XERO MAPPING 12').fill('APPROVE XERO MAPPING 12');
+    await clickWithoutJump(page.getByText('Approve version 6', { exact: true }));
+    await page.getByLabel('Type APPROVE XERO MAPPING 6').fill('APPROVE XERO MAPPING 6');
     assert(await approve.isEnabled());
     await assertFit();
     await page.goto(url + '&accountingReview=flight%3A0#xero-accounting-review');

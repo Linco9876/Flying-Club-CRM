@@ -41,10 +41,11 @@ export interface SettingsDeepLink {
 export const XERO_SYNC_QUEUE_ID = 'xero-sync-queue';
 export const xeroSyncQueueLink = `/settings?tab=integrations#${XERO_SYNC_QUEUE_ID}`;
 
+export const XERO_ACCOUNTING_REVIEW_ID = 'xero-accounting-review';
 export const xeroAccountingReviewLink = (kind: 'flight' | 'ground', rateId?: string | null) => {
   const params = new URLSearchParams({ tab: 'integrations' });
   if (rateId) params.set('accountingReview', `${kind}:${rateId}`);
-  return `/settings?${params}#xero-accounting-review`;
+  return `/settings?${params}#${XERO_ACCOUNTING_REVIEW_ID}`;
 };
 
 const isSettingsFocus = (value: string | null): value is SettingsFocus =>
