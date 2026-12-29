@@ -22,7 +22,7 @@ try {
     let failVerification = true;
     const denied = 'Stripe denied access to events (403). Check the restricted key’s read permissions and IP restrictions in Stripe Workbench.';
     const errors = [];
-    const account = { id: 'acct_demo', name: 'Test club', verifiedUpdate: Math.floor(Date.now() / 1000) };
+    const account = { id: 'acct_demo', name: 'Test club' };
     const status = { configured: false, direct: true, connected: false, stripeMode: 'live',
       callbackUrl: 'https://stripe.invalid/functions/v1/stripe-connect', voucherCheckoutEnabled: false };
     page.on('pageerror', error => errors.push(error.message));
@@ -59,7 +59,7 @@ try {
     for (const accept of [false, true]) {
       page.once('dialog', async dialog => {
         assert(dialog.message().includes('Test club (acct_demo)'));
-        assert(dialog.message().includes('last 30 days'));
+        assert(dialog.message().includes('No payment will be taken.'));
         await (accept ? dialog.accept() : dialog.dismiss());
       });
       await connect.click();

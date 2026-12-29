@@ -94,16 +94,13 @@ export const StripeIntegrationCard: React.FC<StripeIntegrationCardProps> = ({ ca
     setVerificationError(null);
     try {
       if (stripeStatus?.direct) {
-        const check = await supabase.functions.invoke<{ account?: { id: string; name: string; verifiedUpdate?: number } }>('stripe-connect', {
+        const check = await supabase.functions.invoke<{ account?: { id: string; name: string } }>('stripe-connect', {
           body: { action: 'check-direct' },
         });
         if (check.error) throw new Error(await getSupabaseFunctionErrorMessage(check.error, 'Check the club Stripe account.'));
         const account = check.data?.account;
         if (!account) throw new Error('Stripe could not confirm the club account.');
-        const evidence = account.verifiedUpdate
-          ? `\n\nStripe verified the account through its ${new Date(account.verifiedUpdate * 1000).toLocaleDateString('en-AU')} update. Without direct account access, new payments need an update from the last 30 days.`
-          : '';
-        if (!window.confirm(`Link ${account.name} (${account.id}) for live AUD payments? Voucher sales will stay paused. No payment will be taken.${evidence}`)) return;
+        if (!window.confirm(`Link ${account.name} (${account.id})? Voucher sales will stay paused. No payment will be taken.`)) return;
         const link = await supabase.functions.invoke<StripeConnectStatus>('stripe-connect', {
           body: { action: 'connect-direct', expectedAccountId: account.id, confirm: true },
         });

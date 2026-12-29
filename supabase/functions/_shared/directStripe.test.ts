@@ -14,6 +14,7 @@ import {
 import {
   checkDirectAccount,
   directStripeEvents,
+  directStripeIdentity,
   inspectDirectStripe,
   matchesDirectVoucher,
   portalCheckout,
@@ -319,8 +320,144 @@ Deno.test("a pinned live endpoint preserves reconciliation only, never readiness
       await assertRejects(
         () => checkDirectAccount(undefined, true, linked),
         Error,
-        patch ? "webhook" : "30 days",
+        patch ? "webhook" : "eligibility",
       );
+    }
+  }));
+
+Deno.test("only a valid server identity for this project can pin the Stripe account", async () => {
+  const identity = {
+    accountId: account.id,
+    endpointId: endpoint.id,
+    name: "Test club",
+    country: "AU",
+    currency: "aud",
+    url: endpoint.url,
+  };
+  const config = (data: unknown, error?: string) => ({
+    rpc: async (name: string) => {
+      assertEquals(name, "direct_stripe_identity");
+      return { data, error };
+    },
+  });
+  assertEquals(await directStripeIdentity(config(identity), url), identity);
+  assertEquals(await directStripeIdentity(config(null), url), null);
+  await assertRejects(() =>
+    directStripeIdentity(config(null, "unavailable"), url)
+  );
+  for (
+    const patch of [
+      { accountId: "bad" },
+      { endpointId: "we_../other" },
+      { name: "" },
+      { country: "US" },
+      { currency: "usd" },
+      { url: "https://other.invalid" },
+    ]
+  ) {
+    await assertRejects(() =>
+      directStripeIdentity(config({ ...identity, ...patch }), url)
+    );
+  }
+});
+
+Deno.test("endpoint proof is independent of account updates and rejects wrong or ambiguous destinations", () =>
+  withDirect(async () => {
+    const identity = {
+      accountId: account.id,
+      endpointId: endpoint.id,
+      name: "Test club",
+      country: "AU",
+      currency: "aud",
+      url: endpoint.url,
+    };
+    const client = (retrieved: any, listed: any[], events: any = []) => ({
+      webhookEndpoints: {
+        retrieve: async (id: string) => {
+          assertEquals(id, endpoint.id);
+          return retrieved;
+        },
+        list: async () => ({ data: listed }),
+      },
+      events: { list: async () => ({ data: events }) },
+    } as any);
+    assertEquals(
+      (await inspectDirectStripe(url, client(endpoint, [endpoint]), identity))
+        .id,
+      account.id,
+    );
+    for (
+      const patch of [
+        { id: "we_other" },
+        { application: "ca_x" },
+        { livemode: false },
+        { url: "https://other.invalid" },
+        { status: "disabled" },
+      ]
+    ) {
+      await assertRejects(() =>
+        inspectDirectStripe(
+          url,
+          client({ ...endpoint, ...patch }, [endpoint]),
+          identity,
+        )
+      );
+      await assertRejects(() =>
+        inspectDirectStripe(
+          url,
+          client(endpoint, [{ ...endpoint, ...patch }]),
+          identity,
+        )
+      );
+    }
+    await assertRejects(() =>
+      inspectDirectStripe(url, client(endpoint, [endpoint, endpoint]), identity)
+    );
+    await assertRejects(() =>
+      inspectDirectStripe(url, client(endpoint, [endpoint], null), identity)
+    );
+  }));
+
+Deno.test("without context, card eligibility still requires the bound endpoint, same account and current capabilities", () =>
+  withDirect(async () => {
+    const linked = { accountId: account.id, endpointId: endpoint.id };
+    const own = { ...snapshot(), context: null };
+    for (
+      const patch of [
+        null,
+        { context: "acct_elsewhere" },
+        { account: account.id },
+        { livemode: false },
+        { data: { object: { ...own.data.object, id: "acct_elsewhere" } } },
+        { data: { object: { ...own.data.object, charges_enabled: false } } },
+        { data: { object: { ...own.data.object, payouts_enabled: false } } },
+        {
+          data: {
+            object: {
+              ...own.data.object,
+              capabilities: { card_payments: "inactive" },
+            },
+          },
+        },
+      ]
+    ) {
+      globalThis.fetch = async (input, init) => {
+        const path = new URL(new Request(input, init).url).pathname;
+        if (path === "/v1/account") return denial();
+        if (path === "/v1/events") {
+          return Response.json({ data: [{ ...own, ...patch }] });
+        }
+        assertEquals(path, "/v1/webhook_endpoints/" + endpoint.id);
+        return Response.json(endpoint);
+      };
+      if (patch) {
+        await assertRejects(() => checkDirectAccount(undefined, true, linked));
+      } else {
+        assertEquals(
+          (await checkDirectAccount(undefined, true, linked)).id,
+          account.id,
+        );
+      }
     }
   }));
 

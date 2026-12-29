@@ -118,3 +118,29 @@ jobs:
           done
           echo "::error::AI Rewrite production binding smoke test failed."
           exit 1
+
+      - name: Check the deployed Stripe connection without making payments
+        continue-on-error: true
+        env:
+          INTEGRATION_WORKER_SECRET: ${{ secrets.INTEGRATION_WORKER_SECRET }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_AU_URL }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$INTEGRATION_WORKER_SECRET" ]]; then echo "::warning::Stripe worker unavailable."; exit 0; fi
+          SUPABASE_URL="${SUPABASE_URL%/}"
+          test "$SUPABASE_URL" = "https://kcfjnpngnouyvcuvfleu.supabase.co"
+          result="$(curl --silent --show-error --max-time 45 \
+            --header "X-Integration-Worker-Secret: ${INTEGRATION_WORKER_SECRET}" \
+            --header 'Content-Type: application/json' \
+            --data '{"action":"verify-direct-setup"}' \
+            "$SUPABASE_URL/functions/v1/stripe-connect")"
+          if jq -e '.verified == true' <<<"$result" >/dev/null; then
+            echo "Stripe account identity, live webhook and event read access verified."
+            if jq -e '.paymentReadiness == true' <<<"$result" >/dev/null; then
+              echo "Stripe card and payout eligibility confirmed. Payment controls unchanged."
+            else
+              echo "::warning::Check current Stripe payment eligibility before accepting money."
+            fi
+          else
+            echo "::warning::Stripe verification is incomplete. Check the Stripe integration before accepting payments."
+          fi

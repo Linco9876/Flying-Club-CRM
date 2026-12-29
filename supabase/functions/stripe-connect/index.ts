@@ -1,4 +1,4 @@
-import { directConfigured, directStripeEvents, inspectDirectStripe, voucherPriceFields } from "../_shared/directStripe.ts";
+import { checkDirectAccount, directConfigured, directStripeEvents, directStripeIdentity, inspectDirectStripe, voucherPriceFields } from "../_shared/directStripe.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
@@ -146,6 +146,11 @@ const getStatus = async (adminClient: SupabaseAdminClient, supabaseUrl: string) 
   };
 };
 
+const inspectClub = async (adminClient: SupabaseAdminClient, url: string) => {
+  const identity = await directStripeIdentity(adminClient, url);
+  return inspectDirectStripe(url, undefined, identity);
+};
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
 
@@ -255,11 +260,36 @@ Deno.serve(async (req: Request) => {
 
     if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
+    const body = await req.json().catch(() => ({}));
+    const action = String(body?.action || "");
+
+    // Read-only post-deployment check. Workers cannot link an account and
+    // never receive identifiers, configuration values or provider responses.
+    if (action === "verify-direct-setup") {
+      const worker = await authenticateAal2AdminOrWorker({
+        req, supabaseUrl, anonKey, adminClient, allowWorker: true,
+      });
+      if (!worker.ok || worker.actorType !== "worker") return json({ verified: false }, 403);
+      try {
+        const status = await getStatus(adminClient, supabaseUrl);
+        if (!status.direct || !status.configured || status.stripeMode !== "live") {
+          return json({ verified: false, stage: "configuration" }, 409);
+        }
+        const verified = await inspectClub(adminClient, supabaseUrl);
+        if (status.connected && status.accountId !== verified.id) {
+          return json({ verified: false, stage: "identity" }, 409);
+        }
+        const ready = await checkDirectAccount(undefined, true, {
+          accountId: verified.id, endpointId: verified.endpointId,
+        }).catch(() => null);
+        return json({ verified: true, linked: status.connected, paymentReadiness: ready?.id === verified.id });
+      } catch {
+        return json({ verified: false, stage: "verification" }, 409);
+      }
+    }
+
     const auth = await authenticateAdmin({ req, supabaseUrl, anonKey, adminClient });
     if (!auth.ok) return json({ error: auth.error }, auth.status);
-
-    const body = await req.json().catch(() => ({}));
-    const action = String(body.action || "");
 
     if (action === "status") {
       return json(await getStatus(adminClient, supabaseUrl));
@@ -274,9 +304,9 @@ Deno.serve(async (req: Request) => {
       if (status.stripeMode !== "live" || status.connected || !status.direct || !status.configured) {
         return json({ error: "Refresh Stripe settings and check the two direct account secrets." }, 409);
       }
-      const account = await inspectDirectStripe(supabaseUrl).catch(error => ({ error: error.message }));
+      const account = await inspectClub(adminClient, supabaseUrl).catch(error => ({ error: error.message }));
       if ("error" in account) return json(account, 409);
-      if (action === "check-direct") return json({ account: { id: account.id, name: account.name, verifiedUpdate: account.updatedAt } });
+      if (action === "check-direct") return json({ account: { id: account.id, name: account.name } });
       if (body.expectedAccountId !== account.id || body.confirm !== true) {
         return json({ error: "Check and confirm the Stripe account before linking." }, 409);
       }
@@ -321,7 +351,7 @@ Deno.serve(async (req: Request) => {
         const headers = stripeHeaders(activeMode.secretKey, accountId);
         const direct = activeMode.mode === "live" && directConfigured();
         if (direct) {
-          const verified = await inspectDirectStripe(supabaseUrl).catch(error => ({ error: error.message }));
+          const verified = await inspectClub(adminClient, supabaseUrl).catch(error => ({ error: error.message }));
           if ("error" in verified) return json(verified, 409);
           if (verified.id !== accountId) return json({ error: "Check the club account before enabling checkout." }, 409);
         } else {
