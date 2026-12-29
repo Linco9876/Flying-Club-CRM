@@ -117,12 +117,20 @@ try {
     await expect(page.getByRole('button',{name:'Resend email'})).toBeVisible();
     assert.equal(actions.at(-1),'resend-setup');
     const voucher = reply.json.voucher;
+    // A signed-in holder can receive a second gift before it belongs to their account.
+    const previousCalls = actions.length;
+    reply = {status:200, json:{voucher:{...voucher,code:'BFC-TEST-NEXT-GIFT',status:'issued'}}};
+    await page.goto(server.resolvedUrls.local[0] + 'tests/fixtures/voucher-redemption.html?holder&code=BFC-TEST-NEXT-GIFT');
+    await expect(details).toBeVisible();
+    await expect(page.getByRole('button',{name:'A4 PDF'})).toBeVisible();
+    assert.deepEqual(actions.slice(previousCalls),['verify']);
     const availabilityWindow = { startDate:'2030-01-07',endDate:'2030-01-08' };
     const slot = {startTime:'2030-01-07T00:00:00Z', endTime:'2030-01-07T01:15:00Z', localDateKey:'2030-01-07',
       aircraftId:'fixture-plane', instructorId:'fixture-instructor', localTimeLabel:'11 am – 12:15 pm',rescheduleAllowed:true};
     reply = {status:200,json:{voucher,availabilityWindow,slots:[]}};
     await page.goto(server.resolvedUrls.local[0] + 'tests/fixtures/voucher-redemption.html?holder&code=BFC-TEST-TEST-PAID');
     await expect(page.getByRole('heading',{name:'Available times'})).toBeVisible();
+    assert.deepEqual(actions.slice(-2),['verify','my-voucher']);
     const day = page.locator('button[aria-pressed]:enabled').first();
     const choose = async locator => mobile ? locator.tap() : locator.click();
     reply.json.slots=[slot];

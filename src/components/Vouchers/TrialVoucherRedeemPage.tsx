@@ -117,11 +117,11 @@ export const TrialVoucherRedeemPage: React.FC = () => {
     }
   };
 
-  const loadLinkedVoucher = async () => {
+  const loadLinkedVoucher = async (linkedCode = code) => {
     setLoading(true);
     try {
       const { data, error } = await supabase.functions.invoke('trial-voucher-public', {
-        body: { action: 'my-voucher', code },
+        body: { action: 'my-voucher', code: linkedCode },
       });
       if (error) throw error;
       setVoucher(data.voucher);
@@ -140,7 +140,7 @@ export const TrialVoucherRedeemPage: React.FC = () => {
       setSlots(linkedSlots);
     } catch (error) {
       setVoucher(null);
-      toast.error(await voucherErrorMessage(error, 'Could not load your voucher'));
+      setVerificationError(await voucherErrorMessage(error, 'Could not load your voucher'));
     } finally {
       setLoading(false);
     }
@@ -161,6 +161,10 @@ export const TrialVoucherRedeemPage: React.FC = () => {
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
+      if (isVoucherAccountUser && ['redeemed', 'booked'].includes(data.voucher?.status)) {
+        await loadLinkedVoucher(data.voucher.code || nextCode);
+        return;
+      }
       setVoucher(data.voucher);
       setCode(data.voucher?.code || nextCode);
       setRescheduling(false);
@@ -169,9 +173,6 @@ export const TrialVoucherRedeemPage: React.FC = () => {
         fullName: current.fullName || data.voucher?.recipientName || '',
         email: current.email || data.voucher?.recipientEmail || '',
       }));
-      if (isVoucherAccountUser && ['redeemed', 'booked'].includes(data.voucher?.status)) {
-        await loadLinkedVoucher();
-      }
     } catch (error) {
       setVoucher(null);
       setVerificationError(await voucherErrorMessage(error, 'We couldn’t check this voucher. Try again later or contact Bendigo Flying Club.'));
@@ -182,8 +183,9 @@ export const TrialVoucherRedeemPage: React.FC = () => {
 
   useEffect(() => {
     // Checking a code must never send an invitation or invalidate a previous one.
-    if (isVoucherAccountUser) void loadLinkedVoucher();
-    else if (code) void verifyVoucher(code);
+    // A returning customer may be opening a new, unclaimed gift.
+    if (code) void verifyVoucher(code);
+    else if (isVoucherAccountUser) void loadLinkedVoucher();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isVoucherAccountUser]);
 
@@ -201,6 +203,11 @@ export const TrialVoucherRedeemPage: React.FC = () => {
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
+      if (isVoucherAccountUser && user?.email?.toLowerCase() === form.email.trim().toLowerCase()) {
+        await loadLinkedVoucher(code);
+        return;
+      }
+      setNeedsSetup(true);
       setRedeemed({ setupEmailSent: Boolean(data.setupEmailSent) });
       setVoucher(data.voucher || { ...voucher, status: 'redeemed' });
     } catch (error) {
