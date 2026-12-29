@@ -126,7 +126,7 @@ export const KioskLoginForm: React.FC<KioskLoginFormProps> = ({ sessionKey }) =>
               </button>
             </div>
             <p className="mt-2 text-xs leading-relaxed text-gray-500">
-              An administrator can copy or rotate this key in Settings → Portal &amp; UX.
+              Ask a club administrator for the kiosk key.
             </p>
           </div>
 

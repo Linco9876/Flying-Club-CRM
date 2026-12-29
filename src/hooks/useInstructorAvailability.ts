@@ -38,7 +38,7 @@ const availabilityMutationErrorMessage = (
   const diagnostic = [message, details, hint].filter(Boolean).join(' ');
 
   if (/updated_at|schema cache|column .* does not exist/i.test(diagnostic)) {
-    return 'Absence editing is not available in the database yet. Refresh after the database update, then retry.';
+    return 'Absences can’t be edited right now. Refresh and try again. If this continues, contact support.';
   }
   if (code === '42501' || /row-level security|permission denied|not authorized|not authorised/i.test(diagnostic)) {
     return 'You do not have permission to change this instructor absence.';

@@ -614,7 +614,7 @@ export function useFlightLogs(userId?: string, options?: UseFlightLogsOptions) {
         const availableCredit = Number(ledger.verifiedBalance ?? 0);
         const topUpIncrement = 1000;
         if (!ledger.xeroConnected && !prepaidPaymentAcknowledged) {
-          throw new Error('Prepaid cannot be used until Xero credit can be confirmed. The old CRM prepaid balance is no longer used.');
+          throw new Error('We couldn’t confirm the prepaid balance. Refresh the balance before applying credit.');
         }
         if (availableCredit <= 0.005 && !prepaidPaymentAcknowledged) {
           throw new Error(`Prepaid is locked until the member has positive Xero credit. Top-ups can only be made in $${topUpIncrement.toFixed(2)} increments.`);

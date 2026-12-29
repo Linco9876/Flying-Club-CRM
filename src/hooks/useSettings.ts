@@ -298,7 +298,7 @@ export const usePortalUxSettings = (enabled = true) => {
   }, [enabled, readKey]);
 
   const updateSettings = async (updates: Partial<PortalUxSettings>) => {
-    if (error) throw new Error('Portal & UX settings must load successfully before they can be changed.');
+    if (error) throw new Error('Portal appearance & access settings must load successfully before they can be changed.');
     const { data: userData } = await supabase.auth.getUser();
     const payload = {
       ...defaultPortalUxSettings,
@@ -314,14 +314,14 @@ export const usePortalUxSettings = (enabled = true) => {
     const { error: saveError } = await query;
 
     if (saveError) {
-      toast.error('Failed to save Portal & UX settings');
+      toast.error('Failed to save Portal appearance & access settings');
       throw saveError;
     }
 
     settingsReads.delete(readKey);
     window.dispatchEvent(new Event('portal-ux-settings-updated'));
     await fetchSettings();
-    toast.success('Portal & UX settings saved');
+    toast.success('Portal appearance & access settings saved');
   };
 
   return {

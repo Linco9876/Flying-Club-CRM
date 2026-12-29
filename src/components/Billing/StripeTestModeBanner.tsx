@@ -17,7 +17,7 @@ export const StripeTestModeBanner: React.FC<{ compact?: boolean }> = ({ compact 
         <TestTube2 className="mt-0.5 h-4 w-4 flex-none text-amber-700" />
         <div>
           <p className="font-bold">{isAdmin ? 'Stripe Test Mode' : 'Test payments'}</p>
-          <p className="mt-0.5">{isAdmin ? 'Payments created here use Stripe test credentials. No real card money will move.' : 'This is a test payment. No money will be charged.'}</p>
+          <p className="mt-0.5">{isAdmin ? 'Test payments do not charge a card or transfer money.' : 'This is a test payment. No money will be charged.'}</p>
         </div>
       </div>
     </div>

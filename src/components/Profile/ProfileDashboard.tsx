@@ -528,12 +528,12 @@ export const ProfileDashboard: React.FC = () => {
     ] : []),
     ...(isAdmin && membership.financeEnabled ? [{
       id: 'billing',
-      label: 'Billing setup',
+      label: 'Billing account',
       value: membershipBillingProblem
         ? 'Payment needs attention'
         : membershipBillingPending
           ? 'Billing in progress'
-          : membershipNeedsXeroSetup ? 'Admin setup needed' : 'Ready',
+          : membershipNeedsXeroSetup ? 'Contact the club' : 'Ready',
       level: billingLevel,
       to: membershipBillingProblem || membershipBillingPending
         ? getProfileReadinessDestination('membership')
@@ -676,8 +676,8 @@ export const ProfileDashboard: React.FC = () => {
     if (isAdmin && membershipNeedsXeroSetup) {
       actions.push({
         id: 'xero-link',
-        title: 'Billing account needs administrator setup',
-        detail: 'No balance will be shown until your account is linked to a Xero contact.',
+        title: 'Billing account not linked',
+        detail: 'Ask the club to link your billing account so you can see your balance.',
         to: getProfileReadinessDestination('billing'),
         level: 'warning',
       });
@@ -1280,7 +1280,7 @@ export const ProfileDashboard: React.FC = () => {
                 {[
                   ['Calendar subscriptions', '/settings?tab=account-calendar', Calendar],
                   ['Notifications', '/settings?tab=account-notifications', AlertTriangle],
-                  ['Appearance and PWA', '/settings?tab=account-appearance', Settings],
+                  ['Appearance and app', '/settings?tab=account-appearance', Settings],
                   ...(isAdmin || (membership.financeEnabled && (isStaffUser || portalSettings.show_invoices_in_portal))
                     ? [['Balance and billing', '/billing', CreditCard]]
                     : []),

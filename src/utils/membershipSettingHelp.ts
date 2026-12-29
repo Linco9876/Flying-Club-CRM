@@ -80,15 +80,15 @@ export const membershipSettingHelp = {
     description: 'Comma-separated days after the due date when unpaid members should be reminded. These reminders do not extend the non-payment grace period.',
   },
   technicalRetries: {
-    title: 'Technical retry minutes',
-    description: 'Comma-separated delays used after temporary system, network, Stripe or Xero interruptions. Retries preserve the same idempotency key so they cannot create a duplicate invoice or charge.',
+    title: 'Retry after interruption (minutes)',
+    description: 'Enter the minutes to wait after each interruption, separated by commas. The portal checks for duplicate invoices and payments before retrying.',
   },
   paymentRetries: {
     title: 'Payment retry days',
-    description: 'Comma-separated delays used after a genuine card or bank-debit failure. These are slower than technical retries and should leave members enough time to correct their payment method.',
+    description: 'Enter the days to wait after each declined payment, separated by commas. Allow members time to update their payment method.',
   },
   xeroStaleAfter: {
-    title: 'Xero status stale after',
+    title: 'Xero status age limit',
     description: 'The maximum age of cached Xero payment information. If the last successful refresh is older than this, automatic membership cessation is paused to avoid cancelling someone on outdated data.',
   },
   scholarshipAvailable: {

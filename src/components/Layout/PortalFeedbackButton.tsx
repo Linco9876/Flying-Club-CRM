@@ -562,7 +562,7 @@ export const PortalFeedbackButton: React.FC = () => {
                   <MessageSquarePlus className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-600 dark:text-blue-300">Portal preview feedback</p>
+                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-600 dark:text-blue-300">Portal feedback</p>
                   <h2 id="portal-feedback-title" className="mt-1 text-xl font-bold text-slate-950 dark:text-white">
                     {isSent ? 'Feedback sent' : capture ? 'Mark up and describe the issue' : 'Show us what you found'}
                   </h2>

@@ -276,7 +276,7 @@ export const getAuthorizedSettingsSections = (user: User | null) => {
     { id: 'safety', label: 'Safety & Compliance', roles: ['admin', 'instructor'] as UserRole[] },
     { id: 'maintenance', label: 'Maintenance', roles: ['admin', 'senior_instructor', 'instructor'] as UserRole[] },
     { id: 'resources', label: 'Resources (Aircraft & Rooms)', roles: ['admin'] as UserRole[] },
-    { id: 'portal', label: 'Portal & UX', roles: ['admin'] as UserRole[] },
+    { id: 'portal', label: 'Portal appearance & access', roles: ['admin'] as UserRole[] },
     { id: 'roles', label: 'Roles & Permissions', roles: ['admin'] as UserRole[] },
     { id: 'audit', label: 'Audit & Data', roles: ['admin'] as UserRole[] },
     { id: 'account-info', label: 'Update My Info', roles: ['admin', 'senior_instructor', 'instructor', 'pilot', 'student'] as UserRole[] },

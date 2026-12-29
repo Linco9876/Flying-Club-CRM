@@ -266,7 +266,7 @@ export const InviteUserModal: React.FC<InviteUserModalProps> = ({
                   <p>Send a fresh setup email and replace the expired link.</p>
                 ) : (
                   <p>
-                    Ask them to check junk or spam if it does not arrive shortly. The invite email uses the Supabase Auth invite template and sender settings.
+                    Ask them to check junk or spam if it does not arrive shortly.
                   </p>
                 )}
                 <button

@@ -19,6 +19,8 @@ try {
     const page = await browser.newPage({ viewport: { width, height: 860 }, isMobile: width < 600, hasTouch: width < 600 });
     page.setDefaultTimeout(5000);
     const calls = [];
+    const xeroCalls = [];
+    const xero = { configured: false, connected: false, callbackUrl: 'https://stripe.invalid/functions/v1/xero-connect' };
     let failVerification = true;
     const denied = 'Stripe denied access to events (403). Check the restricted key’s read permissions and IP restrictions in Stripe Workbench.';
     const errors = [];
@@ -29,6 +31,10 @@ try {
     await page.route('**/*', async route => {
       const request = route.request();
       if (new URL(request.url()).origin === origin) return route.continue();
+      if (request.url() === 'https://stripe.invalid/functions/v1/xero-connect') {
+        xeroCalls.push(request.postDataJSON().action);
+        return route.fulfill({ json: xero });
+      }
       if (request.url() !== 'https://stripe.invalid/functions/v1/stripe-connect') return route.abort();
       const body = request.postDataJSON();
       calls.push(body);
@@ -44,21 +50,24 @@ try {
     await page.goto(url, { timeout: 30000 });
     await connect.waitFor();
     assert(await connect.isDisabled());
-    await page.getByText('Setup instructions').click();
-    await page.getByText('https://stripe.invalid/functions/v1/trial-voucher-stripe-webhook').waitFor();
+    const checkGuidance = async () => assert.doesNotMatch(await page.locator('body').innerText(),
+      /setup instructions|stripe.invalid|acct_demo|webhook|workbench|credentials|restricted key|supabase|oauth|client id|callback url/i);
+    await page.getByText(/Stripe is unavailable/).waitFor();
+    await checkGuidance();
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     Object.assign(status, { configured: true, activeModeConfigured: true, activeWebhookConfigured: true, paymentsConfigured: true });
     await page.reload();
     await connect.waitFor();
     await connect.click();
     await page.getByRole('alert').waitFor();
-    assert.equal(await page.getByRole('alert').innerText(), denied);
+    assert.equal(await page.getByRole('alert').innerText(), 'Stripe could not verify the club account. Refresh and try again. If this continues, contact support.');
+    await checkGuidance();
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     assert(!calls.some(c => c.action === 'connect-direct'));
     failVerification = false;
     for (const accept of [false, true]) {
       page.once('dialog', async dialog => {
-        assert(dialog.message().includes('Test club (acct_demo)'));
+        assert(dialog.message().includes('Test club (ending in demo)'));
         assert(dialog.message().includes('No payment will be taken.'));
         await (accept ? dialog.accept() : dialog.dismiss());
       });
@@ -70,6 +79,7 @@ try {
       }
     }
     await page.getByText('Stripe is connected', { exact: true }).waitFor();
+    await checkGuidance();
     assert(!(await page.getByLabel('Enable voucher checkout').isChecked()));
     assert.deepEqual(calls.filter(c => c.action !== 'status'), [
       { action: 'check-direct' }, { action: 'check-direct' }, { action: 'check-direct' },
@@ -78,8 +88,22 @@ try {
     Object.assign(status, { direct: false, connected: false, hasClientId: true, stripeMode: 'test' });
     await page.reload();
     await page.getByRole('button', { name: 'Connect Stripe', exact: true }).waitFor();
+    await checkGuidance();
+    await page.goto(url + '?xero');
+    const linkXero = page.getByRole('button', { name: 'Connect Xero', exact: true });
+    await page.getByText(/Xero is unavailable/).waitFor();
+    assert(await linkXero.isDisabled());
+    await checkGuidance();
+    xero.configured = true;
+    await page.reload();
+    await page.getByText('Ready to connect').waitFor();
+    assert(await linkXero.isEnabled());
+    await page.getByText('Xero sync queue', { exact: true }).waitFor();
+    await checkGuidance();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    assert.deepEqual(xeroCalls, ['status', 'status']);
     assert.deepEqual(errors, []);
-    console.log('Verified missing credentials, cancel, connect, voucher pause and platform setup at',width);
+    console.log('Verified Stripe, voucher pause and Xero connection guidance at',width);
     await page.close();
   }
 } finally {

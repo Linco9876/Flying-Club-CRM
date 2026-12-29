@@ -503,7 +503,7 @@ function FlightInvoiceQueue({ flightId, initialStatus }: { flightId: string; ini
       {data && data.total > 0 && <p className="text-xs text-gray-600 dark:text-slate-300">{data.total} {data.total === 1 ? 'flight log' : 'flight logs'} · Page {page + 1} of {totalPages}</p>}
       {data && data.total === 0 && <div className="rounded-xl border border-dashed border-gray-300 p-5 text-center dark:border-slate-700">
         <ClipboardCheck className="mx-auto mb-2 h-5 w-5 text-gray-500" aria-hidden="true" />
-        <p>{flightId ? 'This flight is outside the invoice review queue.' : activeFilters ? 'No flight invoices match these filters.' : 'No flight logs in the rollout period.'}</p>
+        <p>{flightId ? 'This flight is outside the invoice review queue.' : activeFilters ? 'No flight invoices match these filters.' : 'No flight logs are available for invoicing in this period.'}</p>
       </div>}
       {data && !data.flights.length && totalPages > 0 && <p>No flights on this page. Go back to the previous page to continue reviewing.</p>}
       {Boolean(data?.flights.length) && <>

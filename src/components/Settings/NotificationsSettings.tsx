@@ -164,7 +164,7 @@ export const NotificationsSettings: React.FC<NotificationsSettingsProps> = ({ ca
           {renderToggle({
     field: "in_app_notifications_enabled",
     label: "In-app notifications",
-    description: "Show alerts in the notification bell inside the CRM."
+    description: "Show alerts under the notification bell in the portal."
 })}
           {renderToggle({
     field: "email_notifications_enabled",
@@ -290,7 +290,7 @@ export const NotificationsSettings: React.FC<NotificationsSettingsProps> = ({ ca
 })}
           {renderUnavailableSetting({
     label: "Quiet-hours queue",
-    description: "The CRM does not yet have a delayed-delivery queue, so in-app alerts appear immediately."
+    description: "In-app alerts appear immediately."
 })}
         </div>
       </section>

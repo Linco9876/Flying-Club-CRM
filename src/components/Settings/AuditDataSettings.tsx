@@ -227,10 +227,10 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
       setTableSummaries(summaryResults);
 
       const nextSourceErrors = [
-        adminAuditResult.error && `Admin audit: ${adminAuditResult.error.message}`,
-        maintenanceResult.error && `Maintenance audit: ${maintenanceResult.error.message}`,
-        trainingResult.error && `Training audit: ${trainingResult.error.message}`,
-        usersResult.error && `User names: ${usersResult.error.message}`,
+        adminAuditResult.error && 'Admin audit',
+        maintenanceResult.error && 'Maintenance audit',
+        trainingResult.error && 'Training audit',
+        usersResult.error && 'User names',
       ].filter((message): message is string => Boolean(message));
       setSourceErrors(nextSourceErrors);
 
@@ -255,7 +255,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
       const adminAuditEntries: AuditLogEntry[] = adminAuditResult.error ? [] : (adminAuditResult.data || []).map(row => ({
         id: `admin-audit-${row.id}`,
         timestamp: new Date(row.occurred_at),
-        userName: row.actor_id ? userMap.get(row.actor_id) || row.actor_id : 'System / service role',
+        userName: row.actor_id ? userMap.get(row.actor_id) || row.actor_id : 'Portal automation',
         userId: row.actor_id || undefined,
         action: row.action,
         resource: row.record_label || `${row.table_name} ${row.record_id}`,
@@ -386,7 +386,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
           .range(from, to));
 
         if (error) {
-          results[table.table] = { error: error.message };
+          results[table.table] = { error: 'Records unavailable at download time.' };
           rowCounts[table.table] = 'error';
         } else {
           const rows = data || [];
@@ -409,7 +409,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
       await recordExportAudit(includeSensitiveData ? 'sensitive' : 'sanitized', rowCounts);
       const failedTables = Object.values(rowCounts).filter(count => count === 'error').length;
       if (failedTables) {
-        toast.error(`Partial export downloaded. ${failedTables} ${failedTables === 1 ? 'table' : 'tables'} failed to export. See the table errors in the file.`);
+        toast.error(`Download incomplete. ${failedTables} ${failedTables === 1 ? 'record group was' : 'record groups were'} unavailable. Refresh and try again.`);
       } else {
         toast.success(includeSensitiveData ? 'Private system data export downloaded' : 'Masked system data export downloaded');
       }
@@ -432,7 +432,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
         summary.label,
         summary.count ?? '',
         summary.error ? 'Unavailable' : 'Available',
-        summary.error || '',
+        summary.error ? 'Refresh and try again.' : '',
       ]),
     ];
     downloadFile(
@@ -486,7 +486,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
             <Database className="h-5 w-5 mr-2" />
             Audit & Data
           </h2>
-          <p className="text-gray-600">Review real audit history and export CRM data from Supabase.</p>
+          <p className="text-gray-600">Review changes and download club records.</p>
         </div>
         <button
           onClick={loadAuditData}
@@ -510,9 +510,9 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
 
       <section className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-3">
         <div className="rounded-lg border border-gray-200 bg-white p-4">
-          <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Available tables</p>
+          <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Available record groups</p>
           <p className="mt-2 text-2xl font-semibold text-gray-900">{availableTables.length}</p>
-          <p className="mt-1 text-xs text-gray-500">{totalRows.toLocaleString()} rows visible to this admin session</p>
+          <p className="mt-1 text-xs text-gray-500">{totalRows.toLocaleString()} records you can view</p>
         </div>
         <div className="rounded-lg border border-gray-200 bg-white p-4">
           <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Audit events</p>
@@ -520,21 +520,21 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
           <p className="mt-1 text-xs text-gray-500">Recent events from admin audit, maintenance, and training sources</p>
         </div>
         <div className="rounded-lg border border-gray-200 bg-white p-4">
-          <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Unavailable tables</p>
+          <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Unavailable record groups</p>
           <p className="mt-2 text-2xl font-semibold text-gray-900">{unavailableTables.length}</p>
-          <p className="mt-1 text-xs text-gray-500">usually old migrations or tables not present in this project</p>
+          <p className="mt-1 text-xs text-gray-500">{unavailableTables.length ? 'Excluded from this report. Refresh to check again.' : 'All record groups are available.'}</p>
         </div>
       </section>
 
       <section className="min-w-0 space-y-4">
         <div>
           <h3 className="text-lg font-medium text-gray-900">Data Export</h3>
-          <p className="text-sm text-gray-500 mt-1">Exports are downloaded in your browser from data your current admin session can read.</p>
+          <p className="text-sm text-gray-500 mt-1">Downloads include only the records you have permission to view.</p>
         </div>
         <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-4">
           <div className="rounded-lg border border-green-200 bg-green-50 p-4">
             <h4 className="text-sm font-medium text-gray-900 mb-2">Masked System Data</h4>
-            <p className="text-xs text-gray-600 mb-3">Downloads the listed tables as JSON with selected fields masked. Treat this file as private because it may contain names and free-text notes.</p>
+            <p className="text-xs text-gray-600 mb-3">Downloads the records below as a JSON file with selected details hidden. Treat this file as private because it may contain names and free-text notes.</p>
             <button onClick={() => exportSystemJson(false)} disabled={exporting} className="inline-flex items-center gap-2 px-3 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 disabled:opacity-50">
               {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileJson className="h-4 w-4" />}
               JSON
@@ -555,7 +555,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
 
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
             <h4 className="text-sm font-medium text-gray-900 mb-2">Data Inventory</h4>
-            <p className="text-xs text-gray-600 mb-3">Downloads table availability and row counts for audit checks.</p>
+            <p className="text-xs text-gray-600 mb-3">Downloads a summary of available records and their counts.</p>
             <button onClick={exportInventoryCsv} disabled={loading} className="inline-flex items-center gap-2 px-3 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 disabled:opacity-50">
               <Table className="h-4 w-4" />
               CSV
@@ -587,7 +587,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
                 <AlertTriangle className="h-5 w-5" />
               </div>
               <div>
-                <h3 className="text-lg font-semibold text-gray-900">Export complete private CRM data?</h3>
+                <h3 className="text-lg font-semibold text-gray-900">Export complete private club data?</h3>
                 <p className="mt-2 text-sm text-gray-600">
                   This download contains private member, billing, emergency contact, medical/compliance and student record data. The export action will be added to the audit trail.
                 </p>
@@ -601,7 +601,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
                 onChange={event => setSensitiveConfirmChecked(event.target.checked)}
                 className="mt-1 h-4 w-4 rounded border-red-300 text-red-700 focus:ring-red-600"
               />
-              I understand this file contains private CRM data and must be stored, shared and deleted carefully.
+              I understand this file contains private club data and must be stored, shared and deleted carefully.
             </label>
 
             <div className="mt-4">
@@ -643,7 +643,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
       <section className="min-w-0 space-y-4">
         <div>
           <h3 className="text-lg font-medium text-gray-900">Data Inventory</h3>
-          <p className="text-sm text-gray-500 mt-1">A quick check of the main operational tables included in export.</p>
+          <p className="text-sm text-gray-500 mt-1">See which records are available to download.</p>
         </div>
         <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
           {tableSummaries.map(summary => {
@@ -659,7 +659,7 @@ export const AuditDataSettings: React.FC<AuditDataSettingsProps> = () => {
                     {summary.error ? 'Unavailable' : `${summary.count}`}
                   </span>
                 </div>
-                {summary.error && <p className="mt-2 break-words text-xs text-amber-700">{summary.error}</p>}
+                {summary.error && <p className="mt-2 break-words text-xs text-amber-700">Refresh to check again.</p>}
               </div>
             );
           })}

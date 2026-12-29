@@ -1,9 +1,10 @@
-import { XeroSettingHelp, XeroSetupGuide } from './XeroSetupHelp';
+import { portalMessage } from '../../utils/portalMessage';
+import { XeroSettingHelp } from './XeroSetupHelp';
 import { clearXeroReadCache, readXeroReference } from '../../lib/xeroReadCache';
 import { Link, useLocation } from 'react-router-dom';
 import { SearchableSelect } from '../common/SearchableSelect';
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, ExternalLink, FileText, Loader2, RefreshCw, Settings2, Sparkles, Unlink, X } from 'lucide-react';
+import { ExternalLink, FileText, Loader2, RefreshCw, Sparkles, Unlink, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { supabase } from '../../lib/supabase';
 import { getSupabaseFunctionErrorMessage } from '../../lib/supabaseFunctionErrors';
@@ -246,7 +247,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       setForm(fromStatus(data ?? null));
     } catch (error: any) {
       console.error('Error loading Xero connection:', error);
-      setStatusLoadError(error?.message || 'Failed to load Xero connection');
+      setStatusLoadError(portalMessage(error?.message || '', 'Try again or contact support if this continues.'));
       setXeroStatus(null);
     } finally {
       setXeroLoading(false);
@@ -271,7 +272,7 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       toast('Select and confirm the exact Xero organisation below. Posting will remain disabled.');
       loadXeroStatus();
     } else {
-      toast.error(params.get('xero_error') || 'Xero could not be linked');
+      toast.error('Xero could not be linked. Check your access to the club’s Xero organisation and try again.');
     }
 
     params.delete('xero_connect');
@@ -501,18 +502,18 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
         body: { action: 'start', confirmation },
       });
       if (error) throw new Error(await getSupabaseFunctionErrorMessage(error, 'Failed to start Xero connection'));
-      if (!data?.url) throw new Error(data?.error || 'Xero did not return a link URL');
+      if (!data?.url) throw new Error(data?.error || 'Xero could not open the sign-in page.');
       window.location.href = data.url;
     } catch (error: any) {
       console.error('Error starting Xero connection:', error);
-      toast.error(error?.message || 'Failed to start Xero connection');
+      toast.error(portalMessage(error?.message || '', 'Xero could not be linked. Try again or contact support.'));
     } finally {
       setXeroLoading(false);
     }
   };
 
   const disconnectXero = async () => {
-    if (!canEdit || !window.confirm('Disconnect Xero from the CRM? Existing CRM billing records remain, but syncing to Xero will stop.')) return;
+    if (!canEdit || !window.confirm('Disconnect Xero? Syncing will stop. Existing billing records will be kept.')) return;
     const confirmation = window.prompt('Type DISCONNECT XERO to confirm.');
     if (confirmation !== 'DISCONNECT XERO') return;
     setXeroLoading(true);
@@ -688,16 +689,16 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
       ? 'Could not confirm'
       : configured
         ? 'Ready to connect'
-        : 'Setup needed';
+        : 'Unavailable';
   const statusDetail = reconnectRequired
-    ? `Xero is connected, but the CRM is missing permission for ${missingScopes.join(', ')}. Reconnect Xero to allow prepaid credits, voucher accounting and other transactions to sync.`
+    ? 'Reconnect Xero to restore access to all accounting features.'
     : connected
-    ? `Linked to ${xeroStatus?.tenantName || 'a Xero organisation'}. Billing sync can be configured here before invoice posting is enabled.`
-    : statusLoadError
-      ? `The CRM could not confirm the live Xero status right now. ${statusLoadError}`
-      : configured
-        ? 'Connect the club Xero organisation to prepare contact and invoice syncing.'
-        : 'A one-time technical setup is needed. Ask your portal administrator to configure the existing Xero app, then return here to connect.';
+      ? `Linked to ${xeroStatus?.tenantName || 'the club’s Xero organisation'}. Automatic billing is controlled separately.`
+      : statusLoadError
+        ? 'Refresh to check the connection before making changes.'
+        : configured
+          ? 'Link the club’s Xero organisation to view invoices and credit. Automatic billing will stay off.'
+          : 'Xero is unavailable. Contact support if you need to link the club’s account.';
 
   if (!xeroLoaded) {
     return (
@@ -742,7 +743,6 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
               {connected && (
                 <div className="mt-2 space-y-1 text-xs text-gray-500">
                   {xeroStatus?.connectedAt && <p>Connected {new Date(xeroStatus.connectedAt).toLocaleDateString()}.</p>}
-                  {xeroStatus?.tenantId && <details><summary className="cursor-pointer">Technical connection details</summary><p className="mt-1 break-all">Organisation reference: {xeroStatus.tenantId}</p></details>}
                 </div>
               )}
             </div>
@@ -805,45 +805,10 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
           )}
         </details>
 
-        <XeroSetupGuide connected={connected} />
-
-        <div className="mt-5 grid gap-3 md:grid-cols-3">
-          <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
-            <p className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-              <CheckCircle2 className="h-4 w-4 text-green-600" />
-              Contacts
-            </p>
-            <p className="mt-1 text-xs text-gray-500">A contact is the customer record that holds a person’s invoices and credit in Xero.</p>
-          </div>
-          <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
-            <p className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-              <CheckCircle2 className="h-4 w-4 text-green-600" />
-              Invoices
-            </p>
-            <p className="mt-1 text-xs text-gray-500">Flight charges become invoices. Top-ups and voucher sales follow their own receipt and credit workflows.</p>
-          </div>
-          <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
-            <p className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-              <Settings2 className="h-4 w-4 text-blue-600" />
-              Individual flight invoice approval
-            </p>
-            <p className="mt-1 text-xs text-gray-500">Sending means creating or updating a record in Xero. Review the choices below before enabling it.</p>
-          </div>
-        </div>
-
-        {xeroStatus && !statusLoadError && !configured && (
-          <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            <p className="font-semibold">Xero is not ready yet.</p>
-            <p className="mt-1">Ask your portal administrator to check the existing Xero app first. Do not create a second app just because this message appears.</p>
-            <details className="mt-3"><summary className="cursor-pointer font-semibold">Technical setup instructions for the administrator</summary><p className="mt-2">In the existing Xero app, register the callback URL below. Store its XERO_CLIENT_ID and XERO_CLIENT_SECRET in Supabase Edge Function secrets, then refresh this status. Never paste the secret into a member profile or email.</p><p className="mt-2 break-all rounded bg-white/70 px-2 py-1 font-mono text-xs">{xeroStatus.callbackUrl}</p></details>
-          </div>
-        )}
-
         {statusLoadError && (
           <div className="mt-5 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
             <p className="font-semibold">Xero status could not be confirmed.</p>
             <p className="mt-1">{statusLoadError}</p>
-            <p className="mt-2 text-xs text-rose-700">This does not automatically mean the Xero app is missing. It usually means the live status check failed and should be retried.</p>
           </div>
         )}
 
@@ -913,10 +878,9 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
           <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             <p className="font-semibold">Xero needs to be re-authorised.</p>
             <p className="mt-1">
-              The connection needs permission to access additional Xero features, such as existing member credits.
-              Click <span className="font-semibold">Reconnect Xero</span>, approve the permissions, then retry any failed Xero sync item. The authorising Xero user also needs Reports access for gift voucher journals.
+              Some features, including access to member credit, may be unavailable.
+              Choose <span className="font-semibold">Reconnect Xero</span> with an authorised Xero login. Voucher journals require Reports access.
             </p>
-            <details className="mt-2 text-xs"><summary className="cursor-pointer">Technical permission details</summary><p>{missingScopes.join(', ')}</p></details>
           </div>
         )}
 
@@ -976,15 +940,15 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
                   className="inline-flex items-center justify-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100"
                 >
                   <Sparkles className="h-4 w-4" />
-                  Account setup tools
+                  Create accounts
                 </button>
               )}
             </div>
           </div>
 
           <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50 px-3 py-3 text-xs text-blue-900">
-            <p className="font-semibold">Recommended setup</p>
-            <p className="mt-1">Use existing Xero accounts where possible. Income means money earned; unused credit and vouchers are money still owed in services; clearing accounts help match payments to bank deposits. Unsure which to choose? Leave it unchanged and ask your bookkeeper.</p>
+            <p className="font-semibold">Choosing an account</p>
+            <p className="mt-1">Income records what the club earns. Unused credit and vouchers are services the club owes. Clearing accounts help match payments to bank deposits. If you’re unsure, check with your bookkeeper before changing an account.</p>
           </div>
 
           <div className="mt-4 grid gap-4 md:grid-cols-2">
@@ -1341,16 +1305,16 @@ export const XeroIntegrationCard: React.FC<XeroIntegrationCardProps> = ({ canEdi
           <div className="w-full max-w-3xl rounded-2xl bg-white shadow-2xl">
             <div className="flex items-start justify-between gap-4 border-b border-gray-200 px-6 py-5">
               <div>
-                <h4 className="text-lg font-semibold text-gray-900">Xero account setup tools</h4>
+                <h4 className="text-lg font-semibold text-gray-900">Create Xero accounts</h4>
                 <p className="mt-1 text-sm text-gray-600">
-                  Create the clearing, liability and Stripe fee accounts the CRM expects, then the account selectors below will be ready to use.
+                  Check for an existing account before creating one. These changes are saved in Xero.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAccountTools(false)}
                 className="rounded-md p-2 text-gray-500 transition hover:bg-gray-100 hover:text-gray-700"
-                aria-label="Close account setup tools"
+                aria-label="Close account options"
               >
                 <X className="h-5 w-5" />
               </button>

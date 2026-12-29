@@ -73,7 +73,7 @@ export const paymentMethodUnavailableReason = (
   method: ProviderScopedPaymentMethod,
   capabilities: FinancialProviderCapabilities,
 ) => {
-  if (capabilities.billingActionsEnabled !== true) return 'Billing and payments are disabled during read-only setup.';
+  if (capabilities.billingActionsEnabled !== true) return 'Billing and payments are paused.';
   if (method.active === false) return 'This method is turned off.';
   const provider = paymentMethodProvider(method);
   if (provider === 'stripe' && !capabilities.stripe.paymentsAvailable) return 'Connect Stripe to use this method.';

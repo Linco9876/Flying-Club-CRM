@@ -49,7 +49,7 @@ export const PortalUxSettings: React.FC<PortalUxSettingsProps> = ({ canEdit, onF
   };
 
   if (loading) return <PortalSectionLoader message="Loading portal preferences" compact />;
-  if (error) return <SettingsLoadError section="Portal & UX" error={error} onRetry={refetch} />;
+  if (error) return <SettingsLoadError section="Portal appearance & access" error={error} onRetry={refetch} />;
 
   const selectClass = 'w-full rounded-md border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50';
 
@@ -58,9 +58,9 @@ export const PortalUxSettings: React.FC<PortalUxSettingsProps> = ({ canEdit, onF
       <div>
         <h2 className="mb-2 flex items-center text-xl font-semibold text-gray-900">
           <Monitor className="mr-2 h-5 w-5" />
-          Portal & UX
+          Portal appearance & access
         </h2>
-        <p className="text-gray-600">Configure student portal features and user experience settings.</p>
+        <p className="text-gray-600">Manage what members can see and how the kiosk looks.</p>
       </div>
 
       <section>

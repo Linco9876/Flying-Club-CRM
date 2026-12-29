@@ -23,7 +23,7 @@ export const PrivateAircraftSettings: React.FC<{ canEdit: boolean }> = ({ canEdi
   useEffect(() => { setDraft(rates); }, [rates]);
   const fieldClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm disabled:bg-gray-100';
   if (loading || ratesLoading || billingLoading || providersLoading) return <PortalSectionLoader message="Loading private aircraft settings" compact />;
-  if (error || ratesError || billingError || providersError || !option) return <p role="alert" className="text-red-700">Private aircraft settings are unavailable. Check that the database migration has been applied and reload Settings.</p>;
+  if (error || ratesError || billingError || providersError || !option) return <p role="alert" className="text-red-700">Private aircraft settings are unavailable. Refresh the page or contact support if this continues.</p>;
   const changeRate = (flightTypeId: string, updates: Partial<typeof rates[number]>) => setDraft(current => {
     const existing = current.find(rate => rate.flightTypeId === flightTypeId);
     const next = { id: '', aircraftId: PRIVATE_AIRCRAFT_ID, flightTypeId, chargeType: 'not_used' as const, soloRate: 0, dualRate: 0, flatSurcharge: 0, weekendSurcharge: 0, defaultPaymentMethodId: null, includedTaxes: 0, ...existing, ...updates };

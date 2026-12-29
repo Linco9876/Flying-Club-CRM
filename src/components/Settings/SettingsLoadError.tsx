@@ -1,3 +1,4 @@
+import { portalMessage } from '../../utils/portalMessage';
 import React, { useState } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 
@@ -29,9 +30,9 @@ export const SettingsLoadError: React.FC<SettingsLoadErrorProps> = ({ section, e
           <div className="min-w-0 flex-1">
             <h2 className="font-semibold text-red-900">{section} settings could not be loaded</h2>
             <p className="mt-1 text-sm text-red-800">
-              No editable defaults have been substituted, so existing settings cannot be overwritten accidentally.
+              Your current settings are unchanged.
             </p>
-            <p className="mt-2 break-words text-xs text-red-700">{error}</p>
+            <p className="mt-2 break-words text-xs text-red-700">{portalMessage(error, 'Try again. If the problem continues, contact support.')}</p>
             <button
               type="button"
               onClick={retry}

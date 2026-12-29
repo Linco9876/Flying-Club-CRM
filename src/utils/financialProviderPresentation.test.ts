@@ -99,7 +99,7 @@ test('forms gate payment capture and load pricing for the supported invoice and 
 test('read-only connections never expose financial capture', () => {
  const state={...withMode('combined'),billingActionsEnabled:false};
  assert.equal(shouldCaptureFinancialDetails(state),false);
- assert.match(financialProviderModeDescription(state),/Read-only/);
+ assert.match(financialProviderModeDescription(state),/view invoices and credit. Billing and payments are paused/);
  assert.equal(shouldCaptureFinancialDetails({...state,billingActionsEnabled:undefined}),false);
 });
 
@@ -108,5 +108,5 @@ test('flight-only invoicing does not enable ground billing or card payments',()=
  assert.equal(shouldCaptureFlightFinancialDetails(state),true);
  assert.equal(shouldCaptureFinancialDetails(state),false);
  assert.equal(state.stripe.paymentsAvailable,false);
- assert.match(financialProviderModeDescription(state),/other automatic billing remain off/);
+ assert.match(financialProviderModeDescription(state),/Card payments and automatic billing are off/);
 });
