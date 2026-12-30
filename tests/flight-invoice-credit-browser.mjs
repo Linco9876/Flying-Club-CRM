@@ -14,7 +14,13 @@ function invoice(id, mode, due = 12000) {
   };
 }
 
-const flights = [invoice('Partial', 'payg'), invoice('Full', 'payg'), invoice('Notes', 'payg'),
+const trial = invoice('Trial', 'payg', 26000);
+trial.visitor = { usesSharedContact: false };
+Object.assign(trial.review, { approvedTotalCents: 26000, canVoid: true, quote: {
+  ...trial.review.quote, rateName: 'PAYG', alternatePayer: true, contactName: 'TIF',
+  hireCents: 25000, fuelLevyCents: 1000, levyCents: 1000,
+} });
+const flights = [trial, invoice('Partial', 'payg'), invoice('Full', 'payg'), invoice('Notes', 'payg'),
   invoice('Empty', 'payg'), invoice('Paid', 'payg', 0), invoice('Prepaid', 'prepaid'), invoice('Unknown', 'payg'), invoice('Rejected', 'payg'),
   { ...invoice('New', 'payg'), review: null, suggestedRate: { id: 'payg', name: 'PAYG' } }];
 const server = await createServer({
@@ -41,6 +47,19 @@ try {
       const body = request.postDataJSON();
       calls.push(body);
       const { action, flightId } = body;
+      if (flightId === 'Trial') {
+        const correction = { originalTotalCents: 26000, correctedTotalCents: 25000, differenceCents: -1000,
+          originalLevyCents: 1000, levyCents: 0, hireCents: 25000, rateName: '60 min Gift voucher',
+          accountCode: '280.1', itemCode: 'AIRCRAFT TRAINING TIF 60', reason: 'Agreed trial price' };
+        if (action === 'preview-manual-flight-invoice') return route.fulfill({ json: { options: [
+          { id: 'payg', label: 'PAYG', chargeType: 'tach' },
+          { id: '60', label: '60 min Gift voucher', chargeType: 'flat', trialEdit: true, soloRate: 300, dualRate: 300 },
+        ], hourlyHireHours: { dual: 1, solo: 0 } } });
+        if (action === 'preview-flight-invoice-edit') return route.fulfill({ json: { ...correction, fingerprint: 'trial' } });
+        if (action === 'submit-flight-invoice-edit') return route.fulfill({ json: { review: { ...trial.review,
+          status: 'correction_required', canVoid: false, chargeCorrection: correction,
+          invoiceEdit: { phase: 'awaiting_approval', creditCents: 0, releasedCents: 0 } } } });
+      }
       if (action === 'list-manual-flight-invoices' && flightId) {
         const sent = calls.find(c => c.flightId === flightId && c.action === 'apply-manual-flight-credit');
         const reads = calls.filter(c => c.flightId === flightId && c.creditRequestId && c.action === action);
@@ -161,6 +180,34 @@ try {
       await page.getByText('Available Xero credit changed.').waitFor();
       checkCalls('Rejected', 0);
     }
+    await select('Paid');
+    assert.equal(await button('Void invoice').count(), 0);
+    await select('Trial');
+    await button('Edit invoice').click();
+    await page.getByLabel('Reason for correction').fill('Check the levy');
+    await button('Void invoice').click();
+    await page.getByText('Void INV-Trial in Xero?').waitFor();
+    assert.equal(await button('Confirm void invoice').isDisabled(), true);
+    await page.getByRole('region', { name: 'Confirm void invoice' }).getByRole('button', { name:'Cancel' }).click();
+    assert.equal(await page.getByLabel('Reason for correction').inputValue(), 'Check the levy');
+    assert.equal(await page.getByLabel(/Corrected hire total incl/).inputValue(), '250.00');
+    await page.getByLabel(/Remove fuel levy/).check();
+    await page.getByText(/This keeps PAYG accounting/).waitFor();
+    await page.getByLabel('Flight rate').selectOption('60');
+    assert.equal(await page.getByLabel(/Remove fuel levy/).count(), 0);
+    await page.getByText("Standard hire $300.00", { exact: false }).waitFor();
+    await page.getByLabel('Reason for correction').fill('Agreed trial price');
+    await button('Preview correction').click();
+    await page.getByText('Levies $10.00 → $0.00').waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    const edit = calls.find(call => call.action === 'preview-flight-invoice-edit');
+    assert.deepEqual([edit.flightId, edit.trialFlight, edit.rateId, edit.reviewedHireCents], ['Trial', true, '60', 25000]);
+    if (process.env.FLIGHT_EDIT_OUTPUT) await page.getByRole('region',{name:'Correct flight charge'}).screenshot({
+      path: process.env.FLIGHT_EDIT_OUTPUT + '/edit-' + width + '.png' });
+    await button('Submit for approval').click();
+    await button('Approve edited invoice').waitFor();
+    await page.getByText(/Xero account 280.1/).waitFor();
+    assert.ok(!calls.some(call => ['void-manual-flight-invoice', 'approve-flight-invoice-edit'].includes(call.action)));
     assert.deepEqual(errors, []);
     await page.close();
     console.log('Flight credit passed at ' + width + 'px');

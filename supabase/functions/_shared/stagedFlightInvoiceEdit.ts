@@ -2,6 +2,7 @@ import {
   cleanFlightText as clean, flightMoneyCents as cents, isUnapprovedFlightInvoice as isDraft, ManualFlightReviewError,
   validFlightUuid as uuid, verifyManualFlightInvoice, verifyManualFlightInvoiceLines, xeroFlightInvoiceDay,
 } from './manualFlightInvoiceQuote.ts';
+import { withoutFuelLevy } from './issuedFlightChargeCorrection.ts';
 import { verifyVisitorInvoiceReference } from './visitorFlightInvoice.ts';
 import { checkPeriod, lockDateFor } from './flightOverpaymentCorrection.ts';
 
@@ -115,16 +116,36 @@ export async function planFlightInvoiceEdit(
         Number(line.DiscountAmount ?? 0) !== 0)) return fail();
   const allocations = await invoiceAllocations(request, invoice, original.contactId);
   checkPeriod(await lockDateFor(request), original.flightDate, ...allocations.map(item => item.date));
-  const lineItems = originalLines.map((line: any) => {
+  const removed = new Set<string>();
+  if (original.levyCents !== revised.levyCents) {
+    const kept = withoutFuelLevy(original);
+    if (kept.levyCents !== revised.levyCents) return fail();
+    for (const item of original.payload.LineItems) {
+      if (kept.payload.LineItems.includes(item)) continue;
+      const matches = originalLines.filter((line: any) => line.Description === item.Description);
+      if (matches.length !== 1 || Number(matches[0].Quantity) !== item.Quantity ||
+          Number(matches[0].UnitAmount) !== item.UnitAmount) return fail();
+      removed.add(matches[0].LineItemID);
+    }
+  }
+  const newHire = revised.rateId !== original.rateId ? revised.payload.LineItems[0] : undefined;
+  const lineItems = originalLines.filter((line: any) => !removed.has(line.LineItemID)).map((line: any) => {
     const { LineItemID, Description, ItemCode, AccountCode, TaxType } = line;
     const edited = Description === description;
     return {
       LineItemID, Description, ItemCode, AccountCode, TaxType,
+      ...(edited && newHire && { Description: newHire.Description, ItemCode: newHire.ItemCode,
+        AccountCode: newHire.AccountCode, TaxType: newHire.TaxType }),
       Tracking: tracking(line),
       Quantity: edited ? revised.lines.hire.quantity : Number(line.Quantity),
       UnitAmount: edited ? revised.lines.hire.unitAmount : Number(line.UnitAmount),
     };
   });
+  // Validate the complete replacement before any original credit is released.
+  verifyManualFlightInvoiceLines({ ...invoice, LineItems: lineItems }, revised);
+  if (linesSignature(lineItems) === linesSignature(originalLines)) {
+    throw new ManualFlightReviewError('The invoice lines are unchanged. Review the rate, hire or fuel levy.');
+  }
   return { invoiceId: id, invoiceNumber: number, contactId: original.contactId, originalStatus: invoice.Status,
     ...(allocations.length ? { heldContactId: original.contactId } : {}),
     allocations, originalLines: linesSignature(originalLines), lineItems };
@@ -145,7 +166,10 @@ export async function runFlightInvoiceEdit(
   const expectedStatus = isDraft(originalStatus) ? originalStatus : 'AUTHORISED';
   const readCurrent = async () => {
     const invoice = await readInvoice(invoiceId);
-    const revisedShape = cents(invoice?.Total) === revised.totalCents && state.phase === 'applying';
+    // A changed breakdown can have the same total. Only the exact saved lines
+    // identify a successful write, including recovery after a lost response.
+    const revisedShape = state.phase === 'applying' && cents(invoice?.Total) === revised.totalCents &&
+      Array.isArray(invoice?.LineItems) && linesSignature(invoice.LineItems) === linesSignature(lineItems);
     verifyInvoice(invoice, revisedShape ? revised : original, invoiceId, invoiceNumber);
     if (linesSignature(invoice.LineItems) !== (revisedShape ? linesSignature(lineItems) : state.originalLines) ||
         (isDraft(originalStatus) ? invoice.Status !== originalStatus :
@@ -181,7 +205,7 @@ export async function runFlightInvoiceEdit(
     await assertClear();
     await save({ pending: 'invoice' }, 'invoice_edit_update_started');
     await request({ method: 'POST', path: `Invoices/${invoiceId}?unitdp=4`, idempotencyKey: `invoice-edit-${state.id}`,
-      body: { Invoices: [{ InvoiceID: invoiceId, Status: expectedStatus, LineItems: lineItems }] } });
+      body: { Invoices: [{ InvoiceID: invoiceId, Status: expectedStatus, LineAmountTypes: 'Inclusive', LineItems: lineItems }] } });
     observed = await readCurrent();
   }
   if (!observed.revisedShape || observed.current.length || observed.invoice.Status !== expectedStatus ||

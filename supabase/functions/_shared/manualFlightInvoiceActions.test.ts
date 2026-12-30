@@ -32,7 +32,7 @@ const flight = {
   student: { name: 'Fixture Pilot', xero_contact_id: id(4), xero_tenant_id: id(9) },
 };
 
-function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; hideIssuedInvoice?: boolean; rejectOnce?: 400 | 'local-unavailable' | 'remote-unavailable'; existing?: boolean; expectedHire?: number; visitor?: boolean; namedVisitor?: boolean; alternatePayer?: boolean; unlinked?: boolean; scholarshipCents?: number;
+function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: boolean; hideIssuedInvoice?: boolean; rejectOnce?: 400 | 'local-unavailable' | 'remote-unavailable'; existing?: boolean; expectedHire?: number; fuel?: number; visitor?: boolean; namedVisitor?: boolean; alternatePayer?: boolean; unlinked?: boolean; scholarshipCents?: number;
   privateInstruction?: { name: string; hourly: number; hours: number };
 } = {}) {
   const log = structuredClone(flight);
@@ -52,7 +52,7 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
     flight_charge_shares: [], shared_flight_invoice_statuses: [], ground_session_logs: [], membership_financial_periods: [], xero_invoice_portal_payments: [],
     manual_flight_invoice_adjustments: [], aircraft_rates: [{ ...rate, flight_type_id: id(5),
       flight_types: { name: options.prepaid ? 'Pre-Paid' : 'PAYG', active: true } }],
-    aircraft_levies: [{ ...levy, aircraft_id: id(2), enabled: true, flight_type_ids: [id(5)],
+    aircraft_levies: [{ ...levy, amount: options.fuel ?? levy.amount, aircraft_id: id(2), enabled: true, flight_type_ids: [id(5)],
       starts_on: '2026-12-07', ends_on: '9999-12-31' }],
     flight_types: [{ id: id(5), name: options.prepaid ? 'Pre-Paid' : 'PAYG' }],
     payment_methods: [{ id: id(51), system_key: 'pilot_account', active: true }],
@@ -235,11 +235,11 @@ function fixture(options: { prepaid?: boolean; split?: boolean; lostResponse?: b
             ItemCode: 'AIRCRAFT TRAINING OWN PLANE' }]);
         } else assertEquals(flightLines.map((line: any) => [line.Description, line.UnitAmount]), [
           [options.prepaid ? 'Aircraft Hire Prepaid' : 'Aircraft Hire PAYG', options.expectedHire ?? (options.split ? 165 : 330)],
-          ['Fuel levy - VH-BIU', options.split ? 7.5 : 15],
+          ['Fuel levy - VH-BIU', options.split ? 7.5 : options.fuel ?? 15],
         ]);
         assertEquals(payload.LineAmountTypes, 'Inclusive');
         const flightTotal = instruction ? Math.round(instruction.hours * instruction.hourly * 100) / 100
-          : options.expectedHire === undefined ? (options.split ? 172.5 : 345) : options.expectedHire + 15;
+          : options.expectedHire === undefined ? (options.split ? 172.5 : 345) : options.expectedHire + (options.fuel ?? 15);
         const total = flightTotal + (options.scholarshipCents ?? 0) / 100;
         xeroInvoice = { ...payload, InvoiceID: id(7), InvoiceNumber: 'INV-11650', Total: total, AmountDue: total, AmountPaid: 0 };
         if (options.lostResponse) throw new Error('Xero timed out');
@@ -1963,9 +1963,16 @@ Deno.test('a replacement cannot be issued to an archived contact or against an u
   assertEquals(f.calls.filter(call => call === 'POST Invoices?unitdp=4').length, 1);
 });
 
-async function editableXeroInvoice(status: 'DRAFT' | 'AUTHORISED' | 'PAID', funded = false, visitor = false) {
-  const f = fixture({ prepaid: !visitor, visitor });
-  await f.approve((await f.preview() as any).fingerprint);
+async function editableXeroInvoice(status: 'DRAFT' | 'AUTHORISED' | 'PAID', funded = false, visitor = false, trial = false) {
+  const f = trial ? fixture({ visitor: true, alternatePayer: true, expectedHire: 250, fuel: 10 })
+    : fixture({ prepaid: !visitor, visitor });
+  if (trial) {
+    f.rows.flight_types.push({ id: id(79), name: '60 min Gift voucher', active: true, xero_item_code: 'AIRCRAFT TRAINING TIF 60' });
+    f.rows.aircraft_rates.push({ flight_type_id: id(79), flight_types: { name: '60 min Gift voucher', active: true },
+      charge_type: 'flat', solo_rate: 300, dual_rate: 300 });
+    const fields = { contactId: id(77), reviewedHourlyRates: { soloCents: 25000 }, reason: 'Agreed price' };
+    await f.approve((await f.run('preview-manual-flight-invoice', fields) as any).fingerprint, fields);
+  } else await f.approve((await f.preview() as any).fingerprint);
   const local = f.rows.manual_flight_invoice_reviews[0];
   const invoice = await f.deps.invoice(local.xero_invoice_id);
   invoice.Status = local.xero_invoice_status = status;
@@ -2014,7 +2021,8 @@ async function editableXeroInvoice(status: 'DRAFT' | 'AUTHORISED' | 'PAID', fund
       const payload = args.body.Invoices[0];
       assertEquals(payload.InvoiceID, invoice.InvoiceID);
       assertEquals(payload.Status, status === 'DRAFT' ? 'DRAFT' : 'AUTHORISED');
-      assertEquals(payload.LineItems[1].UnitAmount, 15);
+      assertEquals(payload.LineAmountTypes, 'Inclusive');
+      if (!trial) assertEquals(payload.LineItems[1].UnitAmount, 15);
       assertEquals(payload.LineItems[0].LineItemID, invoice.LineItems[0].LineItemID);
       writes.push('edit invoice');
       invoice.LineItems = payload.LineItems;
@@ -2196,4 +2204,106 @@ Deno.test('a saved balance can inform the review but cannot authorise an invoice
     Error, 'Available Xero credit changed');
   assertEquals(f.calls.includes('allocate prepaid'), false);
   assertEquals(refreshes, [false, true]);
+});
+
+const trialEdit = { trialFlight: true, rateId: id(79), reviewedHireCents: 25000, reason: 'Legacy trial price, no fuel levy' };
+
+Deno.test('a visitor PAYG invoice can be reclassified as a $250 trial flight on the same TIF contact', async () => {
+  const f = await editableXeroInvoice('AUTHORISED', false, true, true);
+  const before = structuredClone(f.invoice);
+  const refreshed = await f.run('refresh-manual-flight-invoice') as any;
+  assertEquals(refreshed.review.canVoid, true);
+  assertEquals(refreshed.review.quote.fuelLevyCents, 1000);
+  const choices = await f.run('preview-manual-flight-invoice', { rateId: undefined }) as any;
+  assertEquals(choices.options.find((row: any) => row.id === id(79)).trialEdit, true);
+  const preview = await f.run('preview-flight-invoice-edit', trialEdit) as any;
+  assertEquals([preview.originalTotalCents, preview.correctedTotalCents, preview.levyCents, preview.accountCode],
+    [26000, 25000, 0, '280.1']);
+  const submitted = await f.run('submit-flight-invoice-edit', { ...trialEdit, fingerprint: preview.fingerprint, confirm: true }) as any;
+  assertEquals(submitted.review.canVoid, false);
+  assertEquals(submitted.review.chargeCorrection.itemCode, 'AIRCRAFT TRAINING TIF 60');
+  assertEquals(f.writes, []);
+  const result = await f.run('approve-flight-invoice-edit', { confirm: true }) as any;
+  assertEquals(f.writes, ['edit invoice']);
+  assertEquals(result.review.quote.rateId, id(79));
+  assertEquals(result.review.quote.contactId, id(77));
+  assertEquals(result.review.invoiceId, before.InvoiceID);
+  assertEquals(result.review.invoiceNumber, before.InvoiceNumber);
+  assertEquals(f.invoice.Reference, before.Reference);
+  assertEquals(f.invoice.Total, 250);
+  assertEquals(f.invoice.LineItems, [{ ...before.LineItems[0], Description: '60 min Gift voucher',
+    ItemCode: 'AIRCRAFT TRAINING TIF 60', AccountCode: '280.1', UnitAmount: 250, Quantity: 1 }]);
+  assertEquals(f.rows.manual_flight_invoice_events.some(row => row.action === 'invoice_edit_submitted' &&
+    row.details.originalLevyCents === 1000 && row.details.revisedLevyCents === 0), true);
+});
+
+Deno.test('removing fuel alone reduces the balance, while an identical edit is still rejected', async () => {
+  const f = await editableXeroInvoice('AUTHORISED', false, true, true);
+  const fields = { reviewedHireCents: 25000, reason: 'Agreed charge excludes fuel' };
+  await assertRejects(() => f.run('preview-flight-invoice-edit', fields), ManualFlightReviewError, 'Remove fuel levy');
+  const edit = { ...fields, removeFuelLevy: true };
+  const preview = await f.run('preview-flight-invoice-edit', edit) as any;
+  assertEquals(preview.differenceCents, -1000);
+  await f.run('submit-flight-invoice-edit', { ...edit, fingerprint: preview.fingerprint, confirm: true });
+  await f.run('approve-flight-invoice-edit', { confirm: true });
+  assertEquals(f.invoice.AmountDue, 250);
+  assertEquals(f.invoice.LineItems.length, 1);
+  assertEquals(f.invoice.LineItems[0].AccountCode, '280');
+});
+
+Deno.test('same-total edits verify the changed lines and recover a lost Xero response without reposting', async () => {
+  const f = await editableXeroInvoice('AUTHORISED', false, true, true);
+  const fields = { ...trialEdit, reviewedHireCents: 26000 };
+  const preview = await f.run('preview-flight-invoice-edit', fields) as any;
+  assertEquals(preview.differenceCents, 0);
+  await f.run('submit-flight-invoice-edit', { ...fields, fingerprint: preview.fingerprint, confirm: true });
+  f.loseEdit();
+  await assertRejects(() => f.run('approve-flight-invoice-edit', { confirm: true }), Error, 'Response lost');
+  const restored = await f.run('resume-flight-invoice-edit', { confirm: true }) as any;
+  assertEquals(restored.review.quote.levyCents, 0);
+  assertEquals(f.invoice.Total, 260);
+  assertEquals(f.invoice.LineItems.length, 1);
+  assertEquals(f.writes, ['edit invoice']);
+});
+
+Deno.test('trial edits reject missing approval, shared visitor contacts, changed mappings and stale previews', async () => {
+  const shared = await editableXeroInvoice('AUTHORISED', false, true);
+  await assertRejects(() => shared.run('preview-flight-invoice-edit', trialEdit), ManualFlightReviewError, 'eligible trial');
+  const f = await editableXeroInvoice('AUTHORISED', false, true, true);
+  f.setAccountingIssue('Mapping unapproved');
+  await assertRejects(() => f.run('preview-flight-invoice-edit', trialEdit), ManualFlightReviewError, 'unapproved');
+  f.setAccountingIssue('');
+  const preview = await f.run('preview-flight-invoice-edit', trialEdit) as any;
+  const submit = { ...trialEdit, fingerprint: preview.fingerprint, confirm: true };
+  await assertRejects(() => f.run('submit-flight-invoice-edit', { ...submit, reviewedHireCents: 24500 }),
+    ManualFlightReviewError, 'Preview the edit again');
+  await f.run('submit-flight-invoice-edit', submit);
+  f.deps.confirmAccounting = async () => ({ accountCode: '280', taxType: 'OUTPUT', tracking: [] });
+  await assertRejects(() => f.run('approve-flight-invoice-edit', { confirm: true }), ManualFlightReviewError, 'accounting changed');
+  assertEquals(f.writes, []);
+});
+
+Deno.test('fuel removal preserves other levies, scholarship, live line IDs and tracking even with reordered lines', async () => {
+  const f = await editableXeroInvoice('AUTHORISED', false, true, true);
+  const quote = f.local.quote;
+  const landing = { Description: 'Landing fee - VH-BIU', Quantity: 1, UnitAmount: 5, AccountCode: '280', TaxType: 'OUTPUT' };
+  const gift = { Description: 'BFC Scholarship Contribution', Quantity: 1, UnitAmount: 4,
+    AccountCode: '815', TaxType: 'BASEXCLUDED', ItemCode: 'BFC-SCHOLARSHIP' };
+  quote.scholarshipCents = 400;
+  quote.scholarshipLine = gift;
+  quote.lines.levies.push({ name: 'Landing fee', quantity: 1, unitAmount: 5 });
+  quote.levyCents = 1500;
+  quote.totalCents = f.local.xero_amount_due_cents = 26900;
+  quote.payload.LineItems.push(landing, gift);
+  f.invoice.LineItems[0].Tracking = [{ Name: 'Aircraft', Option: 'VH-BIU' }];
+  f.invoice.LineItems.unshift({ ...gift, LineItemID: id(310) }, { ...landing, LineItemID: id(311) });
+  f.invoice.Total = f.invoice.AmountDue = 269;
+  const input = { removeFuelLevy: true, reviewedHireCents: 25000, reason: 'Remove only fuel' };
+  const preview = await f.run('preview-flight-invoice-edit', input) as any;
+  assertEquals(preview.correctedTotalCents, 25900);
+  await f.run('submit-flight-invoice-edit', { ...input, confirm: true, fingerprint: preview.fingerprint });
+  await f.run('approve-flight-invoice-edit', { confirm: true });
+  assertEquals(f.invoice.LineItems.map((line: any) => line.LineItemID), [id(310), id(311), id(210)]);
+  assertEquals(f.invoice.LineItems[2].Tracking, [{ Name: 'Aircraft', Option: 'VH-BIU' }]);
+  assertEquals(f.invoice.AmountDue, 259);
 });

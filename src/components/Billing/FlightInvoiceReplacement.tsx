@@ -37,25 +37,30 @@ function amountInCents(value: string) {
   return /^\d+(\.\d{1,2})?$/.test(text) && Number.isSafeInteger(cents) && cents > 0 ? cents : null;
 }
 
-export function VoidFlightInvoice({ invoiceId, invoiceNumber, busy, change }: {
+export function VoidFlightInvoice({ invoiceId, invoiceNumber, busy, change, mode, onChangeMode }: {
+  mode: 'contact' | 'void' | null;
+  onChangeMode: (mode: 'contact' | 'void' | null) => void;
   invoiceId: string;
   invoiceNumber: string;
   busy: boolean;
   change: Change;
 }) {
-  const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
-  if (!open) return <button type="button" className={button} disabled={busy} onClick={() => setOpen(true)}>Change Xero contact or void invoice</button>;
+  if (!mode) return <div className="flex flex-wrap items-center gap-2">
+    <button type="button" className={button} disabled={busy} onClick={() => onChangeMode('contact')}>Change Xero contact</button>
+    <button type="button" className={danger} disabled={busy} onClick={() => onChangeMode('void')}>Void invoice</button>
+  </div>;
   return (
     <section aria-label="Confirm void invoice" className="space-y-3 rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40">
       <p className="font-semibold">Void {invoiceNumber} in Xero?</p>
+      {mode === 'contact' && <p>Changing the Xero contact requires a replacement invoice.</p>}
       <p>Xero will cancel the unpaid invoice. You can review the replacement charge and payer after the void is confirmed.</p>
       <label className="block space-y-1">
         <span className="font-medium">Reason for voiding</span>
         <input className={field} value={reason} onChange={event => setReason(event.target.value)} maxLength={500} disabled={busy} />
       </label>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={button} disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+        <button type="button" className={button} disabled={busy} onClick={() => onChangeMode(null)}>Cancel</button>
         <button type="button" className={danger} disabled={busy || reason.trim().length < 5}
           onClick={() => change('void-manual-flight-invoice', { invoiceId, reason }, `Voided ${invoiceNumber} in Xero.`)}>
           Confirm void invoice
