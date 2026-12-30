@@ -7,7 +7,7 @@ import {
 } from './manualFlightInvoiceQuote.ts';
 import { flightHireDescription, flightInvoiceFields, recoverIssuedFlightInvoice, submitNumberedFlightInvoice } from './xeroFlightInvoiceFormat.ts';
 import { planFlightOverpayment, runFlightOverpayment, type OverpaymentOperation } from './flightOverpaymentCorrection.ts';
-import { priceIssuedFlightCorrection } from './issuedFlightChargeCorrection.ts';
+import { fuelLevyCents, priceIssuedFlightCorrection, withoutFuelLevy } from './issuedFlightChargeCorrection.ts';
 import { assertNoXeroCreditCorrection, isXeroFlightOverpaymentAdjustment } from './xeroCreditCorrectionLock.ts';
 import { hasSharedFlightBillingScope } from './sharedFlightBilling.ts';
 import { getVisitorFlightContact, isVisitorFlightContact, verifyVisitorInvoiceReference, visitorFlightReference, visitorInvoiceEmail } from './visitorFlightInvoice.ts';
@@ -83,6 +83,7 @@ const canVoidReviewedFlight = (flight: any, review: any, booking: any) => canRep
   )) && !review.quote.replacement;
 
 const quotePublic = (quote: any) => quote ? {
+  rateName: quote.rateName, fuelLevyCents: fuelLevyCents(quote),
   mode: quote.mode, rateId: quote.rateId, flightDate: quote.flightDate, totalCents: quote.totalCents,
   hireCents: quote.hireCents, levyCents: quote.levyCents, payerName: quote.payerName,
   contactId: quote.contactId, contactName: quote.contactName, hasAdjustments: Boolean(quote.adjustments?.length),
@@ -99,6 +100,11 @@ const correctionSummary = (original: any, corrected: any, dueCents: number) => (
   originalTotalCents: original.totalCents, correctedTotalCents: corrected.totalCents,
   differenceCents: corrected.totalCents - original.totalCents, levyCents: corrected.levyCents,
   amountDueCents: dueCents, reason: corrected.reason,
+  ...(original.levyCents !== corrected.levyCents || original.rateId !== corrected.rateId ? {
+    originalLevyCents: original.levyCents, hireCents: corrected.hireCents,
+    rateName: corrected.rateName, accountCode: corrected.payload?.LineItems?.[0]?.AccountCode,
+    itemCode: corrected.payload?.LineItems?.[0]?.ItemCode,
+  } : {}),
 });
 
 const overpaymentSummary = (plan: Pick<OverpaymentOperation, 'allocatedCents' | 'targetCents' | 'availableCents' | 'dueCents' | 'reason'>) => ({
@@ -122,7 +128,8 @@ const canApplyFlightAccountCredit = (review: any) => review?.status === 'invoice
 const remainingApprovedCredit = (quote: any, dueCents: number) => quote.creditCapCents == null ? dueCents :
   Math.min(dueCents, Math.max(0, quote.creditCapCents - (quote.totalCents - dueCents)));
 
-const summary = (review: any) => review ? {
+const reviewSummary = (review: any, flight: any, booking: any) => review ? {
+  canVoid: canVoidReviewedFlight(flight, review, booking),
   status: review.status, invoiceId: review.xero_invoice_id, invoiceNumber: review.xero_invoice_number,
   historicalInvoice: Boolean(review.quote?.historicalEvidence),
   invoiceStatus: review.xero_invoice_status, amountDueCents: review.xero_amount_due_cents,
@@ -335,7 +342,7 @@ export async function listManualFlightInvoices(db: any, body: any, actor?: strin
         suggestedRate: rateName && (!useVisitorContact || allowsSharedVisitorRate(rateName, flight.aircraft_id))
           ? { id: rateId, name: rateName } : null,
         hold: review?.xero_invoice_id ? '' : postingBlocked(flight) || (flight.xero_invoice_id ? 'Already linked to a Xero invoice.' : ''),
-        review: review ? { ...summary(review), canVoid: canVoidReviewedFlight(flight, review, booking) } : null,
+        review: reviewSummary(review, flight, booking),
       };
     }),
   };
@@ -355,6 +362,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   if (!review && Date.parse(flight.start_time) < Date.parse(FLIGHT_INVOICE_CUTOVER)) {
     throw new ManualFlightReviewError('This flight is outside the standard approval queue.');
   }
+  const summary = (current: any) => reviewSummary(current, flight, booking);
   const approvedSplit = flight.charge_split_status === 'approved';
   const booking = one(flight.booking);
   const payer = one(flight.student);
@@ -649,6 +657,10 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       throw new ManualFlightReviewError('This flight already has an invoice under the original Xero contact. Link that invoice and use Change Xero contact.');
     }
   };
+  const trialRateEligible = (current: any) => current?.quote?.mode === 'payg' && !current.quote.visitorReference &&
+    !current.quote.chargeCorrection && current.xero_amount_due_cents === current.quote.totalCents &&
+    current.quote.levyCents === fuelLevyCents(current.quote);
+  const isTrialRate = (label: string) => /^\d+\s*min(?:ute)?s?\s+(gift voucher|trial flight|tif)$/i.test(clean(label));
   const optionRows = async (namedContact = false) => {
     const rows = dataOf(await db.from('aircraft_rates').select('flight_type_id,charge_type,solo_rate,dual_rate,flight_types(name,active)')
       .eq('aircraft_id', flight.aircraft_id).not('charge_type', 'in', '(free,not_used)')) as any[];
@@ -656,6 +668,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       (!approvedSplit || row.flight_type_id === flight.flight_type_id) &&
       (namedContact || !useVisitorContact || (!approvedSplit && allowsSharedVisitorRate(one(row.flight_types).name, flight.aircraft_id)))).map(row => ({
       id: row.flight_type_id, label: one(row.flight_types).name, chargeType: row.charge_type,
+      ...(row.charge_type === 'flat' && isTrialRate(one(row.flight_types).name) && trialRateEligible(review) && { trialEdit: true }),
       soloRate: Number(row.solo_rate), dualRate: Number(row.dual_rate),
     }));
   };
@@ -890,19 +903,61 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
       throw new ManualFlightReviewError('Verify the shared Xero contact and the visitor named on the invoice before editing.');
     }
   };
+  // Reclassify an unpaid PAYG charge using the actual trial product and its
+  // approved accounting. Keep the original payer, terms, references and tracking.
+  const trialFlightEdit = async (current: any) => {
+    const original = current.quote;
+    if (!trialRateEligible(current) || !Number.isSafeInteger(body.reviewedHireCents) ||
+        body.removeFuelLevy || !(await optionRows()).some(row => row.trialEdit && row.id === body.rateId)) {
+      throw new ManualFlightReviewError('Select an eligible trial flight rate for an unpaid PAYG invoice.');
+    }
+    const next = await makeQuote(undefined, 'correction');
+    if (next.contactId !== original.contactId || next.flightDate !== original.flightDate || next.levyCents ||
+        !isTrialRate(next.type.name) || !clean(next.type.xero_item_code) || !deps.checkAccounting) {
+      throw new ManualFlightReviewError('Check the trial rate, levy settings, payer and Xero item before editing.');
+    }
+    const mapping = await deps.checkAccounting(next.type);
+    const base = original.levyCents ? withoutFuelLevy(original) : original;
+    const [hire, ...other] = base.payload.LineItems;
+    return {
+      ...base, ...next, dueDate: original.dueDate, reviewedHourlyRates: undefined, hourlyHireBasis: undefined,
+      payload: { ...base.payload, LineItems: [{
+        ...hire, Description: flightHireDescription(next.rateName), AccountCode: mapping.accountCode,
+        TaxType: mapping.taxType, ItemCode: next.type.xero_item_code,
+        Quantity: next.lines.hire.quantity, UnitAmount: next.lines.hire.unitAmount,
+      }, ...other] },
+    };
+  };
+  const confirmTrialMapping = async (original: any, revised: any) => {
+    if (original.rateId === revised.rateId) return;
+    const type = dataOf<any>(await db.from('flight_types').select('id,name,xero_item_code,xero_account_code')
+      .eq('id', revised.rateId).eq('active', true).maybeSingle());
+    const line = revised.payload.LineItems[0];
+    if (!type || type.name !== revised.rateName || type.xero_item_code !== line.ItemCode) {
+      throw new ManualFlightReviewError('The trial flight item changed. Cancel this edit and review the rate again.');
+    }
+    const mapping = await deps.confirmAccounting(flight, type);
+    if (mapping.accountCode !== line.AccountCode || mapping.taxType !== line.TaxType) {
+      throw new ManualFlightReviewError('The trial flight accounting changed. Cancel this edit and review the mapping again.');
+    }
+  };
   const previewInPlaceEdit = async (current: any) => {
     if (!canEditOriginal(current)) {
       throw new ManualFlightReviewError('Check the original invoice and flight details before editing it. Existing adjustments require reconciliation in Xero.');
     }
     const quote = current.quote;
     await assertInvoiceEditPayer(quote);
-    const hourlyAllowed = quote.reviewedHireCents == null &&
+    const hourlyAllowed = body.reviewedHourlyRates !== undefined && quote.reviewedHireCents == null &&
       (await optionRows()).some(option => option.id === quote.rateId && option.chargeType === 'tach');
-    const proposed = priceIssuedFlightCorrection(flight, quote, body, hourlyAllowed);
+    const proposed = body.trialFlight === true ? await trialFlightEdit(current)
+      : priceIssuedFlightCorrection(flight, quote, body, hourlyAllowed);
     if (proposed.totalCents > 2_147_483_647) throw new ManualFlightReviewError('The corrected amount exceeds the invoice limit.');
     await deps.assertNoHold(flightId, current.xero_invoice_id);
     const invoice = await deps.invoice(current.xero_invoice_id);
     const plan = await planFlightInvoiceEdit(deps.request, invoice, current.xero_invoice_id, current.xero_invoice_number, quote, proposed);
+    if (proposed.rateId !== quote.rateId && plan.allocations.length) {
+      throw new ManualFlightReviewError('The invoice now has credit applied. Refresh from Xero before changing the rate.');
+    }
     if (quote.visitorReference && plan.allocations.length) {
       throw new ManualFlightReviewError('The bookkeeper must reconcile credit on the shared visitor contact before editing the invoice.');
     }
@@ -918,6 +973,9 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
   const correctingIssuedCharge = ['preview-issued-flight-correction', 'save-issued-flight-correction'].includes(action);
   let issuedCorrection: ReturnType<typeof priceIssuedFlightCorrection> | undefined;
   if (correctingIssuedCharge) {
+    if (body.removeFuelLevy || body.trialFlight) {
+      throw new ManualFlightReviewError('Use Edit the original invoice to change the levy or trial rate.');
+    }
     if (!canCorrectIssuedCharge(review)) {
       throw new ManualFlightReviewError('Check the issued invoice and flight details before correcting the charge.');
     }
@@ -1032,6 +1090,8 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         await assertClear();
         const checkpoint = async (state: FlightInvoiceEdit, event: string, allocation?: unknown) => {
           await record(event, { invoiceId: state.invoiceId, editId: state.id, phase: state.phase,
+            originalRate: original.rateName, revisedRate: revised.rateName,
+            originalLevyCents: original.levyCents, revisedLevyCents: revised.levyCents,
             originalCents: original.totalCents, revisedCents: revised.totalCents, reason: revised.reason,
             ...(allocation ? { allocation } : {}), ...(event === 'invoice_edit_submitted' ? { allocations: state.allocations } : {}) });
           return await update({ status: 'correction_required', last_error: null,
@@ -1047,7 +1107,10 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
           if (plan.allocations.length) assertPosting(policy.creditEnabled, 'Flight invoice credit reversal');
           revised = proposed;
           const draft = ['DRAFT', 'SUBMITTED'].includes(plan.originalStatus);
-          if (draft) assertPosting(policy.postingEnabled, 'Flight invoice editing');
+          if (draft) {
+            assertPosting(policy.postingEnabled, 'Flight invoice editing');
+            await confirmTrialMapping(original, revised);
+          }
           edit = { ...plan, id: crypto.randomUUID(), phase: draft ? 'applying'
             : plan.allocations.length ? 'releasing' : 'awaiting_approval',
             submittedBy: actor, submittedAt: new Date().toISOString(), released: [] };
@@ -1059,6 +1122,7 @@ export async function manualFlightInvoiceAction(db: any, ctx: any, action: strin
         if (action === 'approve-flight-invoice-edit') {
           if (edit.phase !== 'awaiting_approval') throw new ManualFlightReviewError('Finish verifying the reversed credit before approving this edit.');
           assertPosting(policy.postingEnabled, 'Flight invoice editing');
+          await confirmTrialMapping(original, revised);
           edit = { ...edit, phase: 'applying', approvedBy: actor, approvedAt: new Date().toISOString() };
           await checkpoint(edit, 'invoice_edit_approved');
         }

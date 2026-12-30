@@ -23,6 +23,11 @@ type ChargeCorrection = {
   correctedTotalCents: number;
   differenceCents: number;
   levyCents: number;
+  originalLevyCents?: number;
+  hireCents?: number;
+  rateName?: string;
+  accountCode?: string;
+  itemCode?: string;
   amountDueCents: number;
   reason: string;
 };
@@ -56,7 +61,7 @@ type Review = {
   lastError?: string;
   deliveryStatus?: 'sending' | 'sent' | 'needs_review';
   deliveryMode?: 'xero_email' | 'stripe_link';
-  quote?: { mode: string; rateId: string; contactId?: string; contactName?: string; alternatePayer?: boolean; visitorReference?: string; hasAdjustments?: boolean; reviewedHireCents?: number | null; reviewedHourlyRates?: ReviewedHourlyRates; reason?: string; scholarshipCents?: number; prepaidOverride?: PrepaidOverride; bookingChangeRequiresReview?: boolean };
+  quote?: { mode: string; rateId: string; rateName?: string; fuelLevyCents?: number; hireCents?: number; levyCents?: number; contactId?: string; contactName?: string; alternatePayer?: boolean; visitorReference?: string; hasAdjustments?: boolean; reviewedHireCents?: number | null; reviewedHourlyRates?: ReviewedHourlyRates; reason?: string; scholarshipCents?: number; prepaidOverride?: PrepaidOverride; bookingChangeRequiresReview?: boolean };
 };
 type PilotCredit = { contactId: string; prepaidCents: number; checkedAt: string };
 type Flight = {
@@ -72,7 +77,7 @@ type Flight = {
   visitor?: { usesSharedContact: boolean; email: string | null; paymentNeedsReview?: string } | null;
 };
 type Preview = {
-  options: { id: string; label: string; chargeType?: string; soloRate?: number; dualRate?: number; requiresReviewedHire?: boolean }[];
+  options: { id: string; label: string; trialEdit?: boolean; chargeType?: string; soloRate?: number; dualRate?: number; requiresReviewedHire?: boolean }[];
   canSelectPayer?: boolean;
   needsXeroContact?: boolean;
   sharePilotId?: string;
@@ -600,7 +605,18 @@ function ChargeCorrectionTotals({ correction }: { correction: ChargeCorrection }
   </dl>;
 }
 
-function IssuedChargeEditor({ flightId, hours, onClose, onSaved, onSubmitEdit }: {
+function EditedLines({ correction }: { correction: ChargeCorrection }) {
+  if (correction.originalLevyCents == null || correction.hireCents == null) return null;
+  return <div className="space-y-1 rounded-lg bg-slate-50 p-3 dark:bg-slate-800">
+    <p><strong>{correction.rateName}</strong> · Hire {money(correction.hireCents)}</p>
+    <p>Levies {money(correction.originalLevyCents)} → {money(correction.levyCents)}</p>
+    <p className="break-words text-xs">Xero account {correction.accountCode}{correction.itemCode && ` · ${correction.itemCode}`}</p>
+  </div>;
+}
+
+function IssuedChargeEditor({ flightId, hours, original, trialRates, onClose, onSaved, onSubmitEdit }: {
+  original: Review['quote'];
+  trialRates: Preview['options'];
   flightId: string;
   hours?: { solo: number; dual: number };
   onClose: () => void;
@@ -608,7 +624,11 @@ function IssuedChargeEditor({ flightId, hours, onClose, onSaved, onSubmitEdit }:
   onSubmitEdit: (payload: Record<string, unknown>, success: string) => Promise<void>;
 }) {
   const [useHourly, setUseHourly] = useState(false);
-  const [hireAmount, setHireAmount] = useState('');
+  const [hireAmount, setHireAmount] = useState(() => dollarInput(original?.hireCents));
+  const [removeFuel, setRemoveFuel] = useState(false);
+  const [trialRateId, setTrialRateId] = useState('');
+  const trial = trialRates.find(rate => rate.id === trialRateId);
+  const fuel = original?.fuelLevyCents ?? 0;
   const [soloRate, setSoloRate] = useState('');
   const [dualRate, setDualRate] = useState('');
   const [reason, setReason] = useState('');
@@ -627,10 +647,11 @@ function IssuedChargeEditor({ flightId, hours, onClose, onSaved, onSubmitEdit }:
   };
   const preview = () => void run(async () => {
     setProposal(undefined);
-    const fields = useHourly && hours ? { reason, reviewedHourlyRates: {
+    const changes = trial ? { trialFlight: true, rateId: trial.id } : removeFuel ? { removeFuelLevy: true } : {};
+    const fields = useHourly && hours ? { reason, ...changes, reviewedHourlyRates: {
       soloCents: hours.solo > 0 ? readCents(soloRate, 'solo rate') : undefined,
       dualCents: hours.dual > 0 ? readCents(dualRate, 'dual rate') : undefined,
-    } } : { reason, reviewedHireCents: readCents(hireAmount, 'hire amount') };
+    } } : { reason, ...changes, reviewedHireCents: readCents(hireAmount, 'hire amount') };
     const correction = await request<ChargeCorrection & { fingerprint: string; draft?: boolean; creditCents?: number }>(
       editInPlace ? 'preview-flight-invoice-edit' : 'preview-issued-flight-correction', { flightId, ...fields },
     );
@@ -648,16 +669,29 @@ function IssuedChargeEditor({ flightId, hours, onClose, onSaved, onSubmitEdit }:
   });
   return <section aria-label="Correct flight charge" className="space-y-3 rounded-xl border border-blue-200 bg-white p-3 dark:border-blue-900 dark:bg-slate-900 sm:p-4">
     <h4 className="font-semibold">Edit invoice charge</h4>
-    <p>Use the logged hours and the original levy. Enter the updated hire amount including GST.</p>
+    <p>Enter the hire amount including GST. Levies are shown separately.</p>
     <div className="grid gap-3 sm:grid-cols-2">
       <label>How to record the change
         <select value={editInPlace ? 'edit' : 'adjustment'} disabled={busy} className={field}
-          onChange={e => { setEditInPlace(e.target.value === 'edit'); reset(); }}>
+          onChange={e => { setEditInPlace(e.target.value === 'edit'); setTrialRateId(''); setRemoveFuel(false); reset(); }}>
           <option value="edit">Edit the original invoice</option>
           <option value="adjustment">Record a separate accounting adjustment</option>
         </select>
       </label>
-      {hours && <label>Correction method
+      {editInPlace && trialRates.length > 0 && <label>Flight rate
+        <select value={trialRateId} disabled={busy} className={field} onChange={event => {
+          setTrialRateId(event.target.value); setUseHourly(false); setRemoveFuel(false); reset();
+        }}>
+          <option value="">Keep {original?.rateName || 'current rate'}</option>
+          {trialRates.map(rate => <option key={rate.id} value={rate.id}>{rate.label}</option>)}
+        </select>
+      </label>}
+      {trial && <p className="sm:col-span-2 rounded-lg bg-blue-50 p-3 text-blue-900 dark:bg-blue-950/50 dark:text-blue-100">
+        Trial flight · No fuel levy. {trial.dualRate && trial.dualRate === trial.soloRate
+          ? `Standard hire ${money(Math.round(trial.dualRate * 100))}. ` : ''}
+        Check the agreed price below. The Xero contact stays the same.
+      </p>}
+      {hours && !trial && <label>Correction method
         <select value={useHourly ? 'hourly' : 'total'} disabled={busy} className={field}
           onChange={e => { setUseHourly(e.target.value === 'hourly'); reset(); }}>
           <option value="total">Corrected hire total</option>
@@ -677,6 +711,16 @@ function IssuedChargeEditor({ flightId, hours, onClose, onSaved, onSubmitEdit }:
         <input inputMode="decimal" value={hireAmount} aria-required="true" disabled={busy} className={field}
           onChange={e => { setHireAmount(e.target.value); reset(); }} />
       </label>}
+      {fuel > 0 && !trial && (editInPlace
+        ? <label className="flex items-center gap-2 self-end py-2">
+          <input type="checkbox" className="h-4 w-4" checked={removeFuel} disabled={busy}
+            onChange={event => { setRemoveFuel(event.target.checked); reset(); }} />
+          Remove fuel levy ({money(fuel)})
+        </label>
+        : <p className="self-end py-2">Fuel levy {money(fuel)} retained</p>)}
+      {removeFuel && trialRates.length > 0 && <p className="sm:col-span-2">
+        This keeps PAYG accounting. For a trial flight, select the gift voucher under Flight rate.
+      </p>}
       <label className="sm:col-span-2">Reason for correction
         <input value={reason} aria-required="true" maxLength={500} disabled={busy} className={field}
           onChange={e => { setReason(e.target.value); reset(); }} />
@@ -686,7 +730,8 @@ function IssuedChargeEditor({ flightId, hours, onClose, onSaved, onSubmitEdit }:
       {editInPlace ? <p>Original total <strong>{money(proposal.correction.originalTotalCents)}</strong>
         {' · '}Edited total <strong>{money(proposal.correction.correctedTotalCents)}</strong></p>
         : <ChargeCorrectionTotals correction={proposal.correction} />}
-      <p>Fuel and other levies included {money(proposal.correction.levyCents)}.</p>
+      {proposal.correction.originalLevyCents != null ? <EditedLines correction={proposal.correction} />
+        : <p>Fuel and other levies included {money(proposal.correction.levyCents)}.</p>}
       <p>{!editInPlace ? 'Saving pauses portal payments while the bookkeeper adjusts the invoice in Xero.'
         : proposal.correction.draft ? 'Saving updates the unapproved invoice in Xero.'
           : proposal.correction.creditCents ? `Submitting returns ${money(proposal.correction.creditCents)} to the original Xero credit sources. An admin approves the edit and can then reapply credit separately.`
@@ -764,6 +809,7 @@ function FlightApproval({ flight, processing, credit, creditUnconfirmed, balance
   const [prepaidOverrideReason, setPrepaidOverrideReason] = useState('');
   const [correctionDocument, setCorrectionDocument] = useState('');
   const [showChargeEditor, setShowChargeEditor] = useState(false);
+  const [voidMode, setVoidMode] = useState<'contact' | 'void' | null>(null);
   const [showAllocation, setShowAllocation] = useState(false);
   const [allocationAmount, setAllocationAmount] = useState('');
   const [sharingCharge, setSharingCharge] = useState(false);
@@ -946,6 +992,7 @@ function FlightApproval({ flight, processing, credit, creditUnconfirmed, balance
       setChoosingContact(false);
       setSelectedContact(undefined);
     }
+    setVoidMode(null);
     setOverpaymentPreview(undefined);
     setShowAllocation(false);
     resetPreview();
@@ -983,10 +1030,15 @@ function FlightApproval({ flight, processing, credit, creditUnconfirmed, balance
     flight.review.invoiceStatus === 'AUTHORISED' && (flight.review.amountDueCents ?? 0) > 0 &&
     flight.review.amountDueCents === flight.review.approvedTotalCents);
 
+  const voidControl = canVoid && flight.review?.invoiceId && flight.review?.invoiceNumber && !showAllocation && (
+    <VoidFlightInvoice mode={voidMode} onChangeMode={setVoidMode} invoiceId={flight.review.invoiceId}
+      invoiceNumber={flight.review.invoiceNumber} busy={busy || postingPaused} change={change} />
+  );
   if (invoiceEdit && savedChargeCorrection) return <section aria-label="Pending invoice edit"
     className="space-y-3 rounded-b-xl border-t border-blue-100 bg-gray-50/80 p-3 dark:border-blue-900/70 dark:bg-slate-800/40 sm:p-4">
     <h3 className="font-semibold">{invoiceEdit.phase === 'awaiting_approval' ? 'Invoice edit awaiting approval' : 'Invoice edit in progress'}</h3>
     <p>{flight.review?.invoiceNumber} · Original total {money(savedChargeCorrection.originalTotalCents)} · Edited total {money(savedChargeCorrection.correctedTotalCents)}</p>
+    <EditedLines correction={savedChargeCorrection} />
     <p>{savedChargeCorrection.reason}</p>
     {invoiceEdit.creditCents > 0 && <p>{money(invoiceEdit.releasedCents)} of {money(invoiceEdit.creditCents)} returned to the original Xero credit sources.</p>}
     {invoiceEdit.phase === 'awaiting_approval'
@@ -1005,7 +1057,13 @@ function FlightApproval({ flight, processing, credit, creditUnconfirmed, balance
   const topup = flight.topup ?? preview?.topup;
   const adjustmentNumberInput = <input value={correctionDocument} className={field} disabled={busy} maxLength={255}
     onChange={e => setCorrectionDocument(e.target.value)} />;
-  return <div className="space-y-4 rounded-b-xl border-t border-blue-100 bg-gray-50/80 p-3 dark:border-blue-900/70 dark:bg-slate-800/40 sm:p-4">
+  const confirmingVoid = Boolean(voidMode && voidControl);
+  return <>
+  {confirmingVoid && <div className="space-y-3 p-3">
+    {voidControl}
+    {error && <p role="alert" className="text-red-700 dark:text-red-300">{error}</p>}
+  </div>}
+  <div hidden={confirmingVoid} className="space-y-4 rounded-b-xl border-t border-blue-100 bg-gray-50/80 p-3 dark:border-blue-900/70 dark:bg-slate-800/40 sm:p-4">
     <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
       <div className="min-w-0 space-y-1">
         <h3 className="font-semibold">Invoice review</h3>
@@ -1136,13 +1194,11 @@ function FlightApproval({ flight, processing, credit, creditUnconfirmed, balance
           setShowAllocation(true);
         }}>Change prepaid allocation</button>}
     </div>}
-    {canVoid && flight.review?.invoiceId && flight.review?.invoiceNumber && !showChargeEditor && !showAllocation && (
-      <VoidFlightInvoice invoiceId={flight.review.invoiceId} invoiceNumber={flight.review.invoiceNumber}
-        busy={busy || postingPaused} change={change} />
-    )}
+    {!confirmingVoid && voidControl}
     {preview?.canEditAfterEndTimeChange && canEditCharge && !showChargeEditor &&
       <p>The logged end time changed. Use <strong>Edit invoice</strong> to submit a revised charge on the existing invoice.</p>}
     {showChargeEditor && canEditCharge && <IssuedChargeEditor flightId={flight.id} hours={correctionHourlyHours}
+      original={flight.review?.quote} trialRates={preview?.options.filter(option => option.trialEdit) ?? []}
       onClose={() => setShowChargeEditor(false)} onSubmitEdit={async (payload, success) => {
         if (await onAction('submit-flight-invoice-edit', payload, success)) {
           setShowChargeEditor(false);
@@ -1409,7 +1465,8 @@ function FlightApproval({ flight, processing, credit, creditUnconfirmed, balance
     {checkingDetails && !processing && <p role="status">Checking invoice details…</p>}
     {error && <p role="alert" className="text-red-700 dark:text-red-300">{error}</p>}
     {feedback && <p role="status">{feedback}</p>}
-  </div>;
+  </div>
+  </>;
 }
 
 function TopupReport({ topup }: { topup: ReportedTopup }) {
