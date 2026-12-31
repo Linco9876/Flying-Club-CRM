@@ -13,7 +13,7 @@ const server = await createServer({
     name: 'voucher-editor-fixtures', enforce: 'pre',
     load(id) {
       if (id.endsWith('/context/AuthContext.tsx')) return 'export const useAuth = () => ({user:{role:location.search.includes("staff")?"instructor":"admin"}});';
-      if (id.endsWith('/context/financialProviderState.ts')) return 'export const useFinancialProviders = () => ({capabilities:{stripe:{connected:true,direct:true,mode:"live"}}});';
+      if (id.endsWith('/context/financialProviderState.ts')) return 'export const useFinancialProviders = () => ({capabilities:{stripe:{connected:true,direct:innerWidth>600,mode:innerWidth>600?"live":"test"}}});';
       if (id.endsWith('/hooks/useAircraft.ts')) return 'export const useAircraft = () => ({aircraft:[{id:"plane",registration:"24-0001",make:"Tecnam",model:"P92",status:"serviceable"}]});';
       if (id.endsWith('/hooks/useUsers.ts')) return `
         export const useUsers = () => ({getInstructors:()=>[
@@ -91,6 +91,8 @@ try {
     const order = (...names) => expect(rows).toContainText(names);
     await page.goto(server.resolvedUrls.local[0] + 'tests/fixtures/voucher-priority.html');
     await press(button('Edit').first());
+    await expect(page.getByText('Portal price in AUD', {exact:true})).toBeVisible();
+    await expect(button('Create checkout price')).toHaveCount(0);
     await order('Casey Taylor','Alex Morgan','Blake Montgomery');
     await expect(rows).toHaveCount(3);
     await expect(rows.first()).toContainText('Priority 1');

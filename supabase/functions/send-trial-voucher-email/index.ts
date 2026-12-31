@@ -1,3 +1,4 @@
+import { testModeSubject } from "../_shared/stripeMode.ts";
 import { trialVoucherSlotMinutes, voucherExpired, voucherExpiryLabel } from "../_shared/trialVoucherTerms.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -374,7 +375,10 @@ const sendVoucherEmail = async ({
 
   const origin = String(redirectOrigin || Deno.env.get("PUBLIC_SITE_URL") || "https://portal.bendigoflyingclub.com.au").replace(/\/$/, "");
   const redeemUrl = `${origin}/trial-flight-voucher?voucherCode=${encodeURIComponent(voucher.code)}`;
-  const subject = product.email_subject || "Your Bendigo Flying Club trial flight voucher";
+  const subject = testModeSubject(
+    voucher.is_test_mode || voucher.stripe_mode === "test" ? "test" : "live",
+    product.email_subject || "Your Bendigo Flying Club trial flight voucher",
+  );
   const html = buildVoucherEmail({ voucher, product, recipientName: toName || "", redeemUrl });
 
   const result = await sendBrevoEmail({ to, toName, subject, html });

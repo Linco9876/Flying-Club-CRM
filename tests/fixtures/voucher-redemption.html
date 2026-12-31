@@ -7,7 +7,7 @@
   import { TrialVoucherRedeemPage } from '../../src/components/Vouchers/TrialVoucherRedeemPage';
   import '../../src/index.css';
 
-  const Page = location.search === '?shop'
+  const Page = new URLSearchParams(location.search).has('shop')
     ? (await import('../../src/components/Vouchers/TrialVoucherSalesPage')).TrialVoucherSalesPage
     : TrialVoucherRedeemPage;
   createRoot(document.getElementById('root')).render(h(Page));

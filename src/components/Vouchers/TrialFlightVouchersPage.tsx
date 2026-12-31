@@ -188,9 +188,11 @@ export const TrialFlightVouchersPage: React.FC = () => {
   const activeStripeMode = capabilities.stripe.mode;
   const productStripePriceId = (product: TrialFlightVoucherProduct) =>
     activeStripeMode === 'test' ? product.stripeTestPriceId : product.stripeLivePriceId;
+  const usesPortalPrice = (priceId?: string) =>
+    directStripe || (activeStripeMode === 'test' && !priceId?.trim());
   const stripeReadyLabel = stripeStatusLoading ? 'Checking' : stripeConnected ? 'Connected' : 'Needs attention';
   const productCheckoutReady = (product: TrialFlightVoucherProduct) =>
-    stripeConnected && (directStripe || Boolean(productStripePriceId(product)?.trim())) && Number(product.price || 0) > 0;
+    stripeConnected && (usesPortalPrice(productStripePriceId(product)) || Boolean(productStripePriceId(product)?.trim())) && Number(product.price || 0) > 0;
   const bookedVoucherCount = vouchers.filter(voucher => voucher.status === 'booked').length;
   const standardProductName = (mode: 'tecnam' | 'archer') => mode === 'tecnam' ? 'Tecnam' : 'Archer';
   const hasTecnamProduct = products.some(product => /tecnam/i.test(product.name));
@@ -444,7 +446,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
       toast.error('Booking instructions are required');
       return;
     }
-    if (!directStripe && !isValidStripePriceId(productForm.stripePriceId)) {
+    if (!usesPortalPrice(productForm.stripePriceId) && !isValidStripePriceId(productForm.stripePriceId)) {
       toast.error('This checkout price is unavailable. Save the voucher and create a new price.');
       return;
     }
@@ -452,7 +454,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
       toast.error('Enter the sale price before enabling online checkout');
       return;
     }
-    if (!directStripe && productForm.isActive && Number(productForm.price || 0) > 0 && (priceChanged || !productForm.stripePriceId?.trim())) {
+    if (!directStripe && activeStripeMode !== 'test' && productForm.isActive && Number(productForm.price || 0) > 0 && (priceChanged || !productForm.stripePriceId?.trim())) {
       toast('Product will be saved for manual issue only. Create the Stripe checkout price when online sales are ready.');
     }
 
@@ -916,12 +918,13 @@ export const TrialFlightVouchersPage: React.FC = () => {
     };
   };
   const productFormStripeId = productForm.stripePriceId?.trim() || '';
+  const formUsesPortalPrice = usesPortalPrice(productFormStripeId);
   const productFormPrice = Number(productForm.price || 0);
-  const productFormCheckoutReady = stripeConnected && productForm.isActive && productFormPrice > 0 && (directStripe || (isValidStripePriceId(productFormStripeId) && Boolean(productFormStripeId)));
+  const productFormCheckoutReady = stripeConnected && productForm.isActive && productFormPrice > 0 && (formUsesPortalPrice || (isValidStripePriceId(productFormStripeId) && Boolean(productFormStripeId)));
   const productFormStripeIssues = [
     ...(!stripeConnected ? ['Connect Stripe in Settings > Integrations.'] : []),
     ...(productFormPrice <= 0 ? ['Enter the public AUD sale price.'] : []),
-    ...(!directStripe && !productFormStripeId ? ['Save the product, then create its Stripe checkout price here.'] : []),
+    ...(!formUsesPortalPrice && !productFormStripeId ? ['Save the product, then create its Stripe checkout price here.'] : []),
     ...(!directStripe && productFormStripeId && !isValidStripePriceId(productFormStripeId) ? ['Stripe checkout price needs to be recreated.'] : []),
     ...(!productForm.isActive ? ['Activate the product when it is ready to sell or issue.'] : []),
   ];
@@ -1023,7 +1026,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
         : []),
       ...(!stripeConnected ? ['Connect Stripe in Settings > Integrations before online sales can open.'] : []),
       ...(Number(product.price || 0) <= 0 ? ['Enter the real AUD sale price before online checkout is enabled.'] : []),
-      ...(!directStripe && !productStripePriceId(product)?.trim() ? [`Create the Stripe ${activeStripeMode} checkout price from this voucher product.`] : []),
+      ...(!usesPortalPrice(productStripePriceId(product)) && !productStripePriceId(product)?.trim() ? [`Create the Stripe ${activeStripeMode} checkout price from this voucher product.`] : []),
     ];
     return actions;
   };
@@ -1730,10 +1733,10 @@ export const TrialFlightVouchersPage: React.FC = () => {
             <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm dark:border-[#2c2f36] dark:bg-[#111827]">
               <span className="text-xs font-semibold uppercase text-gray-500 dark:text-gray-400">Stripe checkout</span>
               <p className={`mt-1 font-bold ${productFormStripeId ? 'text-emerald-700 dark:text-emerald-300' : 'text-gray-900 dark:text-gray-100'}`}>
-                {directStripe ? 'Portal price in AUD' : productFormStripeId ? 'Connected' : 'Not created yet'}
+                {formUsesPortalPrice ? 'Portal price in AUD' : productFormStripeId ? 'Connected' : 'Not created yet'}
               </p>
               <p className="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
-                {directStripe ? 'New checkouts use the saved voucher price, including GST.' : 'Create the checkout price here after saving the voucher.'}
+                {formUsesPortalPrice ? 'New checkouts use the saved voucher price, including GST.' : 'Create the checkout price here after saving the voucher.'}
               </p>
             </div>
             <div className={`sm:col-span-2 rounded-2xl border p-3 ${
@@ -1757,7 +1760,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                     </ul>
                   )}
                 </div>
-                {!directStripe && <div className="flex shrink-0 flex-col gap-2 sm:flex-row lg:flex-col">
+                {!formUsesPortalPrice && <div className="flex shrink-0 flex-col gap-2 sm:flex-row lg:flex-col">
                   <button
                     type="button"
                     onClick={handleCreateStripePrice}

@@ -181,7 +181,7 @@ addCheck('Stripe webhook accepts signed callbacks without a Supabase JWT',
   webhook.includes('await verifyStripeSignature(') && webhook.includes('await verifiedDirectEvent('));
 addCheck('Direct voucher amounts are checked at checkout, webhook and return',
   checkout.includes('validVoucherCheckout(') && adminFunction.includes('validVoucherCheckout(') &&
-  webhook.includes('matchesDirectVoucher(') && publicFunction.includes('matchesDirectVoucher('));
+  webhook.includes('matchesVoucherCheckout(') && publicFunction.includes('matchesVoucherCheckout('));
 
 const schemaBaseline = readRequiredFile('supabase/migrations/20260714024330_remote_schema_baseline.sql');
 const stripePriceMigration = readRequiredFile('supabase/migrations/20260714223822_add_mode_specific_voucher_stripe_prices.sql');

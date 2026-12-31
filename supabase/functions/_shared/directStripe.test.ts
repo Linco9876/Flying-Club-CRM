@@ -16,7 +16,7 @@ import {
   directStripeEvents,
   directStripeIdentity,
   inspectDirectStripe,
-  matchesDirectVoucher,
+  matchesVoucherCheckout,
   portalCheckout,
   validVoucherCheckout,
   verifiedDirectEvent,
@@ -649,6 +649,8 @@ Deno.test("direct AUD voucher totals use active portal rates, with separate Conn
       "line_items[0][price]": "price_test",
     });
     assertEquals(voucherPriceFields(product, "", false), null);
+    assertEquals(voucherPriceFields(product, "", false, "test"), fields);
+    assertEquals(voucherPriceFields(product, "price_test", false, "test"), { "line_items[0][price]": "price_test" });
     for (
       const patch of [
         { is_active: false },
@@ -688,7 +690,7 @@ Deno.test("voucher fulfilment and the return page require the exact stored sessi
     metadata: { voucher_id: "v", product_id: "p" },
   };
   assert(validVoucherCheckout(session, "v", "p", 265));
-  assert(matchesDirectVoucher(voucher, session));
+  assert(matchesVoucherCheckout(voucher, session, "live"));
   for (
     const patch of [
       { id: "cs_other" },
@@ -699,10 +701,10 @@ Deno.test("voucher fulfilment and the return page require the exact stored sessi
       { metadata: { voucher_id: "v", product_id: "other" } },
     ]
   ) {
-    assert(!matchesDirectVoucher(voucher, { ...session, ...patch }));
+    assert(!matchesVoucherCheckout(voucher, { ...session, ...patch }, "live"));
   }
   assert(!validVoucherCheckout({ ...session, url: null }, "v", "p", 265));
-  assert(!matchesDirectVoucher({ ...voucher, is_test_mode: true }, session));
+  assert(!matchesVoucherCheckout({ ...voucher, is_test_mode: true }, session, "live"));
 });
 
 Deno.test("disabling new payments still allows membership Checkout and delayed BECS reconciliation", () =>

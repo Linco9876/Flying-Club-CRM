@@ -61,6 +61,14 @@ try {
         return route.fulfill({ headers, json: { checkoutUrl: 'https://checkout.invalid/gift' } });
       }
       if (url.pathname !== '/functions/v1/trial-voucher-public') return route.abort();
+      if (request.postDataJSON().action === 'checkout-status') {
+        const paymentStatus = request.postDataJSON().sessionId;
+        const checkout = paymentStatus === 'missing' ? null : {
+          status: paymentStatus === 'paid' ? 'issued' : 'draft', paymentStatus,
+          productName: 'Tecnam', warning: 'private provider error',
+        };
+        return route.fulfill({headers,json:{checkout}});
+      }
       if (request.postDataJSON().action === 'products') return route.fulfill({headers, json: {products}});
       if (request.postDataJSON().action === 'book-now-availability') {
         const input = request.postDataJSON();
@@ -230,6 +238,17 @@ try {
       assert.equal(order.expectedTotalCents,31500);
       assert.equal(order.checkoutIntent, timed ? 'book_now' : 'gift_certificate');
       assert.deepEqual(order.addonIds,['photo']);
+    }
+    for (const [session, expected] of [
+      ['failed', 'Payment was unsuccessful'],
+      ['refunded', 'This payment has been refunded'],
+      ['pending', 'Please don’t pay again'],
+      ['paid', 'Do not pay again'],
+      ['missing', 'We couldn’t confirm this payment yet'],
+    ]) {
+      await page.goto(server.resolvedUrls.local[0] + 'tests/fixtures/voucher-redemption.html?shop&checkout=success&session_id=' + session);
+      await expect(page.getByText(expected,{exact:false})).toBeVisible();
+      await expect(page.getByText('private provider error',{exact:false})).toHaveCount(0);
     }
     assert.equal(purchases.length,3);
     assert.deepEqual(errors, []);

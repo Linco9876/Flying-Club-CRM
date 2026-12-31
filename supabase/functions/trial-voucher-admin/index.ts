@@ -261,7 +261,7 @@ Deno.serve(async (req: Request) => {
 
       if (productError) return json({ error: productError.message }, 500);
       if (!product?.is_active) return json({ error: "This voucher product is not active." }, 410);
-      const linePrice = voucherPriceFields(product, stripePriceIdForMode(product, stripeMode.mode), stripeSecretKey.startsWith("rk_live_"));
+      const linePrice = voucherPriceFields(product, stripePriceIdForMode(product, stripeMode.mode), stripeSecretKey.startsWith("rk_live_"), stripeMode.mode);
       if (!linePrice) return json({ error: `Create the Stripe ${stripeMode.mode} checkout price for this voucher product first.` }, 409);
 
       const price = Number(product.price || 0);
@@ -314,7 +314,7 @@ Deno.serve(async (req: Request) => {
             created_by: staffAuth.userId,
             ...stripeModeColumns(stripeMode.mode),
           })
-          .select("id,code")
+          .select("id")
           .single();
 
         voucher = result.data;
@@ -336,11 +336,9 @@ Deno.serve(async (req: Request) => {
       form.set("client_reference_id", voucher.id);
       addStripeModeMetadata(form, stripeMode.mode);
       form.set("metadata[voucher_id]", voucher.id);
-      form.set("metadata[voucher_code]", voucher.code);
       form.set("metadata[product_id]", product.id);
       form.set("metadata[purchaser_email]", purchaserEmail);
       form.set("metadata[created_by_staff]", staffAuth.userId);
-      if (recipientEmail) form.set("metadata[recipient_email]", recipientEmail);
 
       const stripeResponse = await fetch("https://api.stripe.com/v1/checkout/sessions", {
         method: "POST",
@@ -352,7 +350,7 @@ Deno.serve(async (req: Request) => {
       });
 
       const session = await stripeResponse.json();
-      if (!stripeResponse.ok || (stripeSecretKey.startsWith("rk_live_") && !validVoucherCheckout(session, voucher.id, product.id, price))) {
+      if (!stripeResponse.ok || !validVoucherCheckout(session, voucher.id, product.id, price, stripeMode.mode)) {
         await adminClient
           .from("trial_flight_vouchers")
           .update({

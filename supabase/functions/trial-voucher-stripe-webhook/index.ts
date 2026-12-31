@@ -1,6 +1,6 @@
 import { ensureGuestBookingPlaceholder } from "../_shared/guestBookingPlaceholder.ts";
 import { recordTrialBookingConfirmationDelivery } from "../_shared/trialBookingConfirmation.ts";
-import { verifiedDirectEvent, matchesDirectVoucher, portalCheckout } from "../_shared/directStripe.ts";
+import { verifiedDirectEvent, matchesVoucherCheckout, supersededVoucherFailure, portalCheckout } from "../_shared/directStripe.ts";
 import { renewalWebhook } from '../_shared/renewalStripe.ts';
 import { waitForXeroSlot, xeroWorkload } from '../_shared/xeroApiSlot.ts';
 import { visitorInvoiceCanAcceptPayment, visitorPaymentMatchesCheckout } from '../_shared/visitorFlightInvoice.ts';
@@ -2617,7 +2617,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const voucher = await getVoucherForSession(adminClient, session);
-    if (direct && !matchesDirectVoucher(voucher, session)) {
+    const superseded = supersededVoucherFailure(voucher, session, event.type, webhookMode);
+    if (!superseded && !matchesVoucherCheckout(voucher, session, webhookMode)) {
       return json({ error: "Check the voucher session, amount and currency before fulfilment." }, 409);
     }
     voucherId = voucher?.id || null;
@@ -2641,7 +2642,8 @@ Deno.serve(async (req: Request) => {
     // Stripe can deliver different events for the same session out of order.
     // Do not send a reminder after payment, restart expiry, or rebook a
     // cancelled flight on receipt of another payment notification.
-    if (["cancelled", "expired"].includes(voucher.status) || voucher.payment_status === "refunded" ||
+    if (superseded || (voucher.payment_status === "failed" && event.type === "checkout.session.completed" && session.payment_status !== "paid") ||
+        ["cancelled", "expired"].includes(voucher.status) || voucher.payment_status === "refunded" ||
         (voucher.payment_status === "paid" && (session.payment_status !== "paid" ||
           ["checkout.session.expired", "checkout.session.async_payment_failed"].includes(event.type) ||
           (voucher.checkout_intent === "book_now" && voucher.status === "redeemed" && !eventState.duplicate)))) {
@@ -2715,7 +2717,7 @@ Deno.serve(async (req: Request) => {
           updated_at: new Date().toISOString(),
           ...stripeModeColumns(stripeModeFromEvent(event)),
         })
-        .eq("id", voucher.id).in("payment_status", ["pending", "failed"]);
+        .eq("id", voucher.id).eq("payment_status", "pending");
 
       await markEventProcessed(adminClient, event.id);
       return json({ received: true, voucherId: voucher.id, pending: true });
