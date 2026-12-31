@@ -2,7 +2,7 @@ import { flightUpgradeCents } from "../_shared/trialVoucherUpgrades.ts";
 import { ensureGuestBookingPlaceholder } from "../_shared/guestBookingPlaceholder.ts";
 import { recordTrialBookingConfirmationDelivery } from "../_shared/trialBookingConfirmation.ts";
 import { trialVoucherSlotMinutes, voucherExpired } from "../_shared/trialVoucherTerms.ts";
-import { matchesDirectVoucher, directConfigured, voucherPriceFields } from "../_shared/directStripe.ts";
+import { matchesVoucherCheckout, directConfigured, voucherPriceFields } from "../_shared/directStripe.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { trialVoucherProductBookingSetup } from "../_shared/trialVoucherReadiness.ts";
@@ -445,7 +445,7 @@ const toPublicProduct = (
     durationMinutes: product.duration_minutes,
     bookingBlockMinutes: trialVoucherSlotMinutes(Number(product.duration_minutes)),
     price: Number(product.price || 0),
-    checkoutAvailable: stripeConnected && Boolean(voucherPriceFields(product, stripePriceIdForMode(product, stripeMode), stripeMode === "live" && directConfigured())) && Number(product.price || 0) > 0 && setup.bookingAvailable,
+    checkoutAvailable: stripeConnected && Boolean(voucherPriceFields(product, stripePriceIdForMode(product, stripeMode), stripeMode === "live" && directConfigured(), stripeMode)) && Number(product.price || 0) > 0 && setup.bookingAvailable,
     bookingAvailable: setup.bookingAvailable,
     bookingSetupMessage: setup.issue,
     bookingInstructions: product.booking_instructions,
@@ -532,15 +532,9 @@ const reconcileCheckoutSession = async ({
 
   const stripeSession = await retrieveStripeCheckoutSession(adminClient, sessionId);
   if (!stripeSession) return { reconciled: false, email: null };
-  if (directConfigured() && stripeSession.livemode && !matchesDirectVoucher(voucher, stripeSession)) {
+  if (stripeSession.id !== sessionId ||
+      !matchesVoucherCheckout(voucher, stripeSession, stripeSession.livemode ? "live" : "test")) {
     throw new Error("Stripe checkout does not match the voucher and its original AUD total.");
-  }
-  if (stripeSession.id !== sessionId) throw new Error("Stripe checkout session mismatch");
-  if (stripeSession.client_reference_id && stripeSession.client_reference_id !== voucher.id) {
-    throw new Error("Stripe checkout session does not match this voucher");
-  }
-  if (stripeSession.metadata?.voucher_id && stripeSession.metadata.voucher_id !== voucher.id) {
-    throw new Error("Stripe checkout metadata does not match this voucher");
   }
 
   if (stripeSession.status === "expired") {
@@ -567,7 +561,7 @@ const reconcileCheckoutSession = async ({
         ...stripePaymentFields(stripeSession),
         updated_at: new Date().toISOString(),
       })
-      .eq("id", voucher.id).in("payment_status", ["pending", "failed"]);
+      .eq("id", voucher.id).eq("payment_status", "pending");
     return { reconciled: true, email: null };
   }
 
@@ -839,6 +833,7 @@ Deno.serve(async (req: Request) => {
           code,
           status,
           payment_status,
+          payment_source,
           purchaser_email,
           recipient_email,
           send_to_recipient,
@@ -855,7 +850,9 @@ Deno.serve(async (req: Request) => {
       if (refreshedError) return json({ error: refreshedError.message }, 500);
       if (!voucher) return json({ error: "Checkout session was not found after reconciliation" }, 404);
 
-      if (!checkoutEmail && voucher.payment_status === "paid" && !voucher.delivered_at && voucher.checkout_intent !== "book_now") {
+      const issued = voucher.payment_status === "paid" && voucher.payment_source === "stripe" &&
+        ["issued", "redeemed", "booked"].includes(voucher.status);
+      if (!checkoutEmail && issued && !voucher.delivered_at && voucher.checkout_intent !== "book_now") {
         const deliveryAt = voucher.recipient_delivery_at ? new Date(voucher.recipient_delivery_at) : null;
         const isFutureRecipientDelivery = Boolean(
           voucher.send_to_recipient &&
@@ -896,8 +893,8 @@ Deno.serve(async (req: Request) => {
           status: voucher.status,
           paymentStatus: voucher.payment_status,
           productName: product?.name || "Trial flight voucher",
-          code: voucher.code,
-          emailTo,
+          code: issued ? voucher.code : null,
+          emailTo: issued ? emailTo : null,
           sendToRecipient: Boolean(voucher.send_to_recipient),
           recipientDeliveryAt: voucher.recipient_delivery_at,
           deliveredAt: voucher.delivered_at,

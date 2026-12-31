@@ -325,11 +325,11 @@ export function portalCheckout(object: any) {
   );
 }
 
-export function matchesDirectVoucher(voucher: any, session: any) {
+// Shared by the initial session, the return page and the webhook. A valid
+// signature by itself is not proof that the right order was paid.
+function sameVoucherOrder(voucher: any, session: any) {
   return Boolean(
-    voucher && voucher.stripe_mode === "live" && !voucher.is_test_mode &&
-      session?.livemode === true && session.mode === "payment" &&
-      voucher.payment_source === "stripe" &&
+    voucher?.id && voucher.product_id && session?.mode === "payment" &&
       voucher.id === session.metadata?.voucher_id &&
       voucher.id === session.client_reference_id &&
       voucher.product_id === session.metadata?.product_id &&
@@ -340,23 +340,42 @@ export function matchesDirectVoucher(voucher: any, session: any) {
   );
 }
 
+export function matchesVoucherCheckout(voucher: any, session: any, mode: "test" | "live") {
+  return sameVoucherOrder(voucher, session) &&
+    voucher.stripe_mode === mode && Boolean(voucher.is_test_mode) === (mode === "test") &&
+    session.livemode === (mode === "live") && voucher.payment_source === "stripe" &&
+    (!session.metadata.stripe_mode || session.metadata.stripe_mode === mode) &&
+    (!session.metadata.test_mode || session.metadata.test_mode === String(mode === "test"));
+}
+
+// A link may time out after staff have accepted payment by another method.
+// Never acknowledge a second payment as an abandoned checkout.
+export function supersededVoucherFailure(voucher: any, session: any, eventType: string, mode: "test" | "live") {
+  return sameVoucherOrder(voucher, session) && voucher.payment_source === "manual" &&
+    voucher.payment_status === "paid" && voucher.stripe_mode === mode &&
+    session.livemode === (mode === "live") && session.payment_status === "unpaid" &&
+    (eventType === "checkout.session.expired" || eventType === "checkout.session.async_payment_failed");
+}
+
 export function validVoucherCheckout(
   session: any,
   voucherId: string,
   productId: string,
   amount: number,
+  mode: "live" | "test" = "live",
 ) {
   return Boolean(
     session?.id && session.status === "open" &&
       session.url?.startsWith("https://") &&
-      matchesDirectVoucher({
+      matchesVoucherCheckout({
         id: voucherId,
         product_id: productId,
         payment_amount: amount,
-        stripe_mode: "live",
+        stripe_mode: mode,
+        is_test_mode: mode === "test",
         payment_source: "stripe",
         stripe_checkout_session_id: session.id,
-      }, session),
+      }, session, mode),
   );
 }
 
@@ -364,8 +383,13 @@ export function voucherPriceFields(
   product: any,
   priceId: string,
   direct: boolean,
+  mode: "live" | "test" = "live",
 ) {
-  if (!direct) return priceId ? { "line_items[0][price]": priceId } : null;
+  // A sandbox may have no saved prices. Use the same server-side amount
+  // as direct checkout, never a price ID from the other mode.
+  if (!direct && (priceId || mode === "live")) {
+    return priceId ? { "line_items[0][price]": priceId } : null;
+  }
   const cents = Math.round(Number(product.price) * 100);
   if (
     !product.is_active || !Number.isSafeInteger(cents) || cents <= 0 ||

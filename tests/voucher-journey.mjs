@@ -7,6 +7,8 @@ const values = {
   SUPABASE_URL: "https://voucher-fixture.invalid",
   SUPABASE_SERVICE_ROLE_KEY: "synthetic-service-role",
   SUPABASE_ANON_KEY: "synthetic-anonymous",
+  STRIPE_TEST_SECRET_KEY: "sk_test_fixture",
+  STRIPE_TEST_WEBHOOK_SECRET: "whsec_testfixture",
   STRIPE_LIVE_DIRECT_KEY: "rk_live_fixture",
   STRIPE_LIVE_DIRECT_WEBHOOK_SECRET: "whsec_fixture",
   TRIAL_VOUCHER_INTERNAL_SECRET: "synthetic_fixture_delivery_key",
@@ -53,6 +55,7 @@ const vouchers = [];
 const events = [];
 const captured = { checkouts: [], emails: [], authCalls: [] };
 let beforeDeliveryClaim;
+let lookupOverride;
 let failNextEmail = false, failNextMove = false, prepareInternalPlaceholder = false;
 const stripeEvents = new Map();
 const ds = {
@@ -186,7 +189,7 @@ globalThis.fetch = async (input, init) => {
   const method = req.method;
   if (url.hostname === "api.stripe.com" && url.pathname.startsWith("/v1/checkout/sessions/")) {
     const saved = captured.checkouts.find((c) => c.id === url.pathname.split("/").at(-1));
-    return json({ ...saved.session, status: "complete", payment_status: "paid", payment_intent: "pi_return" });
+    return json({ ...saved.session, status: "complete", payment_status: "paid", payment_intent: "pi_return", ...lookupOverride });
   }
   if (url.hostname === "api.stripe.com" && url.pathname.startsWith("/v1/events/")) {
     return json(stripeEvents.get(url.pathname.split("/").at(-1)));
@@ -211,14 +214,14 @@ globalThis.fetch = async (input, init) => {
     });
   }
   if (url.hostname === "api.stripe.com" && url.pathname === "/v1/checkout/sessions" && method === "POST") {
-    assert.equal(req.headers.get("stripe-account"), null);
-    assert.equal(req.headers.get("authorization"), "Bearer rk_live_fixture");
+    assert.equal(req.headers.get("stripe-account"), stripe.livemode ? null : stripe.stripe_user_id);
+    assert.equal(req.headers.get("authorization"), stripe.livemode ? "Bearer rk_live_fixture" : "Bearer sk_test_fixture");
     const form = new URLSearchParams(await req.text());
     const id = "cs_test_fixture_" + (captured.checkouts.length + 1);
     const session = {
       id,
       status: "open",
-      livemode: true,
+      livemode: stripe.livemode,
       mode: "payment",
       currency: "aud",
       amount_total: [...form].filter(([k]) => k.endsWith("[unit_amount]")).reduce(
@@ -354,9 +357,10 @@ async function signedEvent(
   type = "checkout.session.completed",
 ) {
   const event = {
-    id: "evt_" + checkoutRow.id.replaceAll("_", "") + eventSuffix,
+    id: "evt_" + checkoutRow.id.replaceAll("_", "") + eventSuffix.replace(/[^a-z0-9]/gi, ""),
     type,
-    livemode: true,
+    livemode: stripe.livemode,
+    ...(!stripe.livemode ? { account: stripe.stripe_user_id } : {}),
     data: {
       object: {
         ...checkoutRow.session,
@@ -371,7 +375,7 @@ async function signedEvent(
   const buffer = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
-    buffer.encode(values.STRIPE_LIVE_DIRECT_WEBHOOK_SECRET),
+    buffer.encode(stripe.livemode ? values.STRIPE_LIVE_DIRECT_WEBHOOK_SECRET : values.STRIPE_TEST_WEBHOOK_SECRET),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
@@ -797,4 +801,77 @@ assert.equal(bookings.at(-1).instructor_id, preferred.id);
 assert.equal(bookings.at(-1).end_time, longSlot.endTime);
 assert.equal(bookings.at(-1).trial_flight_voucher_id, vouchers.at(-1).id);
 console.log("PASS upgrade availability, changed prices, one upgraded gift plus extras, delivery, 90-minute checkout and booking");
+// A member of staff took payment separately and the old Stripe link
+// timed out. Do not issue another voucher or prompt Stripe to keep retrying.
+assert.equal((await checkout({})).code, 200);
+const manualLink = captured.checkouts.at(-1);
+const manual = vouchers.at(-1);
+Object.assign(manual, { status: "redeemed", payment_status: "paid", payment_source: "manual", is_test_mode: true });
+const manualBefore = structuredClone(manual);
+const messages = captured.emails.length;
+for (const type of ["checkout.session.expired", "checkout.session.async_payment_failed"]) {
+  assert.equal((await signedEvent(manualLink, "unpaid", type, type)).json.ignored, true);
+  assert.equal((await signedEvent(manualLink, "unpaid", type, type)).json.duplicate, true);
+  const wrong = { ...manualLink, session: { ...manualLink.session, amount_total: 1 } };
+  assert.equal((await signedEvent(wrong, "unpaid", "bad" + type, type)).code, 409);
+}
+assert.equal((await signedEvent(manualLink, "paid", "doublePayment")).code, 409);
+assert.equal((await pub({action:"checkout-status", sessionId:manualLink.id})).json.checkout.code, null);
+assert.deepEqual(manual, manualBefore);
+assert.equal(captured.emails.length, messages);
+console.log("PASS old unpaid links after manual settlement, without suppressing a second payment");
+
+// Exercise test-mode return and webhook with direct-live secrets also set.
+Object.assign(stripe, { stripe_mode: "test", livemode: false, scope: "read_write" });
+const sandbox = await checkout({ sendToRecipient:true, recipientEmail:"student@example.test" });
+assert.equal(sandbox.code, 200, JSON.stringify(sandbox.json));
+assert.equal(sandbox.json.isTestMode, true);
+const testGift = captured.checkouts.at(-1);
+const testOrder = vouchers.at(-1);
+assert.equal(testGift.form.get("metadata[test_mode]"), "true");
+assert.equal(testGift.form.has("metadata[voucher_code]"), false);
+assert.equal(testGift.form.has("metadata[recipient_email]"), false);
+assert.equal(testGift.session.amount_total, 25000);
+const checkReturn = async () => (await pub({ action:"checkout-status", sessionId:testGift.id })).json.checkout;
+for (const patch of [
+  { payment_status: "unpaid", status: "open" },
+  { livemode: true },
+  { amount_total: 1 },
+  { currency: "usd" },
+  { metadata: { ...testGift.session.metadata, product_id: "other" } },
+  { metadata: { ...testGift.session.metadata, test_mode: "false" } },
+]) {
+  lookupOverride = patch;
+  const waiting = await checkReturn();
+  assert.equal(waiting.code, null);
+  assert.equal(waiting.emailTo, null);
+  assert.equal(testOrder.payment_status, "pending");
+  assert.equal(captured.emails.length, messages);
+  if (patch.payment_status !== "unpaid") {
+    assert.equal((await signedEvent({ ...testGift, session:{ ...testGift.session,...patch } }, "paid", "bad")).code, 409);
+  }
+}
+lookupOverride = undefined;
+assert.equal((await signedEvent(testGift, "unpaid", "delayed")).json.pending, true);
+assert.equal(captured.emails.length, messages);
+assert.equal((await signedEvent(testGift, "paid", "success", "checkout.session.async_payment_succeeded")).code, 200);
+assert.equal((await checkReturn()).code, testOrder.code);
+assert.equal(testOrder.stripe_mode, "test");
+assert.equal(captured.emails.length, messages+1);
+assert.equal(captured.emails.at(-1).to[0].email, "student@example.test");
+assert.match(captured.emails.at(-1).subject, /^\[TEST\]/);
+assert.ok(captured.emails.at(-1).htmlContent.includes(testOrder.code));
+// Checkout can be complete while a delayed payment later fails. Reopening
+// the return page must not change a known failure back to pending.
+assert.equal((await checkout({})).code, 200);
+const declined = captured.checkouts.at(-1);
+assert.equal((await signedEvent(declined, "unpaid", "failed", "checkout.session.async_payment_failed")).json.failed, true);
+lookupOverride = { payment_status:"unpaid" };
+const failed = (await pub({ action:"checkout-status", sessionId:declined.id })).json.checkout;
+assert.equal(failed.paymentStatus, "failed");
+assert.equal(failed.code, null);
+assert.equal((await signedEvent(declined, "unpaid", "outOfOrder")).json.ignored, true);
+assert.equal(vouchers.at(-1).payment_status, "failed");
+assert.equal(captured.emails.length, messages+1);
+console.log("PASS Stripe sandbox pricing, order identity, unpaid privacy, delayed success and one labelled voucher");
 console.log("All test transactions and emails were local fixtures. Runtime network access was disabled.");

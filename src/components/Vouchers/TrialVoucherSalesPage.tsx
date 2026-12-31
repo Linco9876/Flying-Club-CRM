@@ -283,7 +283,9 @@ export const TrialVoucherSalesPage: React.FC = () => {
           window.location.href = `/trial-flight-voucher?voucherCode=${encodeURIComponent(nextStatus.code)}`;
           return;
         }
-        if (nextStatus?.paymentStatus !== 'paid' && attempt < 8) {
+        const awaitingBooking = nextStatus?.paymentStatus === 'paid' && nextStatus.checkoutIntent === 'book_now' &&
+          nextStatus.status === 'issued' && !nextStatus.purchaserConfirmationSentAt;
+        if ((nextStatus?.paymentStatus === 'pending' || awaitingBooking) && attempt < 8) {
           retryTimer = setTimeout(() => void loadCheckoutStatus(attempt + 1), 2500);
         }
       } catch (error) {
@@ -306,6 +308,13 @@ export const TrialVoucherSalesPage: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('checkout') === 'success') {
       if (checkoutStatusLoading) return 'Checking your voucher email status...';
+      if (checkoutStatus?.paymentStatus === 'refunded') return 'This payment has been refunded. The voucher is no longer valid.';
+      if (checkoutStatus?.status === 'cancelled' || checkoutStatus?.status === 'expired') {
+        return 'This voucher is no longer active. Contact Bendigo Flying Club if you need help.';
+      }
+      if (checkoutStatus?.paymentStatus === 'failed') {
+        return 'Payment was unsuccessful or the checkout expired. No voucher was issued. If you see a charge, contact Bendigo Flying Club before trying again.';
+      }
       if (checkoutStatus?.paymentStatus === 'paid') {
         if (checkoutStatus.checkoutIntent === 'book_now') {
           if (checkoutStatus.purchaserConfirmationSentAt) {
@@ -317,7 +326,7 @@ export const TrialVoucherSalesPage: React.FC = () => {
           return `Payment received. Your ${checkoutStatus.productName} email has been sent to ${checkoutStatus.emailTo || 'the nominated email address'}.`;
         }
         if (checkoutStatus.warning) {
-          return `Payment received for ${checkoutStatus.productName}, but the voucher email needs attention: ${checkoutStatus.warning}. Please contact Bendigo Flying Club if it does not arrive shortly.`;
+          return `Payment received for ${checkoutStatus.productName}. If the voucher email does not arrive shortly, please contact Bendigo Flying Club. Do not pay again.`;
         }
         if (checkoutStatus.sendToRecipient && checkoutStatus.recipientDeliveryAt) {
           return `Payment received. Your ${checkoutStatus.productName} email is scheduled for ${new Date(checkoutStatus.recipientDeliveryAt).toLocaleString()}.`;
@@ -325,9 +334,9 @@ export const TrialVoucherSalesPage: React.FC = () => {
         return `Payment received. Your ${checkoutStatus.productName} email is queued for delivery to ${checkoutStatus.emailTo || 'the nominated email address'}.`;
       }
       if (checkoutStatus?.paymentStatus === 'pending') {
-        return `We are waiting for payment confirmation for ${checkoutStatus.productName}. This usually updates within a few seconds.`;
+        return `We are waiting for payment confirmation for ${checkoutStatus.productName}. We’ll email you when it clears. Please don’t pay again.`;
       }
-      return 'Checkout returned successfully. If payment was completed, your voucher email will be confirmed shortly.';
+      return 'We couldn’t confirm this payment yet. Check your inbox or contact Bendigo Flying Club before paying again.';
     }
     if (params.get('checkout') === 'cancelled') {
       return 'Checkout was cancelled. You can start again or contact the club for help.';

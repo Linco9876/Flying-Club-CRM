@@ -162,7 +162,7 @@ Deno.serve(async (req: Request) => {
         error: `Online checkout is temporarily unavailable: ${setup.issue || "this voucher does not currently have both a serviceable eligible aircraft and a qualified eligible instructor configured"}.`,
       }, 409);
     }
-    const linePrice = voucherPriceFields(product, stripePriceIdForMode(product, stripeMode.mode), stripeSecretKey.startsWith("rk_live_"));
+    const linePrice = voucherPriceFields(product, stripePriceIdForMode(product, stripeMode.mode), stripeSecretKey.startsWith("rk_live_"), stripeMode.mode);
     if (!linePrice) {
       return json({ error: `Online checkout is not configured for Stripe ${stripeMode.mode} mode yet. Please contact Bendigo Flying Club.` }, 409);
     }
@@ -260,7 +260,7 @@ Deno.serve(async (req: Request) => {
           ...stripeModeColumns(stripeMode.mode),
           ...holdFields,
         })
-        .select("id,code")
+        .select("id")
         .single();
 
       voucher = result.data;
@@ -296,13 +296,11 @@ Deno.serve(async (req: Request) => {
     form.set("client_reference_id", voucher.id);
     addStripeModeMetadata(form, stripeMode.mode);
     form.set("metadata[voucher_id]", voucher.id);
-    form.set("metadata[voucher_code]", voucher.code);
     form.set("metadata[product_id]", product.id);
     if (upgradeFrom) form.set("metadata[upgrade_from_product_id]", upgradeFrom);
     form.set("metadata[purchaser_email]", purchaserEmail);
     form.set("metadata[checkout_intent]", checkoutIntent);
     if (selectedAddons.length > 0) form.set("metadata[addon_ids]", selectedAddons.map(addon => addon.id).join(","));
-    if (recipientEmail) form.set("metadata[recipient_email]", recipientEmail);
 
     const stripeResponse = await fetch("https://api.stripe.com/v1/checkout/sessions", {
       method: "POST",
@@ -314,7 +312,7 @@ Deno.serve(async (req: Request) => {
     });
 
     const session = await stripeResponse.json();
-    if (!stripeResponse.ok || (stripeSecretKey.startsWith("rk_live_") && !validVoucherCheckout(session, voucher.id, product.id, totalAmount))) {
+    if (!stripeResponse.ok || !validVoucherCheckout(session, voucher.id, product.id, totalAmount, stripeMode.mode)) {
       await adminClient
         .from("trial_flight_vouchers")
         .update({ payment_status: "failed", notes: `Stripe checkout failed: ${stripeResponse.status}` })
