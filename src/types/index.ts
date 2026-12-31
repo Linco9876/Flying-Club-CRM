@@ -505,6 +505,7 @@ export interface TrialFlightVoucher {
   recipientEmail?: string;
   sendToRecipient: boolean;
   recipientDeliveryAt?: Date;
+  editableDeliveryRevision?: number;
   deliveredAt?: Date;
   status: TrialFlightVoucherStatus;
   paymentStatus?: TrialFlightVoucherPaymentStatus;

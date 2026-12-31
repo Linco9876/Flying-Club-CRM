@@ -52,6 +52,7 @@ const users = [
 const vouchers = [];
 const events = [];
 const captured = { checkouts: [], emails: [], authCalls: [] };
+let beforeDeliveryClaim;
 let failNextEmail = false, failNextMove = false, prepareInternalPlaceholder = false;
 const stripeEvents = new Map();
 const ds = {
@@ -283,6 +284,7 @@ globalThis.fetch = async (input, init) => {
     const rows = Array.isArray(input) ? input : [input];
     for (const row of rows) {
       row.id ||= crypto.randomUUID();
+      if (path === "trial_flight_vouchers") row.delivery_revision ??= 0;
       if (path === "trial_flight_voucher_stripe_events" && list.some((r) => r.id === row.id)) {
         return json({ code: "23505", message: "Duplicate fixture event" }, 409);
       }
@@ -294,6 +296,10 @@ globalThis.fetch = async (input, init) => {
   }
   if (method === "PATCH") {
     const body = await req.json();
+    if (path === "trial_flight_vouchers" && body.email_delivery_claimed_at && beforeDeliveryClaim) {
+      beforeDeliveryClaim();
+      beforeDeliveryClaim = undefined;
+    }
     if (path === "bookings" && failNextMove) {
       failNextMove = false;
       return json({ code: "23P01", message: "That time is no longer available" }, 409);
@@ -657,13 +663,24 @@ const due = () =>
   });
 const count = captured.emails.length;
 assert.equal(
-  (await checkout({ sendToRecipient: true, recipientEmail, recipientDeliveryAt: future })).code,
+  (await checkout({ sendToRecipient: true, recipientEmail: "original@example.test" })).code,
   200,
 );
 const scheduled = vouchers.at(-1);
+// The original checkout still has the old address. Only the saved voucher
+// determines delivery after the admin corrects it and schedules a future gift.
+Object.assign(scheduled, { recipient_email: "first-edit@example.test", recipient_delivery_at: future, delivery_revision: 1 });
 assert.equal((await signedEvent(captured.checkouts.at(-1))).json.email.scheduled, true);
 assert.equal((await due()).json.sent, 0);
 assert.equal(captured.emails.length, count);
+scheduled.recipient_delivery_at = new Date(Date.now() - 60000).toISOString();
+beforeDeliveryClaim = () => {
+  Object.assign(scheduled, { recipient_email: recipientEmail, recipient_delivery_at: future, delivery_revision: 2 });
+};
+assert.equal((await due()).json.sent, 0);
+assert.equal(captured.emails.length, count);
+assert.equal((await due()).json.sent, 0);
+assert.equal(scheduled.delivery_revision, 2);
 scheduled.recipient_delivery_at = new Date(Date.now() - 60000).toISOString();
 failNextEmail = true;
 assert.equal((await due()).json.failed, 1);

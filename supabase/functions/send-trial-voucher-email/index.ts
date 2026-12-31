@@ -220,6 +220,7 @@ const isMissingEmailClaimColumn = (error: unknown) => {
 const claimVoucherEmailDelivery = async (
   adminClient: SupabaseAdminClient,
   voucherId: string,
+  deliveryRevision: number,
 ) => {
   const staleClaimCutoff = new Date(Date.now() - 15 * 60_000).toISOString();
   const { data, error } = await adminClient
@@ -229,6 +230,7 @@ const claimVoucherEmailDelivery = async (
       updated_at: new Date().toISOString(),
     })
     .eq("id", voucherId)
+    .eq("delivery_revision", deliveryRevision)
     .in("status", ["issued", "redeemed", "booked"])
     .in("payment_status", ["manual", "paid", "waived"])
     .is("delivered_at", null)
@@ -236,13 +238,7 @@ const claimVoucherEmailDelivery = async (
     .select("id")
     .maybeSingle();
 
-  if (error) {
-    if (isMissingEmailClaimColumn(error)) {
-      console.warn("email_delivery_claimed_at is not available yet; sending voucher email without delivery claim.");
-      return true;
-    }
-    throw error;
-  }
+  if (error) throw error;
   return Boolean(data?.id);
 };
 
@@ -366,12 +362,12 @@ const sendVoucherEmail = async ({
   if (!to) return { sent: false, error: "Voucher has no delivery email address" };
 
   if (!voucher.delivered_at) {
-    const claimed = await claimVoucherEmailDelivery(adminClient, voucher.id);
+    const claimed = await claimVoucherEmailDelivery(adminClient, voucher.id, voucher.delivery_revision);
     if (!claimed) {
       return {
         sent: false,
         skipped: true,
-        error: "Voucher email delivery is already in progress or has already completed.",
+        error: "Voucher delivery changed or sending has already started. Refresh to check its status.",
       };
     }
   }

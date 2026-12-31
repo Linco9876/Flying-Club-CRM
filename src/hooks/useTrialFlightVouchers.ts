@@ -46,6 +46,17 @@ const mapAddon = (row: any): TrialFlightVoucherAddon => ({
   updatedAt: row.updated_at ? new Date(row.updated_at) : undefined,
 });
 
+// Undefined also keeps editing off until the database supports versioned delivery.
+const editableDeliveryRevision = (row: any): number | undefined =>
+  row.send_to_recipient && row.checkout_intent === 'gift_certificate' &&
+  row.payment_source === 'stripe' && row.stripe_checkout_session_id &&
+  !row.delivered_at && !row.email_delivery_claimed_at && !row.redeemed_at &&
+  !row.redeemed_by_user_id && !row.booked_booking_id &&
+  (!row.expires_at || Date.parse(row.expires_at) >= Date.now()) &&
+  ((row.status === 'draft' && row.payment_status === 'pending') ||
+   (row.status === 'issued' && row.payment_status === 'paid'))
+    ? row.delivery_revision : undefined;
+
 const mapVoucher = (
   row: any,
   bookingMap = new Map<string, any>(),
@@ -65,6 +76,7 @@ const mapVoucher = (
   purchaserName: row.purchaser_name,
   purchaserEmail: row.purchaser_email,
   purchaserPhone: row.purchaser_phone || undefined,
+  editableDeliveryRevision: editableDeliveryRevision(row),
   recipientName: row.recipient_name || undefined,
   recipientEmail: row.recipient_email || undefined,
   sendToRecipient: row.send_to_recipient ?? false,
@@ -460,6 +472,33 @@ export const useTrialFlightVouchers = () => {
     return data as { sent: boolean; checkoutUrl: string; sessionId: string; voucherId: string; to: string };
   };
 
+  const updateVoucherDelivery = async (
+    voucher: TrialFlightVoucher, name: string, email: string, sendAt: string | null,
+  ) => {
+    if (voucher.editableDeliveryRevision === undefined) throw new Error('Delivery is locked.');
+    const { data, error } = await supabase
+      .from('trial_flight_vouchers')
+      .update({ recipient_name: name.trim() || null, recipient_email: email.trim(), recipient_delivery_at: sendAt })
+      .eq('id', voucher.id)
+      .eq('status', voucher.status)
+      .eq('payment_status', voucher.paymentStatus)
+      .eq('delivery_revision', voucher.editableDeliveryRevision)
+      .is('delivered_at', null)
+      .is('email_delivery_claimed_at', null)
+      .select('*,trial_flight_voucher_products(name)')
+      .maybeSingle();
+
+    if (error) throw new Error(error.code === '23514' || error.code === '42501'
+      ? error.message : 'Could not save delivery. Check the voucher and try again.');
+    if (!data) {
+      toast.error('Payment or delivery changed. Your edit was not saved. Check the refreshed voucher.');
+      await fetchAll();
+      return;
+    }
+    setVouchers(current => current.map(item => item.id === voucher.id ? mapVoucher(data) : item));
+    toast.success('Voucher delivery updated');
+  };
+
   const sendVoucherEmail = async (voucherId: string, options?: { force?: boolean }) => {
     const { data, error } = await supabase.functions.invoke('send-trial-voucher-email', {
       body: {
@@ -581,6 +620,7 @@ export const useTrialFlightVouchers = () => {
     saveAddon,
     issueVoucher,
     sendVoucherPaymentLink,
+    updateVoucherDelivery,
     sendVoucherEmail,
     markVoucherReady,
     processDueVoucherEmails,
