@@ -51,4 +51,9 @@ begin
     raise exception 'A flight cannot upgrade to itself';
   exception when check_violation then null; end;
 end $$;
-rollback;`);
+alter table public.trial_flight_vouchers add recipient_name text, add recipient_email text, add stripe_checkout_session_id text;
+create function public.current_user_is_admin() returns boolean language sql as $$
+  select current_setting('test.admin',true) = 'yes'
+$$;`);
+console.log(migration('20261231040000_edit_trial_voucher_delivery'));
+console.log(read('tests/database/trial-voucher-delivery-edits.sql'));

@@ -1,3 +1,5 @@
+import { RecipientEmailHint, VoucherDeliveryEditor } from './VoucherDeliveryEditor';
+import { deliveryTimeInput, deliveryTimeIso, deliveryTimeLabel } from '../../utils/voucherDeliveryTime';
 import { trialVoucherSlotMinutes, voucherExpiryLabel } from '../../../supabase/functions/_shared/trialVoucherTerms.ts';
 import { PhoneInput } from '../common/PhoneNumber';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -65,7 +67,6 @@ const buildPresetProduct = (
   };
 };
 
-const dateTimeLocalToIso = (value: string) => value ? new Date(value).toISOString() : undefined;
 const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 const aircraftSearchLabel = (item: { registration?: string; make?: string; model?: string; type?: string }) =>
   `${item.registration || ''} ${item.make || ''} ${item.model || ''} ${item.type || ''}`.toLowerCase();
@@ -77,11 +78,6 @@ const isArcherAircraft = (item: { registration?: string; make?: string; model?: 
   return label.includes('archer') || compact.includes('pa28') || compact.includes('piperpa28');
 };
 const isValidStripePriceId = (value?: string) => !value?.trim() || /^price_[A-Za-z0-9_]+$/.test(value.trim());
-
-const toDateTimeLocalValue = (date: Date) => {
-  const offsetMs = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offsetMs).toISOString().slice(0, 16);
-};
 
 const emptyIssueForm = () => ({
   productId: '',
@@ -158,7 +154,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
   const { user } = useAuth();
   const { aircraft } = useAircraft();
   const { getInstructors } = useUsers();
-  const { products, addons, vouchers, loading, refetch, saveProduct, saveProductDescription, saveAddon, issueVoucher, sendVoucherPaymentLink, sendVoucherEmail, markVoucherReady, processDueVoucherEmails, releaseVoucherBooking, cancelVoucher } = useTrialFlightVouchers();
+  const { products, addons, vouchers, loading, refetch, saveProduct, saveProductDescription, saveAddon, issueVoucher, sendVoucherPaymentLink, updateVoucherDelivery, sendVoucherEmail, markVoucherReady, processDueVoucherEmails, releaseVoucherBooking, cancelVoucher } = useTrialFlightVouchers();
   const [productForm, setProductForm] = useState(emptyProduct);
   const [addonForm, setAddonForm] = useState<Omit<TrialFlightVoucherAddon, 'id' | 'createdAt' | 'updatedAt'>>({
     name: '',
@@ -185,7 +181,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
   const instructorNamesById = new Map(instructors.map(person => [person.id, person.name]));
   const activeProducts = products.filter(product => product.isActive);
   const selectedProduct = products.find(product => product.id === issueForm.productId);
-  const minimumRecipientDeliveryAt = useMemo(() => toDateTimeLocalValue(new Date(Date.now() + 5 * 60_000)), []);
+  const minimumRecipientDeliveryAt = useMemo(() => deliveryTimeInput(new Date(Date.now() + 5 * 60_000)), []);
   const stripeConnected = capabilities.stripe.connected;
   const directStripe = capabilities.stripe.direct === true;
   const voucherCheckoutAvailable = capabilities.stripe.voucherCheckoutAvailable ?? capabilities.stripe.paymentsAvailable;
@@ -612,7 +608,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
       return;
     }
     if (issueForm.sendToRecipient && issueForm.recipientDeliveryAt) {
-      const deliveryAt = new Date(issueForm.recipientDeliveryAt);
+      const deliveryAt = new Date(deliveryTimeIso(issueForm.recipientDeliveryAt) ?? NaN);
       if (!Number.isFinite(deliveryAt.getTime())) {
         toast.error('Choose a valid recipient send date/time');
         return;
@@ -642,7 +638,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
         recipientName: issueForm.recipientName,
         recipientEmail: issueForm.recipientEmail,
         sendToRecipient: issueForm.sendToRecipient,
-        recipientDeliveryAt: dateTimeLocalToIso(issueForm.recipientDeliveryAt),
+        recipientDeliveryAt: issueForm.sendToRecipient ? deliveryTimeIso(issueForm.recipientDeliveryAt) : undefined,
         notes: issueForm.notes,
       };
 
@@ -847,9 +843,14 @@ export const TrialFlightVouchersPage: React.FC = () => {
         label: 'Direct to recipient',
         name: voucher.recipientName || 'Recipient',
         email: voucher.recipientEmail || 'No recipient email set',
-        schedule: voucher.recipientDeliveryAt
-          ? `${isDue ? 'Due now' : 'Scheduled'} for ${voucher.recipientDeliveryAt.toLocaleString()}`
-          : 'Sends as soon as the voucher is issued',
+        schedule: voucher.deliveredAt ? 'Sent ' + deliveryTimeLabel(voucher.deliveredAt)
+          : voucher.paymentStatus === 'pending'
+            ? voucher.recipientDeliveryAt && voucher.recipientDeliveryAt.getTime() > now
+              ? 'Awaiting payment · Scheduled for ' + deliveryTimeLabel(voucher.recipientDeliveryAt)
+              : 'Sends when payment is confirmed'
+            : voucher.recipientDeliveryAt
+              ? (isDue ? 'Due now · ' : 'Scheduled for ') + deliveryTimeLabel(voucher.recipientDeliveryAt)
+              : 'Sends as soon as the voucher is issued',
         state: voucher.deliveredAt ? 'delivered' : isDue ? 'due' : voucher.recipientDeliveryAt ? 'scheduled' : 'immediate',
       };
     }
@@ -2226,13 +2227,16 @@ export const TrialFlightVouchersPage: React.FC = () => {
                     Recipient delivery
                   </p>
                   <input value={issueForm.recipientName} onChange={e => setIssueForm(f => ({ ...f, recipientName: e.target.value }))} placeholder="Recipient name" className="rounded-lg border border-blue-200 bg-white px-3 py-2 dark:border-blue-400/30 dark:bg-[#111827] dark:text-gray-100" />
-                  <input type="email" value={issueForm.recipientEmail} onChange={e => setIssueForm(f => ({ ...f, recipientEmail: e.target.value }))} placeholder="Recipient email" className="rounded-lg border border-blue-200 bg-white px-3 py-2 dark:border-blue-400/30 dark:bg-[#111827] dark:text-gray-100" />
+                  <div className="min-w-0 [&>input]:w-full">
+                    <input type="email" value={issueForm.recipientEmail} onChange={e => setIssueForm(f => ({ ...f, recipientEmail: e.target.value }))} placeholder="Recipient email" className="rounded-lg border border-blue-200 bg-white px-3 py-2 dark:border-blue-400/30 dark:bg-[#111827] dark:text-gray-100" />
+                    <RecipientEmailHint email={issueForm.recipientEmail} onChange={recipientEmail => setIssueForm(f => ({ ...f, recipientEmail }))} />
+                  </div>
                   <label className="text-sm text-blue-800 dark:text-blue-100">
-                    Scheduled send date/time
+                    Scheduled send date/time (Bendigo)
                     <input type="datetime-local" min={minimumRecipientDeliveryAt} value={issueForm.recipientDeliveryAt} onChange={e => setIssueForm(f => ({ ...f, recipientDeliveryAt: e.target.value }))} className="mt-1 w-full rounded-lg border border-blue-200 bg-white px-3 py-2 dark:border-blue-400/30 dark:bg-[#111827] dark:text-gray-100" />
                   </label>
                   <p className="text-xs leading-5 text-blue-700 dark:text-blue-200">
-                    Leave the schedule blank to email the recipient immediately.
+                    {issueForm.paymentHandling === 'stripe_link' ? 'Leave blank to send when payment is confirmed.' : 'Leave blank to send when issued.'}
                   </p>
                 </div>
               ) : (
@@ -2403,7 +2407,7 @@ export const TrialFlightVouchersPage: React.FC = () => {
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                       <div className="min-w-0">
                         <p className="font-bold uppercase tracking-wide">{delivery.label}</p>
-                        <p className="mt-0.5 truncate">
+                        <p className="mt-0.5 break-all">
                           {delivery.name} - {delivery.email}
                         </p>
                       </div>
@@ -2415,6 +2419,9 @@ export const TrialFlightVouchersPage: React.FC = () => {
                         {delivery.schedule}
                       </p>
                     </div>
+                    {hasRole(user, 'admin') && voucher.editableDeliveryRevision !== undefined && (
+                      <VoucherDeliveryEditor voucher={voucher} onSave={updateVoucherDelivery} />
+                    )}
                   </div>
                   {(voucher.redeemedByName || voucher.bookedBooking) && (
                     <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
@@ -2541,9 +2548,8 @@ export const TrialFlightVouchersPage: React.FC = () => {
                       : 'bg-gray-50 text-gray-600 dark:bg-[#111827] dark:text-gray-300'
                   }`}>
                     {voucher.deliveredAt
-                      ? `Email delivered ${voucher.deliveredAt.toLocaleString()}`
-                      : voucher.sendToRecipient && voucher.recipientDeliveryAt
-                        ? `${delivery.state === 'due' ? 'Recipient email is due now' : 'Recipient email scheduled'} for ${voucher.recipientDeliveryAt.toLocaleString()}`
+                      ? 'Email sent ' + deliveryTimeLabel(voucher.deliveredAt)
+                      : voucher.sendToRecipient ? delivery.schedule
                         : 'Purchaser email not marked delivered yet'}
                   </div>
                   <div className="mt-3 flex flex-wrap gap-2">
@@ -2567,7 +2573,8 @@ export const TrialFlightVouchersPage: React.FC = () => {
                       <Mail className="h-3.5 w-3.5" />
                       {voucher.deliveredAt ? 'Resend' : 'Send email'}
                     </button>
-                    {voucher.sendToRecipient && voucher.recipientDeliveryAt && !voucher.deliveredAt && voucher.recipientDeliveryAt > new Date() && (
+                    {emailReadyStatuses.has(voucher.status) && ['paid', 'manual', 'waived'].includes(voucher.paymentStatus ?? '') &&
+                      voucher.sendToRecipient && voucher.recipientDeliveryAt && !voucher.deliveredAt && voucher.recipientDeliveryAt > new Date() && (
                       <button
                         type="button"
                         onClick={() => handleSendVoucherEmail(voucher.id, true)}
