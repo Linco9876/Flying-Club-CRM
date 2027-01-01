@@ -1,3 +1,4 @@
+import { voucherPurchase } from "../_shared/voucherAnalytics.ts";
 import { flightUpgradeCents } from "../_shared/trialVoucherUpgrades.ts";
 import { ensureGuestBookingPlaceholder } from "../_shared/guestBookingPlaceholder.ts";
 import { recordTrialBookingConfirmationDelivery } from "../_shared/trialBookingConfirmation.ts";
@@ -643,6 +644,7 @@ Deno.serve(async (req: Request) => {
           status,
           payment_status,
           payment_source,
+          stripe_mode, is_test_mode, payment_currency, payment_amount,
           purchaser_email,
           recipient_email,
           send_to_recipient,
@@ -701,6 +703,7 @@ Deno.serve(async (req: Request) => {
         checkout: {
           status: voucher.status,
           paymentStatus: voucher.payment_status,
+          purchase: voucherPurchase(voucher, sessionId),
           productName: product?.name || "Trial flight voucher",
           code: issued ? voucher.code : null,
           emailTo: issued ? emailTo : null,
