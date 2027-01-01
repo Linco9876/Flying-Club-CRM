@@ -192,6 +192,7 @@ const sendSetupEmail = async ({
       sender: { email: senderEmail, name: senderName },
       to: [{ email, name }],
       subject: passwordResetEmail?.subject || subject,
+      textContent: [heading, `Hi ${name || "there"},`, introduction, buttonLabel, setupLink, unexpectedMessage].join("\n\n"),
       htmlContent: passwordResetEmail?.htmlContent ||
         await brandPortalEmailHtml(`<!doctype html>
 <html lang="en">
@@ -200,7 +201,7 @@ const sendSetupEmail = async ({
       <tr><td align="center">
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#ffffff;border-radius:18px;overflow:hidden;box-shadow:0 12px 30px rgba(15,23,42,.10);">
           <tr>
-            <td style="padding:34px;background:linear-gradient(135deg,#1d4ed8,#4338ca);color:#ffffff;">
+            <td style="padding:34px;background-color:#1d4ed8;background-image:linear-gradient(135deg,#1d4ed8,#4338ca);color:#ffffff;">
               <div style="font-size:12px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#dbeafe;">Bendigo Flying Club</div>
               <h1 style="margin:10px 0 0;font-size:28px;line-height:1.2;">${heading}</h1>
             </td>

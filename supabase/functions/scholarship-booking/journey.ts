@@ -1,3 +1,5 @@
+import {brandPortalEmailHtml} from "../_shared/emailBranding.ts";
+import {scholarshipSignInEmail} from "../_shared/scholarshipStageEmail.ts";
 import { scholarshipTags,recordScholarshipResponse,scholarshipEmailActivity } from './emailActivity.ts';
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { authenticateAal2AdminOrWorker } from "../_shared/edgeSecurity.ts";
@@ -65,6 +67,7 @@ export async function handleJourney(req: Request, admin: SupabaseClient, action:
         const res=await fetch('https://api.brevo.com/v3/smtp/email',{method:'POST',headers:{'api-key':Deno.env.get('BREVO_API_KEY')!,'Content-Type':'application/json'},body:JSON.stringify({
           sender:{email:Deno.env.get('BREVO_SENDER_EMAIL')||'no-reply@bendigoflyingclub.com.au',name:'Bendigo Flying Club'},
           tags:scholarshipTags(id),headers:{idempotencyKey:id},to:[{email}],subject:'Your Bendigo Flying Club scholarship sign-in code',
+          htmlContent:await brandPortalEmailHtml(scholarshipSignInEmail(Number(p.year),String(code))),
           textContent:'Your code is '+code+'. It expires in 10 minutes. Return to your '+Number(p.year)+' scholarship progress portal: https://portal.bendigoflyingclub.com.au/scholarship?year='+Number(p.year)
         })});
         await recordScholarshipResponse(admin,id,res);

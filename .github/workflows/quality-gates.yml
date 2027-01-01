@@ -201,7 +201,9 @@ jobs:
       - name: Verify Stripe account linking and signed webhook handling with offline fixtures
         run: npx --yes deno run --node-modules-dir=false tests/stripe-direct-handlers.ts
       - name: Exercise gift purchases, delivery and voucher bookings without network access
-        run: npx --yes deno run --node-modules-dir=false tests/voucher-journey.mjs
+        run: |
+          npx --yes deno run --node-modules-dir=false tests/voucher-journey.mjs
+          npx --yes deno run --node-modules-dir=false tests/voucher-sandbox.mjs
       - name: Run every Edge Function unit test
         shell: bash
         run: |

@@ -22,9 +22,9 @@ import {
   getStripeWebhookSecretForMode,
   type StripeMode,
   stripeModeColumns,
-  testModeSubject,
 } from "../_shared/stripeMode.ts";
-import { brandPortalEmailHtml } from "../_shared/emailBranding.ts";
+import { bookingMail, incompleteCheckoutMail } from "../_shared/trialVoucherMail.ts";
+import { sendTrialMail } from "../_shared/sendTrialMail.ts";
 
 type SupabaseAdminClient = any;
 
@@ -2072,14 +2072,6 @@ const sendVoucherEmail = async ({
   return body;
 };
 
-const escapeHtml = (value: unknown) =>
-  String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-
 const siteOrigin = () =>
   (Deno.env.get("PUBLIC_SITE_URL") || "https://portal.bendigoflyingclub.com.au")
     .replace(/\/$/, "");
@@ -2103,9 +2095,6 @@ const sendBookNowConfirmationEmail = async ({
   if (!apiKey) return { sent: false, error: "BREVO_API_KEY is not configured" };
   if (!to) return { sent: false, error: "No recipient email address" };
 
-  const senderEmail = Deno.env.get("BREVO_SENDER_EMAIL") ||
-    "no-reply@bendigoflyingclub.com.au";
-  const senderName = Deno.env.get("BREVO_SENDER_NAME") || "Bendigo Flying Club";
   const timeZone = "Australia/Sydney";
   const start = new Date(booking.startTime || voucher.held_start_time);
   const end = new Date(booking.endTime || voucher.held_end_time);
@@ -2127,97 +2116,14 @@ const sendBookNowConfirmationEmail = async ({
   const subject = audience === "recipient"
     ? "Your Bendigo Flying Club trial flight is booked"
     : "Your Bendigo Flying Club trial flight booking is confirmed";
-  const intro = audience === "recipient"
-    ? "A trial flight has been booked for you."
-    : "Your trial flight purchase and booking are confirmed.";
-  const html = `<!doctype html>
-<html>
-  <body style="margin:0;background:#eef4fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef4fb;padding:28px 12px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:660px;background:#ffffff;border-radius:24px;overflow:hidden;box-shadow:0 18px 45px rgba(15,23,42,.14);">
-            <tr>
-              <td style="background:linear-gradient(135deg,#06152f,#0d3b78);padding:30px;color:#ffffff;">
-                <p style="margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:2px;color:#bfdbfe;font-weight:700;">Bendigo Flying Club</p>
-                <h1 style="margin:0;font-size:30px;line-height:1.18;color:#ffffff;">Trial flight booked</h1>
-                <p style="margin:12px 0 0;color:#dbeafe;font-size:15px;line-height:1.6;">${
-    escapeHtml(intro)
-  }</p>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:30px;">
-                <p style="margin:0 0 16px;font-size:16px;line-height:1.65;">Hi ${
-    escapeHtml(toName || "there")
-  },</p>
-                <p style="margin:0 0 22px;color:#334155;font-size:16px;line-height:1.65;">${
-    escapeHtml(product?.name || "Trial instructional flight")
-  }</p>
-                <div style="border:1px solid #dbeafe;background:#f8fbff;border-radius:18px;padding:18px;margin-bottom:18px;">
-                  <p style="margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:1.2px;color:#64748b;font-weight:800;">Booking date</p>
-                  <p style="margin:0;font-size:20px;line-height:1.35;color:#0f172a;font-weight:800;">${
-    escapeHtml(dateLabel)
-  }</p>
-                </div>
-                <div style="border:1px solid #dbeafe;background:#f8fbff;border-radius:18px;padding:18px;margin-bottom:22px;">
-                  <p style="margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:1.2px;color:#64748b;font-weight:800;">Time</p>
-                  <p style="margin:0;font-size:20px;line-height:1.35;color:#0f172a;font-weight:800;">${
-    escapeHtml(timeFormatter.format(start))
-  } - ${escapeHtml(timeFormatter.format(end))}</p>
-                  <p style="margin:8px 0 0;color:#64748b;font-size:13px;line-height:1.5;">Please allow time for a short briefing before and after the flight.</p>
-                </div>
-                <p style="margin:0 0 22px;color:#475569;font-size:14px;line-height:1.7;">Wear comfortable clothing and enclosed shoes. You can use the button below to view or reschedule online up to 3 days before the booking.</p>
-                <p style="margin:0 0 22px;">
-                  <a href="${
-    escapeHtml(bookingUrl)
-  }" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:800;border-radius:14px;padding:14px 22px;">View or reschedule booking</a>
-                </p>
-                <p style="margin:0;color:#64748b;font-size:13px;line-height:1.65;">Voucher code: <strong style="color:#0f172a;">${
-    escapeHtml(voucher.code)
-  }</strong></p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`;
-
-  const response = await fetch("https://api.brevo.com/v3/smtp/email", {
-    method: "POST",
-    headers: {
-      "api-key": apiKey,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      sender: { email: senderEmail, name: senderName },
-      to: [{ email: to, name: toName || to }],
-      subject,
-      htmlContent: await brandPortalEmailHtml(html),
-      textContent: [
-        `Hi ${toName || "there"},`,
-        "",
-        intro,
-        `${product?.name || "Trial instructional flight"}`,
-        `Date: ${dateLabel}`,
-        `Time: ${timeFormatter.format(start)} - ${timeFormatter.format(end)}`,
-        `View or reschedule: ${bookingUrl}`,
-        `Voucher code: ${voucher.code}`,
-      ].join("\n"),
+  return await sendTrialMail({
+    to, name: toName, subject, test: voucher.stripe_mode === "test" || voucher.is_test_mode === true,
+    content: bookingMail({
+      name: toName, product, code: voucher.code, bookingUrl, audience,
+      slotMinutes: Math.round((end.getTime() - start.getTime()) / 60000),
+      date: dateLabel, arrival: timeFormatter.format(start), finish: timeFormatter.format(end),
     }),
   });
-
-  if (!response.ok) {
-    const body = await response.text();
-    return {
-      sent: false,
-      error: body || `Brevo email failed with ${response.status}`,
-    };
-  }
-
-  return { sent: true, error: null };
 };
 
 const sendBookNowAbandonedEmail = async ({ voucher }: { voucher: any }) => {
@@ -2229,85 +2135,13 @@ const sendBookNowAbandonedEmail = async ({ voucher }: { voucher: any }) => {
     return { sent: false, skipped: true, error: null };
   }
 
-  const senderEmail = Deno.env.get("BREVO_SENDER_EMAIL") ||
-    "no-reply@bendigoflyingclub.com.au";
-  const senderName = Deno.env.get("BREVO_SENDER_NAME") || "Bendigo Flying Club";
   const chooseNewTimeUrl =
-    `${siteOrigin()}/trial-flight-gift-vouchers?checkout=cancelled`;
-  const checkoutUrl = clean(voucher.stripe_checkout_url) || chooseNewTimeUrl;
-  const html = `<!doctype html>
-<html>
-  <body style="margin:0;background:#eef4fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef4fb;padding:28px 12px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;background:#ffffff;border-radius:22px;overflow:hidden;box-shadow:0 16px 40px rgba(15,23,42,.12);">
-            <tr>
-              <td style="background:linear-gradient(135deg,#06152f,#0d3b78);padding:26px;color:#ffffff;">
-                <p style="margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:2px;color:#bfdbfe;font-weight:700;">Bendigo Flying Club</p>
-                <h1 style="margin:0;font-size:26px;line-height:1.2;">Finish your trial flight booking</h1>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:26px;">
-                <p style="margin:0 0 16px;font-size:16px;line-height:1.6;">Hi ${
-    escapeHtml(voucher.purchaser_name || "there")
-  },</p>
-                <p style="margin:0 0 18px;color:#334155;line-height:1.65;">It looks like checkout was not completed for your Bendigo Flying Club trial flight. Your selected time was only held temporarily.</p>
-                <p style="margin:0 0 22px;color:#334155;line-height:1.65;">You can try the payment link below if it is still active, or return to the booking page and choose another available time.</p>
-                <p style="margin:0 0 14px;">
-                  <a href="${
-    escapeHtml(checkoutUrl)
-  }" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:800;border-radius:14px;padding:14px 22px;">Continue checkout</a>
-                </p>
-                <p style="margin:0;">
-                  <a href="${
-    escapeHtml(chooseNewTimeUrl)
-  }" style="color:#2563eb;font-weight:700;">Choose a different time</a>
-                </p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`;
-
-  const response = await fetch("https://api.brevo.com/v3/smtp/email", {
-    method: "POST",
-    headers: {
-      "api-key": apiKey,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      sender: { email: senderEmail, name: senderName },
-      to: [{ email: to, name: clean(voucher.purchaser_name) || to }],
-      subject: testModeSubject(
-        voucher?.stripe_mode === "test" || voucher?.is_test_mode === true
-          ? "test"
-          : "live",
-        "Complete your Bendigo Flying Club trial flight booking",
-      ),
-      htmlContent: await brandPortalEmailHtml(html),
-      textContent: [
-        `Hi ${voucher.purchaser_name || "there"},`,
-        "",
-        "It looks like checkout was not completed for your Bendigo Flying Club trial flight. Your selected time was only held temporarily.",
-        `Continue checkout: ${checkoutUrl}`,
-        `Choose a different time: ${chooseNewTimeUrl}`,
-      ].join("\n"),
-    }),
+    `${siteOrigin()}/trial-flight-gift-vouchers`;
+  return await sendTrialMail({
+    to, name: clean(voucher.purchaser_name), test: voucher.stripe_mode === "test" || voucher.is_test_mode === true,
+    subject: "Choose a new time for your Bendigo Flying Club trial flight",
+    content: incompleteCheckoutMail(clean(voucher.purchaser_name), chooseNewTimeUrl),
   });
-
-  if (!response.ok) {
-    const body = await response.text();
-    return {
-      sent: false,
-      error: body || `Brevo email failed with ${response.status}`,
-    };
-  }
-  return { sent: true, error: null };
 };
 
 const handleBookNowPaidVoucher = async (

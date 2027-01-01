@@ -209,8 +209,13 @@ Deno.test("database outbox is idempotent, scheduled and auditable", async () => 
   for (const sender of [voucherSender, bookNowSender]) {
     assertStringIncludes(sender, "await recordTrialBookingConfirmationDelivery(");
   }
-  assertStringIncludes(voucherSender, 'replyTo: { email: CLUB_CONTACT_EMAIL');
-  assertStringIncludes(voucherSender, 'const CLUB_CONTACT_PHONE = "(03) 5443 8395"');
+  const mail = await Deno.readTextFile("supabase/functions/_shared/sendTrialMail.ts");
+  const templates = await Deno.readTextFile("supabase/functions/_shared/portalLetter.ts");
+  for (const sender of [voucherSender, bookNowSender]) {
+    assertStringIncludes(sender, "await sendTrialMail(");
+  }
+  assertStringIncludes(mail, 'replyTo: { email: "bfc@bendigoflyingclub.com.au"');
+  assertStringIncludes(templates, "tel:+61354438395");
   assertStringIncludes(voucherDelivery, "booking_end_time: booking.endTime || null");
   assertStringIncludes(voucherDelivery, '.eq("booking_end_time", booking.endTime)');
   assertStringIncludes(voucherDelivery, '.in("status", ["pending", "retry"])');

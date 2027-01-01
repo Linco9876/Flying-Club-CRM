@@ -1,3 +1,4 @@
+import { buildTopupEmail } from "../_shared/paymentLinkMail.ts";
 import { assertBillingActionsEnabled } from '../_shared/billingActions.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -47,14 +48,6 @@ const dollarsToCents = (value: unknown) => {
 const centsToDollars = (value: number) => Math.round((value / 100 + Number.EPSILON) * 100) / 100;
 const TOPUP_INCREMENT_CENTS = 100000;
 
-const escapeHtml = (value: unknown) =>
-  String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-
 const hasStaffRole = async (adminClient: any, userId: string) => {
   const { data, error } = await adminClient
     .from("user_roles")
@@ -69,12 +62,13 @@ const sendEmail = async ({
   to,
   toName,
   subject,
-  html,
+  html, text,
 }: {
   to: string;
   toName?: string;
   subject: string;
   html: string;
+  text: string;
 }) => {
   const apiKey = Deno.env.get("BREVO_API_KEY");
   if (!apiKey) return { sent: false, error: "BREVO_API_KEY is not configured" };
@@ -94,6 +88,7 @@ const sendEmail = async ({
       to: [{ email: to, name: toName || to }],
       subject,
       htmlContent: await brandPortalEmailHtml(html),
+      textContent: text,
     }),
   });
 
@@ -104,47 +99,6 @@ const sendEmail = async ({
 
   return { sent: true, error: null };
 };
-
-const buildTopupEmail = ({
-  memberName,
-  amount,
-  checkoutUrl,
-}: {
-  memberName: string;
-  amount: number;
-  checkoutUrl: string;
-}) => `<!doctype html>
-<html>
-  <body style="margin:0;background:#f3f6fb;font-family:Inter,Arial,sans-serif;color:#111827;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f3f6fb;padding:24px 12px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border-radius:22px;overflow:hidden;border:1px solid #dbe3ef;">
-            <tr>
-              <td style="background:#0f2b5f;color:#ffffff;padding:28px 28px 24px;">
-                <p style="margin:0 0 8px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#bfdbfe;">Bendigo Flying Club</p>
-                <h1 style="margin:0;font-size:26px;line-height:1.2;">Pilot account top-up</h1>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:28px;">
-                <p style="margin:0 0 16px;font-size:16px;line-height:1.6;">Hi ${escapeHtml(memberName)},</p>
-                <p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#374151;">
-                  Your pilot account needs a positive Xero credit balance and enough funds to cover prepaid flying. Top-ups are only available in <strong>$1,000 increments</strong>. Use the secure link below to add <strong>$${amount.toFixed(2)}</strong>.
-                </p>
-                <p style="margin:0 0 24px;">
-                  <a href="${escapeHtml(checkoutUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;border-radius:14px;padding:14px 22px;">Add funds securely</a>
-                </p>
-                <p style="margin:0;color:#64748b;font-size:13px;line-height:1.6;">If the button does not work, copy this link into your browser:</p>
-                <p style="margin:8px 0 0;color:#2563eb;font-size:13px;line-height:1.6;word-break:break-all;">${escapeHtml(checkoutUrl)}</p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -294,7 +248,7 @@ Deno.serve(async (req) => {
         to: memberEmail,
         toName: memberName,
         subject: testModeSubject(stripeMode.mode, `Pilot account top-up link - $${amount.toFixed(2)}`),
-        html: buildTopupEmail({
+        ...buildTopupEmail({
           memberName,
           amount,
           checkoutUrl: session.url,
