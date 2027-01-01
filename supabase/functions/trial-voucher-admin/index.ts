@@ -6,9 +6,10 @@ import { authenticateAal2AdminOrWorker } from "../_shared/edgeSecurity.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getConnectedStripeAccountId, stripeHeaders, stripeIdempotencyKey } from "../_shared/stripeConnectAccount.ts";
-import { addStripeModeMetadata, getActiveStripeMode, stripeModeColumns, stripePriceIdForMode, testModeSubject } from "../_shared/stripeMode.ts";
+import { addStripeModeMetadata, getActiveStripeMode, stripeModeColumns, stripePriceIdForMode } from "../_shared/stripeMode.ts";
 import { trialVoucherProductBookingSetup } from "../_shared/trialVoucherReadiness.ts";
-import { brandPortalEmailHtml } from "../_shared/emailBranding.ts";
+import { paymentLinkMail } from "../_shared/trialVoucherMail.ts";
+import { sendTrialMail } from "../_shared/sendTrialMail.ts";
 
 type SupabaseAdminClient = any;
 
@@ -30,14 +31,6 @@ const cleanEmail = (value: unknown) => String(value || "").trim().toLowerCase();
 const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 const isUniqueViolation = (error: any) => error?.code === "23505";
 
-const escapeHtml = (value: unknown) =>
-  String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-
 const siteOrigin = () => (Deno.env.get("PUBLIC_SITE_URL") || "https://portal.bendigoflyingclub.com.au").replace(/\/$/, "");
 const isDevelopmentOrigin = (origin: string) =>
   /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(origin) ||
@@ -56,96 +49,6 @@ const safeReturnUrl = (value: unknown, fallbackPath: string) => {
     return fallback;
   }
 };
-
-const sendBrevoEmail = async ({
-  to,
-  toName,
-  subject,
-  html,
-}: {
-  to: string;
-  toName?: string;
-  subject: string;
-  html: string;
-}) => {
-  const apiKey = Deno.env.get("BREVO_API_KEY");
-  if (!apiKey) return { sent: false, error: "BREVO_API_KEY is not configured" };
-
-  const senderEmail = Deno.env.get("BREVO_SENDER_EMAIL") || "no-reply@bendigoflyingclub.com.au";
-  const senderName = Deno.env.get("BREVO_SENDER_NAME") || "Bendigo Flying Club";
-
-  const response = await fetch("https://api.brevo.com/v3/smtp/email", {
-    method: "POST",
-    headers: {
-      "api-key": apiKey,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      sender: { email: senderEmail, name: senderName },
-      to: [{ email: to, name: toName || to }],
-      subject,
-      htmlContent: await brandPortalEmailHtml(html),
-    }),
-  });
-
-  if (!response.ok) {
-    const body = await response.text();
-    return { sent: false, error: body || `Brevo email failed with ${response.status}` };
-  }
-
-  return { sent: true, error: null };
-};
-
-const buildPaymentLinkEmail = ({
-  purchaserName,
-  product,
-  checkoutUrl,
-  amount,
-}: {
-  purchaserName: string;
-  product: any;
-  checkoutUrl: string;
-  amount: number;
-}) => `<!doctype html>
-<html>
-  <body style="margin:0;background:#eef4fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef4fb;padding:28px 12px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#ffffff;border-radius:24px;overflow:hidden;box-shadow:0 18px 45px rgba(15,23,42,.16);">
-            <tr>
-              <td style="background:linear-gradient(135deg,#06152f,#0d3b78);padding:32px 30px;color:#ffffff;">
-                <p style="margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:2px;color:#bfdbfe;font-weight:700;">Bendigo Flying Club</p>
-                <h1 style="margin:0;font-size:28px;line-height:1.15;">Complete your trial flight voucher payment</h1>
-                <p style="margin:14px 0 0;color:#dbeafe;font-size:15px;line-height:1.6;">Your voucher will be emailed after Stripe confirms payment.</p>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:28px 30px;">
-                <p style="margin:0 0 16px;font-size:17px;line-height:1.6;color:#0f172a;">Hi ${escapeHtml(purchaserName || "there")},</p>
-                <p style="margin:0 0 18px;line-height:1.65;color:#334155;">Bendigo Flying Club has prepared a ${escapeHtml(product.name || "trial flight voucher")} for you. Use the secure Stripe button below to complete payment.</p>
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:22px 0;border:1px solid #dbeafe;border-radius:18px;background:#f8fbff;">
-                  <tr>
-                    <td style="padding:18px;">
-                      <p style="margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#2563eb;font-weight:700;">Amount due</p>
-                      <p style="margin:0;font-size:28px;font-weight:800;color:#0f172a;">AUD $${escapeHtml(amount.toFixed(2))}</p>
-                      <p style="margin:8px 0 0;color:#475569;font-size:14px;">${escapeHtml(product.name || "Trial flight voucher")}</p>
-                    </td>
-                  </tr>
-                </table>
-                <p style="margin:26px 0;">
-                  <a href="${escapeHtml(checkoutUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;border-radius:14px;padding:14px 22px;">Pay securely with Stripe</a>
-                </p>
-                <p style="margin:0 0 10px;color:#64748b;font-size:13px;line-height:1.6;">If the button does not work, copy and paste this link into your browser:</p>
-                <p style="margin:0;color:#2563eb;font-size:13px;line-height:1.6;word-break:break-all;">${escapeHtml(checkoutUrl)}</p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`;
 
 type StaffAuthResult =
   | { ok: true; userId: string }
@@ -373,17 +276,10 @@ Deno.serve(async (req: Request) => {
 
       if (updateError || !saved) return json({error: "Could not save the voucher payment link."}, 500);
 
-      const emailHtml = buildPaymentLinkEmail({
-        purchaserName,
-        product,
-        checkoutUrl: session.url,
-        amount: price,
-      });
-      const emailResult = await sendBrevoEmail({
-        to: purchaserEmail,
-        toName: purchaserName,
-        subject: testModeSubject(stripeMode.mode, `Payment link for your ${product.name || "Bendigo Flying Club voucher"}`),
-        html: emailHtml,
+      const emailResult = await sendTrialMail({
+        to: purchaserEmail, name: purchaserName, test: stripeMode.isTestMode,
+        subject: `Payment link for your ${product.name || "Bendigo Flying Club voucher"}`,
+        content: paymentLinkMail(purchaserName, product, price, session.url),
       });
 
       if (!emailResult.sent) {

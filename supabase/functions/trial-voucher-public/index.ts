@@ -7,8 +7,9 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { trialVoucherProductBookingSetup } from "../_shared/trialVoucherReadiness.ts";
 import { getConnectedStripeAccountId, stripeHeaders } from "../_shared/stripeConnectAccount.ts";
-import { getActiveStripeMode, stripePriceIdForMode, testModeSubject, type StripeMode } from "../_shared/stripeMode.ts";
-import { brandPortalEmailHtml } from "../_shared/emailBranding.ts";
+import { getActiveStripeMode, stripePriceIdForMode, type StripeMode } from "../_shared/stripeMode.ts";
+import { bookingMail } from "../_shared/trialVoucherMail.ts";
+import { sendTrialMail } from "../_shared/sendTrialMail.ts";
 import {
   addMinutes, AvailabilityRequestError, buildAvailableSlots, resolveVoucherSlot, slotLocalSummary, voucherAvailabilityWindow,
 } from "../_shared/trialVoucherAvailability.ts";
@@ -51,9 +52,6 @@ const stripePaymentFields = (session: any) => {
 };
 
 const VOUCHER_RESCHEDULE_CUTOFF_HOURS = 72;
-const CLUB_CONTACT_EMAIL = "bfc@bendigoflyingclub.com.au";
-const CLUB_CONTACT_PHONE = "(03) 5443 8395";
-const CLUB_CONTACT_PHONE_LINK = "+61354438395";
 
 const rescheduleDeadlineFor = (start: Date | string) =>
   addMinutes(new Date(start), -VOUCHER_RESCHEDULE_CUTOFF_HOURS * 60);
@@ -73,14 +71,6 @@ const json = (body: Record<string, unknown>, status = 200) =>
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 
-const escapeHtml = (value: unknown) =>
-  String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-
 const deliverTrialBookingConfirmation = async ({
   adminClient,
   voucher,
@@ -98,15 +88,10 @@ const deliverTrialBookingConfirmation = async ({
   previousStartTime?: string | null;
   previousEndTime?: string | null;
 }) => {
-  const apiKey = Deno.env.get("BREVO_API_KEY");
-  if (!apiKey) return { sent: false, error: "BREVO_API_KEY is not configured" };
-
   const to = booking?.guestEmail || voucher.booking_guest_email || voucher.recipient_email || voucher.purchaser_email;
   if (!to) return { sent: false, error: "Voucher has no confirmation email address" };
 
   const toName = booking?.guestName || voucher.booking_guest_name || voucher.recipient_name || voucher.purchaser_name || to;
-  const senderEmail = Deno.env.get("BREVO_SENDER_EMAIL") || "no-reply@bendigoflyingclub.com.au";
-  const senderName = Deno.env.get("BREVO_SENDER_NAME") || "Bendigo Flying Club";
   const timeZone = "Australia/Sydney";
   const dateLabel = new Intl.DateTimeFormat("en-AU", {
     weekday: "long",
@@ -133,8 +118,6 @@ const deliverTrialBookingConfirmation = async ({
       endTime: booking.endTime,
     })
     : [];
-  const flightMinutes = Number(product.duration_minutes || 0);
-  const blockMinutes = trialVoucherSlotMinutes(flightMinutes);
   const bookingUrl = `${siteOrigin()}/trial-flight-voucher?voucherCode=${encodeURIComponent(voucher.code)}`;
   const { data: existingCalendarLink, error: existingCalendarLinkError } = await adminClient
     .from("booking_calendar_links")
@@ -162,191 +145,17 @@ const deliverTrialBookingConfirmation = async ({
     calendarToken = calendarLink.token;
   }
   const calendarUrl = `${siteOrigin()}/calendar-booking?event=${encodeURIComponent(calendarToken)}`;
-  const preheader = `Confirmed for ${dateLabel} at ${startTimeLabel}.`;
-  const plainText = [
-    `Hi ${toName},`,
-    "",
-    `Your ${product.name || "trial instructional flight"} booking ${isUpdate ? "has been updated" : "is confirmed"}.`,
-    "",
-    ...(scheduleChanges.length > 0
-      ? [
-        "What changed:",
-        ...scheduleChanges.flatMap((change) => [
-          `${change.label}:`,
-          `  Was: ${change.before}`,
-          `  Now: ${change.after}`,
-        ]),
-        "",
-        "Updated booking details:",
-        "",
-      ]
-      : []),
-    `Date: ${dateLabel}`,
-    `Arrive: ${startTimeLabel}`,
-    `Allow: ${blockMinutes ? `about ${blockMinutes} minutes` : "time for your trial flight"}`,
-    `Flight: ${flightMinutes ? `${flightMinutes} minutes` : "as listed on your voucher"}`,
-    "",
-    `Manage booking: ${bookingUrl}`,
-    `Add to calendar: ${calendarUrl}`,
-    `Voucher code: ${voucher.code}`,
-    "",
-    "Please wear comfortable clothing and enclosed shoes.",
-    `Need help? Email ${CLUB_CONTACT_EMAIL} or call ${CLUB_CONTACT_PHONE}.`,
-  ].join("\n");
-  const changeSummaryHtml = scheduleChanges.length > 0
-    ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;border:1px solid #bfdbfe;border-radius:16px;background:#eff6ff;">
-        <tr><td style="padding:18px;">
-          <p style="margin:0 0 12px;color:#1e3a8a;font-size:14px;font-weight:800;">What changed</p>
-          ${scheduleChanges.map((change) => `<div style="margin-top:10px;padding-top:10px;border-top:1px solid #dbeafe;">
-            <p style="margin:0 0 5px;color:#334155;font-size:13px;font-weight:800;">${escapeHtml(change.label)}</p>
-            <p style="margin:0 0 3px;color:#64748b;font-size:13px;line-height:1.5;"><strong>Was:</strong> ${escapeHtml(change.before)}</p>
-            <p style="margin:0;color:#0f172a;font-size:14px;line-height:1.5;"><strong>Now:</strong> ${escapeHtml(change.after)}</p>
-          </div>`).join("")}
-        </td></tr>
-      </table>`
-    : "";
-  const html = `<!doctype html>
-<html>
-  <head>
-    <meta name="viewport" content="width=device-width,initial-scale=1">
-    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-  </head>
-  <body style="margin:0;background:#eef4fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a;-webkit-font-smoothing:antialiased;">
-    <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">${escapeHtml(preheader)}</div>
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef4fb;padding:28px 12px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:660px;background:#ffffff;border-radius:24px;overflow:hidden;box-shadow:0 18px 45px rgba(15,23,42,.14);">
-            <tr>
-              <td style="background:#06152f;background-image:linear-gradient(135deg,#06152f,#0d3b78);padding:30px;color:#ffffff;">
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
-                  <tr>
-                    <td style="vertical-align:middle;">
-                      <p style="margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:2px;color:#bfdbfe;font-weight:700;">Bendigo Flying Club</p>
-                      <h1 style="margin:0;font-size:30px;line-height:1.18;color:#ffffff;">Your trial flight booking ${isUpdate ? "has been updated" : "is confirmed"}</h1>
-                      <p style="margin:12px 0 0;font-size:15px;line-height:1.6;color:#dbeafe;">We look forward to welcoming you at the club.</p>
-                    </td>
-                    <td align="right" width="76" style="vertical-align:top;">
-                      <div style="display:inline-block;width:56px;height:56px;border-radius:18px;background:#ffffff;color:#0d3b78;text-align:center;line-height:56px;font-weight:900;font-size:18px;box-shadow:0 10px 24px rgba(0,0,0,.18);">BFC</div>
-                    </td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:30px;">
-                <p style="margin:0 0 16px;font-size:16px;line-height:1.65;color:#0f172a;">Hi ${escapeHtml(toName)},</p>
-                <p style="margin:0 0 22px;font-size:16px;line-height:1.65;color:#334155;">Your ${escapeHtml(product.name || "trial instructional flight")} booking ${isUpdate ? "has been updated. The current details are below." : "is confirmed."}</p>
-                ${changeSummaryHtml}
-
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;">
-                  <tr>
-                    <td style="padding:0 0 12px;">
-                      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #dbeafe;border-radius:18px;background:#f8fbff;">
-                        <tr>
-                          <td width="54" style="padding:18px 0 18px 18px;vertical-align:top;">
-                            <div style="width:38px;height:38px;border-radius:12px;background:#dbeafe;color:#1d4ed8;text-align:center;line-height:38px;font-weight:900;">1</div>
-                          </td>
-                          <td style="padding:18px 18px 18px 12px;">
-                            <p style="margin:0 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:1.2px;color:#64748b;font-weight:800;">Date</p>
-                            <p style="margin:0;font-size:18px;line-height:1.35;color:#0f172a;font-weight:800;">${escapeHtml(dateLabel)}</p>
-                          </td>
-                        </tr>
-                      </table>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td style="padding:0 0 12px;">
-                      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #dbeafe;border-radius:18px;background:#f8fbff;">
-                        <tr>
-                          <td width="54" style="padding:18px 0 18px 18px;vertical-align:top;">
-                            <div style="width:38px;height:38px;border-radius:12px;background:#dbeafe;color:#1d4ed8;text-align:center;line-height:38px;font-weight:900;">2</div>
-                          </td>
-                          <td style="padding:18px 18px 18px 12px;">
-                            <p style="margin:0 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:1.2px;color:#64748b;font-weight:800;">Arrival time</p>
-                            <p style="margin:0;font-size:18px;line-height:1.35;color:#0f172a;font-weight:800;">${escapeHtml(startTimeLabel)}</p>
-                            <p style="margin:6px 0 0;font-size:13px;line-height:1.5;color:#64748b;">Expected finish around ${escapeHtml(finishTimeLabel)}.</p>
-                          </td>
-                        </tr>
-                      </table>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>
-                      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #dbeafe;border-radius:18px;background:#f8fbff;">
-                        <tr>
-                          <td width="54" style="padding:18px 0 18px 18px;vertical-align:top;">
-                            <div style="width:38px;height:38px;border-radius:12px;background:#dbeafe;color:#1d4ed8;text-align:center;line-height:38px;font-weight:900;">3</div>
-                          </td>
-                          <td style="padding:18px 18px 18px 12px;">
-                            <p style="margin:0 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:1.2px;color:#64748b;font-weight:800;">Flight</p>
-                            <p style="margin:0;font-size:18px;line-height:1.35;color:#0f172a;font-weight:800;">${escapeHtml(flightMinutes ? `${flightMinutes} minutes` : "As listed on your voucher")}</p>
-                          </td>
-                        </tr>
-                      </table>
-                    </td>
-                  </tr>
-                </table>
-
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 12px;">
-                  <tr>
-                    <td align="center" style="border-radius:14px;background:#2563eb;">
-                      <a href="${escapeHtml(bookingUrl)}" style="display:block;padding:15px 20px;color:#ffffff;text-decoration:none;font-weight:800;font-size:15px;">View or reschedule booking</a>
-                    </td>
-                  </tr>
-                </table>
-
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;">
-                  <tr>
-                    <td align="center" style="border:1px solid #bfdbfe;border-radius:14px;background:#eff6ff;">
-                      <a href="${escapeHtml(calendarUrl)}" style="display:block;padding:14px 20px;color:#1d4ed8;text-decoration:none;font-weight:800;font-size:15px;">Add to calendar</a>
-                    </td>
-                  </tr>
-                </table>
-
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px;border-radius:18px;background:#f1f5f9;">
-                  <tr>
-                    <td style="padding:18px;">
-                      <p style="margin:0 0 8px;font-size:14px;font-weight:800;color:#0f172a;">Before you arrive</p>
-                      <p style="margin:0;color:#475569;font-size:14px;line-height:1.65;">Please wear comfortable clothing and enclosed shoes. If you need to change your booking, you can reschedule online up to 3 days before the flight.</p>
-                    </td>
-                  </tr>
-                </table>
-
-                <p style="margin:0;color:#64748b;font-size:13px;line-height:1.65;">Voucher code: <strong style="color:#0f172a;">${escapeHtml(voucher.code)}</strong></p>
-                <p style="margin:8px 0 0;color:#64748b;font-size:13px;line-height:1.65;">Need help? Email <a href="mailto:${CLUB_CONTACT_EMAIL}" style="color:#1d4ed8;font-weight:700;text-decoration:none;">${CLUB_CONTACT_EMAIL}</a> or call <a href="tel:${CLUB_CONTACT_PHONE_LINK}" style="color:#1d4ed8;font-weight:700;text-decoration:none;">${CLUB_CONTACT_PHONE}</a>.</p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`;
-
-  const response = await fetch("https://api.brevo.com/v3/smtp/email", {
-    method: "POST",
-    headers: {
-      "api-key": apiKey,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      sender: { email: senderEmail, name: senderName },
-      to: [{ email: to, name: toName }],
-      replyTo: { email: CLUB_CONTACT_EMAIL, name: "Bendigo Flying Club" },
-      subject: testModeSubject(
-        voucher?.stripe_mode === "test" || voucher?.is_test_mode ? "test" : "live",
-        isUpdate ? "Your Bendigo Flying Club trial flight booking has been updated" : "Your Bendigo Flying Club trial flight is booked",
-      ),
-      htmlContent: await brandPortalEmailHtml(html),
-      textContent: plainText,
+  const result = await sendTrialMail({
+    to, name: toName, test: voucher?.stripe_mode === "test" || voucher?.is_test_mode === true,
+    subject: isUpdate ? "Your Bendigo Flying Club trial flight booking has been updated" : "Your Bendigo Flying Club trial flight is booked",
+    content: bookingMail({
+      name: toName, product, code: voucher.code, calendarUrl, bookingUrl,
+      slotMinutes: Math.round((Date.parse(booking.endTime) - Date.parse(booking.startTime)) / 60000),
+      date: dateLabel, arrival: startTimeLabel, finish: finishTimeLabel,
+      updated: isUpdate, changes: scheduleChanges,
     }),
   });
-
-  if (!response.ok) {
-    const body = await response.text();
-    return { sent: false, error: body || `Brevo email failed with ${response.status}` };
-  }
+  if (!result.sent) return result;
 
   await recordTrialBookingConfirmationDelivery({
     adminClient,

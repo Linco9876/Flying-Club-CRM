@@ -1,8 +1,8 @@
-import { testModeSubject } from "../_shared/stripeMode.ts";
-import { trialVoucherSlotMinutes, voucherExpired, voucherExpiryLabel } from "../_shared/trialVoucherTerms.ts";
+import { voucherExpired } from "../_shared/trialVoucherTerms.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { brandPortalEmailHtml } from "../_shared/emailBranding.ts";
+import { voucherMail } from "../_shared/trialVoucherMail.ts";
+import { sendTrialMail } from "../_shared/sendTrialMail.ts";
 
 type SupabaseAdminClient = any;
 
@@ -19,191 +19,6 @@ const json = (body: Record<string, unknown>, status = 200) =>
   });
 
 const isStaffRole = (role: string) => ["admin", "senior_instructor", "instructor"].includes(role);
-
-const escapeHtml = (value: unknown) =>
-  String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-
-const paragraphs = (value: unknown) =>
-  String(value ?? "")
-    .split(/\n{2,}/)
-    .map((paragraph) => paragraph.trim())
-    .filter(Boolean)
-    .map((paragraph) => `<p style="margin:0 0 14px;line-height:1.65;color:#334155;">${escapeHtml(paragraph).replace(/\n/g, "<br>")}</p>`)
-    .join("");
-
-const sendBrevoEmail = async ({
-  to,
-  toName,
-  subject,
-  html,
-}: {
-  to: string;
-  toName?: string;
-  subject: string;
-  html: string;
-}) => {
-  const apiKey = Deno.env.get("BREVO_API_KEY");
-  if (!apiKey) return { sent: false, error: "BREVO_API_KEY is not configured" };
-
-  const senderEmail = Deno.env.get("BREVO_SENDER_EMAIL") || "no-reply@bendigoflyingclub.com.au";
-  const senderName = Deno.env.get("BREVO_SENDER_NAME") || "Bendigo Flying Club";
-
-  const response = await fetch("https://api.brevo.com/v3/smtp/email", {
-    method: "POST",
-    headers: {
-      "api-key": apiKey,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      sender: { email: senderEmail, name: senderName },
-      to: [{ email: to, name: toName || to }],
-      subject,
-      htmlContent: await brandPortalEmailHtml(html),
-    }),
-  });
-
-  if (!response.ok) {
-    const body = await response.text();
-    return { sent: false, error: body || `Brevo email failed with ${response.status}` };
-  }
-
-  return { sent: true, error: null };
-};
-
-const buildVoucherEmail = ({
-  voucher,
-  product,
-  recipientName,
-  redeemUrl,
-}: {
-  voucher: any;
-  product: any;
-  recipientName: string;
-  redeemUrl: string;
-}) => {
-  const aircraftLabel =
-    product.aircraft_mode === "tecnam"
-      ? "Tecnam trial instructional flight"
-      : product.aircraft_mode === "archer"
-        ? "PA-28 Archer trial instructional flight"
-        : "Trial instructional flight";
-  const bookingBlockMinutes = trialVoucherSlotMinutes(Number(product.duration_minutes));
-  const expiryDate = voucher.expires_at ? voucherExpiryLabel(voucher.expires_at) : "";
-  const sentToPurchaser = !voucher.send_to_recipient;
-  const flyerName = voucher.recipient_name || (sentToPurchaser ? "the recipient" : recipientName) || "the recipient";
-  const greetingName = recipientName || "there";
-  const productText = product.email_body || product.description || "This voucher includes a trial instructional flight with a qualified Bendigo Flying Club instructor.";
-  const selectedAddons = Array.isArray(voucher.selected_addons) ? voucher.selected_addons : [];
-  const addonListHtml = selectedAddons.length > 0
-    ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;border:1px solid #e2e8f0;border-radius:18px;background:#ffffff;">
-                  <tr>
-                    <td style="padding:18px;">
-                      <p style="margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#2563eb;font-weight:700;">Purchased add-ons</p>
-                      <ul style="margin:0;padding-left:20px;color:#334155;line-height:1.65;">
-                        ${selectedAddons.map((addon: any) => `<li><strong>${escapeHtml(addon.name)}</strong>${addon.description ? ` - ${escapeHtml(addon.description)}` : ""}</li>`).join("")}
-                      </ul>
-                    </td>
-                  </tr>
-                </table>`
-    : "";
-  const purchaserForwardingNote = sentToPurchaser
-    ? voucher.recipient_name
-      ? `This voucher has been sent to the purchaser so they can forward it to ${escapeHtml(voucher.recipient_name)} whenever they are ready.`
-      : "This voucher has been sent to the purchaser so they can forward it to the recipient whenever they are ready."
-    : "";
-
-  return `<!doctype html>
-<html>
-  <body style="margin:0;background:#eef4fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef4fb;padding:28px 12px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:680px;background:#ffffff;border-radius:24px;overflow:hidden;box-shadow:0 18px 45px rgba(15,23,42,.16);">
-            <tr>
-              <td style="background:linear-gradient(135deg,#06152f,#0d3b78);padding:34px 30px;color:#ffffff;">
-                <p style="margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:2px;color:#bfdbfe;font-weight:700;">Bendigo Flying Club</p>
-                <h1 style="margin:0;font-size:30px;line-height:1.15;">Your trial flight voucher is ready</h1>
-                <p style="margin:14px 0 0;color:#dbeafe;font-size:15px;line-height:1.6;">${escapeHtml(aircraftLabel)} for ${escapeHtml(flyerName)}.</p>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:28px 30px;">
-                <p style="margin:0 0 18px;font-size:17px;line-height:1.6;color:#0f172a;">Hi ${escapeHtml(greetingName)},</p>
-                ${sentToPurchaser ? `<p style="margin:0 0 14px;line-height:1.65;color:#334155;">${purchaserForwardingNote}</p>` : ""}
-                ${paragraphs(productText)}
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:24px 0;border:1px solid #dbeafe;border-radius:18px;background:#f8fbff;">
-                  <tr>
-                    <td style="padding:18px;">
-                      <p style="margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#2563eb;font-weight:700;">Voucher code</p>
-                      <p style="margin:0;font-size:26px;font-weight:800;letter-spacing:1px;color:#0f172a;">${escapeHtml(voucher.code)}</p>
-                    </td>
-                  </tr>
-                </table>
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;border:1px solid #e2e8f0;border-radius:18px;background:#ffffff;">
-                  <tr>
-                    <td style="padding:18px;">
-                      <p style="margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#2563eb;font-weight:700;">What is included</p>
-                      <ul style="margin:0;padding-left:20px;color:#334155;line-height:1.65;">
-                        <li>A welcome and pre-flight briefing at Bendigo Flying Club.</li>
-                        <li>${escapeHtml(product.duration_minutes)} minutes of trial instructional flight time with a qualified instructor.</li>
-                        <li>Use of the eligible ${escapeHtml(product.aircraft_mode === "archer" ? "PA-28 Archer" : product.aircraft_mode === "tecnam" ? "Tecnam aircraft" : "selected aircraft")} for this voucher.</li>
-                        <li>Time after the flight to ask questions about learning to fly.</li>
-                      </ul>
-                    </td>
-                  </tr>
-                </table>
-                ${addonListHtml}
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;">
-                  <tr>
-                    <td style="padding:12px 0;width:50%;border-bottom:1px solid #e2e8f0;">
-                      <strong style="display:block;color:#0f172a;">Flight time</strong>
-                      <span style="color:#475569;">${escapeHtml(product.duration_minutes)} minutes</span>
-                    </td>
-                    <td style="padding:12px 0;width:50%;border-bottom:1px solid #e2e8f0;">
-                      <strong style="display:block;color:#0f172a;">Total time including briefing</strong>
-                      <span style="color:#475569;">${escapeHtml(bookingBlockMinutes)} minutes</span>
-                    </td>
-                  </tr>
-                  ${expiryDate ? `
-                  <tr>
-                    <td colspan="2" style="padding:12px 0;border-bottom:1px solid #e2e8f0;">
-                      <strong style="display:block;color:#0f172a;">Book by</strong>
-                      <span style="color:#475569;">${escapeHtml(expiryDate)}</span>
-                    </td>
-                  </tr>` : ""}
-                </table>
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;border:1px solid #dbeafe;border-radius:18px;background:#f8fbff;">
-                  <tr>
-                    <td style="padding:18px;">
-                      <p style="margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#2563eb;font-weight:700;">How to book</p>
-                      <ol style="margin:0;padding-left:20px;color:#334155;line-height:1.65;">
-                        <li>Click the booking button below, or enter the voucher code on the Bendigo Flying Club portal.</li>
-                        <li>Enter the flyer’s name, email and phone number. No login or password is needed.</li>
-                        <li>Choose a time and book. Keep the code private so you can return to view or change the booking.</li>
-                      </ol>
-                    </td>
-                  </tr>
-                </table>
-                <p style="margin:0 0 18px;line-height:1.65;color:#334155;">${escapeHtml(product.booking_instructions || "Use the button below to verify your voucher and choose an available flight time.")}</p>
-                <p style="margin:26px 0;">
-                  <a href="${escapeHtml(redeemUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;border-radius:14px;padding:14px 22px;">View voucher or book a flight</a>
-                </p>
-                <p style="margin:0 0 10px;color:#64748b;font-size:13px;line-height:1.6;">If the button does not work, visit ${escapeHtml(redeemUrl)} and enter the voucher code above.</p>
-                ${voucher.send_to_recipient ? "" : `<p style="margin:0;color:#64748b;font-size:13px;line-height:1.6;">Open the voucher to download a printable or mobile PDF, or forward this email to the recipient when you’re ready.</p>`}
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`;
-};
 
 const resolveDelivery = (voucher: any) => {
   const to = voucher.send_to_recipient ? voucher.recipient_email : voucher.purchaser_email;
@@ -346,11 +161,9 @@ const authenticateStaff = async ({
 const sendVoucherEmail = async ({
   adminClient,
   voucher,
-  redirectOrigin,
 }: {
   adminClient: SupabaseAdminClient;
   voucher: any;
-  redirectOrigin?: string;
 }) => {
   if (["pending", "failed", "refunded"].includes(voucher.payment_status)) return { sent: false, error: "Payment is not confirmed." };
   if (voucherExpired(voucher)) return { sent: false, error: "This voucher has expired." };
@@ -373,15 +186,13 @@ const sendVoucherEmail = async ({
     }
   }
 
-  const origin = String(redirectOrigin || Deno.env.get("PUBLIC_SITE_URL") || "https://portal.bendigoflyingclub.com.au").replace(/\/$/, "");
+  const origin = String(Deno.env.get("PUBLIC_SITE_URL") || "https://portal.bendigoflyingclub.com.au").replace(/\/$/, "");
   const redeemUrl = `${origin}/trial-flight-voucher?voucherCode=${encodeURIComponent(voucher.code)}`;
-  const subject = testModeSubject(
-    voucher.is_test_mode || voucher.stripe_mode === "test" ? "test" : "live",
-    product.email_subject || "Your Bendigo Flying Club trial flight voucher",
-  );
-  const html = buildVoucherEmail({ voucher, product, recipientName: toName || "", redeemUrl });
-
-  const result = await sendBrevoEmail({ to, toName, subject, html });
+  const result = await sendTrialMail({
+    to, name: toName, test: voucher.is_test_mode || voucher.stripe_mode === "test",
+    subject: product.email_subject || "Your Bendigo Flying Club trial flight voucher",
+    content: voucherMail(voucher, product, toName || "", redeemUrl),
+  });
   if (!result.sent) {
     await releaseVoucherEmailDeliveryClaim(adminClient, voucher.id);
     return { sent: false, error: result.error || "Email could not be sent" };
@@ -487,7 +298,7 @@ Deno.serve(async (req: Request) => {
       if (!staffAuth.ok) return json({ error: staffAuth.error }, staffAuth.status);
     }
 
-    const { voucherId, redirectOrigin, force = false } = body;
+    const { voucherId, force = false } = body;
     if (!voucherId || typeof voucherId !== "string") return json({ error: "voucherId is required" }, 400);
 
     const { data: voucher, error: voucherError } = await adminClient
@@ -509,7 +320,7 @@ Deno.serve(async (req: Request) => {
       return json({ sent: false, scheduled: true, deliveryAt: deliveryAt.toISOString() });
     }
 
-    const result = await sendVoucherEmail({ adminClient, voucher, redirectOrigin });
+    const result = await sendVoucherEmail({ adminClient, voucher });
     if (internalSend && result.skipped) return json({ sent: false, skipped: true });
     if (!result.sent) return json({ error: result.error || "Email could not be sent" }, 500);
 

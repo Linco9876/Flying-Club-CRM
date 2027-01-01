@@ -231,15 +231,14 @@ export const buildGuestBookingEmail = (details: GuestBookingEmailDetails) => {
     ...textChangeSummary,
     ...detailLines,
     "",
-    `View or add the booking to your calendar: ${details.calendarUrl}`,
-    "",
+    ...(details.calendarUrl ? [`View or add the booking to your calendar: ${details.calendarUrl}`, ""] : []),
     contactSentence,
   ].join("\n") : detailLines.join("\n");
 
   const htmlRows = rows.map(([label, value]) => `
     <tr>
-      <td style="padding:10px 0;color:#64748b;font-size:13px;font-weight:700;vertical-align:top;width:110px;">${escapeHtml(label)}</td>
-      <td style="padding:10px 0;color:#0f172a;font-size:15px;font-weight:700;vertical-align:top;">${escapeHtml(value)}</td>
+      <td style="padding:10px 0;color:#64748b;font-size:13px;font-weight:700;vertical-align:top;width:34%;">${escapeHtml(label)}</td>
+      <td style="padding:10px 0;color:#0f172a;font-size:15px;font-weight:700;vertical-align:top;overflow-wrap:anywhere;">${escapeHtml(value)}</td>
     </tr>`).join("");
   const htmlChangeSummary = scheduleChanges.length > 0
     ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 20px;border:1px solid #bfdbfe;border-radius:14px;background:#eff6ff;">
@@ -262,8 +261,9 @@ export const buildGuestBookingEmail = (details: GuestBookingEmailDetails) => {
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef4fb;padding:24px 10px;">
       <tr><td align="center">
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#ffffff;border-radius:22px;overflow:hidden;box-shadow:0 16px 40px rgba(15,23,42,.13);">
-          <tr><td style="background:#06152f;background-image:linear-gradient(135deg,#06152f,#0d3b78);padding:28px;color:#ffffff;">
-            <p style="margin:0 0 9px;font-size:12px;text-transform:uppercase;letter-spacing:1.8px;color:#bfdbfe;font-weight:800;">${escapeHtml(businessName)}</p>
+          <tr><td bgcolor="#0a203e" style="padding:24px;color:#ffffff;border-bottom:4px solid #f6c544;">
+            <table data-bfc-email-branding-slot="true" role="presentation" width="100%"><tr><td>${escapeHtml(businessName)}</td></tr></table>
+            <p style="margin:22px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:1.7px;color:#ffda6c;font-weight:bold;">${reminder ? "Flight reminder" : "Flight booking"}</p>
             <h1 style="margin:0;font-size:28px;line-height:1.2;color:#ffffff;">${escapeHtml(headline)}</h1>
           </td></tr>
           <tr><td style="padding:28px;">
@@ -271,12 +271,12 @@ export const buildGuestBookingEmail = (details: GuestBookingEmailDetails) => {
             <p style="margin:0 0 20px;color:#334155;font-size:15px;line-height:1.65;">${escapeHtml(intro)}</p>` : ""}
             ${htmlChangeSummary}
             <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;">${htmlRows}</table>
-            ${bookingUpdate ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:24px;">
+            ${bookingUpdate && details.calendarUrl ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:24px;">
               <tr><td align="center" style="border-radius:13px;background:#2563eb;">
                 <a href="${escapeHtml(details.calendarUrl)}" style="display:block;padding:14px 18px;color:#ffffff;text-decoration:none;font-size:15px;font-weight:800;">View booking and add to calendar</a>
               </td></tr>
-            </table>
-            <p style="margin:20px 0 0;color:#64748b;font-size:13px;line-height:1.6;">${contactHtml}</p>` : ""}
+            </table>` : ""}
+            ${bookingUpdate ? `<p style="margin:20px 0 0;color:#64748b;font-size:13px;line-height:1.6;">${contactHtml}</p>` : ""}
           </td></tr>
         </table>
       </td></tr>

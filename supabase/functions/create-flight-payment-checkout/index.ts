@@ -131,7 +131,7 @@ const buildFlightPaymentEmail = ({
         <td align="center">
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#ffffff;border-radius:24px;overflow:hidden;box-shadow:0 18px 45px rgba(15,23,42,.16);">
             <tr>
-              <td style="background:linear-gradient(135deg,#06152f,#0d3b78);padding:32px 30px;color:#ffffff;">
+              <td style="background-color:#06152f;background-image:linear-gradient(135deg,#06152f,#0d3b78);padding:32px 30px;color:#ffffff;">
                 <p style="margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:2px;color:#bfdbfe;font-weight:700;">Bendigo Flying Club</p>
                 <h1 style="margin:0;font-size:28px;line-height:1.15;">Your flight payment link is ready</h1>
                 <p style="margin:14px 0 0;color:#dbeafe;font-size:15px;line-height:1.6;">Pay securely online using the Stripe link below.</p>

@@ -131,3 +131,7 @@ verify_jwt = false
 [functions.send-overdue-training-record-alerts]
 # Verifies GitHub's signed identity for the main-branch reminder workflow.
 verify_jwt = false
+
+# Stripe test events are authenticated against a separate signing secret.
+[functions.trial-voucher-sandbox]
+verify_jwt = false
