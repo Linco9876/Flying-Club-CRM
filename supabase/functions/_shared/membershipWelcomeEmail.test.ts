@@ -1,3 +1,4 @@
+import { brandPortalEmailHtml } from "./emailBranding.ts";
 import {
   assertEquals,
   assertFalse,
@@ -128,4 +129,16 @@ Deno.test("welcome and footer stay fluid in mailboxes that strip embedded styles
       assertStringIncludes(element, "width:100%;max-width:640px");
     }
   }
+});
+
+Deno.test("the welcome header keeps exactly one logo after the sender applies branding", async () => {
+  const message = renderMembershipWelcomeEmail({
+    name: "Alex",
+    membershipClass: "Full",
+    variant: "automatic",
+    brand: { ...brand, logoUrl: "https://example.invalid/logo.png" },
+  });
+  const html = await brandPortalEmailHtml(message.html, brand);
+  assertEquals(html, message.html);
+  assertEquals(html.match(/<img /g)?.length, 1);
 });

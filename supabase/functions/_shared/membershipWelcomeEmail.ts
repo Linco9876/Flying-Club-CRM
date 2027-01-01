@@ -177,7 +177,7 @@ export const renderMembershipWelcomeEmail = ({
   const logo = logoUrl
     ? `<img src="${
       escapeHtml(logoUrl)
-    }" width="48" height="48" alt="${escapedClubName} logo" style="display:block;width:48px;height:48px;max-width:48px;border:0;border-radius:12px;object-fit:contain;background:#ffffff;">`
+    }" data-bfc-email-logo="true" width="48" height="48" alt="${escapedClubName} logo" style="display:block;width:48px;height:48px;max-width:48px;border:0;border-radius:12px;object-fit:contain;background:#ffffff;">`
     : `<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td width="48" height="48" align="center" style="width:48px;height:48px;border-radius:12px;background:#ffffff;color:#0b2f5b;font-size:15px;font-weight:800;letter-spacing:.5px;">${
       escapeHtml(initialsFor(clubName))
     }</td></tr></table>`;
