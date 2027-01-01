@@ -241,7 +241,8 @@ export const renderMembershipWelcomeEmail = ({
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="email-bg" style="width:100%;background:#eef3f8;">
     <tr>
       <td align="center" class="email-gutter" style="padding:30px 16px;">
-        <table role="presentation" width="640" cellspacing="0" cellpadding="0" border="0" class="email-shell email-card" style="width:640px;max-width:640px;background:#ffffff;border-radius:20px;box-shadow:0 12px 34px rgba(15,23,42,.10);overflow:hidden;">
+        <!--[if mso]><table role="presentation" align="center" width="640" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="email-shell email-card" style="width:100%;max-width:640px;overflow-wrap:anywhere;background:#ffffff;border-radius:20px;box-shadow:0 12px 34px rgba(15,23,42,.10);overflow:hidden;">
           <tr>
             <td class="hero" style="padding:28px 34px 32px;background:#092f5e;background-image:linear-gradient(135deg,#071b33 0%,#0c427f 100%);color:#ffffff;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
@@ -379,13 +380,14 @@ export const renderMembershipWelcomeEmail = ({
             </td>
           </tr>
         </table>
-        <table role="presentation" width="640" cellspacing="0" cellpadding="0" border="0" class="email-shell" style="width:640px;max-width:640px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="email-shell" style="width:100%;max-width:640px;overflow-wrap:anywhere;">
           <tr>
             <td align="center" class="footer-copy" style="padding:17px 20px 0;color:#64748b;font-size:11px;line-height:1.5;">
               This operational membership email was sent by ${escapedClubName}.
             </td>
           </tr>
         </table>
+        <!--[if mso]></td></tr></table><![endif]-->
       </td>
     </tr>
   </table>

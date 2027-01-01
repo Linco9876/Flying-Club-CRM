@@ -116,3 +116,16 @@ Deno.test("welcome email falls back to Bendigo Flying Club branding", () => {
   assertStringIncludes(message.html, ">BFC<");
   assertStringIncludes(message.text, "Your Club membership has commenced.");
 });
+
+Deno.test("welcome and footer stay fluid in mailboxes that strip embedded styles", () => {
+  for (const variant of ["automatic", "manual"] as const) {
+    const { html } = renderMembershipWelcomeEmail({ name: "Alex", membershipClass: "Full", variant });
+    const fallback = html.replace(/<style[\s\S]*?<\/style>|<!--[\s\S]*?-->/gi, "");
+    const shells = fallback.match(/<table[^>]+class="email-shell[^>]+>/g) || [];
+    assertEquals(shells.length, 2);
+    for (const element of shells) {
+      assertStringIncludes(element, 'width="100%"');
+      assertStringIncludes(element, "width:100%;max-width:640px");
+    }
+  }
+});
