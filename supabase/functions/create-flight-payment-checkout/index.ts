@@ -1,3 +1,4 @@
+import { buildFlightPaymentEmail } from "../_shared/paymentLinkMail.ts";
 import { FLIGHT_INVOICE_CUTOVER } from "../_shared/manualFlightInvoiceQuote.ts";
 import { reusableFlightCheckout } from "../_shared/stripeCheckoutSafety.ts";
 import { assertNoPaymentReconciliationHold } from "../_shared/paymentReconciliation.ts";
@@ -65,12 +66,13 @@ const sendEmail = async ({
   to,
   toName,
   subject,
-  html,
+  html, text,
 }: {
   to: string;
   toName?: string;
   subject: string;
   html: string;
+  text: string;
 }) => {
   const apiKey = Deno.env.get("BREVO_API_KEY");
   if (!apiKey) return { sent: false, error: "BREVO_API_KEY is not configured" };
@@ -90,6 +92,7 @@ const sendEmail = async ({
       to: [{ email: to, name: toName || to }],
       subject,
       htmlContent: await brandPortalEmailHtml(html),
+      textContent: text,
     }),
   });
 
@@ -100,69 +103,6 @@ const sendEmail = async ({
 
   return { sent: true, error: null };
 };
-
-const escapeHtml = (value: unknown) =>
-  String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-
-const buildFlightPaymentEmail = ({
-  memberName,
-  aircraftRegistration,
-  flightTypeName,
-  flightDate,
-  amount,
-  checkoutUrl,
-}: {
-  memberName: string;
-  aircraftRegistration: string;
-  flightTypeName: string;
-  flightDate: string;
-  amount: number;
-  checkoutUrl: string;
-}) => `<!doctype html>
-<html>
-  <body style="margin:0;background:#eef4fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef4fb;padding:28px 12px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#ffffff;border-radius:24px;overflow:hidden;box-shadow:0 18px 45px rgba(15,23,42,.16);">
-            <tr>
-              <td style="background-color:#06152f;background-image:linear-gradient(135deg,#06152f,#0d3b78);padding:32px 30px;color:#ffffff;">
-                <p style="margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:2px;color:#bfdbfe;font-weight:700;">Bendigo Flying Club</p>
-                <h1 style="margin:0;font-size:28px;line-height:1.15;">Your flight payment link is ready</h1>
-                <p style="margin:14px 0 0;color:#dbeafe;font-size:15px;line-height:1.6;">Pay securely online using the Stripe link below.</p>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:28px 30px;">
-                <p style="margin:0 0 16px;font-size:17px;line-height:1.6;color:#0f172a;">Hi ${escapeHtml(memberName || "there")},</p>
-                <p style="margin:0 0 18px;line-height:1.65;color:#334155;">Your ${escapeHtml(flightTypeName)} on ${escapeHtml(flightDate)} in ${escapeHtml(aircraftRegistration)} has been logged and is ready for payment.</p>
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:22px 0;border:1px solid #dbeafe;border-radius:18px;background:#f8fbff;">
-                  <tr>
-                    <td style="padding:18px;">
-                      <p style="margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#2563eb;font-weight:700;">Amount due</p>
-                      <p style="margin:0;font-size:28px;font-weight:800;color:#0f172a;">AUD $${escapeHtml(amount.toFixed(2))}</p>
-                      <p style="margin:8px 0 0;color:#475569;font-size:14px;">${escapeHtml(flightTypeName)} · ${escapeHtml(aircraftRegistration)}</p>
-                    </td>
-                  </tr>
-                </table>
-                <p style="margin:26px 0;">
-                  <a href="${escapeHtml(checkoutUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;border-radius:14px;padding:14px 22px;">Pay securely with Stripe</a>
-                </p>
-                <p style="margin:0 0 10px;color:#64748b;font-size:13px;line-height:1.6;">If the button does not work, copy and paste this link into your browser:</p>
-                <p style="margin:0;color:#2563eb;font-size:13px;line-height:1.6;word-break:break-all;">${escapeHtml(checkoutUrl)}</p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`;
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
@@ -364,7 +304,7 @@ Deno.serve(async (req: Request) => {
         to: studentEmail,
         toName: studentName,
         subject: testModeSubject(stripeMode.mode, `Flight payment link - ${flightTypeName} ${aircraftRegistration}`.trim()),
-        html: buildFlightPaymentEmail({
+        ...buildFlightPaymentEmail({
           memberName: studentName,
           aircraftRegistration,
           flightTypeName,

@@ -210,7 +210,7 @@ Deno.test("database outbox is idempotent, scheduled and auditable", async () => 
     assertStringIncludes(sender, "await recordTrialBookingConfirmationDelivery(");
   }
   const mail = await Deno.readTextFile("supabase/functions/_shared/sendTrialMail.ts");
-  const templates = await Deno.readTextFile("supabase/functions/_shared/trialVoucherMail.ts");
+  const templates = await Deno.readTextFile("supabase/functions/_shared/portalLetter.ts");
   for (const sender of [voucherSender, bookNowSender]) {
     assertStringIncludes(sender, "await sendTrialMail(");
   }

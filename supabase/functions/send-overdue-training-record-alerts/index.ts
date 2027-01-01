@@ -209,7 +209,8 @@ Deno.serve(async (req) => {
     `).join("");
 
     const html = `<!doctype html>
-<html>
+<html lang="en-AU">
+  <head><meta name="viewport" content="width=device-width,initial-scale=1"><style>@media only screen and (max-width:480px){.records-pad{padding:16px 12px!important}.records-table{font-size:13px!important}.records-table td,.records-table th{padding:8px 4px!important}}</style></head>
   <body style="margin:0;background:#eef4fb;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef4fb;padding:28px 12px;">
       <tr><td align="center">
@@ -218,10 +219,10 @@ Deno.serve(async (req) => {
             <p style="margin:0 0 8px;font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#bfdbfe;font-weight:700;">Bendigo Flying Club</p>
             <h1 style="margin:0;font-size:26px;line-height:1.2;">Outstanding training records</h1>
           </td></tr>
-          <tr><td style="padding:26px 28px;">
+          <tr><td class="records-pad" style="padding:26px 28px;">
             <p style="margin:0 0 14px;line-height:1.6;">Hi ${escapeHtml(instructor.name || "there")},</p>
             <p style="margin:0 0 18px;line-height:1.6;">You have ${instructorLogs.length} training ${instructorLogs.length === 1 ? "record" : "records"} older than 7 days waiting to be submitted.</p>
-            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="records-table" style="table-layout:fixed;overflow-wrap:anywhere;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
               <tr style="background:#f8fafc;">
                 <th align="left" style="padding:10px 8px;border-bottom:1px solid #e2e8f0;">Flight</th>
                 <th align="left" style="padding:10px 8px;border-bottom:1px solid #e2e8f0;">Student</th>

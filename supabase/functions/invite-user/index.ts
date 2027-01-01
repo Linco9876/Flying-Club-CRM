@@ -192,6 +192,7 @@ const sendSetupEmail = async ({
       sender: { email: senderEmail, name: senderName },
       to: [{ email, name }],
       subject: passwordResetEmail?.subject || subject,
+      textContent: [heading, `Hi ${name || "there"},`, introduction, buttonLabel, setupLink, unexpectedMessage].join("\n\n"),
       htmlContent: passwordResetEmail?.htmlContent ||
         await brandPortalEmailHtml(`<!doctype html>
 <html lang="en">

@@ -74,7 +74,12 @@ Deno.test("Unpaid link is separate from an issued gift and expired checkout invi
     "https://example.invalid/shop",
   );
   assertStringIncludes(expired.text, "https://example.invalid/shop");
-  assert(!expired.html.includes("checkout.stripe.com"));
+  assertEquals(
+    [...expired.html.matchAll(/href="(https:[^"]+)"/g)].map((match) =>
+      match[1]
+    ),
+    ["https://example.invalid/shop"],
+  );
   assertThrows(() =>
     paymentLinkMail("Pat", product, 500, "javascript:example")
   );

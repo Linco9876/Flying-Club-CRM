@@ -1,11 +1,11 @@
 import { brandPortalEmailHtml } from "./emailBranding.ts";
-import type { FlightMail } from "./trialVoucherMail.ts";
+import type { PortalMail } from "./portalLetter.ts";
 
 export async function sendTrialMail(input: {
   to: string;
   name?: string;
   subject: string;
-  content: FlightMail;
+  content: PortalMail;
   test: boolean;
   deliveryKey?: string;
 }) {

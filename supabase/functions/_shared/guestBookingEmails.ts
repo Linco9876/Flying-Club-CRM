@@ -1,3 +1,5 @@
+import { letter } from "./portalLetter.ts";
+
 export type GuestBookingEmailKind = "confirmation" | "booking_update" | "day_prior_reminder";
 
 export interface GuestBookingEmailDetails {
@@ -154,16 +156,15 @@ export const buildInstructorScheduleEmail = ({
     subject,
     text: [greeting, "", `Your schedule for ${date}`, "",
       ...entries.map(({ time, details }) => `${time} | ${details}`), "", `Open calendar: ${calendarUrl}`].join("\n"),
-    html: `<div style="max-width:640px;margin:auto;font-family:Arial,sans-serif;color:#0f172a">
-      <p>${escapeHtml(greeting)}</p>
-      <h1 style="font-size:24px">Your schedule for ${escapeHtml(date)}</h1>
-      <ul style="padding:0;list-style:none">
-        ${entries.map(({ time, details }) => `<li style="border-bottom:1px solid #e2e8f0;padding:12px 0">
-          <strong>${escapeHtml(time)}</strong><br>${escapeHtml(details)}
-        </li>`).join("")}
-      </ul>
-      <p><a href="${escapeHtml(calendarUrl)}">Open calendar</a></p>
-    </div>`,
+    html: letter({
+      eyebrow: "Instructor schedule",
+      title: "Your schedule for " + date,
+      preview: entries.length + (entries.length === 1 ? " booking" : " bookings") + " · " + date,
+      intro: [greeting],
+      feature: "Bookings in Bendigo local time",
+      rows: entries.map(({ time, details }) => [time, details || "Booking"]),
+      action: {label: "Open calendar", url: calendarUrl},
+    }).html,
   };
 };
 
