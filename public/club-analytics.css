@@ -1,0 +1,8 @@
+.bfc-consent:not([hidden]) { position: fixed; z-index: 9000; bottom: max(12px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); box-sizing: border-box; width: min(840px, 94vw); display: flex; align-items: center; gap: 20px; background: #fff; border: 1px solid #d6ddea; border-radius: 14px; box-shadow: 0 6px 32px #0b205433; padding: 16px 20px; color: #132b51; font: 15px/1.45 system-ui,sans-serif; max-height: 60vh; overflow: auto; }
+.bfc-consent p { margin: 4px 0 0; color: #364763; font: inherit; }
+.bfc-consent a { color: #264391; text-decoration: underline; }
+.bfc-consent div:last-child { display: flex; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
+.bfc-consent button { border: 1px solid #223c7c; border-radius: 8px; padding: 10px 14px; font: 600 14px/1.4 system-ui,sans-serif; background: white; color: #193774; cursor: pointer; min-height: 44px; }
+.bfc-consent button[value="yes"] { background: #223c7c; color: #fff; }
+.bfc-consent button:focus-visible { outline: 3px solid #bf6600; outline-offset: 2px; }
+@media (max-width: 740px) { .bfc-consent:not([hidden]) { display: block; padding: 14px; } .bfc-consent div:last-child { margin-top: 12px; } }

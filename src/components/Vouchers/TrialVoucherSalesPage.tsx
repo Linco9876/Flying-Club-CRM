@@ -70,6 +70,7 @@ interface AircraftMedia {
 }
 
 interface CheckoutStatus {
+  purchase?: { id: string; cents: number; category: 'voucher' } | null;
   status: string;
   paymentStatus: string;
   productName: string;
@@ -279,6 +280,12 @@ export const TrialVoucherSalesPage: React.FC = () => {
         const nextStatus = data?.checkout || null;
         if (cancelled) return;
         setCheckoutStatus(nextStatus);
+        if (nextStatus?.paymentStatus === 'paid' && nextStatus.purchase) {
+          const { id, cents, category } = nextStatus.purchase;
+          window.dispatchEvent(new CustomEvent('bfc:purchase', {
+            detail: { id, cents, category, redirect: params.get('intent') === 'book' && Boolean(nextStatus.code) },
+          }));
+        }
         if (nextStatus?.paymentStatus === 'paid' && params.get('intent') === 'book' && nextStatus.code) {
           window.location.href = `/trial-flight-voucher?voucherCode=${encodeURIComponent(nextStatus.code)}`;
           return;
