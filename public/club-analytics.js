@@ -19,6 +19,7 @@
   panel.innerHTML = '<div><strong>Help improve our website</strong><p>Allow Google Analytics cookies to measure visits and purchases on the club website and public voucher pages? <a href="https://www.bendigoflyingclub.com.au/visit/#privacy">Privacy and settings</a></p></div><div><button type="button" value="no">Decline</button><button type="button" value="yes">Allow analytics</button></div>';
   let frame, activePath, ready = false;
   const queue = [];
+  let awaitingConsent;
   function send(event, purchase) {
     if (!frame || activePath !== path() || !consented()) return;
     const message = { event, path: activePath, purchase };
@@ -48,6 +49,7 @@
   }
   function sync() {
     const route = path();
+    if (route !== shop || !permitted() || choice() === 'no') awaitingConsent = undefined;
     if (route !== activePath || !consented()) stop();
     if (route !== shop && route !== redeem) { panel.remove(); return; }
     if (route === shop && permitted() && !choice()) {
@@ -62,6 +64,11 @@
     frame.src = website + '/metrics-frame/';
     document.body.append(frame);
     send('page_view');
+    if (awaitingConsent) {
+      const purchase = awaitingConsent;
+      awaitingConsent = undefined;
+      record(purchase);
+    }
     if (route === redeem) {
       try {
         const previous = JSON.parse(sessionStorage.getItem(pendingKey));
@@ -85,7 +92,14 @@
     }
   });
   window.addEventListener('bfc:purchase', ({detail}) => {
-    if (path() !== shop || !consented()) return;
+    if (path() !== shop || !permitted() || choice() === 'no') return;
+    if (!consented()) {
+      // Keep only the event fields in memory while the banner is unanswered.
+      // Never delay a booking redirect or persist data before opt-in.
+      const {id, cents, category} = detail || {};
+      awaitingConsent = {id, cents, category};
+      return;
+    }
     sync();
     record(detail);
   });
